@@ -28,12 +28,16 @@ def generate_launch_description():
     # Launch Arguments
     use_gui = LaunchConfiguration('gui')
     start_stack = LaunchConfiguration('start_stack')
+    use_rviz = LaunchConfiguration('rviz')
 
     declare_gui = DeclareLaunchArgument(
         'gui', default_value='true', description='Set true to start Gazebo graphical GUI'
     )
     declare_stack = DeclareLaunchArgument(
         'start_stack', default_value='true', description='Set true to start autonomy navigation stack'
+    )
+    declare_rviz = DeclareLaunchArgument(
+        'rviz', default_value='false', description='Set true to start RViz2 visualization'
     )
 
     # 1. Start Gazebo Sim (Harmonic)
@@ -182,9 +186,21 @@ def generate_launch_description():
         condition=IfCondition(start_stack),
     )
 
+    rviz_config = os.path.join(pkg_desc, 'rviz', 'rover.rviz')
+    rviz_node = Node(
+        package='rviz2',
+        executable='rviz2',
+        name='rviz2',
+        output='screen',
+        arguments=['-d', rviz_config],
+        parameters=[{'use_sim_time': True}],
+        condition=IfCondition(use_rviz),
+    )
+
     return LaunchDescription([
         declare_gui,
         declare_stack,
+        declare_rviz,
         gz_sim,
         robot_state_publisher,
         spawn_rover,
@@ -200,4 +216,5 @@ def generate_launch_description():
         task_fsm,
         arm_ik,
         arm_manipulator,
+        rviz_node,
     ])

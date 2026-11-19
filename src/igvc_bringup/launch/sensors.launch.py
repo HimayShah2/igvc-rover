@@ -2,6 +2,7 @@ import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
+from launch.conditions import LaunchConfigurationEquals
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
@@ -19,6 +20,24 @@ def generate_launch_description():
         'use_sim_time',
         default_value='false',
         description='Use simulation clock if true'
+    )
+
+    imu_source_arg = DeclareLaunchArgument(
+        'imu_source',
+        default_value='serial',
+        description='Source of IMU data: serial (ESP32 bridge) or i2c (RPi 5 direct hardware I2C)'
+    )
+
+    # BNO085 Direct I2C Driver Node (active when imu_source == 'i2c')
+    bno085_i2c_node = Node(
+        package='igvc_localization',
+        executable='bno085_i2c_node',
+        name='bno085_i2c_node',
+        output='screen',
+        parameters=[LaunchConfiguration('params_file')],
+        condition=LaunchConfigurationEquals('imu_source', 'i2c'),
+        respawn=True,
+        respawn_delay=2.0
     )
 
     # 1. RPLiDAR Driver Node
@@ -72,7 +91,9 @@ def generate_launch_description():
     return LaunchDescription([
         params_arg,
         use_sim_time_arg,
+        imu_source_arg,
         rplidar_node,
+        bno085_i2c_node,
         camera_node,
         lidar_obstacle_node,
         dynamic_obstacle_node

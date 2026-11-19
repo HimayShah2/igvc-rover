@@ -22,6 +22,7 @@ setup(
             'pose_estimator_node = igvc_localization.pose_estimator_node:main',
             'checkpoint_correction_node = igvc_localization.checkpoint_correction_node:main',
             'slip_detector_node = igvc_localization.slip_detector_node:main',
+            'bno085_i2c_node = igvc_localization.bno085_i2c_node:main',
         ],
     },
 )
