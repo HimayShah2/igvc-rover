@@ -1,0 +1,13 @@
+# Request: Cartesian target for 4-DOF manipulator end-effector
+# Coordinates in arm_base_link frame (meters)
+float32 x
+float32 y
+float32 z
+
+# Target pitch angle relative to ground (radians)
+float32 phi
+---
+# Response: Computed joint angles
+bool success
+float32[4] joint_angles
+string message

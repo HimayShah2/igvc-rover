@@ -1,0 +1,51 @@
+# ROS 2 build artifacts
+build/
+install/
+log/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+*.egg
+dist/
+.eggs/
+
+# PlatformIO
+firmware/*/.pio/
+firmware/*/.vscode/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# ROS bags
+*.bag
+*.db3
+rosbag2_*/
+
+# Compiled files
+*.o
+*.so
+*.a
+
+# Docs build
+docs/_build/
+
+# Environment
+.env
+venv/
+.venv/
+
+# Secrets (NEVER commit)
+*.pem
+*.key
+*_secret*

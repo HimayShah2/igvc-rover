@@ -1,0 +1,78 @@
+/**:
+  ros__parameters:
+    # ----------------------------------------------------
+    # Chassis & Drive Geometry (Rocker-Bogie 6-Wheel Drive)
+    # ----------------------------------------------------
+    wheel_radius: 0.100              # meters (200 mm diameter)
+    wheel_separation: 0.580          # track width (left-to-right centerline in meters)
+    wheel_base: 0.720                # wheelbase (front-to-rear axle distance in meters)
+    encoder_cpr: 39524               # Counts Per Revolution (RMCS-5030 integrated encoder)
+    gear_ratio: 1.0                  # Direct encoder readout on output shaft
+
+    # ----------------------------------------------------
+    # Kinematic Limits
+    # ----------------------------------------------------
+    max_linear_speed: 1.5            # m/s
+    max_angular_speed: 1.2           # rad/s
+    max_linear_acceleration: 1.0     # m/s^2
+    max_angular_acceleration: 1.5    # rad/s^2
+
+    # ----------------------------------------------------
+    # Motor Closed-Loop Velocity PID (ESP32 Onboard)
+    # ----------------------------------------------------
+    pid_kp: 1.85
+    pid_ki: 0.22
+    pid_kd: 0.05
+    pid_windup_limit: 50.0
+
+    # ----------------------------------------------------
+    # Serial Bridge Communication
+    # ----------------------------------------------------
+    motor_serial_port: "/dev/ttyESP32_MOTOR"
+    motor_baud_rate: 115200
+    imu_serial_port: "/dev/ttyESP32_IMU"
+    imu_baud_rate: 115200
+    serial_timeout_ms: 20
+
+    # ----------------------------------------------------
+    # RPLiDAR 2D Laser Scanner Configuration
+    # ----------------------------------------------------
+    lidar_serial_port: "/dev/ttyRPLIDAR"
+    lidar_baud_rate: 460800          # RPLiDAR C1 / R2 default baud
+    lidar_frame_id: "lidar_link"
+    lidar_min_range: 0.15            # meters
+    lidar_max_range: 12.0            # meters
+    cluster_gap_threshold: 0.25      # Euclidean distance threshold for clustering (meters)
+    min_cluster_points: 3
+
+    # ----------------------------------------------------
+    # Camera Perception & Tag Detection
+    # ----------------------------------------------------
+    camera_device_id: "/dev/video0"
+    camera_frame_id: "camera_link"
+    camera_image_width: 640
+    camera_image_height: 480
+    camera_fps: 30
+    tag_family: "tag36h11"           # AprilTag or standard QR
+    yolo_model_path: "yolov8n.pt"
+    yolo_confidence_threshold: 0.50
+
+    # ----------------------------------------------------
+    # Local Planner: Artificial Potential Field (APF)
+    # ----------------------------------------------------
+    apf_k_attractive: 1.2            # Attractive gain toward goal
+    apf_k_repulsive: 2.5             # Repulsive gain from obstacles
+    apf_obstacle_influence_dist: 1.8 # meters (d0)
+    apf_max_repulsive_force: 3.0
+    apf_stuck_velocity_threshold: 0.05 # m/s
+    apf_stuck_time_threshold: 2.0    # seconds before triggering perturbation
+    apf_perturbation_amplitude: 0.8  # rad/s random perturbation
+
+    # ----------------------------------------------------
+    # Manipulator Arm Kinematics (4-DOF + Gripper)
+    # ----------------------------------------------------
+    arm_link_lengths: [0.120, 0.180, 0.150, 0.100]  # Base-to-shoulder, upper-arm, forearm, wrist
+    arm_joint_limits_min: [-1.57, -0.78, -2.09, -1.57] # rad
+    arm_joint_limits_max: [1.57, 1.57, 0.52, 1.57]    # rad
+    gripper_open_angle: 0.0          # rad
+    gripper_close_angle: 1.2         # rad

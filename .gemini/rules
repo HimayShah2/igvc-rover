@@ -1,0 +1,29 @@
+# IGVC Rover Project — Agent Context Rules
+# These rules are auto-loaded by Antigravity for every session in this workspace.
+
+## MANDATORY FIRST STEPS
+Before writing or modifying ANY code in this project, you MUST:
+1. Read `/home/mouse/igvc_rover_ws/.agents/GROUND_TRUTH.md` — the hardware manifest, topic contract, message definitions, and physical constants
+2. Read `/home/mouse/igvc_rover_ws/.agents/CODING_RULES.md` — syntax templates, common mistakes, and safety rules
+3. Check `/home/mouse/igvc_rover_ws/.agents/ROADMAP.md` — to understand current project phase and what's done/pending
+
+## PROJECT FACTS (Quick Reference)
+- **Platform**: Raspberry Pi 5 16GB, Ubuntu 24.04 (aarch64). NO GPU. NO CUDA. NO JETSON.
+- **ROS 2 Distro**: Jazzy Jalisco. Source: `/opt/ros/jazzy/setup.bash`
+- **MCU**: ESP32-WROOM-32 (NOT STM32). PlatformIO + Arduino framework.
+- **IMU**: BNO085 on I2C (via dedicated ESP32 bridge)
+- **LiDAR**: RPLiDAR C1/M1/R2 on USB
+- **Camera**: TBD (USB webcam planned)
+- **Drive**: 6-wheel skid-steer, rocker-bogie, RMCS-5030 motors, 39524 CPR encoders
+- **Build**: `colcon build --symlink-install` from workspace root
+- **Validate**: `python3 tools/validation/validate_workspace.py` before committing
+
+## CODE QUALITY GATES
+- Never generate ROS 1 syntax (rospy, catkin, roslaunch XML, node_executable)
+- Never use distutils (removed in Python 3.12)
+- Never use analogWrite on ESP32 (use ledcWrite/ledcAttach)
+- Never assume GPU inference capability on RPi 5
+- Always include proper error handling in serial communication code
+- Always include IRAM_ATTR on ESP32 ISR functions
+- Always validate checksum on received serial frames
+- ESP32 cmd_vel timeout: motors MUST stop if no command in 500ms

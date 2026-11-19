@@ -1,0 +1,75 @@
+import rclpy
+from rclpy.node import Node
+import yaml
+import os
+from ament_index_python.packages import get_package_share_directory
+from igvc_msgs.msg import QRDetection, CheckpointCorrection
+
+
+class CheckpointCorrectionNode(Node):
+    """
+    Subscribes to /qr_detection.
+    Looks up decoded QR tag_id in the known checkpoint_map.yaml.
+    Emits /checkpoint_correction to reset the pose estimator x, y ground truth.
+    """
+
+    def __init__(self):
+        super().__init__('checkpoint_correction_node')
+
+        self.declare_parameter('checkpoint_file', '')
+        cp_file = self.get_parameter('checkpoint_file').value
+
+        if not cp_file:
+            try:
+                pkg_dir = get_package_share_directory('igvc_bringup')
+                cp_file = os.path.join(pkg_dir, 'config', 'checkpoint_map.yaml')
+            except Exception:
+                cp_file = '/home/mouse/igvc_rover_ws/src/igvc_bringup/config/checkpoint_map.yaml'
+
+        self.checkpoints = {}
+        if os.path.exists(cp_file):
+            with open(cp_file, 'r') as f:
+                data = yaml.safe_load(f)
+                self.checkpoints = data.get('checkpoints', {})
+            self.get_logger().info(f'Loaded {len(self.checkpoints)} checkpoints from {cp_file}')
+        else:
+            self.get_logger().warn(f'Checkpoint file {cp_file} not found!')
+
+        self.qr_sub = self.create_subscription(QRDetection, '/qr_detection', self.qr_callback, 10)
+        self.corr_pub = self.create_publisher(CheckpointCorrection, '/checkpoint_correction', 10)
+        self.last_corrected_id = None
+
+    def qr_callback(self, msg: QRDetection):
+        tag = msg.tag_id.strip()
+        matched_id = None
+        target_coords = None
+
+        for cid, info in self.checkpoints.items():
+            if info.get('tag_id') == tag:
+                matched_id = cid
+                target_coords = (info['x'], info['y'])
+                break
+
+        if matched_id is not None:
+            corr = CheckpointCorrection()
+            corr.checkpoint_id = int(matched_id)
+            corr.x = float(target_coords[0])
+            corr.y = float(target_coords[1])
+            self.corr_pub.publish(corr)
+            self.get_logger().info(f'Emitted correction for Checkpoint {matched_id} ({tag}) -> x={corr.x}, y={corr.y}')
+
+
+def main(args=None):
+    rclpy.init(args=args)
+    node = CheckpointCorrectionNode()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
+
+
+if __name__ == '__main__':
+    main()

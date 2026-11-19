@@ -1,0 +1,124 @@
+import os
+from ament_index_python.packages import get_package_share_directory
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
+
+def generate_launch_description():
+    pkg_bringup = get_package_share_directory('igvc_bringup')
+    pkg_description = get_package_share_directory('igvc_description')
+
+    default_params = os.path.join(pkg_bringup, 'config', 'rover_params.yaml')
+    default_checkpoint_map = os.path.join(pkg_bringup, 'config', 'checkpoint_map.yaml')
+
+    params_arg = DeclareLaunchArgument(
+        'params_file',
+        default_value=default_params,
+        description='Path to rover parameter YAML configuration'
+    )
+
+    checkpoint_arg = DeclareLaunchArgument(
+        'checkpoint_file',
+        default_value=default_checkpoint_map,
+        description='Path to competition checkpoint coordinate YAML file'
+    )
+
+    # 1. Robot Model & URDF State Publisher
+    robot_description_launch = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            os.path.join(pkg_description, 'launch', 'display.launch.py')
+        ),
+        launch_arguments={'rviz': 'false'}.items()
+    )
+
+    # 2. Hardware Bridge Node (ESP32 USB Serial)
+    serial_bridge_node = Node(
+        package='igvc_control',
+        executable='serial_bridge_node',
+        name='serial_bridge_node',
+        output='screen',
+        parameters=[LaunchConfiguration('params_file')],
+        respawn=True,
+        respawn_delay=2.0
+    )
+
+    # 3. Arm Inverse Kinematics Service Node
+    arm_ik_node = Node(
+        package='igvc_control',
+        executable='arm_ik_solver_node',
+        name='arm_ik_solver_node',
+        output='screen',
+        parameters=[LaunchConfiguration('params_file')]
+    )
+
+    # 4. Sensor Pipeline
+    sensors_launch = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            os.path.join(pkg_bringup, 'launch', 'sensors.launch.py')
+        ),
+        launch_arguments={'params_file': LaunchConfiguration('params_file')}.items()
+    )
+
+    # 5. Localization Nodes
+    pose_estimator_node = Node(
+        package='igvc_localization',
+        executable='pose_estimator_node',
+        name='pose_estimator_node',
+        output='screen',
+        parameters=[LaunchConfiguration('params_file')]
+    )
+
+    checkpoint_correction_node = Node(
+        package='igvc_localization',
+        executable='checkpoint_correction_node',
+        name='checkpoint_correction_node',
+        output='screen',
+        parameters=[
+            LaunchConfiguration('params_file'),
+            {'checkpoint_file': LaunchConfiguration('checkpoint_file')}
+        ]
+    )
+
+    slip_detector_node = Node(
+        package='igvc_localization',
+        executable='slip_detector_node',
+        name='slip_detector_node',
+        output='screen',
+        parameters=[LaunchConfiguration('params_file')]
+    )
+
+    # 6. Navigation & Planning
+    local_planner_node = Node(
+        package='igvc_planning',
+        executable='local_planner_node',
+        name='local_planner_node',
+        output='screen',
+        parameters=[LaunchConfiguration('params_file')]
+    )
+
+    task_state_machine_node = Node(
+        package='igvc_planning',
+        executable='task_state_machine_node',
+        name='task_state_machine_node',
+        output='screen',
+        parameters=[
+            LaunchConfiguration('params_file'),
+            {'checkpoint_file': LaunchConfiguration('checkpoint_file')}
+        ]
+    )
+
+    return LaunchDescription([
+        params_arg,
+        checkpoint_arg,
+        robot_description_launch,
+        serial_bridge_node,
+        arm_ik_node,
+        sensors_launch,
+        pose_estimator_node,
+        checkpoint_correction_node,
+        slip_detector_node,
+        local_planner_node,
+        task_state_machine_node
+    ])

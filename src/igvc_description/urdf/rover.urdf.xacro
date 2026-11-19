@@ -1,0 +1,197 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="igvc_rover">
+
+  <!-- ================= PROPERTIES ================= -->
+  <xacro:property name="chassis_length" value="0.75"/>
+  <xacro:property name="chassis_width"  value="0.45"/>
+  <xacro:property name="chassis_height" value="0.25"/>
+  <xacro:property name="wheel_radius"   value="0.10"/>
+  <xacro:property name="wheel_width"    value="0.08"/>
+  <xacro:property name="track_width"    value="0.58"/>
+  <xacro:property name="wheelbase"      value="0.72"/>
+
+  <!-- BASE LINK -->
+  <link name="base_link">
+    <visual>
+      <origin xyz="0 0 ${chassis_height/2 + wheel_radius}" rpy="0 0 0"/>
+      <geometry>
+        <box size="${chassis_length} ${chassis_width} ${chassis_height}"/>
+      </geometry>
+      <material name="dark_gray">
+        <color rgba="0.2 0.2 0.2 1.0"/>
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 ${chassis_height/2 + wheel_radius}" rpy="0 0 0"/>
+      <geometry>
+        <box size="${chassis_length} ${chassis_width} ${chassis_height}"/>
+      </geometry>
+    </collision>
+    <inertial>
+      <mass value="22.0"/>
+      <origin xyz="0 0 ${chassis_height/2 + wheel_radius}" rpy="0 0 0"/>
+      <inertia ixx="0.6" ixy="0" ixz="0" iyy="1.2" iyz="0" izz="1.4"/>
+    </inertial>
+  </link>
+
+  <!-- BASE FOOTPRINT (Ground projection) -->
+  <link name="base_footprint"/>
+  <joint name="base_footprint_joint" type="fixed">
+    <parent link="base_footprint"/>
+    <child link="base_link"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+  </joint>
+
+  <!-- WHEEL MACRO -->
+  <xacro:macro name="wheel" params="name x y">
+    <link name="${name}_link">
+      <visual>
+        <origin xyz="0 0 0" rpy="${pi/2} 0 0"/>
+        <geometry>
+          <cylinder radius="${wheel_radius}" length="${wheel_width}"/>
+        </geometry>
+        <material name="orange">
+          <color rgba="0.9 0.4 0.1 1.0"/>
+        </material>
+      </visual>
+      <collision>
+        <origin xyz="0 0 0" rpy="${pi/2} 0 0"/>
+        <geometry>
+          <cylinder radius="${wheel_radius}" length="${wheel_width}"/>
+        </geometry>
+      </collision>
+      <inertial>
+        <mass value="1.5"/>
+        <inertia ixx="0.005" ixy="0" ixz="0" iyy="0.005" iyz="0" izz="0.0075"/>
+      </inertial>
+    </link>
+
+    <joint name="${name}_joint" type="continuous">
+      <parent link="base_link"/>
+      <child link="${name}_link"/>
+      <origin xyz="${x} ${y} ${wheel_radius}" rpy="0 0 0"/>
+      <axis xyz="0 1 0"/>
+    </joint>
+  </xacro:macro>
+
+  <!-- 6 WHEELS (Rocker-Bogie 6WD) -->
+  <xacro:wheel name="wheel_fl" x="${wheelbase/2}"  y="${track_width/2}"/>
+  <xacro:wheel name="wheel_ml" x="0.0"             y="${track_width/2}"/>
+  <xacro:wheel name="wheel_rl" x="${-wheelbase/2}" y="${track_width/2}"/>
+  <xacro:wheel name="wheel_fr" x="${wheelbase/2}"  y="${-track_width/2}"/>
+  <xacro:wheel name="wheel_mr" x="0.0"             y="${-track_width/2}"/>
+  <xacro:wheel name="wheel_rr" x="${-wheelbase/2}" y="${-track_width/2}"/>
+
+  <!-- RPLIDAR LINK (Top center mount) -->
+  <link name="lidar_link">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <cylinder radius="0.038" length="0.04"/>
+      </geometry>
+      <material name="blue">
+        <color rgba="0.1 0.3 0.8 1.0"/>
+      </material>
+    </visual>
+  </link>
+  <joint name="lidar_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="lidar_link"/>
+    <origin xyz="0.20 0.0 ${chassis_height + wheel_radius + 0.06}" rpy="0 0 0"/>
+  </joint>
+
+  <!-- BNO085 IMU LINK (Center of chassis) -->
+  <link name="imu_link"/>
+  <joint name="imu_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="imu_link"/>
+    <origin xyz="0.0 0.0 ${wheel_radius + 0.10}" rpy="0 0 0"/>
+  </joint>
+
+  <!-- CAMERA LINK (Front mounted forward-facing) -->
+  <link name="camera_link">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.03 0.08 0.03"/>
+      </geometry>
+      <material name="silver">
+        <color rgba="0.8 0.8 0.8 1.0"/>
+      </material>
+    </visual>
+  </link>
+  <joint name="camera_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="camera_link"/>
+    <origin xyz="${chassis_length/2 + 0.02} 0.0 ${wheel_radius + 0.20}" rpy="0 0 0"/>
+  </joint>
+
+  <!-- 4-DOF MANIPULATOR ARM -->
+  <link name="arm_base_link">
+    <visual>
+      <origin xyz="0 0 0.02" rpy="0 0 0"/>
+      <geometry>
+        <cylinder radius="0.05" length="0.04"/>
+      </geometry>
+      <material name="black">
+        <color rgba="0.1 0.1 0.1 1.0"/>
+      </material>
+    </visual>
+  </link>
+  <joint name="arm_base_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="arm_base_link"/>
+    <origin xyz="${chassis_length/2 - 0.10} 0.0 ${chassis_height + wheel_radius}" rpy="0 0 0"/>
+  </joint>
+
+  <!-- Joint 1: Waist (Yaw) -->
+  <link name="arm_link_1"/>
+  <joint name="arm_joint_1" type="revolute">
+    <parent link="arm_base_link"/>
+    <child link="arm_link_1"/>
+    <origin xyz="0 0 0.04" rpy="0 0 0"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="-1.57" upper="1.57" effort="2.0" velocity="1.0"/>
+  </joint>
+
+  <!-- Joint 2: Shoulder (Pitch) -->
+  <link name="arm_link_2"/>
+  <joint name="arm_joint_2" type="revolute">
+    <parent link="arm_link_1"/>
+    <child link="arm_link_2"/>
+    <origin xyz="0 0 0.12" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-1.57" upper="1.57" effort="2.0" velocity="1.0"/>
+  </joint>
+
+  <!-- Joint 3: Elbow (Pitch) -->
+  <link name="arm_link_3"/>
+  <joint name="arm_joint_3" type="revolute">
+    <parent link="arm_link_2"/>
+    <child link="arm_link_3"/>
+    <origin xyz="0 0 0.15" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-2.0" upper="2.0" effort="2.0" velocity="1.0"/>
+  </joint>
+
+  <!-- Joint 4: Wrist (Pitch) -->
+  <link name="gripper_link">
+    <visual>
+      <origin xyz="0 0 0.04" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.05 0.04 0.08"/>
+      </geometry>
+      <material name="red">
+        <color rgba="0.9 0.1 0.1 1.0"/>
+      </material>
+    </visual>
+  </link>
+  <joint name="arm_joint_4" type="revolute">
+    <parent link="arm_link_3"/>
+    <child link="gripper_link"/>
+    <origin xyz="0 0 0.10" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-1.57" upper="1.57" effort="2.0" velocity="1.0"/>
+  </joint>
+
+</robot>

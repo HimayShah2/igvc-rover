@@ -1,0 +1,58 @@
+# Known competition checkpoint ground truth coordinates in the map/odom world frame
+# Format:
+#   checkpoint_id:
+#     tag_id: string identifier encoded in QR code or AprilTag
+#     x: X-coordinate in meters
+#     y: Y-coordinate in meters
+#     yaw: expected rover heading at checkpoint in radians (optional)
+#     description: stage description
+
+checkpoints:
+  1:
+    tag_id: "IGVC_CP_01"
+    x: 5.00
+    y: 0.00
+    yaw: 0.00
+    description: "Start Gate / Waypoint 1"
+
+  2:
+    tag_id: "IGVC_CP_02"
+    x: 12.50
+    y: 3.20
+    yaw: 0.45
+    description: "Slalom Navigation Waypoint"
+
+  3:
+    tag_id: "IGVC_CP_03"
+    x: 20.00
+    y: -2.50
+    yaw: -0.30
+    description: "Ramps / Terrain Transition Point"
+
+  4:
+    tag_id: "IGVC_CP_04"
+    x: 28.40
+    y: 4.10
+    yaw: 0.78
+    description: "Decision Zone Entry Waypoint"
+
+  5:
+    tag_id: "IGVC_CP_05"
+    x: 35.00
+    y: 0.00
+    yaw: 0.00
+    description: "Payload Grasping Station"
+
+  6:
+    tag_id: "IGVC_CP_06"
+    x: 42.00
+    y: -5.00
+    yaw: -1.57
+    description: "Designated Parking Bay"
+
+  7:
+    tag_id: "IGVC_CP_07"
+    x: 0.00
+    y: 0.00
+    yaw: 3.1415
+    description: "Final Return Home Station"
