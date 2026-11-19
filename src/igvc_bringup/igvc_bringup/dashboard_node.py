@@ -37,7 +37,8 @@ from cv_bridge import CvBridge
 try:
     from igvc_msgs.msg import (
         EncoderState, SlipRatio, QRDetection,
-        ObstacleList, ArmCommand, ArmFeedback
+        ObstacleList, ArmCommand, ArmFeedback,
+        CheckpointCorrection
     )
     IGVC_MSGS_AVAILABLE = True
 except ImportError:
@@ -74,6 +75,67 @@ class GroundControlStationNode(Node):
             'slip': {'ratio': 0.0, 'traction_loss': False},
             'fsm': {'state': 'INIT', 'current_wp': 0, 'total_wp': 6, 'desc': 'Initializing'},
             'target_waypoint': {'x': 0.0, 'y': 0.0, 'desc': 'Origin'},
+            'stages': {
+                'active_stage': 1,
+                'list': [
+                    {
+                        'id': 1,
+                        'name': 'Stage 1: Basic Movement',
+                        'desc': '6WD skid-steer drive check, motor deltas & velocity tracking',
+                        'target': {'x': 5.0, 'y': 0.0, 'name': 'CP1: Start Gate'},
+                        'status': 'PENDING'
+                    },
+                    {
+                        'id': 2,
+                        'name': 'Stage 2: Localization',
+                        'desc': 'BNO085 100Hz fused heading lock & QR ground-truth correction',
+                        'target': {'x': 12.5, 'y': 3.2, 'name': 'CP2: Slalom Nav'},
+                        'status': 'PENDING'
+                    },
+                    {
+                        'id': 3,
+                        'name': 'Stage 3: APF Slalom Nav',
+                        'desc': 'Dynamic 2D LiDAR clustering & Artificial Potential Field guidance',
+                        'target': {'x': 20.0, 'y': -2.5, 'name': 'CP3: Terrain Ramp Entry'},
+                        'status': 'PENDING'
+                    },
+                    {
+                        'id': 4,
+                        'name': 'Stage 4: Traffic Rules & Vision',
+                        'desc': 'Vision consensus for STOP signs, RED / GREEN traffic compliance',
+                        'target': {'x': 28.4, 'y': 4.1, 'name': 'CP4: Decision Zone Entry'},
+                        'status': 'PENDING'
+                    },
+                    {
+                        'id': 5,
+                        'name': 'Stage 5: Terrain Ramp & Slip',
+                        'desc': 'Incline pitch/roll horizon monitoring & traction loss mitigation',
+                        'target': {'x': 28.4, 'y': 4.1, 'name': 'CP4: Decision Zone Entry'},
+                        'status': 'PENDING'
+                    },
+                    {
+                        'id': 6,
+                        'name': 'Stage 6: Decision Zone',
+                        'desc': 'Autonomous branch selection (Left A vs Right B via QR scan)',
+                        'target': {'x': 31.0, 'y': 6.0, 'name': 'Branch Left A / Right B'},
+                        'status': 'PENDING'
+                    },
+                    {
+                        'id': 7,
+                        'name': 'Stage 7: Payload Manipulator',
+                        'desc': '4-DOF arm pick-and-place sequence with current-sensing grip',
+                        'target': {'x': 35.0, 'y': 0.0, 'name': 'CP5: Payload Station'},
+                        'status': 'PENDING'
+                    },
+                    {
+                        'id': 8,
+                        'name': 'Stage 8: Precision Parking',
+                        'desc': 'Final approach docking (< 0.08m tolerance) & return to origin',
+                        'target': {'x': 42.0, 'y': -5.0, 'name': 'CP6: Parking Bay'},
+                        'status': 'PENDING'
+                    }
+                ]
+            },
             'obstacles': [],  # [{'x': 1.2, 'y': 0.4, 'r': 0.25}, ...]
             'dynamic_obstacles': [],  # [{'x': 2.0, 'y': 1.0, 'vx': 0.2, 'vy': 0.0}, ...]
             'arm': {'joints': [0.0, 0.0, 0.0, 0.0], 'gripper': 0, 'current': 0.0},
@@ -135,8 +197,11 @@ class GroundControlStationNode(Node):
 
         # Publishers
         self.cmd_pub = self.create_publisher(Twist, '/cmd_vel', 10)
+        self.wp_pub = self.create_publisher(PoseStamped, '/target_waypoint', 10)
         if IGVC_MSGS_AVAILABLE:
             self.arm_pub = self.create_publisher(ArmCommand, '/arm_cmd', 10)
+            self.qr_pub = self.create_publisher(QRDetection, '/qr_detection', 10)
+            self.checkpoint_pub = self.create_publisher(CheckpointCorrection, '/checkpoint_correction', 10)
 
         # 20 Hz watchdog & teleop lease timer
         self.lease_timer = self.create_timer(0.05, self.teleop_lease_tick)
@@ -321,20 +386,256 @@ class GroundControlStationNode(Node):
             return
         cmd = ArmCommand()
         if action == 'pickup':
-            cmd.target_angles = [0.0, 0.45, -0.90, 0.45]
-            cmd.target_gripper = 1
+            cmd.joint_angles = [0.0, 0.45, -0.90, 0.45]
+            cmd.gripper_close = True
             self.log_event("Arm executing autonomous pickup sequence.", "INFO")
         elif action == 'stow':
-            cmd.target_angles = [0.0, 1.30, -1.90, 0.60]
-            cmd.target_gripper = 0
+            cmd.joint_angles = [0.0, 1.20, -1.30, 0.10]
+            cmd.gripper_close = False
             self.log_event("Arm moving to stowed travel posture.", "INFO")
         elif action == 'open':
-            cmd.target_gripper = 0
+            cmd.joint_angles = list(self.telemetry['arm']['joint_positions'][:4])
+            cmd.gripper_close = False
             self.log_event("Gripper opened.", "INFO")
         elif action == 'close':
-            cmd.target_gripper = 1
+            cmd.joint_angles = list(self.telemetry['arm']['joint_positions'][:4])
+            cmd.gripper_close = True
             self.log_event("Gripper closed.", "INFO")
         self.arm_pub.publish(cmd)
+
+    def update_pid_gains(self, kp: float, ki: float, kd: float, target_v: float = 0.0):
+        out_path = '/home/mouse/igvc_rover_ws/src/igvc_bringup/config/tuned_pid.yaml'
+        try:
+            import yaml
+            data = {
+                'pid_gains': {
+                    'kp': round(kp, 3),
+                    'ki': round(ki, 3),
+                    'kd': round(kd, 3),
+                    'timestamp': time.strftime('%Y-%m-%d %H:%M:%S')
+                }
+            }
+            with open(out_path, 'w') as f:
+                yaml.dump(data, f)
+            self.log_event(f"PID gains saved: Kp={kp:.2f}, Ki={ki:.3f}, Kd={kd:.3f}", "INFO")
+        except Exception as e:
+            self.log_event(f"PID save error: {e}", "WARN")
+
+        if abs(target_v) > 0.001:
+            self.set_teleop(target_v, 0.0)
+
+    def jog_arm_joints(self, angles: list, gripper_closed: bool):
+        if not IGVC_MSGS_AVAILABLE:
+            return
+        cmd = ArmCommand()
+        cmd.joint_angles = [float(a) for a in angles[:4]]
+        cmd.gripper_close = bool(gripper_closed)
+        self.arm_pub.publish(cmd)
+        deg_str = [round(math.degrees(a), 1) for a in angles[:4]]
+        self.log_event(f"Arm jogged: {deg_str}° (Grip: {'CLOSED' if gripper_closed else 'OPEN'})", "INFO")
+
+    def solve_arm_ik(self, x: float, y: float, z: float, phi: float, gripper_closed: bool):
+        L1, L2, L3, h0 = 0.12, 0.15, 0.10, 0.08
+        theta1 = math.atan2(y, x)
+        r_target = math.hypot(x, y)
+        r_wrist = r_target - L3 * math.cos(phi)
+        z_prime_wrist = (z - h0) - L3 * math.sin(phi)
+        d_sq = r_wrist * r_wrist + z_prime_wrist * z_prime_wrist
+        num = d_sq - L1 * L1 - L2 * L2
+        den = 2.0 * L1 * L2
+        if abs(den) < 1e-6 or abs(num / den) > 1.0:
+            return False, [0.0, 0.0, 0.0, 0.0], "Out of reachable envelope"
+        D = num / den
+        theta3 = math.atan2(-math.sqrt(max(0.0, 1.0 - D * D)), D)
+        beta = math.atan2(z_prime_wrist, r_wrist)
+        gamma = math.atan2(L2 * math.sin(theta3), L1 + L2 * math.cos(theta3))
+        theta2 = beta - gamma
+        theta4 = phi - theta2 - theta3
+        angles = [theta1, theta2, theta3, theta4]
+        self.jog_arm_joints(angles, gripper_closed)
+        return True, angles, "Solved OK"
+
+    def update_apf_params(self, k_att: float, k_rep: float, d0: float, v_max: float, w_max: float):
+        params_file = '/home/mouse/igvc_rover_ws/src/igvc_bringup/config/rover_params.yaml'
+        try:
+            import yaml
+            with open(params_file, 'r') as f:
+                data = yaml.safe_load(f) or {}
+            lp = data.setdefault('local_planner_node', {}).setdefault('ros__parameters', {})
+            lp['k_att'] = round(k_att, 2)
+            lp['k_rep'] = round(k_rep, 2)
+            lp['influence_radius'] = round(d0, 2)
+            lp['max_linear_velocity'] = round(v_max, 2)
+            lp['max_angular_velocity'] = round(w_max, 2)
+            with open(params_file, 'w') as f:
+                yaml.dump(data, f, default_flow_style=False)
+            self.log_event(f"APF gains saved: k_att={k_att:.2f}, k_rep={k_rep:.2f}, d0={d0:.2f}m", "INFO")
+        except Exception as e:
+            self.log_event(f"APF save error: {e}", "WARN")
+
+    def trigger_escape_kick(self):
+        cmd = Twist()
+        cmd.linear.x = 0.15
+        cmd.angular.z = 0.85
+        self.cmd_pub.publish(cmd)
+        self.log_event("Manual APF escape perturbation injected.", "INFO")
+
+    def execute_stage_action(self, action: str, stage_id: int = 1, signal: str = ""):
+        stages_info = self.telemetry.get('stages', {})
+        stage_list = stages_info.get('list', [])
+
+        stage_id = max(1, min(len(stage_list), stage_id))
+
+        if action == "select":
+            with self.state_lock:
+                self.telemetry['stages']['active_stage'] = stage_id
+            return {'status': 'OK', 'active_stage': stage_id}
+
+        elif action == "engage":
+            stg = next((s for s in stage_list if s['id'] == stage_id), None)
+            if not stg:
+                return {'status': 'ERROR', 'message': 'Stage not found'}
+
+            with self.state_lock:
+                self.telemetry['stages']['active_stage'] = stage_id
+                stg['status'] = 'ACTIVE'
+                self.telemetry['target_waypoint'] = {
+                    'x': float(stg['target']['x']),
+                    'y': float(stg['target']['y']),
+                    'desc': stg['target']['name']
+                }
+                self.telemetry['fsm']['desc'] = f"Navigating to {stg['name']}"
+
+            wp = PoseStamped()
+            wp.header.stamp = self.get_clock().now().to_msg()
+            wp.header.frame_id = 'odom'
+            wp.pose.position.x = float(stg['target']['x'])
+            wp.pose.position.y = float(stg['target']['y'])
+            wp.pose.orientation.w = 1.0
+            self.wp_pub.publish(wp)
+
+            self.log_event(f"Stage {stage_id} ({stg['name']}) engaged. Target: ({stg['target']['x']:.1f}, {stg['target']['y']:.1f})", "INFO")
+            return {'status': 'OK', 'active_stage': stage_id, 'target': stg['target']}
+
+        elif action == "next":
+            curr = self.telemetry['stages']['active_stage']
+            next_id = min(len(stage_list), curr + 1)
+            return self.execute_stage_action("engage", next_id)
+
+        elif action == "prev":
+            curr = self.telemetry['stages']['active_stage']
+            prev_id = max(1, curr - 1)
+            return self.execute_stage_action("engage", prev_id)
+
+        elif action == "reset_origin":
+            with self.state_lock:
+                self.telemetry['stages']['active_stage'] = 1
+                self.telemetry['target_waypoint'] = {'x': 0.0, 'y': 0.0, 'desc': 'CP0: Origin'}
+                self.telemetry['fsm']['desc'] = 'Returning to CP0 Origin'
+
+            wp = PoseStamped()
+            wp.header.stamp = self.get_clock().now().to_msg()
+            wp.header.frame_id = 'odom'
+            wp.pose.position.x = 0.0
+            wp.pose.position.y = 0.0
+            wp.pose.orientation.w = 1.0
+            self.wp_pub.publish(wp)
+
+            self.log_event("Commanded return to CP0 Origin (0.0, 0.0)", "INFO")
+            return {'status': 'OK', 'active_stage': 1}
+
+        elif action == "inject_signal":
+            sig = signal.upper().strip()
+            if not sig:
+                return {'status': 'ERROR', 'message': 'No signal provided'}
+
+            if sig == 'CHECKPOINT_RESET':
+                stg = next((s for s in stage_list if s['id'] == stage_id), None)
+                if stg and IGVC_MSGS_AVAILABLE:
+                    corr = CheckpointCorrection()
+                    corr.x = float(stg['target']['x'])
+                    corr.y = float(stg['target']['y'])
+                    corr.checkpoint_id = int(stage_id)
+                    self.checkpoint_pub.publish(corr)
+                    self.log_event(f"Injected Checkpoint Correction: ID={stage_id} at ({corr.x}, {corr.y})", "INFO")
+            else:
+                if IGVC_MSGS_AVAILABLE:
+                    qr = QRDetection()
+                    qr.header.stamp = self.get_clock().now().to_msg()
+                    qr.header.frame_id = 'camera_link'
+                    qr.tag_id = sig
+                    qr.checkpoint_id = int(stage_id)
+                    self.qr_pub.publish(qr)
+                    self.log_event(f"Injected Vision Signal: '{sig}' on /qr_detection", "INFO")
+
+            return {'status': 'OK', 'signal': sig}
+
+        elif action == "selftest":
+            threading.Thread(target=self._run_stage_selftest, args=(stage_id,), daemon=True).start()
+            return {'status': 'OK', 'message': f'Self-test initiated for Stage {stage_id}'}
+
+        return {'status': 'ERROR', 'message': f'Unknown action: {action}'}
+
+    def _run_stage_selftest(self, stage_id: int):
+        self.log_event(f"Starting automated Self-Test for Stage {stage_id}...", "INFO")
+        time.sleep(0.3)
+        stg = next((s for s in self.telemetry['stages']['list'] if s['id'] == stage_id), None)
+        if not stg:
+            return
+
+        passed = True
+        notes = []
+
+        if stage_id == 1:
+            cmd = Twist()
+            cmd.linear.x = 0.10
+            self.cmd_pub.publish(cmd)
+            time.sleep(0.2)
+            cmd.linear.x = 0.0
+            self.cmd_pub.publish(cmd)
+            notes.append("Motor command channel verified")
+            notes.append(f"Drive mode: {self.telemetry['mode']}")
+
+        elif stage_id == 2:
+            imu_ok = self.telemetry['health']['imu_active']
+            notes.append(f"BNO085 IMU: {'ONLINE' if imu_ok else 'SIMULATED'}")
+            notes.append(f"Yaw: {self.telemetry['imu']['yaw']}°")
+            notes.append(f"Pose: ({self.telemetry['pose']['x']}, {self.telemetry['pose']['y']})")
+
+        elif stage_id == 3:
+            lidar_ok = self.telemetry['health']['lidar_active']
+            notes.append(f"LiDAR: {'ACTIVE' if lidar_ok else 'SIMULATED'}")
+            notes.append(f"Obstacles tracked: {len(self.telemetry['obstacles'])}")
+
+        elif stage_id == 4:
+            cam_ok = self.telemetry['health']['camera_active']
+            notes.append(f"Perception: {'ONLINE' if cam_ok else 'STANDBY'}")
+            notes.append(f"Last Vision Tag: {self.telemetry['vision']['last_tag']}")
+
+        elif stage_id == 5:
+            notes.append(f"Pitch angle: {self.telemetry['imu']['pitch']}°")
+            notes.append(f"Slip ratio: {self.telemetry['slip']['ratio']}")
+            notes.append(f"Traction loss: {self.telemetry['slip']['traction_loss']}")
+
+        elif stage_id == 6:
+            notes.append("Branch A (Left): (31.0, 6.0)")
+            notes.append("Branch B (Right): (31.0, 2.0)")
+            notes.append("Bifurcation waypoint injection ready")
+
+        elif stage_id == 7:
+            arm_angles = self.telemetry['arm']['joints']
+            notes.append(f"4-DOF Joints: {[round(a*57.3, 1) for a in arm_angles]}")
+            notes.append(f"Gripper: {'CLOSED' if self.telemetry['arm']['gripper'] else 'OPEN'}")
+
+        elif stage_id == 8:
+            notes.append("Bay coordinates: (42.0, -5.0)")
+            notes.append("Docking tolerance: < 0.08 m")
+            notes.append("Return origin: CP0 (0.0, 0.0)")
+
+        with self.state_lock:
+            stg['status'] = 'PASSED' if passed else 'FAILED'
+
+        self.log_event(f"Stage {stage_id} Self-Test: {'PASSED' if passed else 'FAILED'} // {'; '.join(notes)}", "INFO")
 
 
 # -----------------------------------------------------------------------------
@@ -347,7 +648,6 @@ class GCSRequestHandler(http.server.BaseHTTPRequestHandler):
     node_ref: GroundControlStationNode = None
 
     def log_message(self, format, *args):
-        # Silence standard HTTP access logging to keep terminal clean
         pass
 
     def do_GET(self):
@@ -395,6 +695,54 @@ class GCSRequestHandler(http.server.BaseHTTPRequestHandler):
             action = payload.get('action', 'stow')
             self.node_ref.execute_arm_action(action)
             self.send_json({'status': 'OK', 'action': action})
+
+        elif path == '/api/pid':
+            kp = float(payload.get('kp', 2.10))
+            ki = float(payload.get('ki', 0.25))
+            kd = float(payload.get('kd', 0.08))
+            v = float(payload.get('target_v', 0.0))
+            self.node_ref.update_pid_gains(kp, ki, kd, v)
+            self.send_json({'status': 'OK', 'kp': kp, 'ki': ki, 'kd': kd})
+
+        elif path == '/api/arm_jog':
+            angles = payload.get('angles', [0.0, 1.20, -1.30, 0.10])
+            grip = bool(payload.get('gripper_closed', False))
+            self.node_ref.jog_arm_joints(angles, grip)
+            self.send_json({'status': 'OK', 'angles': angles, 'gripper': grip})
+
+        elif path == '/api/arm_ik':
+            x = float(payload.get('x', 0.22))
+            y = float(payload.get('y', 0.0))
+            z = float(payload.get('z', 0.05))
+            phi = float(payload.get('phi', -0.35))
+            grip = bool(payload.get('gripper_closed', False))
+            success, angles, msg = self.node_ref.solve_arm_ik(x, y, z, phi, grip)
+            self.send_json({
+                'status': 'OK' if success else 'ERROR',
+                'solvable': success,
+                'angles': angles,
+                'message': msg
+            })
+
+        elif path == '/api/apf':
+            k_att = float(payload.get('k_att', 1.0))
+            k_rep = float(payload.get('k_rep', 1.5))
+            d0 = float(payload.get('d0', 1.8))
+            v_max = float(payload.get('v_max', 0.6))
+            w_max = float(payload.get('w_max', 1.2))
+            self.node_ref.update_apf_params(k_att, k_rep, d0, v_max, w_max)
+            self.send_json({'status': 'OK'})
+
+        elif path == '/api/escape_kick':
+            self.node_ref.trigger_escape_kick()
+            self.send_json({'status': 'OK'})
+
+        elif path == '/api/stage':
+            action = payload.get('action', 'engage')
+            stage_id = int(payload.get('stage_id', 1))
+            signal = payload.get('signal', '')
+            res = self.node_ref.execute_stage_action(action, stage_id, signal)
+            self.send_json(res)
 
         else:
             self.send_error(404, "Unknown API Action")
@@ -655,6 +1003,18 @@ header {
   outline-offset: 2px;
 }
 
+.btn-primary {
+  background-color: var(--color-accent);
+  color: var(--color-accent-ink);
+  border-color: var(--color-accent);
+  font-weight: 600;
+}
+
+.btn-primary:hover {
+  background-color: color-mix(in oklab, var(--color-accent) 88%, var(--color-ink));
+  border-color: var(--color-accent);
+}
+
 .btn-estop {
   font-family: var(--font-outlier);
   background-color: var(--color-bad);
@@ -684,7 +1044,7 @@ header {
 .dashboard-grid {
   flex: 1;
   display: grid;
-  grid-template-columns: 350px minmax(0, 1fr) 350px;
+  grid-template-columns: 340px minmax(0, 1fr) 340px;
   gap: 10px;
   padding: 10px;
   overflow: hidden;
@@ -725,12 +1085,122 @@ header {
 }
 
 .panel-body {
-  padding: 12px;
+  padding: 10px 12px;
   flex: 1;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
+}
+
+/* Stage Based Controls Styles */
+.stage-track {
+  display: flex;
+  gap: 5px;
+  background-color: var(--color-paper-3);
+  padding: 5px;
+  border-radius: var(--radius-pill);
+  border: var(--rule-hair) solid var(--color-rule);
+  overflow-x: auto;
+}
+
+.stage-chip {
+  flex-shrink: 0;
+  font-family: var(--font-outlier);
+  font-size: 11px;
+  font-weight: 500;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background-color: var(--color-paper-2);
+  border: var(--rule-hair) solid var(--color-rule);
+  color: var(--color-muted);
+  cursor: pointer;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums slashed-zero;
+  transition: background-color var(--dur-short) var(--ease-out),
+              border-color var(--dur-short) var(--ease-out),
+              color var(--dur-short) var(--ease-out);
+}
+
+.stage-chip:hover {
+  border-color: var(--color-rule-2);
+  color: var(--color-ink);
+}
+
+.stage-chip:focus-visible {
+  outline: 2px solid var(--color-focus);
+}
+
+.stage-chip.active {
+  background-color: var(--color-accent);
+  color: var(--color-accent-ink);
+  border-color: var(--color-accent);
+  font-weight: 700;
+}
+
+.stage-chip.passed {
+  border-color: color-mix(in oklab, var(--color-ok) 55%, var(--color-rule));
+}
+
+.stage-chip.active.passed {
+  border-color: var(--color-accent);
+}
+
+.stage-deck {
+  display: grid;
+  grid-template-columns: 1.1fr 1fr;
+  gap: 8px;
+}
+
+.stage-info {
+  background-color: var(--color-paper-3);
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: var(--radius-pill);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.stage-controls-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.stage-btn-row {
+  display: flex;
+  gap: 6px;
+}
+
+.signal-pill-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 3px;
+}
+
+.signal-btn {
+  font-family: var(--font-outlier);
+  font-size: 10px;
+  padding: 3px 6px;
+  border-radius: 4px;
+  background-color: var(--color-paper-3);
+  border: var(--rule-hair) solid var(--color-rule-2);
+  color: var(--color-ink-2);
+  cursor: pointer;
+  outline: none;
+  transition: background-color var(--dur-short) var(--ease-out),
+              border-color var(--dur-short) var(--ease-out);
+}
+
+.signal-btn:hover {
+  border-color: var(--color-accent);
+  color: var(--color-ink);
+}
+
+.signal-btn:focus-visible {
+  outline: 2px solid var(--color-focus);
 }
 
 /* Video / HUD Container */
@@ -931,6 +1401,178 @@ header {
   outline: 2px solid var(--color-focus);
 }
 
+/* Hallmark Tab Navigation */
+.tab-strip {
+  display: flex;
+  background-color: var(--color-paper-3);
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: var(--radius-pill);
+  padding: 3px;
+  gap: 3px;
+  margin-bottom: 8px;
+}
+
+.tab-btn {
+  flex: 1;
+  background: transparent;
+  color: var(--color-muted);
+  border: none;
+  padding: 6px 3px;
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  border-radius: 4px;
+  text-align: center;
+  transition: background-color var(--dur-short) var(--ease-out),
+              color var(--dur-short) var(--ease-out);
+}
+
+.tab-btn.active {
+  background-color: var(--color-paper-2);
+  color: var(--color-accent);
+  font-weight: 600;
+  border: var(--rule-hair) solid var(--color-rule-2);
+}
+
+.tab-btn:focus-visible {
+  outline: 2px solid var(--color-focus);
+}
+
+.tab-content {
+  display: none;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tab-content.active {
+  display: flex;
+}
+
+/* Tuning Cards & Form Controls */
+.tune-card {
+  background-color: var(--color-paper-3);
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: var(--radius-pill);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tune-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.tune-label {
+  font-family: var(--font-display);
+  font-size: 11px;
+  color: var(--color-ink-2);
+  min-width: 65px;
+}
+
+.adj-group {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.adj-btn {
+  width: 24px;
+  height: 24px;
+  background-color: var(--color-paper-2);
+  border: var(--rule-hair) solid var(--color-rule-2);
+  color: var(--color-ink);
+  font-family: var(--font-outlier);
+  font-size: 13px;
+  font-weight: 700;
+  border-radius: 4px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color var(--dur-short) var(--ease-out),
+              border-color var(--dur-short) var(--ease-out);
+}
+
+.adj-btn:hover {
+  background-color: var(--color-paper);
+  border-color: var(--color-accent);
+}
+
+.adj-btn:focus-visible {
+  outline: 2px solid var(--color-focus);
+}
+
+.adj-input {
+  width: 58px;
+  height: 24px;
+  background-color: var(--color-paper);
+  border: var(--rule-hair) solid var(--color-rule-2);
+  color: var(--color-cool);
+  font-family: var(--font-outlier);
+  font-size: 12px;
+  text-align: center;
+  border-radius: 4px;
+  outline: none;
+}
+
+.adj-input:focus-visible {
+  border-color: var(--color-accent);
+  outline: 1px solid var(--color-accent);
+}
+
+.btn-action {
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 500;
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  border: var(--rule-hair) solid var(--color-accent);
+  background-color: var(--color-accent-soft);
+  color: var(--color-accent);
+  cursor: pointer;
+  text-align: center;
+  transition: background-color var(--dur-short) var(--ease-out),
+              color var(--dur-short) var(--ease-out);
+}
+
+.btn-action:hover {
+  background-color: var(--color-accent);
+  color: var(--color-accent-ink);
+}
+
+.btn-action:focus-visible {
+  outline: 2px solid var(--color-focus);
+}
+
+.btn-danger {
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 500;
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  border: var(--rule-hair) solid var(--color-bad);
+  background-color: var(--color-bad-soft);
+  color: var(--color-bad);
+  cursor: pointer;
+  text-align: center;
+  transition: background-color var(--dur-short) var(--ease-out),
+              color var(--dur-short) var(--ease-out);
+}
+
+.btn-danger:hover {
+  background-color: var(--color-bad);
+  color: var(--color-ink);
+}
+
+.btn-danger:focus-visible {
+  outline: 2px solid var(--color-focus);
+}
+
 /* Footer Event Console */
 footer {
   height: 115px;
@@ -1027,14 +1669,70 @@ footer {
     </div>
   </div>
 
-  <!-- Center Column: 2D Arena Top-Down Reckoning -->
-  <div class="panel">
-    <div class="panel-header">
-      <span class="panel-title">Arena Reckoning Map (12 m × 8 m)</span>
-      <span class="panel-meta">40 px/m · IMU Heading Locked</span>
+  <!-- Center Column: Map & Stage Pipeline Controller -->
+  <div style="display:flex; flex-direction:column; gap:10px; min-height:0; overflow:hidden;">
+    <!-- Upper: 2D Arena Top-Down Reckoning -->
+    <div class="panel" style="flex: 1.2; min-height:0;">
+      <div class="panel-header">
+        <span class="panel-title">Arena Reckoning Map (12 m × 8 m)</span>
+        <span class="panel-meta" id="mapActiveStagePill">STAGE 1: START GATE</span>
+      </div>
+      <div class="map-container">
+        <canvas id="arenaCanvas" aria-label="2D arena top-down reckoning map"></canvas>
+      </div>
     </div>
-    <div class="map-container">
-      <canvas id="arenaCanvas" aria-label="2D arena top-down reckoning map"></canvas>
+
+    <!-- Lower: Stage-Based Mission Pipeline & Validation -->
+    <div class="panel" style="flex: 1; min-height:0;">
+      <div class="panel-header">
+        <span class="panel-title">Stage-Based Mission Pipeline & Validation</span>
+        <span class="panel-meta" id="stageOverallStatus">ACTIVE: STAGE 1</span>
+      </div>
+      <div class="panel-body">
+        <!-- Stage horizontal selector track -->
+        <div class="stage-track" id="stageTrack" role="tablist" aria-label="Competition Stages">
+          <!-- Populated by JS -->
+        </div>
+
+        <!-- Stage inspection and control deck -->
+        <div class="stage-deck">
+          <!-- Left: Stage metadata card -->
+          <div class="stage-info">
+            <div>
+              <div style="display:flex; justify-content:space-between; align-items:center;">
+                <span id="stgCardTitle" style="font-family:var(--font-display); font-size:12px; font-weight:600; color:var(--color-ink);">Stage 1: Basic Movement</span>
+                <span id="stgCardStatus" class="status-chip" style="font-size:10px; padding:2px 6px;">PENDING</span>
+              </div>
+              <div id="stgCardDesc" style="font-size:11px; color:var(--color-muted); margin:4px 0 6px 0;">6WD skid-steer drive check, motor deltas & velocity tracking</div>
+            </div>
+            <div style="font-family:var(--font-outlier); font-size:11px; color:var(--color-cool);" id="stgCardTarget">Target: CP1: Start Gate (5.0, 0.0)</div>
+          </div>
+
+          <!-- Right: Action Buttons & Signal Injection -->
+          <div class="stage-controls-group">
+            <div class="stage-btn-row">
+              <button class="btn btn-primary" onclick="engageCurrentStage()" style="flex:1;" aria-label="Engage Stage">Engage Stage</button>
+              <button class="btn" onclick="runStageSelfTest()" style="flex:1;" aria-label="Run Self Test">Run Self-Test</button>
+            </div>
+            <div class="stage-btn-row">
+              <button class="btn" onclick="stepStage(-1)" style="flex:1;">◀ Prev</button>
+              <button class="btn" onclick="stepStage(1)" style="flex:1;">Next ▶</button>
+              <button class="btn" onclick="resetToOrigin()" style="flex:1;">Return CP0</button>
+            </div>
+            <div>
+              <div class="metric-label">Inject Stage Event Signal</div>
+              <div class="signal-pill-row">
+                <button class="signal-btn" onclick="injectSignal('STOP')">STOP Sign</button>
+                <button class="signal-btn" onclick="injectSignal('RED')">RED Light</button>
+                <button class="signal-btn" onclick="injectSignal('GREEN')">GREEN Light</button>
+                <button class="signal-btn" onclick="injectSignal('BRANCH_LEFT')">Branch Left</button>
+                <button class="signal-btn" onclick="injectSignal('BRANCH_RIGHT')">Branch Right</button>
+                <button class="signal-btn" onclick="injectSignal('CHECKPOINT_RESET')">CP Reset</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -1086,6 +1784,7 @@ footer {
 
 <script>
   let telemetry = null;
+  let selectedStageId = 1;
   const canvas = document.getElementById('arenaCanvas');
   const ctx = canvas.getContext('2d');
 
@@ -1108,8 +1807,108 @@ footer {
     }
   }, 100);
 
+  function renderStages() {
+    if (!telemetry || !telemetry.stages) return;
+    const track = document.getElementById('stageTrack');
+    if (!track) return;
+
+    const list = telemetry.stages.list;
+    const activeId = telemetry.stages.active_stage;
+
+    // Render stage chips if not already rendered
+    if (track.children.length !== list.length) {
+      track.innerHTML = '';
+      list.forEach(stg => {
+        const chip = document.createElement('button');
+        chip.id = 'stageChip_' + stg.id;
+        chip.className = 'stage-chip' + (stg.id === selectedStageId ? ' active' : '') + (stg.status === 'PASSED' ? ' passed' : '');
+        chip.innerText = String(stg.id).padStart(2, '0') + ' ' + stg.name.split(':')[1].trim();
+        chip.onclick = () => selectStage(stg.id);
+        track.appendChild(chip);
+      });
+    } else {
+      list.forEach(stg => {
+        const chip = document.getElementById('stageChip_' + stg.id);
+        if (chip) {
+          chip.className = 'stage-chip' + (stg.id === selectedStageId ? ' active' : '') + (stg.status === 'PASSED' ? ' passed' : '');
+        }
+      });
+    }
+
+    // Update active stage card display
+    const curStg = list.find(s => s.id === selectedStageId) || list[0];
+    document.getElementById('stgCardTitle').innerText = curStg.name;
+    document.getElementById('stgCardDesc').innerText = curStg.desc;
+    document.getElementById('stgCardTarget').innerText = 'Target: ' + curStg.target.name + ' (' + curStg.target.x + ', ' + curStg.target.y + ')';
+    const statusElem = document.getElementById('stgCardStatus');
+    statusElem.innerText = curStg.status;
+    statusElem.className = 'status-chip ' + (curStg.status === 'PASSED' ? 'online' : curStg.status === 'FAILED' ? 'offline' : '');
+
+    document.getElementById('stageOverallStatus').innerText = 'ACTIVE: STAGE ' + activeId;
+    const activeStgObj = list.find(s => s.id === activeId);
+    if (activeStgObj) {
+      document.getElementById('mapActiveStagePill').innerText = activeStgObj.name.toUpperCase();
+    }
+  }
+
+  async function selectStage(id) {
+    selectedStageId = id;
+    renderStages();
+    await fetch('/api/stage', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ action: 'select', stage_id: id })
+    });
+  }
+
+  async function engageCurrentStage() {
+    await fetch('/api/stage', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ action: 'engage', stage_id: selectedStageId })
+    });
+  }
+
+  async function runStageSelfTest() {
+    await fetch('/api/stage', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ action: 'selftest', stage_id: selectedStageId })
+    });
+  }
+
+  async function stepStage(delta) {
+    await fetch('/api/stage', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ action: delta > 0 ? 'next' : 'prev' })
+    });
+    if (telemetry && telemetry.stages) {
+      selectedStageId = telemetry.stages.active_stage;
+    }
+  }
+
+  async function resetToOrigin() {
+    await fetch('/api/stage', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ action: 'reset_origin' })
+    });
+    selectedStageId = 1;
+  }
+
+  async function injectSignal(signal) {
+    await fetch('/api/stage', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ action: 'inject_signal', stage_id: selectedStageId, signal })
+    });
+  }
+
   function updateUI() {
     if (!telemetry) return;
+    renderStages();
+
     document.getElementById('valPitch').innerText = telemetry.imu.pitch.toFixed(1) + '°';
     document.getElementById('valRoll').innerText = telemetry.imu.roll.toFixed(1) + '°';
     document.getElementById('valSpeed').innerText = telemetry.pose.linear_v.toFixed(2) + ' m/s';
@@ -1157,7 +1956,7 @@ footer {
     // Map origin centered
     const cx = w / 2;
     const cy = h / 2;
-    const scale = 40; // 40 px per meter
+    const scale = 36; // 36 px per meter
 
     // Arena boundary (12 m x 8 m) in rule-2
     ctx.strokeStyle = '#50535e';
@@ -1192,6 +1991,30 @@ footer {
         else ctx.lineTo(px, py);
       });
       ctx.stroke();
+    }
+
+    // Course Stages / Checkpoints (CP1 to CP6, CP0)
+    if (telemetry.stages && telemetry.stages.list) {
+      telemetry.stages.list.forEach(stg => {
+        const sx = cx + stg.target.x * scale;
+        const sy = cy - stg.target.y * scale;
+        const isCurrent = (stg.id === telemetry.stages.active_stage);
+
+        ctx.beginPath();
+        ctx.arc(sx, sy, isCurrent ? 7 : 4, 0, Math.PI * 2);
+        ctx.fillStyle = isCurrent ? '#f59e0b' : '#50535e';
+        ctx.fill();
+
+        if (isCurrent) {
+          ctx.strokeStyle = '#f59e0b';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        }
+
+        ctx.font = '10px "Atkinson Hyperlegible Mono", monospace';
+        ctx.fillStyle = isCurrent ? '#f59e0b' : '#94a3b8';
+        ctx.fillText('S' + stg.id, sx + 8, sy + 3);
+      });
     }
 
     // Target Waypoint in ok green

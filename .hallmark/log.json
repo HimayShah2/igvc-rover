@@ -1,6 +1,20 @@
 [
   {
     "date": "2026-11-19",
+    "prompt": "also add stge based controls to this gui",
+    "scope": "app",
+    "shape": "app screen",
+    "theme": "console",
+    "genre": "modern-minimal",
+    "deal": "manual",
+    "tokens": "root",
+    "palette": "graphite stepped ground, amber operator, cool blue instrument, ok/bad status",
+    "typography": "Host Grotesk + Atkinson Hyperlegible Mono (tabular numerals)",
+    "signature": "Stage-based 8-phase mission pipeline sequencer, automated self-tests, and live 2D arena reckoning with waypoint checkpoints",
+    "waived": []
+  },
+  {
+    "date": "2026-11-19",
     "prompt": "https://www.usehallmark.com/ install this and then apply it to our gui",
     "scope": "app",
     "shape": "app screen",
