@@ -129,10 +129,12 @@ class CameraPerceptionNode(Node):
             raw_sign, sign_x, sign_y = self.detect_traffic_features_and_signs(
                 proc_bgr, proc_gray, annotated
             )
-            if raw_sign:
-                confirmed_sign = self.filter_sign_consensus(raw_sign)
-                if confirmed_sign:
-                    self.publish_detection(msg.header, confirmed_sign, sign_x, sign_y)
+            confirmed_sign = self.filter_sign_consensus(raw_sign)
+            if confirmed_sign:
+                self.publish_detection(msg.header, confirmed_sign, sign_x, sign_y)
+        else:
+            # Clear/slide consensus buffer when QR detected or signs disabled
+            self.filter_sign_consensus(None)
 
         # 4. Telemetry Overlay & Debug Annotation Stream
         if self.publish_debug_image and annotated is not None:
@@ -330,6 +332,12 @@ class CameraPerceptionNode(Node):
             pass
         return None
 
+    def detect_traffic_signs_and_signals(self, bgr_image, annotated=None):
+        """Backward-compatible wrapper for verification suites returning just the sign string."""
+        gray = cv2.cvtColor(bgr_image, cv2.COLOR_BGR2GRAY)
+        tag, _, _ = self.detect_traffic_features_and_signs(bgr_image, gray, annotated)
+        return tag
+
     def detect_traffic_features_and_signs(self, bgr_image, gray_image, annotated=None):
         """
         Comprehensive multi-aspect traffic sign, signal, marker, & hazard detection:
@@ -352,6 +360,9 @@ class CameraPerceptionNode(Node):
             lower_red2 = np.array([168, 90, 60])
             upper_red2 = np.array([180, 255, 255])
             mask_red = cv2.inRange(hsv, lower_red1, upper_red1) | cv2.inRange(hsv, lower_red2, upper_red2)
+            # Morphological closing to bridge occlusions (poles, barrier posts, wires)
+            kernel_bridge = cv2.getStructuringElement(cv2.MORPH_RECT, (29, 7))
+            mask_red_conn = cv2.morphologyEx(mask_red, cv2.MORPH_CLOSE, kernel_bridge)
 
             # ---------------------------------------------------------
             # 1. Directional Turn Arrows (Turn Left / Turn Right)
@@ -364,17 +375,17 @@ class CameraPerceptionNode(Node):
             cnts_blue, _ = cv2.findContours(mask_blue, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
             for cnt in cnts_blue:
                 area = cv2.contourArea(cnt)
-                if area < 1500:
+                if area < 2000:
                     continue
                 hull = cv2.convexHull(cnt)
                 solidity = area / (cv2.contourArea(hull) + 1e-5)
-                if solidity < 0.58:
+                if not (0.60 <= solidity <= 0.88):
                     continue
                 peri = cv2.arcLength(cnt, True)
                 approx = cv2.approxPolyDP(cnt, 0.04 * peri, True)
                 x, y, w, h = cv2.boundingRect(cnt)
                 aspect_ratio = float(w) / float(h)
-                if not (0.45 <= aspect_ratio <= 2.3):
+                if not (0.50 <= aspect_ratio <= 2.2):
                     continue
                 if 5 <= len(approx) <= 9:
                     M = cv2.moments(cnt)
@@ -396,21 +407,23 @@ class CameraPerceptionNode(Node):
             roi_h = int(height * 0.60)
             hsv_upper = hsv[:roi_h, :]
 
-            # 2.1 Red Light: 250 < area < 3800, circularity > 0.72
+            # 2.1 Red Light: 250 < area < 3800, circularity > 0.75, aspect ~ 1.0
             mask_t_red = cv2.inRange(hsv_upper, lower_red1, upper_red1) | cv2.inRange(hsv_upper, lower_red2, upper_red2)
             cnts_tr, _ = cv2.findContours(mask_t_red, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
             for cnt in cnts_tr:
                 area = cv2.contourArea(cnt)
                 if 250 < area < 3800:
-                    peri = cv2.arcLength(cnt, True)
-                    circularity = 4 * np.pi * area / (peri * peri + 1e-5)
-                    if circularity > 0.72:
-                        x, y, w, h = cv2.boundingRect(cnt)
-                        if annotated is not None:
-                            cv2.circle(annotated, (x + w // 2, y + h // 2), max(w, h) // 2, (0, 0, 255), 3)
-                            cv2.putText(annotated, 'LIGHT: RED', (x, max(y - 10, 20)),
-                                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
-                        return 'TRAFFIC_LIGHT_RED', 0.0, 0.0
+                    x, y, w, h = cv2.boundingRect(cnt)
+                    aspect_ratio = float(w) / float(h)
+                    if 0.80 <= aspect_ratio <= 1.25:
+                        peri = cv2.arcLength(cnt, True)
+                        circularity = 4 * np.pi * area / (peri * peri + 1e-5)
+                        if circularity > 0.75:
+                            if annotated is not None:
+                                cv2.circle(annotated, (x + w // 2, y + h // 2), max(w, h) // 2, (0, 0, 255), 3)
+                                cv2.putText(annotated, 'LIGHT: RED', (x, max(y - 10, 20)),
+                                            cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
+                            return 'TRAFFIC_LIGHT_RED', 0.0, 0.0
 
             # 2.2 Amber / Caution Light [14, 110, 140] to [32, 255, 255]
             lower_amber = np.array([14, 110, 140])
@@ -420,15 +433,17 @@ class CameraPerceptionNode(Node):
             for cnt in cnts_ta:
                 area = cv2.contourArea(cnt)
                 if 250 < area < 3800:
-                    peri = cv2.arcLength(cnt, True)
-                    circularity = 4 * np.pi * area / (peri * peri + 1e-5)
-                    if circularity > 0.72:
-                        x, y, w, h = cv2.boundingRect(cnt)
-                        if annotated is not None:
-                            cv2.circle(annotated, (x + w // 2, y + h // 2), max(w, h) // 2, (0, 255, 255), 3)
-                            cv2.putText(annotated, 'LIGHT: AMBER', (x, max(y - 10, 20)),
-                                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2)
-                        return 'TRAFFIC_LIGHT_AMBER', 0.0, 0.0
+                    x, y, w, h = cv2.boundingRect(cnt)
+                    aspect_ratio = float(w) / float(h)
+                    if 0.80 <= aspect_ratio <= 1.25:
+                        peri = cv2.arcLength(cnt, True)
+                        circularity = 4 * np.pi * area / (peri * peri + 1e-5)
+                        if circularity > 0.75:
+                            if annotated is not None:
+                                cv2.circle(annotated, (x + w // 2, y + h // 2), max(w, h) // 2, (0, 255, 255), 3)
+                                cv2.putText(annotated, 'LIGHT: AMBER', (x, max(y - 10, 20)),
+                                            cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2)
+                            return 'TRAFFIC_LIGHT_AMBER', 0.0, 0.0
 
             # 2.3 Green Light [35, 110, 60] to [88, 255, 255]
             lower_green = np.array([35, 110, 60])
@@ -438,23 +453,25 @@ class CameraPerceptionNode(Node):
             for cnt in cnts_tg:
                 area = cv2.contourArea(cnt)
                 if 250 < area < 3800:
-                    peri = cv2.arcLength(cnt, True)
-                    circularity = 4 * np.pi * area / (peri * peri + 1e-5)
-                    if circularity > 0.72:
-                        x, y, w, h = cv2.boundingRect(cnt)
-                        if annotated is not None:
-                            cv2.circle(annotated, (x + w // 2, y + h // 2), max(w, h) // 2, (0, 255, 0), 3)
-                            cv2.putText(annotated, 'LIGHT: GREEN', (x, max(y - 10, 20)),
-                                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
-                        return 'TRAFFIC_LIGHT_GREEN', 0.0, 0.0
+                    x, y, w, h = cv2.boundingRect(cnt)
+                    aspect_ratio = float(w) / float(h)
+                    if 0.80 <= aspect_ratio <= 1.25:
+                        peri = cv2.arcLength(cnt, True)
+                        circularity = 4 * np.pi * area / (peri * peri + 1e-5)
+                        if circularity > 0.75:
+                            if annotated is not None:
+                                cv2.circle(annotated, (x + w // 2, y + h // 2), max(w, h) // 2, (0, 255, 0), 3)
+                                cv2.putText(annotated, 'LIGHT: GREEN', (x, max(y - 10, 20)),
+                                            cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+                            return 'TRAFFIC_LIGHT_GREEN', 0.0, 0.0
 
             # ---------------------------------------------------------
-            # 3. Red STOP Sign (Octagon / Circle: area >= 3800)
+            # 3. Red Signs: Speed Limit (White Core) vs STOP Sign (Red Core)
             # ---------------------------------------------------------
-            cnts_red, _ = cv2.findContours(mask_red, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            cnts_red, _ = cv2.findContours(mask_red_conn, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
             for cnt in cnts_red:
                 area = cv2.contourArea(cnt)
-                if area < 3800:
+                if area < 3000:
                     continue
                 peri = cv2.arcLength(cnt, True)
                 approx = cv2.approxPolyDP(cnt, 0.03 * peri, True)
@@ -462,9 +479,26 @@ class CameraPerceptionNode(Node):
                 aspect_ratio = float(w) / float(h)
                 if 0.75 <= aspect_ratio <= 1.30:
                     circularity = 4 * np.pi * area / (peri * peri + 1e-5)
-                    if circularity > 0.65 or len(approx) >= 7:
+                    if circularity > 0.60 or len(approx) >= 7:
+                        # Check core saturation to distinguish Speed Limit (white center) from STOP (red center)
+                        cx_box, cy_box = x + w // 2, y + h // 2
+                        r_core = max(1, min(w, h) // 4)
+                        roi_core = hsv[max(0, cy_box - r_core):min(height, cy_box + r_core),
+                                       max(0, cx_box - r_core):min(width, cx_box + r_core)]
                         norm_x = (x + w / 2.0 - width / 2.0) / (width / 2.0)
                         norm_y = (y + h / 2.0 - height / 2.0) / (height / 2.0)
+
+                        if roi_core.size > 0:
+                            mean_s = np.mean(roi_core[:, :, 1])
+                            mean_v = np.mean(roi_core[:, :, 2])
+                            if mean_s < 70 and mean_v > 140:
+                                if annotated is not None:
+                                    cv2.circle(annotated, (cx_box, cy_box), max(w, h) // 2, (0, 165, 255), 3)
+                                    cv2.putText(annotated, 'SIGN: SPEED_LIMIT', (x, max(y - 10, 20)),
+                                                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 165, 255), 2)
+                                return 'SPEED_LIMIT', norm_x, norm_y
+
+                        # Otherwise, solid red core -> STOP_SIGN
                         if annotated is not None:
                             cv2.rectangle(annotated, (x, y), (x + w, y + h), (0, 0, 255), 3)
                             cv2.putText(annotated, 'SIGN: STOP', (x, max(y - 10, 20)),
@@ -472,44 +506,19 @@ class CameraPerceptionNode(Node):
                         return 'STOP_SIGN', norm_x, norm_y
 
             # ---------------------------------------------------------
-            # 4. Speed Limit Sign (Red Annular Border + White Disc)
-            # ---------------------------------------------------------
-            for cnt in cnts_red:
-                area = cv2.contourArea(cnt)
-                if 1800 < area < 15000:
-                    x, y, w, h = cv2.boundingRect(cnt)
-                    aspect_ratio = float(w) / float(h)
-                    if 0.8 <= aspect_ratio <= 1.2:
-                        cx, cy = x + w // 2, y + h // 2
-                        r_core = min(w, h) // 4
-                        roi_core = hsv[max(0, cy - r_core):min(height, cy + r_core),
-                                       max(0, cx - r_core):min(width, cx + r_core)]
-                        if roi_core.size > 0:
-                            mean_s = np.mean(roi_core[:, :, 1])
-                            mean_v = np.mean(roi_core[:, :, 2])
-                            if mean_s < 60 and mean_v > 155:
-                                norm_x = (cx - width / 2.0) / (width / 2.0)
-                                norm_y = (cy - height / 2.0) / (height / 2.0)
-                                if annotated is not None:
-                                    cv2.circle(annotated, (cx, cy), max(w, h) // 2, (0, 165, 255), 3)
-                                    cv2.putText(annotated, 'SIGN: SPEED_LIMIT', (x, max(y - 10, 20)),
-                                                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 165, 255), 2)
-                                return 'SPEED_LIMIT', norm_x, norm_y
-
-            # ---------------------------------------------------------
-            # 5. Parking Zone Sign ('P' Blue Square or Bay Lines)
+            # 4. Parking Zone Sign ('P' Blue Square or Bay Lines)
             # ---------------------------------------------------------
             for cnt in cnts_blue:
                 area = cv2.contourArea(cnt)
-                if 2500 < area < 18000:
+                if 2500 < area < 25000:
                     x, y, w, h = cv2.boundingRect(cnt)
                     aspect_ratio = float(w) / float(h)
-                    if 0.80 <= aspect_ratio <= 1.25:
+                    if 0.75 <= aspect_ratio <= 1.30:
                         # Check internal white letter 'P'
                         roi_gray = gray_image[y:y + h, x:x + w]
-                        _, thresh_p = cv2.threshold(roi_gray, 170, 255, cv2.THRESH_BINARY)
+                        _, thresh_p = cv2.threshold(roi_gray, 160, 255, cv2.THRESH_BINARY)
                         white_ratio = cv2.countNonZero(thresh_p) / (w * h + 1e-5)
-                        if 0.12 <= white_ratio <= 0.40:
+                        if 0.04 <= white_ratio <= 0.45:
                             norm_x = (x + w / 2.0 - width / 2.0) / (width / 2.0)
                             norm_y = (y + h / 2.0 - height / 2.0) / (height / 2.0)
                             if annotated is not None:
@@ -519,16 +528,16 @@ class CameraPerceptionNode(Node):
                             return 'SIGN_PARKING', norm_x, norm_y
 
             # ---------------------------------------------------------
-            # 6. Zebra Pedestrian Crossing (Alternating Stripes in Lower ROI)
+            # 5. Zebra Pedestrian Crossing (Alternating Stripes in Lower ROI)
             # ---------------------------------------------------------
-            ground_y = int(height * 0.65)
+            ground_y = int(height * 0.60)
             ground_gray = gray_image[ground_y:, :]
-            _, ground_bin = cv2.threshold(ground_gray, 180, 255, cv2.THRESH_BINARY)
+            _, ground_bin = cv2.threshold(ground_gray, 175, 255, cv2.THRESH_BINARY)
             cnts_ground, _ = cv2.findContours(ground_bin, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
             stripe_count = 0
             for cnt in cnts_ground:
                 area = cv2.contourArea(cnt)
-                if 800 < area < 8000:
+                if 600 < area < 25000:
                     x, y, w, h = cv2.boundingRect(cnt)
                     aspect = float(w) / float(h)
                     if aspect > 1.8:  # Horizontal transverse stripe
@@ -599,6 +608,9 @@ class CameraPerceptionNode(Node):
             return candidate_tag
 
         self.consensus_buffer.append(candidate_tag)
+        if candidate_tag is None:
+            return None
+
         counts = collections.Counter(self.consensus_buffer)
         count = counts[candidate_tag]
 
