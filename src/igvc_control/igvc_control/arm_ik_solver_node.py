@@ -8,57 +8,96 @@ class ArmIKSolverNode(Node):
     """
     Closed-Form Inverse Kinematics for 4-DOF serial manipulator:
     Waist (yaw), Shoulder (pitch), Elbow (pitch), Wrist (pitch).
-    Solves for target (x, y, z, phi) relative to arm_base_link.
+    Implements closed-form equations from Robofest 6.0 IGVC Report Section 7.6 & Appendix 5.6:
+
+    theta1 = atan2(y_t, x_t)
+    r_wrist = sqrt(x_t^2 + y_t^2) - L3 * cos(phi_t)
+    z_prime_wrist = (z_t - h0) - L3 * sin(phi_t)
+    D = (r_wrist^2 + z_prime_wrist^2 - L1^2 - L2^2) / (2 * L1 * L2)
+    theta3 = atan2(-sqrt(1 - D^2), D)   (Elbow-down configuration)
+    theta2 = atan2(z_prime_wrist, r_wrist) - atan2(L2 * sin(theta3), L1 + L2 * cos(theta3))
+    theta4 = phi_t - theta2 - theta3
     """
 
     def __init__(self):
         super().__init__('arm_ik_solver_node')
         self.srv = self.create_service(SolveIK, '/solve_ik', self.solve_ik_callback)
 
-        # Link lengths (meters)
-        self.L1 = 0.12  # Shoulder link
-        self.L2 = 0.15  # Upper arm link
-        self.L3 = 0.10  # Forearm / wrist to gripper
+        # Link lengths from report (meters)
+        self.declare_parameter('link_1', 0.12)  # Shoulder-to-elbow
+        self.declare_parameter('link_2', 0.15)  # Elbow-to-wrist
+        self.declare_parameter('link_3', 0.10)  # Wrist-to-gripper-contact
+        self.declare_parameter('waist_height', 0.08)  # h0: waist height above base_link
 
-        self.get_logger().info('ArmIKSolverNode service ready at /solve_ik.')
+        self.L1 = self.get_parameter('link_1').value
+        self.L2 = self.get_parameter('link_2').value
+        self.L3 = self.get_parameter('link_3').value
+        self.h0 = self.get_parameter('waist_height').value
+
+        self.get_logger().info(
+            f'ArmIKSolverNode service ready (L1={self.L1}m, L2={self.L2}m, L3={self.L3}m, h0={self.h0}m).'
+        )
 
     def solve_ik_callback(self, request, response):
-        x = request.x
-        y = request.y
-        z = request.z
-        phi = request.phi
+        x_t = float(request.x)
+        y_t = float(request.y)
+        z_t = float(request.z)
+        phi_t = float(request.phi)
 
-        # 1. Waist Yaw
-        theta1 = math.atan2(y, x)
+        # 1. Waist yaw angle
+        theta1 = math.atan2(y_t, x_t)
 
-        # 2. Planar projection in arm plane
-        r = math.hypot(x, y)
-        rw = r - self.L3 * math.cos(phi)
-        zw = z - self.L3 * math.sin(phi)
+        # 2. Planar projection in arm plane (Appendix 5.6)
+        r_target = math.hypot(x_t, y_t)
+        r_wrist = r_target - self.L3 * math.cos(phi_t)
+        z_prime_wrist = (z_t - self.h0) - self.L3 * math.sin(phi_t)
 
-        d_sq = rw * rw + zw * zw
-        cos_theta3 = (d_sq - self.L1 * self.L1 - self.L2 * self.L2) / (2.0 * self.L1 * self.L2)
+        d_sq = r_wrist * r_wrist + z_prime_wrist * z_prime_wrist
+        numerator = d_sq - self.L1 * self.L1 - self.L2 * self.L2
+        denominator = 2.0 * self.L1 * self.L2
 
-        if abs(cos_theta3) > 1.0:
+        if abs(denominator) < 1e-6:
             response.success = False
-            response.message = 'Target pose out of reach'
+            response.message = 'Degenerate arm link configuration'
             return response
 
-        # Elbow down solution
-        sin_theta3 = -math.sqrt(1.0 - cos_theta3 * cos_theta3)
-        theta3 = math.atan2(sin_theta3, cos_theta3)
+        D = numerator / denominator
 
-        # Shoulder angle
-        alpha = math.atan2(zw, rw)
-        beta = math.atan2(self.L2 * sin_theta3, self.L1 + self.L2 * cos_theta3)
+        # Check reachability (|D| <= 1)
+        if abs(D) > 1.0:
+            response.success = False
+            max_reach = self.L1 + self.L2 + self.L3
+            response.message = (
+                f'Target pose out of reach (|D|={abs(D):.3f} > 1.0). '
+                f'Max reach: {max_reach:.3f}m, requested wrist dist: {math.sqrt(d_sq):.3f}m'
+            )
+            return response
+
+        # 3. Elbow angle (fixed elbow-down configuration as specified in Section 7.6)
+        # theta3 = atan2(-sqrt(1 - D^2), D)
+        sin_theta3 = -math.sqrt(max(0.0, 1.0 - D * D))
+        theta3 = math.atan2(sin_theta3, D)
+
+        # 4. Shoulder angle
+        alpha = math.atan2(z_prime_wrist, r_wrist)
+        beta = math.atan2(self.L2 * sin_theta3, self.L1 + self.L2 * D)
         theta2 = alpha - beta
 
-        # Wrist angle
-        theta4 = phi - theta2 - theta3
+        # 5. Wrist angle
+        theta4 = phi_t - theta2 - theta3
+
+        # Joint angle sanity limits (-pi to +pi)
+        theta1 = math.atan2(math.sin(theta1), math.cos(theta1))
+        theta2 = math.atan2(math.sin(theta2), math.cos(theta2))
+        theta3 = math.atan2(math.sin(theta3), math.cos(theta3))
+        theta4 = math.atan2(math.sin(theta4), math.cos(theta4))
 
         response.success = True
         response.joint_angles = [float(theta1), float(theta2), float(theta3), float(theta4)]
-        response.message = 'IK solution found'
+        response.message = (
+            f'IK solved: j1={math.degrees(theta1):.1f}°, j2={math.degrees(theta2):.1f}°, '
+            f'j3={math.degrees(theta3):.1f}°, j4={math.degrees(theta4):.1f}°'
+        )
         return response
 
 
