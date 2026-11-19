@@ -1,0 +1,16 @@
+[
+  {
+    "date": "2026-11-19",
+    "prompt": "https://www.usehallmark.com/ install this and then apply it to our gui",
+    "scope": "app",
+    "shape": "app screen",
+    "theme": "console",
+    "genre": "modern-minimal",
+    "deal": "manual",
+    "tokens": "root",
+    "palette": "graphite stepped ground, amber operator, cool blue instrument, ok/bad status",
+    "typography": "Host Grotesk + Atkinson Hyperlegible Mono (tabular numerals)",
+    "signature": "Top-down 2D dead-reckoning arena map with 50Hz fused IMU orientation and live perception HUD",
+    "waived": []
+  }
+]

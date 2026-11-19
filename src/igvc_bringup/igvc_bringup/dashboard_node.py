@@ -446,24 +446,25 @@ class GCSRequestHandler(http.server.BaseHTTPRequestHandler):
             pass
 
     def generate_standby_frame(self):
-        """Generates a synthetic high-tech standby radar HUD if camera is offline."""
+        """Generates a synthetic high-tech standby HUD if camera is offline."""
         if not CV_AVAILABLE:
             return b''
-        img = np.full((360, 480, 3), 15, dtype=np.uint8)
-        # Radar sweep circle
-        cv2.circle(img, (240, 180), 120, (30, 80, 30), 1)
-        cv2.circle(img, (240, 180), 80, (30, 80, 30), 1)
-        cv2.circle(img, (240, 180), 40, (30, 80, 30), 1)
-        cv2.line(img, (240, 40), (240, 320), (30, 80, 30), 1)
-        cv2.line(img, (100, 180), (380, 180), (30, 80, 30), 1)
+        # Graphite paper-3 ground (BGR: 22, 19, 18)
+        img = np.full((360, 480, 3), (22, 19, 18), dtype=np.uint8)
+        # Hairline grid and reticle (BGR: 64, 56, 54)
+        cv2.circle(img, (240, 180), 120, (64, 56, 54), 1)
+        cv2.circle(img, (240, 180), 80, (64, 56, 54), 1)
+        cv2.circle(img, (240, 180), 40, (64, 56, 54), 1)
+        cv2.line(img, (240, 40), (240, 320), (64, 56, 54), 1)
+        cv2.line(img, (100, 180), (380, 180), (64, 56, 54), 1)
 
-        # Standby text
-        cv2.putText(img, "IGVC VISION HUD — STANDBY", (110, 175),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 255, 200), 2)
-        cv2.putText(img, "WAITING FOR /camera/image_raw ...", (125, 205),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 180, 150), 1)
+        # Standby text in cool blue (BGR: 220, 170, 70) and muted ink (BGR: 180, 175, 170)
+        cv2.putText(img, "PERCEPTION FEED // STANDBY", (130, 172),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.50, (220, 170, 70), 1, cv2.LINE_AA)
+        cv2.putText(img, "AWAITING /camera/image_raw (15-30 Hz)", (115, 198),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.42, (180, 175, 170), 1, cv2.LINE_AA)
 
-        _, jpeg = cv2.imencode('.jpg', img, [int(cv2.IMWRITE_JPEG_QUALITY), 65])
+        _, jpeg = cv2.imencode('.jpg', img, [int(cv2.IMWRITE_JPEG_QUALITY), 75])
         return jpeg.tobytes()
 
     def serve_html(self):
@@ -478,349 +479,601 @@ class GCSRequestHandler(http.server.BaseHTTPRequestHandler):
     def get_dashboard_html(self) -> str:
         """
         Self-contained HTML5 Single Page Application:
-        Military/aerospace dark-mode ground station theme with live 2D map, instruments,
-        touch controls, and stream viewer.
+        Hallmark 'Console' theme (modern-minimal app screen) for autonomous rover telemetry,
+        flight instruments, 2D top-down reckoning, live perception, and 4-DOF manipulator controls.
         """
         return """<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>IGVC ROVER — Ground Control Station</title>
+<meta name="description" content="IGVC Autonomous Rover Ground Control Station telemetry and teleoperation console.">
+<title>IGVC Rover — Ground Control Station</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Mono:wght@400;500;700&family=Host+Grotesk:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
-  :root {
-    --bg-main: #0a0d14;
-    --bg-card: #121824;
-    --border: #1e293b;
-    --accent: #38bdf8;
-    --accent-glow: rgba(56, 189, 248, 0.25);
-    --warn: #f59e0b;
-    --danger: #ef4444;
-    --success: #10b981;
-    --text-primary: #f8fafc;
-    --text-muted: #94a3b8;
-  }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body {
-    background: var(--bg-main);
-    color: var(--text-primary);
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", monospace;
-    height: 100vh;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-  }
-  header {
-    background: #070a0f;
-    border-bottom: 1px solid var(--border);
-    padding: 10px 20px;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-  }
-  .title-group { display: flex; align-items: center; gap: 12px; }
-  .badge-callsign {
-    background: var(--accent);
-    color: #000;
-    font-weight: 800;
-    font-size: 11px;
-    padding: 3px 8px;
-    border-radius: 4px;
-    letter-spacing: 1px;
-  }
-  .title-text { font-size: 16px; font-weight: 700; letter-spacing: 0.5px; }
-  .status-badges { display: flex; gap: 8px; align-items: center; }
-  .badge {
-    font-size: 11px;
-    font-weight: 600;
-    padding: 4px 9px;
-    border-radius: 4px;
-    background: #1e293b;
-    color: var(--text-muted);
-  }
-  .badge.online { background: rgba(16, 185, 129, 0.15); color: var(--success); border: 1px solid var(--success); }
-  .badge.offline { background: rgba(239, 68, 68, 0.15); color: var(--danger); border: 1px solid var(--danger); }
-  .btn-estop {
-    background: var(--danger);
-    color: #fff;
-    font-weight: 900;
-    font-size: 13px;
-    padding: 6px 16px;
-    border: none;
-    border-radius: 6px;
-    cursor: pointer;
-    box-shadow: 0 0 15px rgba(239, 68, 68, 0.4);
-    transition: 0.15s;
-  }
-  .btn-estop:hover { background: #dc2626; transform: scale(1.03); }
+/* Hallmark · app screen · modern-minimal · theme: console · tokens: root · v2.0.0 */
+:root {
+  --color-paper: oklch(17% 0.008 250);
+  --color-paper-2: oklch(21% 0.009 250);
+  --color-paper-3: oklch(13.5% 0.007 250);
+  --color-ink: oklch(95% 0.005 250);
+  --color-ink-2: oklch(83% 0.008 250);
+  --color-muted: oklch(71% 0.01 250);
+  --color-rule: oklch(31% 0.01 250);
+  --color-rule-2: oklch(42% 0.012 250);
+  --color-accent: oklch(82% 0.15 80);
+  --color-accent-ink: oklch(18% 0.04 75);
+  --color-accent-soft: oklch(29% 0.05 80);
+  --color-focus: oklch(82% 0.15 80);
+  --color-cool: oklch(77% 0.12 245);
+  --color-cool-soft: oklch(29% 0.05 245);
+  --color-ok: oklch(76% 0.15 150);
+  --color-ok-soft: oklch(24.5% 0.03 150);
+  --color-bad: oklch(70% 0.17 25);
+  --color-bad-soft: oklch(24.5% 0.035 25);
 
-  .dashboard-grid {
-    flex: 1;
-    display: grid;
-    grid-template-columns: 340px 1fr 340px;
-    grid-gap: 12px;
-    padding: 12px;
-    overflow: hidden;
-  }
-  .card {
-    background: var(--bg-card);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-  }
-  .card-header {
-    background: #0e141f;
-    padding: 8px 14px;
-    font-size: 12px;
-    font-weight: 700;
-    color: var(--accent);
-    letter-spacing: 0.5px;
-    border-bottom: 1px solid var(--border);
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-  }
-  .card-body { padding: 12px; flex: 1; overflow-y: auto; }
+  --font-display: "Host Grotesk", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-body: var(--font-display);
+  --font-outlier: "Atkinson Hyperlegible Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  /* Map Canvas */
-  #arenaCanvas {
-    width: 100%;
-    height: 100%;
-    background: #090d14;
-    cursor: crosshair;
-    display: block;
-  }
+  --radius-card: 10px;
+  --radius-pill: 6px;
+  --rule-hair: 1px;
+  --shadow-card: none;
+  --tracking-display: -0.02em;
+  --display-weight: 500;
+  --dur-short: 140ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+}
 
-  /* Video Stream */
-  .video-container {
-    position: relative;
-    width: 100%;
-    height: 220px;
-    background: #000;
-    border-radius: 6px;
-    overflow: hidden;
-    margin-bottom: 12px;
-  }
-  .video-container img {
-    width: 100%;
-    height: 100%;
-    object-fit: contain;
-  }
-  .hud-overlay {
-    position: absolute;
-    bottom: 8px;
-    left: 8px;
-    background: rgba(0,0,0,0.65);
-    padding: 4px 8px;
-    border-radius: 4px;
-    font-size: 11px;
-    color: var(--accent);
-  }
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
 
-  /* Telemetry Instruments */
-  .gauge-grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    grid-gap: 8px;
-    margin-bottom: 12px;
-  }
-  .metric-box {
-    background: #0a0e17;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 8px;
-    text-align: center;
-  }
-  .metric-label { font-size: 10px; color: var(--text-muted); text-transform: uppercase; }
-  .metric-val { font-size: 20px; font-weight: 800; color: var(--text-primary); margin-top: 2px; }
-  .metric-val.alert { color: var(--danger); animation: blink 1s infinite; }
-  @keyframes blink { 50% { opacity: 0.5; } }
+html, body {
+  overflow-x: clip;
+  height: 100vh;
+  background-color: var(--color-paper);
+  color: var(--color-ink);
+  font-family: var(--font-body);
+  font-size: 14px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
 
-  /* Controls */
-  .mode-switch {
-    display: flex;
-    background: #0a0e17;
-    border-radius: 6px;
-    padding: 3px;
-    margin-bottom: 12px;
-    border: 1px solid var(--border);
-  }
-  .mode-btn {
-    flex: 1;
-    background: transparent;
-    color: var(--text-muted);
-    border: none;
-    padding: 6px;
-    font-size: 11px;
-    font-weight: 700;
-    cursor: pointer;
-    border-radius: 4px;
-    transition: 0.15s;
-  }
-  .mode-btn.active {
-    background: var(--accent);
-    color: #000;
-  }
-  .arm-btn-group {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    grid-gap: 6px;
-    margin-top: 8px;
-  }
-  .action-btn {
-    background: #1e293b;
-    border: 1px solid #334155;
-    color: var(--text-primary);
-    font-size: 11px;
-    font-weight: 600;
-    padding: 7px;
-    border-radius: 4px;
-    cursor: pointer;
-    transition: 0.15s;
-  }
-  .action-btn:hover { background: #334155; }
+body {
+  display: flex;
+  flex-direction: column;
+}
 
-  /* Virtual D-pad */
-  .dpad {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    grid-gap: 6px;
-    width: 180px;
-    margin: 12px auto;
-  }
-  .dpad-btn {
-    background: #1e293b;
-    border: 1px solid #334155;
-    color: #fff;
-    font-size: 18px;
-    height: 48px;
-    border-radius: 6px;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .dpad-btn:active { background: var(--accent); color: #000; }
+::selection {
+  background-color: color-mix(in oklab, var(--color-accent) 30%, transparent);
+  color: var(--color-ink);
+}
 
-  /* Log Console */
-  footer {
-    height: 120px;
-    background: #070a0f;
-    border-top: 1px solid var(--border);
-    padding: 8px 16px;
-    overflow-y: auto;
-    font-size: 11px;
-    font-family: Consolas, monospace;
+/* Header Bar */
+header {
+  background-color: var(--color-paper-3);
+  border-bottom: var(--rule-hair) solid var(--color-rule);
+  padding: 10px 18px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.brand-group {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.badge-callsign {
+  font-family: var(--font-outlier);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: var(--radius-pill);
+  background-color: var(--color-accent-soft);
+  color: var(--color-accent);
+  border: var(--rule-hair) solid var(--color-accent);
+  font-variant-numeric: tabular-nums slashed-zero;
+}
+
+.brand-title {
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: var(--tracking-display);
+  color: var(--color-ink);
+}
+
+.sub-title {
+  font-size: 13px;
+  color: var(--color-muted);
+  font-weight: 400;
+  margin-left: 6px;
+}
+
+.header-status-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.status-chip {
+  font-family: var(--font-outlier);
+  font-size: 12px;
+  padding: 4px 9px;
+  border-radius: var(--radius-pill);
+  background-color: var(--color-paper-2);
+  border: var(--rule-hair) solid var(--color-rule);
+  color: var(--color-muted);
+  font-variant-numeric: tabular-nums slashed-zero;
+}
+
+.status-chip.online {
+  color: var(--color-ok);
+  background-color: var(--color-ok-soft);
+  border-color: color-mix(in oklab, var(--color-ok) 40%, var(--color-rule));
+}
+
+.status-chip.offline {
+  color: var(--color-bad);
+  background-color: var(--color-bad-soft);
+  border-color: color-mix(in oklab, var(--color-bad) 40%, var(--color-rule));
+}
+
+/* Operator Buttons */
+.btn {
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 6px 14px;
+  border-radius: var(--radius-pill);
+  border: var(--rule-hair) solid var(--color-rule-2);
+  background-color: var(--color-paper-2);
+  color: var(--color-ink);
+  cursor: pointer;
+  outline: none;
+  transition: background-color var(--dur-short) var(--ease-out),
+              border-color var(--dur-short) var(--ease-out),
+              color var(--dur-short) var(--ease-out);
+}
+
+.btn:hover {
+  background-color: var(--color-paper-3);
+  border-color: var(--color-rule-2);
+}
+
+.btn:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.btn-estop {
+  font-family: var(--font-outlier);
+  background-color: var(--color-bad);
+  color: var(--color-ink);
+  border: var(--rule-hair) solid var(--color-bad);
+  font-weight: 700;
+  font-size: 12px;
+  padding: 6px 16px;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  outline: none;
+  font-variant-numeric: tabular-nums;
+  transition: background-color var(--dur-short) var(--ease-out),
+              border-color var(--dur-short) var(--ease-out);
+}
+
+.btn-estop:hover {
+  background-color: color-mix(in oklab, var(--color-bad) 85%, var(--color-ink));
+}
+
+.btn-estop:focus-visible {
+  outline: 2px solid var(--color-bad);
+  outline-offset: 2px;
+}
+
+/* Three Column Dashboard Grid */
+.dashboard-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 350px minmax(0, 1fr) 350px;
+  gap: 10px;
+  padding: 10px;
+  overflow: hidden;
+}
+
+.panel {
+  background-color: var(--color-paper-2);
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: var(--radius-card);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.panel-header {
+  background-color: var(--color-paper-3);
+  padding: 8px 14px;
+  border-bottom: var(--rule-hair) solid var(--color-rule);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.panel-title {
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: var(--tracking-display);
+  color: var(--color-ink-2);
+}
+
+.panel-meta {
+  font-family: var(--font-outlier);
+  font-size: 11px;
+  color: var(--color-cool);
+  font-variant-numeric: tabular-nums slashed-zero;
+}
+
+.panel-body {
+  padding: 12px;
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* Video / HUD Container */
+.video-slot {
+  position: relative;
+  width: 100%;
+  height: 215px;
+  background-color: var(--color-paper-3);
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+}
+
+.video-slot img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.hud-caption {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  right: 8px;
+  background-color: color-mix(in oklab, var(--color-paper-3) 90%, transparent);
+  border: var(--rule-hair) solid var(--color-rule);
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-family: var(--font-outlier);
+  font-size: 11px;
+  color: var(--color-cool);
+  font-variant-numeric: tabular-nums slashed-zero;
+}
+
+/* Instruments & Metric Boxes */
+.instrument-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.metric-card {
+  background-color: var(--color-paper-3);
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: var(--radius-pill);
+  padding: 8px 10px;
+}
+
+.metric-label {
+  font-family: var(--font-display);
+  font-size: 11px;
+  color: var(--color-muted);
+  margin-bottom: 2px;
+}
+
+.measured-reading {
+  font-family: var(--font-outlier);
+  font-size: 18px;
+  font-weight: 500;
+  color: var(--color-cool);
+  font-variant-numeric: tabular-nums slashed-zero;
+}
+
+.measured-reading.alert {
+  color: var(--color-bad);
+}
+
+.state-card {
+  background-color: var(--color-paper-3);
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: var(--radius-pill);
+  padding: 10px;
+}
+
+/* Map Canvas Container */
+.map-container {
+  flex: 1;
+  position: relative;
+  background-color: var(--color-paper-3);
+  overflow: hidden;
+}
+
+#arenaCanvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* Mode Switch & Teleop Controls */
+.mode-toggle {
+  display: flex;
+  background-color: var(--color-paper-3);
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: var(--radius-pill);
+  padding: 3px;
+  gap: 4px;
+}
+
+.mode-btn {
+  flex: 1;
+  background: transparent;
+  color: var(--color-muted);
+  border: none;
+  padding: 6px;
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  border-radius: 4px;
+  transition: background-color var(--dur-short) var(--ease-out),
+              color var(--dur-short) var(--ease-out);
+}
+
+.mode-btn.active {
+  background-color: var(--color-accent);
+  color: var(--color-accent-ink);
+  font-weight: 600;
+}
+
+.mode-btn:focus-visible {
+  outline: 2px solid var(--color-focus);
+}
+
+/* D-Pad Controls */
+.dpad-section {
+  text-align: center;
+}
+
+.dpad-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 44px);
+  grid-template-rows: repeat(3, 44px);
+  gap: 6px;
+  justify-content: center;
+  margin: 10px auto 4px auto;
+}
+
+.dpad-btn {
+  background-color: var(--color-paper-3);
+  border: var(--rule-hair) solid var(--color-rule-2);
+  color: var(--color-ink);
+  font-family: var(--font-outlier);
+  font-size: 16px;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  outline: none;
+  transition: background-color var(--dur-short) var(--ease-out),
+              border-color var(--dur-short) var(--ease-out);
+}
+
+.dpad-btn:hover {
+  background-color: var(--color-paper);
+  border-color: var(--color-accent);
+}
+
+.dpad-btn:active {
+  background-color: var(--color-accent);
+  color: var(--color-accent-ink);
+}
+
+.dpad-btn:focus-visible {
+  outline: 2px solid var(--color-focus);
+}
+
+/* Arm Action Buttons */
+.arm-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.arm-btn {
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 500;
+  padding: 7px 8px;
+  border-radius: var(--radius-pill);
+  border: var(--rule-hair) solid var(--color-rule-2);
+  background-color: var(--color-paper-3);
+  color: var(--color-ink-2);
+  cursor: pointer;
+  transition: background-color var(--dur-short) var(--ease-out),
+              border-color var(--dur-short) var(--ease-out);
+}
+
+.arm-btn:hover {
+  background-color: var(--color-paper-2);
+  border-color: var(--color-accent);
+  color: var(--color-ink);
+}
+
+.arm-btn:focus-visible {
+  outline: 2px solid var(--color-focus);
+}
+
+/* Footer Event Console */
+footer {
+  height: 115px;
+  background-color: var(--color-paper-3);
+  border-top: var(--rule-hair) solid var(--color-rule);
+  padding: 8px 16px;
+  overflow-y: auto;
+  font-family: var(--font-outlier);
+  font-size: 11px;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums slashed-zero;
+}
+
+.log-head {
+  color: var(--color-cool);
+  font-weight: 500;
+  margin-bottom: 4px;
+}
+
+.log-line {
+  margin-bottom: 2px;
+  color: var(--color-muted);
+}
+
+.log-line.WARN {
+  color: var(--color-accent);
+}
+
+.log-line.ERROR {
+  color: var(--color-bad);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
   }
-  .log-line { margin-bottom: 3px; }
-  .log-line.INFO { color: #94a3b8; }
-  .log-line.WARN { color: var(--warn); font-weight: 600; }
-  .log-line.ERROR { color: var(--danger); font-weight: 700; }
+}
 </style>
 </head>
 <body>
 
 <header>
-  <div class="title-group">
+  <div class="brand-group">
     <span class="badge-callsign">ROBOFEST 6.0</span>
-    <span class="title-text">IGVC Autonomous Rover Ground Control Station</span>
+    <span class="brand-title">IGVC Autonomous Rover <span class="sub-title">// Ground Control Station</span></span>
   </div>
-  <div class="status-badges">
-    <span id="badge-ros" class="badge online">ROS 2 JAZZY</span>
-    <span id="badge-imu" class="badge online">BNO085 (100Hz)</span>
-    <span id="badge-lidar" class="badge online">RPLIDAR (10Hz)</span>
-    <span id="badge-cam" class="badge online">CAMERA (30Hz)</span>
-    <button class="btn-estop" onclick="triggerEstop()">E-STOP</button>
+  <div class="header-status-strip">
+    <span id="badge-ros" class="status-chip online">ROS 2 Jazzy</span>
+    <span id="badge-imu" class="status-chip online">BNO085 (100 Hz)</span>
+    <span id="badge-lidar" class="status-chip online">RPLiDAR (10 Hz)</span>
+    <span id="badge-cam" class="status-chip online">Perception (30 Hz)</span>
+    <button class="btn-estop" onclick="triggerEstop()" aria-label="Emergency Stop">E-STOP</button>
   </div>
 </header>
 
 <div class="dashboard-grid">
-  <!-- Left Column: Vision & Dynamics -->
-  <div class="card">
-    <div class="card-header">
-      <span>LIVE PERCEPTION HUD</span>
-      <span id="visionTagBadge" style="color:var(--success)">NONE</span>
+  <!-- Left Column: Perception & Dynamic Telemetry -->
+  <div class="panel">
+    <div class="panel-header">
+      <span class="panel-title">Perception & Dynamics</span>
+      <span class="panel-meta" id="visionTagBadge">TAG: NONE</span>
     </div>
-    <div class="card-body">
-      <div class="video-container">
-        <img src="/stream.mjpg" alt="Video Stream">
-        <div class="hud-overlay" id="hudStatus">AI: ACTIVE | CONSENSUS: OK</div>
+    <div class="panel-body">
+      <div class="video-slot">
+        <img src="/stream.mjpg" alt="Live Perception Video Feed">
+        <div class="hud-caption" id="hudStatus">AI: ACTIVE // CONSENSUS: NOMINAL</div>
       </div>
 
-      <div class="gauge-grid">
-        <div class="metric-box">
+      <div class="instrument-grid">
+        <div class="metric-card">
           <div class="metric-label">Pitch (Ramp)</div>
-          <div class="metric-val" id="valPitch">0.0°</div>
+          <div class="measured-reading" id="valPitch">0.0°</div>
         </div>
-        <div class="metric-box">
+        <div class="metric-card">
           <div class="metric-label">Roll (Incline)</div>
-          <div class="metric-val" id="valRoll">0.0°</div>
+          <div class="measured-reading" id="valRoll">0.0°</div>
         </div>
-        <div class="metric-box">
+        <div class="metric-card">
           <div class="metric-label">Linear Speed</div>
-          <div class="metric-val" id="valSpeed">0.00 m/s</div>
+          <div class="measured-reading" id="valSpeed">0.00 m/s</div>
         </div>
-        <div class="metric-box">
+        <div class="metric-card">
           <div class="metric-label">Wheel Slip (s)</div>
-          <div class="metric-val" id="valSlip">0.00</div>
+          <div class="measured-reading" id="valSlip">0.00</div>
         </div>
       </div>
 
-      <div class="metric-box" style="margin-top: 8px;">
+      <div class="state-card">
         <div class="metric-label">Competition State Machine</div>
-        <div class="metric-val" id="valFsmState" style="color:var(--accent); font-size:16px;">INIT</div>
-        <div style="font-size:11px; color:var(--text-muted); margin-top:4px;" id="valWaypointDesc">Waypoint 0/6</div>
+        <div class="measured-reading" id="valFsmState" style="color:var(--color-accent); font-size:15px;">INIT</div>
+        <div style="font-family:var(--font-outlier); font-size:11px; color:var(--color-muted); margin-top:4px;" id="valWaypointDesc">Target: Waypoint 0/6</div>
       </div>
     </div>
   </div>
 
-  <!-- Center Column: 2D Arena Canvas -->
-  <div class="card">
-    <div class="card-header">
-      <span>2D ARENA TOP-DOWN RECKONING MAP (12m x 8m)</span>
-      <span style="font-size:11px; color:var(--text-muted)">SCALE: 40px/m</span>
+  <!-- Center Column: 2D Arena Top-Down Reckoning -->
+  <div class="panel">
+    <div class="panel-header">
+      <span class="panel-title">Arena Reckoning Map (12 m × 8 m)</span>
+      <span class="panel-meta">40 px/m · IMU Heading Locked</span>
     </div>
-    <div style="flex:1; position:relative;">
-      <canvas id="arenaCanvas"></canvas>
+    <div class="map-container">
+      <canvas id="arenaCanvas" aria-label="2D arena top-down reckoning map"></canvas>
     </div>
   </div>
 
-  <!-- Right Column: Arm & Teleop Controls -->
-  <div class="card">
-    <div class="card-header">
-      <span>CONTROL & ROBOTIC ARM</span>
-      <span id="valModeBadge" style="color:var(--accent)">AUTO</span>
+  <!-- Right Column: Control & Robotic Arm -->
+  <div class="panel">
+    <div class="panel-header">
+      <span class="panel-title">Rover & Manipulator Controls</span>
+      <span class="panel-meta" id="valModeBadge">AUTO</span>
     </div>
-    <div class="card-body">
-      <div class="mode-switch">
-        <button id="btnModeAuto" class="mode-btn active" onclick="setMode('AUTONOMOUS')">AUTONOMOUS</button>
-        <button id="btnModeManual" class="mode-btn" onclick="setMode('MANUAL')">MANUAL TELEOP</button>
+    <div class="panel-body">
+      <div class="mode-toggle" role="radiogroup" aria-label="Drive Mode Selection">
+        <button id="btnModeAuto" class="mode-btn active" onclick="setMode('AUTONOMOUS')">Autonomous</button>
+        <button id="btnModeManual" class="mode-btn" onclick="setMode('MANUAL')">Manual Teleop</button>
       </div>
 
-      <div class="metric-label" style="text-align:center;">Manual Teleoperation (WASD / D-Pad)</div>
-      <div class="dpad">
-        <div></div>
-        <button class="dpad-btn" onmousedown="sendMove(0.4, 0.0)" onmouseup="sendMove(0.0, 0.0)">▲</button>
-        <div></div>
-        <button class="dpad-btn" onmousedown="sendMove(0.0, 0.8)" onmouseup="sendMove(0.0, 0.0)">◀</button>
-        <button class="dpad-btn" onclick="sendMove(0.0, 0.0)">■</button>
-        <button class="dpad-btn" onmousedown="sendMove(0.0, -0.8)" onmouseup="sendMove(0.0, 0.0)">▶</button>
-        <div></div>
-        <button class="dpad-btn" onmousedown="sendMove(-0.4, 0.0)" onmouseup="sendMove(0.0, 0.0)">▼</button>
-        <div></div>
+      <div class="dpad-section">
+        <div class="metric-label">Manual Teleoperation (WASD / D-Pad)</div>
+        <div class="dpad-grid">
+          <div></div>
+          <button class="dpad-btn" onmousedown="sendMove(0.4, 0.0)" onmouseup="sendMove(0.0, 0.0)" aria-label="Forward">↑</button>
+          <div></div>
+          <button class="dpad-btn" onmousedown="sendMove(0.0, 0.8)" onmouseup="sendMove(0.0, 0.0)" aria-label="Turn Left">←</button>
+          <button class="dpad-btn" onclick="sendMove(0.0, 0.0)" aria-label="Stop">■</button>
+          <button class="dpad-btn" onmousedown="sendMove(0.0, -0.8)" onmouseup="sendMove(0.0, 0.0)" aria-label="Turn Right">→</button>
+          <div></div>
+          <button class="dpad-btn" onmousedown="sendMove(-0.4, 0.0)" onmouseup="sendMove(0.0, 0.0)" aria-label="Reverse">↓</button>
+          <div></div>
+        </div>
       </div>
 
-      <div style="border-top:1px solid var(--border); padding-top:10px; margin-top:10px;">
-        <div class="metric-label">4-DOF Manipulator Control</div>
-        <div style="font-size:11px; margin:4px 0;" id="valArmJoints">Joints: [0°, 0°, 0°, 0°]</div>
-        <div style="font-size:11px; margin-bottom:8px;" id="valArmGrip">Gripper: OPEN (0.00 A)</div>
-        <div class="arm-btn-group">
-          <button class="action-btn" onclick="sendArm('pickup')">AUTO PICKUP</button>
-          <button class="action-btn" onclick="sendArm('stow')">STOW ARM</button>
-          <button class="action-btn" onclick="sendArm('open')">OPEN GRIPPER</button>
-          <button class="action-btn" onclick="sendArm('close')">CLOSE GRIPPER</button>
+      <div class="state-card" style="margin-top:auto;">
+        <div class="metric-label">4-DOF Manipulator Status</div>
+        <div style="font-family:var(--font-outlier); font-size:11px; color:var(--color-cool); margin:4px 0;" id="valArmJoints">Joints: [0°, 0°, 0°, 0°]</div>
+        <div style="font-family:var(--font-outlier); font-size:11px; color:var(--color-muted); margin-bottom:8px;" id="valArmGrip">Gripper: OPEN (0.00 A)</div>
+        <div class="arm-actions">
+          <button class="arm-btn" onclick="sendArm('pickup')">Auto Pickup</button>
+          <button class="arm-btn" onclick="sendArm('stow')">Stow Arm</button>
+          <button class="arm-btn" onclick="sendArm('open')">Open Gripper</button>
+          <button class="arm-btn" onclick="sendArm('close')">Close Gripper</button>
         </div>
       </div>
     </div>
@@ -828,7 +1081,7 @@ class GCSRequestHandler(http.server.BaseHTTPRequestHandler):
 </div>
 
 <footer id="logConsole">
-  <div style="color:var(--accent); font-weight:700; margin-bottom:4px;">SYSTEM EVENT TELEMETRY LOG:</div>
+  <div class="log-head">SYSTEM TELEMETRY AUDIT LOG // 50 HZ STATE PROPAGATION</div>
 </footer>
 
 <script>
@@ -851,7 +1104,7 @@ class GCSRequestHandler(http.server.BaseHTTPRequestHandler):
       updateUI();
       renderMap();
     } catch (e) {
-      document.getElementById('badge-ros').className = 'badge offline';
+      document.getElementById('badge-ros').className = 'status-chip offline';
     }
   }, 100);
 
@@ -860,19 +1113,19 @@ class GCSRequestHandler(http.server.BaseHTTPRequestHandler):
     document.getElementById('valPitch').innerText = telemetry.imu.pitch.toFixed(1) + '°';
     document.getElementById('valRoll').innerText = telemetry.imu.roll.toFixed(1) + '°';
     document.getElementById('valSpeed').innerText = telemetry.pose.linear_v.toFixed(2) + ' m/s';
-    
+
     const slipElem = document.getElementById('valSlip');
     slipElem.innerText = telemetry.slip.ratio.toFixed(2);
     if (telemetry.slip.traction_loss) {
-      slipElem.className = 'metric-val alert';
+      slipElem.className = 'measured-reading alert';
     } else {
-      slipElem.className = 'metric-val';
+      slipElem.className = 'measured-reading';
     }
 
     document.getElementById('valFsmState').innerText = telemetry.fsm.state;
     document.getElementById('valWaypointDesc').innerText = 'Target: ' + telemetry.target_waypoint.desc + ' (' + telemetry.target_waypoint.x + ', ' + telemetry.target_waypoint.y + ')';
 
-    document.getElementById('visionTagBadge').innerText = telemetry.vision.last_tag;
+    document.getElementById('visionTagBadge').innerText = 'TAG: ' + (telemetry.vision.last_tag || 'NONE');
     document.getElementById('hudStatus').innerText = 'LAST EVENT: ' + telemetry.vision.last_tag + ' @ ' + telemetry.vision.time;
 
     document.getElementById('valModeBadge').innerText = telemetry.mode;
@@ -886,7 +1139,7 @@ class GCSRequestHandler(http.server.BaseHTTPRequestHandler):
 
     // Logs
     const consoleElem = document.getElementById('logConsole');
-    consoleElem.innerHTML = '<div style="color:var(--accent); font-weight:700; margin-bottom:4px;">SYSTEM EVENT TELEMETRY LOG:</div>';
+    consoleElem.innerHTML = '<div class="log-head">SYSTEM TELEMETRY AUDIT LOG // 50 HZ STATE PROPAGATION</div>';
     telemetry.logs.slice(-15).forEach(l => {
       const line = document.createElement('div');
       line.className = 'log-line ' + l.level;
@@ -904,15 +1157,15 @@ class GCSRequestHandler(http.server.BaseHTTPRequestHandler):
     // Map origin centered
     const cx = w / 2;
     const cy = h / 2;
-    const scale = 40; // 40px per meter
+    const scale = 40; // 40 px per meter
 
-    // Arena boundary (12m x 8m)
-    ctx.strokeStyle = '#334155';
-    ctx.lineWidth = 2;
+    // Arena boundary (12 m x 8 m) in rule-2
+    ctx.strokeStyle = '#50535e';
+    ctx.lineWidth = 1.5;
     ctx.strokeRect(cx - 6 * scale, cy - 4 * scale, 12 * scale, 8 * scale);
 
-    // Metric Grid
-    ctx.strokeStyle = '#1e293b';
+    // 1-meter Metric Grid lines in subtle rule
+    ctx.strokeStyle = '#363840';
     ctx.lineWidth = 1;
     for (let x = -6; x <= 6; x++) {
       ctx.beginPath();
@@ -927,9 +1180,9 @@ class GCSRequestHandler(http.server.BaseHTTPRequestHandler):
       ctx.stroke();
     }
 
-    // Breadcrumb trail
+    // Breadcrumb trail in cool blue
     if (telemetry.trail.length > 1) {
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.4)';
+      ctx.strokeStyle = 'rgba(120, 185, 235, 0.45)';
       ctx.lineWidth = 2;
       ctx.beginPath();
       telemetry.trail.forEach((pt, idx) => {
@@ -941,29 +1194,32 @@ class GCSRequestHandler(http.server.BaseHTTPRequestHandler):
       ctx.stroke();
     }
 
-    // Target Waypoint
+    // Target Waypoint in ok green
     const tx = cx + telemetry.target_waypoint.x * scale;
     const ty = cy - telemetry.target_waypoint.y * scale;
-    ctx.fillStyle = '#10b981';
+    ctx.fillStyle = '#4ade80';
     ctx.beginPath();
     ctx.arc(tx, ty, 6, 0, Math.PI * 2);
     ctx.fill();
+    ctx.font = '11px "Atkinson Hyperlegible Mono", monospace';
+    ctx.fillStyle = '#cfd2d9';
     ctx.fillText('GOAL: ' + telemetry.target_waypoint.desc, tx + 8, ty + 4);
 
-    // Obstacles
-    ctx.fillStyle = 'rgba(239, 68, 68, 0.6)';
-    ctx.strokeStyle = '#ef4444';
+    // Obstacles in bad red
     telemetry.obstacles.forEach(obs => {
       const ox = cx + obs.x * scale;
       const oy = cy - obs.y * scale;
       const r = Math.max(8, obs.r * scale);
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.35)';
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.arc(ox, oy, r, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     });
 
-    // Rover Footprint
+    // Rover Footprint in Amber operator color
     const rx = cx + telemetry.pose.x * scale;
     const ry = cy - telemetry.pose.y * scale;
     const yaw = -telemetry.pose.yaw;
@@ -973,11 +1229,11 @@ class GCSRequestHandler(http.server.BaseHTTPRequestHandler):
     ctx.rotate(yaw);
 
     // Chassis rectangle
-    ctx.fillStyle = '#38bdf8';
+    ctx.fillStyle = '#f59e0b';
     ctx.fillRect(-16, -12, 32, 24);
 
-    // Heading arrow
-    ctx.fillStyle = '#ffffff';
+    // Heading indicator arrow in ink
+    ctx.fillStyle = '#f0f1f4';
     ctx.beginPath();
     ctx.moveTo(16, 0);
     ctx.lineTo(6, -6);
