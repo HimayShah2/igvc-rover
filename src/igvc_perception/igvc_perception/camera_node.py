@@ -136,6 +136,9 @@ class CameraPerceptionNode(Node):
             # Clear/slide consensus buffer when QR detected or signs disabled
             self.filter_sign_consensus(None)
 
+        # 3.5 Robust Ground Plane Lane & Line Following Detection
+        self.detect_lane_and_path(proc_bgr, proc_gray, annotated)
+
         # 4. Telemetry Overlay & Debug Annotation Stream
         if self.publish_debug_image and annotated is not None:
             # Add status watermark
@@ -630,6 +633,112 @@ class CameraPerceptionNode(Node):
         if count >= required:
             return candidate_tag
         return None
+
+    def detect_lane_and_path(self, bgr, gray, annotated):
+        """
+        Vision-based Line Following & Path Navigation:
+        - Extracts ground plane ROI (lower 55% of image)
+        - HSV white (V>175, S<65) and yellow (H 16-38, S>50, V>90) color isolation
+        - Morphological filtering to bridge grass/pavement breaks
+        - Centroid histogram tracking for left & right boundary markers
+        - Computes lateral cross-track error (ey) and heading deviation (theta_e)
+        - Draws drivable lane corridor & steering target vector on annotated image
+        """
+        h, w = bgr.shape[:2]
+        roi_top = int(h * 0.45)
+        roi_bgr = bgr[roi_top:h, 0:w]
+        h_roi = h - roi_top
+
+        hsv = cv2.cvtColor(roi_bgr, cv2.COLOR_BGR2HSV)
+
+        # White line mask (high brightness, low saturation)
+        lower_white = np.array([0, 0, 175], dtype=np.uint8)
+        upper_white = np.array([180, 65, 255], dtype=np.uint8)
+        mask_white = cv2.inRange(hsv, lower_white, upper_white)
+
+        # Yellow line mask (warm hue, moderate saturation)
+        lower_yellow = np.array([16, 50, 90], dtype=np.uint8)
+        upper_yellow = np.array([38, 255, 255], dtype=np.uint8)
+        mask_yellow = cv2.inRange(hsv, lower_yellow, upper_yellow)
+
+        combined_mask = cv2.bitwise_or(mask_white, mask_yellow)
+
+        # Clean noise with morphological opening and closing
+        kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
+        clean_mask = cv2.morphologyEx(combined_mask, cv2.MORPH_OPEN, kernel)
+        clean_mask = cv2.morphologyEx(clean_mask, cv2.MORPH_CLOSE, kernel)
+
+        # Split into left and right half histograms
+        mid_x = w // 2
+        left_half = clean_mask[:, :mid_x]
+        right_half = clean_mask[:, mid_x:]
+
+        m_left = cv2.moments(left_half)
+        m_right = cv2.moments(right_half)
+
+        left_x = int(m_left['m10'] / (m_left['m00'] + 1e-5)) if m_left['m00'] > 500 else None
+        left_y = int(m_left['m01'] / (m_left['m00'] + 1e-5)) + roi_top if left_x is not None else None
+
+        right_x = int(m_right['m10'] / (m_right['m00'] + 1e-5)) + mid_x if m_right['m00'] > 500 else None
+        right_y = int(m_right['m01'] / (m_right['m00'] + 1e-5)) + roi_top if right_x is not None else None
+
+        detected = False
+        path_x = mid_x
+        lat_err = 0.0
+        hdg_err_deg = 0.0
+
+        if left_x is not None and right_x is not None:
+            detected = True
+            path_x = (left_x + right_x) // 2
+            lat_err = round((path_x - mid_x) / (w * 0.5), 3)
+            hdg_err_deg = round(math.degrees(math.atan2(path_x - mid_x, h_roi)), 1)
+
+            if annotated is not None:
+                corridor_pts = np.array([
+                    [left_x, left_y],
+                    [right_x, right_y],
+                    [min(w - 1, right_x + 30), h - 1],
+                    [max(0, left_x - 30), h - 1]
+                ], dtype=np.int32)
+                overlay = annotated.copy()
+                cv2.fillPoly(overlay, [corridor_pts], (40, 180, 80))
+                cv2.addWeighted(overlay, 0.35, annotated, 0.65, 0, annotated)
+
+                cv2.circle(annotated, (left_x, left_y), 6, (255, 200, 0), -1)
+                cv2.circle(annotated, (right_x, right_y), 6, (255, 200, 0), -1)
+                cv2.line(annotated, (mid_x, h - 5), (path_x, (left_y + right_y) // 2), (0, 240, 255), 2)
+                cv2.circle(annotated, (path_x, (left_y + right_y) // 2), 7, (0, 240, 255), -1)
+
+        elif left_x is not None:
+            detected = True
+            path_x = left_x + 120
+            lat_err = round((path_x - mid_x) / (w * 0.5), 3)
+            hdg_err_deg = round(math.degrees(math.atan2(path_x - mid_x, h_roi)), 1)
+            if annotated is not None:
+                cv2.circle(annotated, (left_x, left_y), 6, (255, 200, 0), -1)
+                cv2.line(annotated, (mid_x, h - 5), (path_x, left_y), (0, 240, 255), 2)
+
+        elif right_x is not None:
+            detected = True
+            path_x = right_x - 120
+            lat_err = round((path_x - mid_x) / (w * 0.5), 3)
+            hdg_err_deg = round(math.degrees(math.atan2(path_x - mid_x, h_roi)), 1)
+            if annotated is not None:
+                cv2.circle(annotated, (right_x, right_y), 6, (255, 200, 0), -1)
+                cv2.line(annotated, (mid_x, h - 5), (path_x, right_y), (0, 240, 255), 2)
+
+        if annotated is not None:
+            lane_str = f"LANE: {'TRACKED' if detected else 'SEARCH'} | e_y: {lat_err:+.2f} | hdg: {hdg_err_deg:+.1f} deg"
+            cv2.putText(annotated, lane_str, (10, 30),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.48, (0, 240, 255) if detected else (180, 180, 180), 1, cv2.LINE_AA)
+
+        return {
+            'detected': detected,
+            'lateral_error': lat_err,
+            'heading_error_deg': hdg_err_deg,
+            'left_found': left_x is not None,
+            'right_found': right_x is not None
+        }
 
     def publish_detection(self, header, tag_id: str, x: float, y: float):
         qr_msg = QRDetection()

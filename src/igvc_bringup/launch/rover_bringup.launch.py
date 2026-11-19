@@ -109,6 +109,14 @@ def generate_launch_description():
         ]
     )
 
+    occupancy_mapping_node = Node(
+        package='igvc_localization',
+        executable='occupancy_grid_mapping_node',
+        name='occupancy_grid_mapping_node',
+        output='screen',
+        parameters=[LaunchConfiguration('params_file')]
+    )
+
     return LaunchDescription([
         params_arg,
         checkpoint_arg,
@@ -119,6 +127,7 @@ def generate_launch_description():
         pose_estimator_node,
         checkpoint_correction_node,
         slip_detector_node,
+        occupancy_mapping_node,
         local_planner_node,
         task_state_machine_node
     ])
