@@ -28,6 +28,8 @@ import urllib.parse
 
 import rclpy
 from rclpy.node import Node
+from rclpy.parameter import Parameter
+from rclpy.parameter_client import AsyncParameterClient
 from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
 
 from geometry_msgs.msg import Twist, PoseStamped
@@ -149,6 +151,9 @@ class GroundControlStationNode(Node):
                 'yellow_h_max': 38,
                 'clahe_clip': 3.0,
                 'consensus_window': 5,
+                'scan_angle_deg': 360,
+                'min_angle_deg': -180.0,
+                'max_angle_deg': 180.0,
                 'gap_threshold': 0.25,
                 'min_cluster_points': 3,
                 'max_range': 8.0,
@@ -223,6 +228,7 @@ class GroundControlStationNode(Node):
 
         # Publishers
         self.cmd_pub = self.create_publisher(Twist, '/cmd_vel', 10)
+        self.lidar_param_client = AsyncParameterClient(self, 'lidar_obstacle_node')
         self.wp_pub = self.create_publisher(PoseStamped, '/target_waypoint', 10)
         if IGVC_MSGS_AVAILABLE:
             self.arm_pub = self.create_publisher(ArmCommand, '/arm_cmd', 10)
@@ -233,6 +239,20 @@ class GroundControlStationNode(Node):
         self.lease_timer = self.create_timer(0.05, self.teleop_lease_tick)
 
         self.log_event("GCS Node initialized. Server preparing on port 8080.", "INFO")
+
+
+    def update_lidar_params(self, scan_fov_deg: float, gap_th: float = None, max_r: float = None):
+        """Dynamically forward LiDAR parameters to lidar_obstacle_node."""
+        try:
+            params = [Parameter('scan_fov_deg', Parameter.Type.DOUBLE, float(scan_fov_deg))]
+            if gap_th is not None:
+                params.append(Parameter('gap_threshold', Parameter.Type.DOUBLE, float(gap_th)))
+            if max_r is not None:
+                params.append(Parameter('max_range', Parameter.Type.DOUBLE, float(max_r)))
+            self.lidar_param_client.set_parameters(params)
+            self.get_logger().info(f'Pushed parameters to lidar_obstacle_node: FoV={scan_fov_deg}°')
+        except Exception as e:
+            self.get_logger().debug(f'Could not push params to lidar_obstacle_node: {e}')
 
     def log_event(self, msg: str, level: str = "INFO"):
         entry = {
@@ -365,7 +385,8 @@ class GroundControlStationNode(Node):
                 'angle_max': round(float(msg.angle_max), 3),
                 'angle_increment': round(float(msg.angle_increment * step), 4),
                 'ranges': sampled,
-                'count': len(sampled)
+                'count': len(sampled),
+                'scan_angle_deg': self.telemetry['tuning'].get('scan_angle_deg', 360)
             }
             self.telemetry['health']['lidar_active'] = True
 
@@ -818,6 +839,11 @@ class GCSRequestHandler(http.server.BaseHTTPRequestHandler):
                 for k, v in payload.items():
                     if k in tuning_dict:
                         tuning_dict[k] = v
+            if 'scan_angle_deg' in payload or 'gap_threshold' in payload or 'max_range' in payload:
+                fov = float(payload.get('scan_angle_deg', self.node_ref.telemetry.get('tuning', {}).get('scan_angle_deg', 360.0)))
+                gap = float(payload.get('gap_threshold', 0.25))
+                mx = float(payload.get('max_range', 8.0))
+                self.node_ref.update_lidar_params(fov, gap, mx)
             self.node_ref.log_event(f"Tuning updated: {list(payload.keys())}", "INFO")
             self.send_json({'status': 'OK', 'tuning': self.node_ref.telemetry.get('tuning', {})})
 
@@ -1824,13 +1850,13 @@ canvas#apfCanvas {
 
         <div class="teleop-grid">
           <div></div>
-          <button class="btn-teleop" onmousedown="startTeleop(0.4, 0.0)" onmouseup="stopTeleop()">▲</button>
+          <button class="btn-teleop" onmousedown="startTeleop(0.4, 0.0)" onmouseup="stopTeleop()" aria-label="Forward"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg></button>
           <div></div>
-          <button class="btn-teleop" onmousedown="startTeleop(0.0, 0.8)" onmouseup="stopTeleop()">◀</button>
-          <button class="btn-teleop" onclick="stopTeleop()" style="color:var(--color-bad);">■</button>
-          <button class="btn-teleop" onmousedown="startTeleop(0.0, -0.8)" onmouseup="stopTeleop()">▶</button>
+          <button class="btn-teleop" onmousedown="startTeleop(0.0, 0.8)" onmouseup="stopTeleop()" aria-label="Turn Left"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg></button>
+          <button class="btn-teleop" onclick="stopTeleop()" style="color:var(--color-bad);" aria-label="Stop"><svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="2"/></svg></button>
+          <button class="btn-teleop" onmousedown="startTeleop(0.0, -0.8)" onmouseup="stopTeleop()" aria-label="Turn Right"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg></button>
           <div></div>
-          <button class="btn-teleop" onmousedown="startTeleop(-0.4, 0.0)" onmouseup="stopTeleop()">▼</button>
+          <button class="btn-teleop" onmousedown="startTeleop(-0.4, 0.0)" onmouseup="stopTeleop()" aria-label="Reverse"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></svg></button>
           <div></div>
         </div>
         <div style="text-align:center; font-size:10px; color:var(--color-muted);">Keys: WASD / Arrows / Space Stop</div>
@@ -2045,7 +2071,7 @@ canvas#apfCanvas {
         <div class="features-grid">
           <div id="cardSignStop" class="feature-badge-card">
             <div class="feature-badge-header">
-              <span>🛑 STOP SIGN</span>
+              <span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:4px; vertical-align:middle;"><polygon points="7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86 7.86 2"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>STOP SIGN</span>
               <span class="feature-tag-pill">IDLE</span>
             </div>
             <div style="font-size:10px; color:var(--color-muted);">Octagonal red shape</div>
@@ -2053,7 +2079,7 @@ canvas#apfCanvas {
 
           <div id="cardSignTraffic" class="feature-badge-card">
             <div class="feature-badge-header">
-              <span>🚦 TRAFFIC LIGHT</span>
+              <span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:4px; vertical-align:middle;"><rect x="6" y="2" width="12" height="20" rx="4"/><circle cx="12" cy="7" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="17" r="2"/></svg>TRAFFIC LIGHT</span>
               <span class="feature-tag-pill">IDLE</span>
             </div>
             <div style="font-size:10px; color:var(--color-muted);">R / Y / G state filter</div>
@@ -2061,7 +2087,7 @@ canvas#apfCanvas {
 
           <div id="cardSignArrow" class="feature-badge-card">
             <div class="feature-badge-header">
-              <span>⬅️ TURN ARROW</span>
+              <span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:4px; vertical-align:middle;"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>TURN ARROW</span>
               <span class="feature-tag-pill">IDLE</span>
             </div>
             <div style="font-size:10px; color:var(--color-muted);">Left / Right chevron</div>
@@ -2069,7 +2095,7 @@ canvas#apfCanvas {
 
           <div id="cardSignSpeed" class="feature-badge-card">
             <div class="feature-badge-header">
-              <span>⚡ SPEED LIMIT</span>
+              <span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:4px; vertical-align:middle;"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>SPEED LIMIT</span>
               <span class="feature-tag-pill">IDLE</span>
             </div>
             <div style="font-size:10px; color:var(--color-muted);">Circular limit token</div>
@@ -2077,7 +2103,7 @@ canvas#apfCanvas {
 
           <div id="cardSignParking" class="feature-badge-card">
             <div class="feature-badge-header">
-              <span>🅿️ PARKING ZONE</span>
+              <span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:4px; vertical-align:middle;"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 16V8h4a2 2 0 0 1 0 4H9"/></svg>PARKING ZONE</span>
               <span class="feature-tag-pill">IDLE</span>
             </div>
             <div style="font-size:10px; color:var(--color-muted);">Blue rect 'P' token</div>
@@ -2085,7 +2111,7 @@ canvas#apfCanvas {
 
           <div id="cardSignCrosswalk" class="feature-badge-card">
             <div class="feature-badge-header">
-              <span>🚶 ZEBRA CROSS</span>
+              <span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:4px; vertical-align:middle;"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/></svg>ZEBRA CROSS</span>
               <span class="feature-tag-pill">IDLE</span>
             </div>
             <div style="font-size:10px; color:var(--color-muted);">Periodic striping</div>
@@ -2093,7 +2119,7 @@ canvas#apfCanvas {
 
           <div id="cardSignCanister" class="feature-badge-card">
             <div class="feature-badge-header">
-              <span>📦 PAYLOAD CAN</span>
+              <span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:4px; vertical-align:middle;"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>PAYLOAD CAN</span>
               <span class="feature-tag-pill">IDLE</span>
             </div>
             <div style="font-size:10px; color:var(--color-muted);">Cylindrical canister</div>
@@ -2101,7 +2127,7 @@ canvas#apfCanvas {
 
           <div id="cardSignCone" class="feature-badge-card">
             <div class="feature-badge-header">
-              <span>⚠️ TRAFFIC CONE</span>
+              <span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:4px; vertical-align:middle;"><path d="m2 20 10-18 10 18H2z"/><line x1="7" y1="11" x2="17" y2="11"/><line x1="5" y1="15" x2="19" y2="15"/></svg>TRAFFIC CONE</span>
               <span class="feature-tag-pill">IDLE</span>
             </div>
             <div style="font-size:10px; color:var(--color-muted);">Orange apex contour</div>
@@ -2216,6 +2242,38 @@ canvas#apfCanvas {
         </div>
       </div>
 
+      <!-- LiDAR Scan Sector & Angle FoV Configurability -->
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="m4.93 4.93 4.24 4.24"/><path d="m14.83 9.17 4.24-4.24"/><path d="M12 2v4"/><path d="M12 18v4"/></svg>
+            Scan Sector &amp; Angle FoV
+          </div>
+          <span id="activeScanSectorBadge" class="hud-pill" style="color:var(--color-cool);">360° ALL</span>
+        </div>
+
+        <div style="font-size:11px; color:var(--color-muted); line-height:1.4;">
+          Configurable laser azimuth sector. Masking out aft angles rejects arm reflections, chassis masts, and wheel spray.
+        </div>
+
+        <!-- Quick Sector Selection Buttons -->
+        <div style="display:grid; grid-template-columns: repeat(5, 1fr); gap:4px; margin-top:2px;">
+          <button class="btn-secondary" onclick="setScanAngle(360)" title="Full Omnidirectional 360°">360°</button>
+          <button class="btn-secondary" onclick="setScanAngle(270)" title="Wide Bow & Sides (±135°)">270°</button>
+          <button class="btn-secondary" onclick="setScanAngle(180)" title="Forward Hemisphere (±90°)">180°</button>
+          <button class="btn-secondary" onclick="setScanAngle(120)" title="Forward Funnel (±60°)">120°</button>
+          <button class="btn-secondary" onclick="setScanAngle(90)" title="Narrow Cone (±45°)">90°</button>
+        </div>
+
+        <div class="slider-group" style="margin-top:4px;">
+          <div class="slider-header">
+            <span class="title">Active Azimuth Sector</span>
+            <span id="tuneValScanAngle" class="val">360° (Omnidirectional)</span>
+          </div>
+          <input type="range" id="tuneScanAngle" min="30" max="360" step="5" value="360" oninput="updateScanAngleDisplay(this.value)">
+        </div>
+      </div>
+
       <!-- LiDAR Clustering & APF Tuning Controls -->
       <div class="card">
         <div class="card-header">
@@ -2323,27 +2381,27 @@ canvas#apfCanvas {
 
         <div class="preset-card-grid">
           <button class="preset-button" onclick="loadPreset('slalom')">
-            <span class="title">🌿 Grass Slalom</span>
+            <span class="title"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:4px; vertical-align:middle;"><path d="M12 22v-8M7 14c0-3 2-6 5-6s5 3 5 6"/></svg>Grass Slalom</span>
             <span class="desc">High repulsive gain (2.2), moderate speed (0.35m/s), high lane Kp</span>
           </button>
 
           <button class="preset-button" onclick="loadPreset('ramp')">
-            <span class="title">⛰️ Ramp Crossing</span>
+            <span class="title"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:4px; vertical-align:middle;"><path d="m8 3 4 8 5-5 5 15H2L8 3z"/></svg>Ramp Crossing</span>
             <span class="desc">Climbing torque, pitch damping, tight slip tolerance (0.12)</span>
           </button>
 
           <button class="preset-button" onclick="loadPreset('glare')">
-            <span class="title">☀️ Outdoor Glare</span>
+            <span class="title"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:4px; vertical-align:middle;"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>Outdoor Glare</span>
             <span class="desc">White thresh 200, CLAHE 4.0, temporal consensus 5 frames</span>
           </button>
 
           <button class="preset-button" onclick="loadPreset('tunnel')">
-            <span class="title">🌑 Dark Tunnel</span>
+            <span class="title"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:4px; vertical-align:middle;"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z"/></svg>Dark Tunnel</span>
             <span class="desc">White thresh 140, wider yellow hue (12-42), high LiDAR weight</span>
           </button>
 
           <button class="preset-button" onclick="loadPreset('parking')" style="grid-column: span 2;">
-            <span class="title">🅿️ Precision Parking &amp; QR Tag Search</span>
+            <span class="title"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:4px; vertical-align:middle;"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 16V8h4a2 2 0 0 1 0 4H9"/></svg>Precision Parking &amp; QR Tag Search</span>
             <span class="desc">Low speed (0.18m/s), waypoint arrival tolerance 0.06m, buffer 0.8m</span>
           </button>
         </div>
@@ -2418,6 +2476,27 @@ canvas#apfCanvas {
     toast.innerText = msg;
     toast.classList.add('show');
     setTimeout(() => toast.classList.remove('show'), 2200);
+  }
+
+  function setScanAngle(deg) {
+    const slider = document.getElementById('tuneScanAngle');
+    if (slider) slider.value = deg;
+    updateScanAngleDisplay(deg);
+    applyTuning('lidar');
+  }
+
+  function updateScanAngleDisplay(val) {
+    const el = document.getElementById('tuneValScanAngle');
+    const badge = document.getElementById('activeScanSectorBadge');
+    const num = parseInt(val);
+    if (num >= 355) {
+      if (el) el.innerText = '360° (Omnidirectional)';
+      if (badge) badge.innerText = '360° ALL';
+    } else {
+      const half = (num / 2).toFixed(0);
+      if (el) el.innerText = num + '° (±' + half + '° Forward)';
+      if (badge) badge.innerText = num + '° SECTOR';
+    }
   }
 
   function setRadarRange(r) {
@@ -2629,7 +2708,33 @@ canvas#apfCanvas {
       ctx.fillText('GOAL', wx + 8, wy + 3);
     }
 
-    // Obstacles
+    // 2D Occupancy Grid Mapped Obstacles (GPS-denied area map)
+    if (t.grid_obstacles && t.grid_obstacles.length > 0) {
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.55)';
+      t.grid_obstacles.forEach(pt => {
+        const gx = cx + (pt[0] - t.pose.x) * scale;
+        const gy = cy - (pt[1] - t.pose.y) * scale;
+        ctx.fillRect(gx - 2, gy - 2, 4, 4);
+      });
+    }
+
+    // GPS-Denied Homing Path (A* planned return trajectory to origin)
+    if (t.homing_path && t.homing_path.length > 1) {
+      ctx.strokeStyle = '#10b981';
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      t.homing_path.forEach((pt, i) => {
+        const hx = cx + (pt[0] - t.pose.x) * scale;
+        const hy = cy - (pt[1] - t.pose.y) * scale;
+        if (i === 0) ctx.moveTo(hx, hy);
+        else ctx.lineTo(hx, hy);
+      });
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Clustered Obstacles
     if (t.obstacles) {
       ctx.fillStyle = 'rgba(255, 68, 68, 0.25)';
       ctx.strokeStyle = '#ff4444';
@@ -2687,7 +2792,7 @@ canvas#apfCanvas {
     ctx.stroke();
   }
 
-  // 360° RPLiDAR Polar Radar Scanner
+  // 360° RPLiDAR Polar Radar Scanner with Configurable Azimuth Sector
   let sweepAngle = 0;
   function renderRadar(t) {
     const cvs = document.getElementById('lidarRadarCanvas');
@@ -2699,6 +2804,9 @@ canvas#apfCanvas {
     const cx = w / 2, cy = h / 2;
     const radius = w * 0.45;
     const maxRange = radarScale; // meters
+
+    const scanFov = (t.tuning && t.tuning.scan_angle_deg) ? t.tuning.scan_angle_deg : 360;
+    const halfFov = (scanFov / 2) * Math.PI / 180;
 
     // Concentric Range Rings
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
@@ -2734,6 +2842,47 @@ canvas#apfCanvas {
       ctx.fillText(s.label, ex + Math.cos(rad)*10 - 12, ey + Math.sin(rad)*10 + 3);
     });
 
+    // Active Sector vs Blind Sector Visualization
+    if (scanFov < 355) {
+      ctx.save();
+      // Active sector cone highlight
+      ctx.fillStyle = 'rgba(0, 212, 255, 0.04)';
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.arc(cx, cy, radius, -Math.PI/2 - halfFov, -Math.PI/2 + halfFov);
+      ctx.closePath();
+      ctx.fill();
+
+      // Sector boundary lines
+      ctx.strokeStyle = 'rgba(0, 212, 255, 0.65)';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + Math.cos(-Math.PI/2 - halfFov) * radius, cy + Math.sin(-Math.PI/2 - halfFov) * radius);
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + Math.cos(-Math.PI/2 + halfFov) * radius, cy + Math.sin(-Math.PI/2 + halfFov) * radius);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Mask out blind sector
+      ctx.fillStyle = 'rgba(10, 12, 17, 0.72)';
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.arc(cx, cy, radius, -Math.PI/2 + halfFov, -Math.PI/2 - halfFov + 2*Math.PI);
+      ctx.closePath();
+      ctx.fill();
+
+      // Blind sector label
+      if (360 - scanFov >= 70) {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
+        ctx.font = '10px Atkinson Hyperlegible Mono';
+        ctx.textAlign = 'center';
+        ctx.fillText('BLIND SECTOR (MASKED)', cx, cy + radius * 0.65);
+      }
+      ctx.restore();
+    }
+
     // Sweeping Radar Line
     sweepAngle = (sweepAngle + 0.04) % (2 * Math.PI);
     ctx.strokeStyle = 'rgba(0, 212, 255, 0.4)';
@@ -2755,12 +2904,22 @@ canvas#apfCanvas {
           const px = cx + Math.cos(ang) * distPx;
           const py = cy + Math.sin(ang) * distPx;
           
-          if (r < 0.8) ctx.fillStyle = '#ff4444';
-          else if (r < 1.5) ctx.fillStyle = '#ffbb00';
-          else ctx.fillStyle = '#44ff88';
+          // Check if in active scan sector
+          const relAng = Math.atan2(Math.sin(ang + Math.PI/2), Math.cos(ang + Math.PI/2));
+          const inSector = (scanFov >= 355) || (Math.abs(relAng) <= halfFov);
+
+          if (!inSector) {
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+          } else if (r < 0.8) {
+            ctx.fillStyle = '#ff4444';
+          } else if (r < 1.5) {
+            ctx.fillStyle = '#ffbb00';
+          } else {
+            ctx.fillStyle = '#44ff88';
+          }
 
           ctx.beginPath();
-          ctx.arc(px, py, 2.5, 0, 2*Math.PI);
+          ctx.arc(px, py, inSector ? 2.5 : 1.5, 0, 2*Math.PI);
           ctx.fill();
         }
       });
@@ -2934,6 +3093,8 @@ canvas#apfCanvas {
       payload.lane_kp = parseFloat((document.getElementById('tuneLaneKp').value / 100).toFixed(2));
       payload.lane_kd = parseFloat((document.getElementById('tuneLaneKd').value / 100).toFixed(2));
     } else if (category === 'lidar') {
+      const scanSlider = document.getElementById('tuneScanAngle');
+      if (scanSlider) payload.scan_angle_deg = parseInt(scanSlider.value);
       payload.gap_threshold = parseFloat((document.getElementById('tuneGap').value / 100).toFixed(2));
       payload.min_cluster_points = parseInt(document.getElementById('tuneMinPts').value);
       payload.max_range = parseFloat((document.getElementById('tuneMaxRange').value / 10).toFixed(1));

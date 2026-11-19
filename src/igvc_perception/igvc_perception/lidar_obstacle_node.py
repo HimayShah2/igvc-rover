@@ -2,6 +2,7 @@ import math
 import numpy as np
 import rclpy
 from rclpy.node import Node
+from rcl_interfaces.msg import SetParametersResult
 from sensor_msgs.msg import LaserScan
 from igvc_msgs.msg import Obstacle, ObstacleList
 
@@ -9,7 +10,7 @@ from igvc_msgs.msg import Obstacle, ObstacleList
 class LidarObstacleNode(Node):
     """
     Converts 2D LiDAR ranges into discrete clustered obstacles.
-    1. Filter out invalid/inf/nan and out-of-range readings.
+    1. Filter out invalid/inf/nan, out-of-range readings, and readings outside configurable scan angle sector.
     2. Convert polar (r, theta) -> Cartesian (x, y) in base_link / lidar_link.
     3. Cluster adjacent points with Euclidean distance < cluster_gap_threshold.
     4. Compute centroid and bounding radius for each cluster.
@@ -23,26 +24,89 @@ class LidarObstacleNode(Node):
         self.declare_parameter('min_cluster_points', 3)
         self.declare_parameter('max_range', 8.0)        # meters
         self.declare_parameter('min_range', 0.15)       # meters
+        self.declare_parameter('scan_fov_deg', 360.0)   # Field of view (30° - 360°)
+        self.declare_parameter('min_angle_deg', -180.0) # Lower angle limit (degrees)
+        self.declare_parameter('max_angle_deg', 180.0)  # Upper angle limit (degrees)
 
-        self.gap_th = self.get_parameter('gap_threshold').value
-        self.min_pts = self.get_parameter('min_cluster_points').value
-        self.max_r = self.get_parameter('max_range').value
-        self.min_r = self.get_parameter('min_range').value
+        self.gap_th = float(self.get_parameter('gap_threshold').value)
+        self.min_pts = int(self.get_parameter('min_cluster_points').value)
+        self.max_r = float(self.get_parameter('max_range').value)
+        self.min_r = float(self.get_parameter('min_range').value)
+        self.scan_fov_deg = float(self.get_parameter('scan_fov_deg').value)
+
+        # Convert angles to radians
+        self._update_angle_bounds(
+            self.scan_fov_deg,
+            float(self.get_parameter('min_angle_deg').value),
+            float(self.get_parameter('max_angle_deg').value)
+        )
+
+        self.add_on_set_parameters_callback(self.parameters_callback)
 
         self.scan_sub = self.create_subscription(LaserScan, '/scan', self.scan_callback, 10)
         self.obs_pub = self.create_publisher(ObstacleList, '/obstacle_list', 10)
 
-        self.get_logger().info('LidarObstacleNode initialized.')
+        self.get_logger().info(
+            f'LidarObstacleNode initialized (FoV: {self.scan_fov_deg}°, '
+            f'range: [{self.min_r:.2f}, {self.max_r:.2f}]m, gap: {self.gap_th:.2f}m).'
+        )
+
+    def _update_angle_bounds(self, fov_deg: float, min_deg: float, max_deg: float):
+        if fov_deg < 359.0:
+            half = fov_deg / 2.0
+            self.min_angle = math.radians(-half)
+            self.max_angle = math.radians(half)
+        else:
+            self.min_angle = math.radians(min_deg)
+            self.max_angle = math.radians(max_deg)
+
+    def parameters_callback(self, params):
+        fov = self.scan_fov_deg
+        min_d = math.degrees(self.min_angle)
+        max_d = math.degrees(self.max_angle)
+
+        for param in params:
+            if param.name == 'gap_threshold':
+                self.gap_th = float(param.value)
+            elif param.name == 'min_cluster_points':
+                self.min_pts = int(param.value)
+            elif param.name == 'max_range':
+                self.max_r = float(param.value)
+            elif param.name == 'min_range':
+                self.min_r = float(param.value)
+            elif param.name == 'scan_fov_deg':
+                fov = float(param.value)
+                self.scan_fov_deg = fov
+            elif param.name == 'min_angle_deg':
+                min_d = float(param.value)
+            elif param.name == 'max_angle_deg':
+                max_d = float(param.value)
+
+        self._update_angle_bounds(fov, min_d, max_d)
+        self.get_logger().info(
+            f'Updated LiDAR parameters: FoV={fov}°, angles=[{self.min_angle:.2f}, {self.max_angle:.2f}] rad'
+        )
+        return SetParametersResult(successful=True)
 
     def scan_callback(self, msg: LaserScan):
         pts = []
         angle = msg.angle_min
 
         for r in msg.ranges:
-            if self.min_r < r < min(self.max_r, msg.range_max) and not math.isnan(r) and not math.isinf(r):
+            # Normalize angle to [-pi, pi]
+            norm_angle = math.atan2(math.sin(angle), math.cos(angle))
+
+            # Sector filter
+            if self.min_angle <= self.max_angle:
+                in_sector = (self.min_angle <= norm_angle <= self.max_angle)
+            else:
+                in_sector = (norm_angle >= self.min_angle or norm_angle <= self.max_angle)
+
+            if in_sector and self.min_r < r < min(self.max_r, msg.range_max) and not math.isnan(r) and not math.isinf(r):
                 x = r * math.cos(angle)
                 y = r * math.sin(angle)
                 pts.append((x, y))
+            angle += msg.angle_increment
             angle += msg.angle_increment
 
         if not pts:

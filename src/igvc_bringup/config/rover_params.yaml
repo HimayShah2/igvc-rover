@@ -44,6 +44,9 @@
     lidar_max_range: 12.0            # meters
     cluster_gap_threshold: 0.25      # Euclidean distance threshold for clustering (meters)
     min_cluster_points: 3
+    scan_fov_deg: 360.0              # Field of View (30.0 - 360.0 degrees)
+    min_angle_deg: -180.0            # Min scan angle (degrees)
+    max_angle_deg: 180.0             # Max scan angle (degrees)
 
     # ----------------------------------------------------
     # Camera Perception & Tag Detection
