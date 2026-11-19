@@ -116,6 +116,9 @@ class PoseEstimatorNode(Node):
         self.y = float(msg.y)
         # Note: self.yaw is NOT modified, preserving continuous IMU orientation.
 
+    # Alias for test runners
+    correction_callback = checkpoint_callback
+
     def timer_callback(self):
         now = self.get_clock().now()
 

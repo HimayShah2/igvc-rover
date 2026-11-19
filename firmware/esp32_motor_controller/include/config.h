@@ -53,6 +53,10 @@ const float TICKS_PER_METER = CPR / (2.0f * PI * WHEEL_RADIUS);
 
 // Hardware E-Stop pin (Active LOW, internal/external pull-up, Input-only Pin 39)
 #define ESTOP_PIN          39
+#define PIN_ESTOP          ESTOP_PIN
+
+// Watchdog timeout in milliseconds per AGENTS.md Section 5
+#define WATCHDOG_TIMEOUT_MS 500
 
 // ================= PROTOCOL CONSTANTS =================
 #define PROTOCOL_START_BYTE 0xAA

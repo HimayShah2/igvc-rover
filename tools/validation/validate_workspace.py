@@ -211,6 +211,7 @@ def check_esp32_firmware():
     fw_dirs = [
         WORKSPACE / "firmware" / "esp32_motor_controller",
         WORKSPACE / "firmware" / "esp32_imu_bridge",
+        WORKSPACE / "firmware" / "esp32_arm_controller",
     ]
 
     for fw_dir in fw_dirs:
