@@ -76,6 +76,10 @@ class TaskStateMachineNode(Node):
         self.grasp_substep = 0
         self.grasp_timer = 0
 
+        # Traffic rule compliance
+        self.traffic_stop = False
+        self.traffic_stop_timer = 0
+
         # Publishers
         self.wp_pub = self.create_publisher(PoseStamped, '/target_waypoint', 10)
         self.cmd_pub = self.create_publisher(Twist, '/cmd_vel', 10)
@@ -110,8 +114,29 @@ class TaskStateMachineNode(Node):
         pass
 
     def qr_cb(self, msg: QRDetection):
+        tag = msg.tag_id.upper()
+
+        # Handle Traffic Rule Compliance (PoC Task 4 & Finale Task 2)
+        if 'STOP' in tag:
+            self.traffic_stop = True
+            self.traffic_stop_timer = 30  # 3.0 seconds at 10 Hz
+            self.cmd_pub.publish(Twist())
+            self.get_logger().warn(f'Traffic Compliance: {tag} detected! Halting rover for 3.0s.')
+            return
+        elif 'RED' in tag:
+            self.traffic_stop = True
+            self.traffic_stop_timer = 50  # 5.0 seconds hold or until GREEN received
+            self.cmd_pub.publish(Twist())
+            self.get_logger().warn('Traffic Compliance: RED light detected! Holding position.')
+            return
+        elif 'GREEN' in tag:
+            self.traffic_stop = False
+            self.traffic_stop_timer = 0
+            self.get_logger().info('Traffic Compliance: GREEN light detected! Resuming path.')
+            return
+
+        # Handle Decision Zone Route Selection (PoC Task 4 & Finale Task 4)
         if self.state == CompetitionState.DECISION_ZONE and not self.decision_made:
-            tag = msg.tag_id.upper()
             self.get_logger().info(f'Decision Zone Tag Scanned: "{tag}"')
             if 'LEFT' in tag or 'BRANCH_A' in tag or '1' in tag:
                 self.get_logger().info('Selecting LEFT branch route.')
@@ -136,6 +161,16 @@ class TaskStateMachineNode(Node):
                 self.get_logger().info('Rover localized! Transitioned to NAVIGATE.')
 
         elif self.state == CompetitionState.NAVIGATE:
+            # 0. Check for active traffic stop (STOP sign / RED signal)
+            if self.traffic_stop:
+                self.cmd_pub.publish(Twist())
+                if self.traffic_stop_timer > 0:
+                    self.traffic_stop_timer -= 1
+                    if self.traffic_stop_timer == 0:
+                        self.traffic_stop = False
+                        self.get_logger().info('Traffic stop duration completed. Resuming NAVIGATE.')
+                return
+
             # 1. Check for dynamic obstacles
             if self.dynamic_active:
                 self.state = CompetitionState.DYNAMIC_STOP

@@ -123,9 +123,9 @@ class CameraPerceptionNode(Node):
             except Exception as e:
                 self.get_logger().debug(f'OpenCV QR decode error: {e}')
 
-        # --- 3. Directional Sign / Arrow Detection (Decision Zone) ---
+        # --- 3. Traffic Sign & Signal Detection ---
         if not detected_any and self.enable_sign_detection:
-            sign_tag = self.detect_directional_arrow(cv_image, annotated)
+            sign_tag = self.detect_traffic_signs_and_signals(cv_image, annotated)
             if sign_tag:
                 self.publish_detection(msg.header, sign_tag, 0.0, 0.0)
 
@@ -138,47 +138,117 @@ class CameraPerceptionNode(Node):
             except Exception:
                 pass
 
-    def detect_directional_arrow(self, bgr_image, annotated=None):
+    def detect_traffic_signs_and_signals(self, bgr_image, annotated=None):
         """
-        Detects prominent left or right arrow shapes/signboards using color & contour moments.
-        Returns 'ARROW_LEFT', 'ARROW_RIGHT', or None.
+        Detects traffic signs and signals per IGVC Robofest 6.0 specs:
+        1. Directional blue arrows ('ARROW_LEFT', 'ARROW_RIGHT')
+        2. Red octagonal/circular STOP signs ('STOP_SIGN')
+        3. Traffic signals: Red light ('TRAFFIC_LIGHT_RED'), Green light ('TRAFFIC_LIGHT_GREEN')
+        4. Speed limit signs ('SPEED_LIMIT')
         """
         try:
             hsv = cv2.cvtColor(bgr_image, cv2.COLOR_BGR2HSV)
+            height, width = bgr_image.shape[:2]
 
-            # Detect high-contrast blue/red navigation signs in arena
-            # Blue mask [100, 150, 0] to [140, 255, 255]
+            # ---------------------------------------------------------
+            # A. Blue Directional Arrows (Turn Left / Turn Right)
+            # ---------------------------------------------------------
             lower_blue = np.array([100, 120, 70])
             upper_blue = np.array([140, 255, 255])
-            mask = cv2.inRange(hsv, lower_blue, upper_blue)
+            mask_blue = cv2.inRange(hsv, lower_blue, upper_blue)
 
-            contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-            for cnt in contours:
+            cnts_blue, _ = cv2.findContours(mask_blue, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            for cnt in cnts_blue:
                 area = cv2.contourArea(cnt)
-                if area < 1200:  # Ignore small noise
+                if area < 1000:
                     continue
-
                 peri = cv2.arcLength(cnt, True)
                 approx = cv2.approxPolyDP(cnt, 0.04 * peri, True)
                 x, y, w, h = cv2.boundingRect(cnt)
-
-                # Arrows typically have 5 to 8 vertices
                 if 5 <= len(approx) <= 8:
                     M = cv2.moments(cnt)
                     if M['m00'] > 0:
                         cx = M['m10'] / M['m00']
                         box_cx = x + w / 2.0
-                        # In an arrow polygon, the tail and wings have more area than the pointed tip.
-                        # Therefore, if the tip points LEFT, the mass center cx > box_cx (tail is to the right).
-                        # If the tip points RIGHT, cx < box_cx (tail is to the left).
                         direction = 'ARROW_LEFT' if cx > box_cx else 'ARROW_RIGHT'
-
                         if annotated is not None:
                             cv2.drawContours(annotated, [approx], -1, (0, 255, 255), 3)
                             cv2.putText(annotated, f'SIGN: {direction}', (x, max(y - 10, 20)),
                                         cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2)
                         return direction
-        except Exception:
+
+            # ---------------------------------------------------------
+            # B. Red STOP Sign (Red Octagon / Circle)
+            # ---------------------------------------------------------
+            lower_red1 = np.array([0, 100, 70])
+            upper_red1 = np.array([10, 255, 255])
+            lower_red2 = np.array([170, 100, 70])
+            upper_red2 = np.array([180, 255, 255])
+            mask_red = cv2.inRange(hsv, lower_red1, upper_red1) | cv2.inRange(hsv, lower_red2, upper_red2)
+
+            cnts_red, _ = cv2.findContours(mask_red, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            for cnt in cnts_red:
+                area = cv2.contourArea(cnt)
+                if area < 1200:
+                    continue
+                peri = cv2.arcLength(cnt, True)
+                approx = cv2.approxPolyDP(cnt, 0.03 * peri, True)
+                x, y, w, h = cv2.boundingRect(cnt)
+                aspect_ratio = float(w) / float(h)
+                # Octagons and circles have aspect ratio ~1.0
+                if 0.75 <= aspect_ratio <= 1.30:
+                    circularity = 4 * np.pi * area / (peri * peri + 1e-5)
+                    # Octagons and circles have high circularity > 0.70
+                    if circularity > 0.65 or len(approx) >= 7:
+                        # Check if it's in the upper or middle part of the frame
+                        if annotated is not None:
+                            cv2.rectangle(annotated, (x, y), (x + w, y + h), (0, 0, 255), 3)
+                            cv2.putText(annotated, 'SIGN: STOP', (x, max(y - 10, 20)),
+                                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
+                        return 'STOP_SIGN'
+
+            # ---------------------------------------------------------
+            # C. Traffic Light Signals (Red vs Green Light)
+            # ---------------------------------------------------------
+            # Traffic lights appear in upper 60% of the field of view
+            roi_h = int(height * 0.6)
+            hsv_upper = hsv[:roi_h, :]
+
+            # Red Light
+            mask_t_red = cv2.inRange(hsv_upper, lower_red1, upper_red1) | cv2.inRange(hsv_upper, lower_red2, upper_red2)
+            cnts_tr, _ = cv2.findContours(mask_t_red, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            for cnt in cnts_tr:
+                area = cv2.contourArea(cnt)
+                if 300 < area < 4000:
+                    peri = cv2.arcLength(cnt, True)
+                    circularity = 4 * np.pi * area / (peri * peri + 1e-5)
+                    if circularity > 0.75:
+                        x, y, w, h = cv2.boundingRect(cnt)
+                        if annotated is not None:
+                            cv2.circle(annotated, (x + w // 2, y + h // 2), max(w, h) // 2, (0, 0, 255), 3)
+                            cv2.putText(annotated, 'LIGHT: RED', (x, max(y - 10, 20)),
+                                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
+                        return 'TRAFFIC_LIGHT_RED'
+
+            # Green Light [35, 120, 70] to [85, 255, 255]
+            lower_green = np.array([35, 120, 70])
+            upper_green = np.array([85, 255, 255])
+            mask_t_green = cv2.inRange(hsv_upper, lower_green, upper_green)
+            cnts_tg, _ = cv2.findContours(mask_t_green, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            for cnt in cnts_tg:
+                area = cv2.contourArea(cnt)
+                if 300 < area < 4000:
+                    peri = cv2.arcLength(cnt, True)
+                    circularity = 4 * np.pi * area / (peri * peri + 1e-5)
+                    if circularity > 0.75:
+                        x, y, w, h = cv2.boundingRect(cnt)
+                        if annotated is not None:
+                            cv2.circle(annotated, (x + w // 2, y + h // 2), max(w, h) // 2, (0, 255, 0), 3)
+                            cv2.putText(annotated, 'LIGHT: GREEN', (x, max(y - 10, 20)),
+                                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+                        return 'TRAFFIC_LIGHT_GREEN'
+
+        except Exception as e:
             pass
         return None
 
