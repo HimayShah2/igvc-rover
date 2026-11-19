@@ -25,7 +25,7 @@ def generate_launch_description():
     imu_source_arg = DeclareLaunchArgument(
         'imu_source',
         default_value='serial',
-        description='Source of IMU data: serial (ESP32 bridge) or i2c (RPi 5 direct hardware I2C)'
+        description='Source of IMU data: serial (ESP32 bridge), bno08x_driver (C++ SH2 I2C driver), or i2c (Python direct I2C)'
     )
 
     lidar_driver_arg = DeclareLaunchArgument(
@@ -34,7 +34,29 @@ def generate_launch_description():
         description='LiDAR driver package: sllidar (official Slamtec sllidar_ros2) or rplidar (legacy rplidar_ros)'
     )
 
-    # BNO085 Direct I2C Driver Node (active when imu_source == 'i2c')
+    # BNO08x Modern C++ SH-2 I2C Driver Node (active when imu_source == 'bno08x_driver')
+    bno08x_driver_node = Node(
+        package='bno08x_driver',
+        executable='bno08x_driver',
+        name='bno08x_driver',
+        output='screen',
+        parameters=[LaunchConfiguration('params_file'), {
+            'frame_id': 'imu_link',
+            'i2c.enabled': True,
+            'i2c.bus': '/dev/i2c-1',
+            'i2c.address': '0x4A',
+            'publish.imu.enabled': True,
+            'publish.imu.rate': 100,
+            'publish.magnetic_field.enabled': True,
+            'publish.magnetic_field.rate': 100
+        }],
+        remappings=[('/imu', '/imu/data')],
+        condition=LaunchConfigurationEquals('imu_source', 'bno08x_driver'),
+        respawn=True,
+        respawn_delay=2.0
+    )
+
+    # BNO085 Direct Python I2C Driver Node (active when imu_source == 'i2c')
     bno085_i2c_node = Node(
         package='igvc_localization',
         executable='bno085_i2c_node',
@@ -123,6 +145,7 @@ def generate_launch_description():
         lidar_driver_arg,
         sllidar_node,
         rplidar_node,
+        bno08x_driver_node,
         bno085_i2c_node,
         camera_node,
         lidar_obstacle_node,

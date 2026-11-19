@@ -26,13 +26,16 @@
     pid_windup_limit: 50.0
 
     # ----------------------------------------------------
-    # Serial Bridge Communication
+    # Serial Bridge & IMU Hardware Interfaces
     # ----------------------------------------------------
     motor_serial_port: "/dev/ttyESP32_MOTOR"
     motor_baud_rate: 115200
     imu_serial_port: "/dev/ttyESP32_IMU"
     imu_baud_rate: 115200
     serial_timeout_ms: 20
+    bno085_i2c_bus: "/dev/i2c-1"      # RPi 5 Hardware I2C bus 1 (Pin 3 SDA, Pin 5 SCL)
+    bno085_i2c_address: "0x4A"       # BNO085 standard address (ALT: 0x4B)
+    bno085_rate: 100                 # Hz (100 Hz - 400 Hz)
 
     # ----------------------------------------------------
     # RPLiDAR 2D Laser Scanner Configuration (Slamtec sllidar_ros2)
