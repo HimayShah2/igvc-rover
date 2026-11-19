@@ -2,6 +2,7 @@ import math
 import time
 import rclpy
 from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Imu
 
 try:
@@ -37,7 +38,7 @@ class BNO085I2CNode(Node):
         self.rate = self.get_parameter('publish_rate').value
         self.frame_id = self.get_parameter('frame_id').value
 
-        self.imu_pub = self.create_publisher(Imu, '/imu/data', 10)
+        self.imu_pub = self.create_publisher(Imu, '/imu/data', qos_profile_sensor_data)
 
         self.bno = None
         self.init_sensor()

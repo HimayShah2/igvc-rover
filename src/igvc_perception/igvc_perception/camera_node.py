@@ -2,6 +2,7 @@ import collections
 import math
 import rclpy
 from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Image
 from igvc_msgs.msg import QRDetection
 from cv_bridge import CvBridge
@@ -69,7 +70,7 @@ class CameraPerceptionNode(Node):
 
         # Subscriptions & Publishers
         self.img_sub = self.create_subscription(
-            Image, '/camera/image_raw', self.image_callback, 10)
+            Image, '/camera/image_raw', self.image_callback, qos_profile_sensor_data)
         self.qr_pub = self.create_publisher(
             QRDetection, '/qr_detection', 10)
 

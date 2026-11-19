@@ -1,6 +1,7 @@
 import math
 import rclpy
 from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Imu
 from igvc_msgs.msg import EncoderState, SlipRatio
 
@@ -25,7 +26,7 @@ class SlipDetectorNode(Node):
         self.last_imu_time = None
 
         self.enc_sub = self.create_subscription(EncoderState, '/encoder_state', self.enc_cb, 10)
-        self.imu_sub = self.create_subscription(Imu, '/imu/data', self.imu_cb, 10)
+        self.imu_sub = self.create_subscription(Imu, '/imu/data', self.imu_cb, qos_profile_sensor_data)
         self.slip_pub = self.create_publisher(SlipRatio, '/slip_ratio', 10)
 
         self.timer = self.create_timer(0.1, self.publish_slip)  # 10 Hz

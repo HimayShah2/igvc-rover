@@ -2,6 +2,7 @@ import struct
 import serial
 import rclpy
 from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
 from geometry_msgs.msg import Twist
 from sensor_msgs.msg import Imu
 from igvc_msgs.msg import EncoderState, ArmCommand, ArmFeedback
@@ -55,7 +56,7 @@ class SerialBridgeNode(Node):
         # Publishers
         self.enc_pub = self.create_publisher(EncoderState, '/encoder_state', 10)
         self.arm_fb_pub = self.create_publisher(ArmFeedback, '/arm_feedback', 10)
-        self.imu_pub = self.create_publisher(Imu, '/imu/data', 10)
+        self.imu_pub = self.create_publisher(Imu, '/imu/data', qos_profile_sensor_data)
 
         # Subscribers
         self.cmd_sub = self.create_subscription(Twist, '/cmd_vel', self.cmd_vel_callback, 10)

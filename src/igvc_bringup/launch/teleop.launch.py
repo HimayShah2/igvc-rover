@@ -16,9 +16,9 @@ def generate_launch_description():
     )
 
     joy_dev_arg = DeclareLaunchArgument(
-        'joy_dev',
-        default_value='/dev/input/js0',
-        description='Linux joystick device path'
+        'joy_dev_id',
+        default_value='0',
+        description='Linux joystick device index (0 for /dev/input/js0)'
     )
 
     # 1. Joy driver node
@@ -27,7 +27,7 @@ def generate_launch_description():
         executable='joy_node',
         name='joy_node',
         parameters=[{
-            'device_name': LaunchConfiguration('joy_dev'),
+            'device_id': LaunchConfiguration('joy_dev_id'),
             'deadzone': 0.05,
             'autorepeat_rate': 20.0
         }],

@@ -2,6 +2,7 @@ import math
 import numpy as np
 import rclpy
 from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
 from rcl_interfaces.msg import SetParametersResult
 from sensor_msgs.msg import LaserScan
 from igvc_msgs.msg import Obstacle, ObstacleList
@@ -43,7 +44,8 @@ class LidarObstacleNode(Node):
 
         self.add_on_set_parameters_callback(self.parameters_callback)
 
-        self.scan_sub = self.create_subscription(LaserScan, '/scan', self.scan_callback, 10)
+        self.scan_sub = self.create_subscription(
+            LaserScan, '/scan', self.scan_callback, qos_profile_sensor_data)
         self.obs_pub = self.create_publisher(ObstacleList, '/obstacle_list', 10)
 
         self.get_logger().info(
