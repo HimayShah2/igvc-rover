@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LLM Council Deliberation Report — IGVC Autonomous Rover</title>
+    <style>
+        :root {
+            --bg-primary: #0f172a;
+            --bg-secondary: #1e293b;
+            --bg-card: #1e293b;
+            --text-primary: #f8fafc;
+            --text-secondary: #94a3b8;
+            --accent: #38bdf8;
+            --accent-green: #34d399;
+            --accent-yellow: #fbbf24;
+            --accent-red: #f87171;
+            --border: #334155;
+            --font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        }
+        body {
+            background-color: var(--bg-primary);
+            color: var(--text-primary);
+            font-family: var(--font-family);
+            line-height: 1.6;
+            margin: 0;
+            padding: 30px;
+        }
+        .container {
+            max-width: 1000px;
+            margin: 0 auto;
+        }
+        header {
+            border-bottom: 2px solid var(--border);
+            padding-bottom: 20px;
+            margin-bottom: 30px;
+        }
+        .badge {
+            display: inline-block;
+            background: #0369a1;
+            color: #e0f2fe;
+            padding: 4px 10px;
+            border-radius: 9999px;
+            font-size: 0.8rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            margin-bottom: 12px;
+        }
+        h1 {
+            margin: 0 0 10px 0;
+            font-size: 2.2rem;
+            color: #ffffff;
+        }
+        .meta {
+            color: var(--text-secondary);
+            font-size: 0.95rem;
+        }
+        .verdict-box {
+            background: linear-gradient(135deg, rgba(56, 189, 248, 0.1), rgba(52, 211, 153, 0.1));
+            border: 2px solid var(--accent);
+            border-radius: 12px;
+            padding: 24px;
+            margin: 30px 0;
+        }
+        .verdict-title {
+            font-size: 1.3rem;
+            font-weight: 700;
+            color: var(--accent);
+            margin-bottom: 10px;
+        }
+        .advisor-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+            gap: 20px;
+            margin: 30px 0;
+        }
+        .advisor-card {
+            background: var(--bg-secondary);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 20px;
+            transition: transform 0.2s ease, border-color 0.2s ease;
+        }
+        .advisor-card:hover {
+            transform: translateY(-2px);
+            border-color: var(--accent);
+        }
+        .advisor-name {
+            font-size: 1.1rem;
+            font-weight: 700;
+            color: #ffffff;
+            margin-bottom: 4px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .advisor-role {
+            font-size: 0.8rem;
+            color: var(--accent);
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            margin-bottom: 12px;
+        }
+        .advisor-quote {
+            font-style: italic;
+            color: var(--text-secondary);
+            font-size: 0.95rem;
+            border-left: 3px solid var(--accent);
+            padding-left: 10px;
+            margin-bottom: 12px;
+        }
+        .card-details {
+            font-size: 0.9rem;
+            color: var(--text-secondary);
+        }
+        .card-details ul {
+            padding-left: 20px;
+            margin: 8px 0;
+        }
+        .card-details li {
+            margin-bottom: 6px;
+        }
+        .section-header {
+            border-bottom: 1px solid var(--border);
+            padding-bottom: 8px;
+            margin: 40px 0 20px 0;
+            font-size: 1.5rem;
+            color: #ffffff;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 20px 0;
+            background: var(--bg-secondary);
+            border-radius: 8px;
+            overflow: hidden;
+        }
+        th, td {
+            padding: 12px 16px;
+            text-align: left;
+            border-bottom: 1px solid var(--border);
+        }
+        th {
+            background-color: #334155;
+            color: #ffffff;
+            font-weight: 600;
+        }
+        tr:last-child td {
+            border-bottom: none;
+        }
+        .status-badge {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 4px;
+            font-size: 0.8rem;
+            font-weight: bold;
+        }
+        .status-unanimous {
+            background-color: rgba(52, 211, 153, 0.2);
+            color: var(--accent-green);
+            border: 1px solid var(--accent-green);
+        }
+        .warning-box {
+            background: rgba(251, 191, 36, 0.1);
+            border-left: 4px solid var(--accent-yellow);
+            padding: 16px;
+            border-radius: 4px;
+            margin: 20px 0;
+        }
+        .warning-box h4 {
+            margin: 0 0 8px 0;
+            color: var(--accent-yellow);
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <span class="badge">evisoft/council • Andrej Karpathy Protocol</span>
+            <h1>LLM Council Deliberation Report</h1>
+            <div class="meta">
+                <strong>Project:</strong> GUJCOST Robofest 6.0 — IGVC Autonomous Rover &nbsp;|&nbsp; 
+                <strong>Date:</strong> November 19, 2026 &nbsp;|&nbsp; 
+                <strong>Status:</strong> <span class="status-badge status-unanimous">UNANIMOUS CONSENSUS</span>
+            </div>
+        </header>
+
+        <div class="verdict-box">
+            <div class="verdict-title">Executive Verdict: FREEZE AUTONOMY CODE & PIVOT TO OUTDOOR FIELD TESTING</div>
+            <p>The council deliberated on whether to continue expanding software autonomy (Hailo-8L NPU acceleration, 3D Pointcloud SLAM) or freeze the existing codebase (which boasts 100% test pass rate across 139 tests) and pivot 100% of bandwidth to outdoor physical field tuning.</p>
+            <p><strong>Result:</strong> All 5 advisors unanimously determined that software capabilities have vastly outpaced physical validation. Without empirical turf friction, IMU vibration damping, and direct sunlight vision tuning, additional software complexity only increases the probability of catastrophic field failure.</p>
+        </div>
+
+        <h2 class="section-header">The 5 Advisor Perspectives</h2>
+        <div class="advisor-grid">
+            <div class="advisor-card">
+                <div class="advisor-name">💥 The Contrarian</div>
+                <div class="advisor-role">Hunts the Fatal Flaw</div>
+                <div class="advisor-quote">"139 passing unit tests do not prevent a 40 kg rover from digging itself into wet turf or vibrating an IMU into oblivion."</div>
+                <div class="card-details">
+                    <ul>
+                        <li><strong>The Sim-to-Real Mirage:</strong> Mock unit tests prove code logic, not physical friction.</li>
+                        <li><strong>Skid-Steer Scrub:</strong> On outdoor grass, wheel odometry will drift by 20–35%.</li>
+                        <li><strong>Motor Resonance:</strong> Six RMCS-5030 planetary gearboxes transmit high-frequency vibration directly to the BNO085 IMU.</li>
+                    </ul>
+                </div>
+            </div>
+
+            <div class="advisor-card">
+                <div class="advisor-name">⚛️ The First Principles Thinker</div>
+                <div class="advisor-role">Bedrock Constraints</div>
+                <div class="advisor-quote">"The competition objective is course traversal, line following, and obstacle clearance—not theoretical SLAM elegance."</div>
+                <div class="card-details">
+                    <ul>
+                        <li><strong>Compute Limits:</strong> Raspberry Pi 5 has 4 CPU cores and zero CUDA acceleration. Every thread must count.</li>
+                        <li><strong>Minimal Complexity:</strong> IMU Yaw + Encoder Distance + APF Obstacle Avoidance + QR Checkpoints is sufficient to win.</li>
+                        <li><strong>Thermal Headroom:</strong> Enclosed chassis in 38°C sun demands minimal CPU utilization.</li>
+                    </ul>
+                </div>
+            </div>
+
+            <div class="advisor-card">
+                <div class="advisor-name">🚀 The Expansionist</div>
+                <div class="advisor-role">Strategic Horizon & Leverage</div>
+                <div class="advisor-quote">"Freezing autonomy code is not stopping progress—it enables an automated field telemetry flywheel."</div>
+                <div class="card-details">
+                    <ul>
+                        <li><strong>Telemetry Flywheel:</strong> Log every outdoor run via standard ROS 2 rosbags (IMU, Scan, Odometry, Image).</li>
+                        <li><strong>Empirical Dataset:</strong> Collect real-world grass texture, lighting, and wheel slip distributions.</li>
+                        <li><strong>Compounding Edge:</strong> Ground truth logs enable rapid parameter calibration and future model training.</li>
+                    </ul>
+                </div>
+            </div>
+
+            <div class="advisor-card">
+                <div class="advisor-name">👁️ The Outsider</div>
+                <div class="advisor-role">Judge & Veteran Competitor Lens</div>
+                <div class="advisor-quote">"Over 60% of rovers fail in the first 10 meters due to sun glare, dead batteries, or loose wires."</div>
+                <div class="card-details">
+                    <ul>
+                        <li><strong>Physical Reliability Wins:</strong> Judges reward smooth, reliable traversal over fragile algorithmic sophistication.</li>
+                        <li><strong>Sunlight Blinding:</strong> Direct sun washouts and hard shadows break auto-exposure algorithms.</li>
+                        <li><strong>E-Stop & Wiring:</strong> Mechanical and electrical integrity must be proven on the competition field.</li>
+                    </ul>
+                </div>
+            </div>
+
+            <div class="advisor-card">
+                <div class="advisor-name">⚡ The Executor</div>
+                <div class="advisor-role">Immediate High-Signal Test</div>
+                <div class="advisor-quote">"Stop debating algorithms. Put the rover on grass today with a 5-meter tape measure."</div>
+                <div class="card-details">
+                    <ul>
+                        <li><strong>The 5-Meter Tape Test:</strong> Drive 5.00 m straight on turf. Measure actual distance vs encoder report.</li>
+                        <li><strong>Motor Spin IMU Test:</strong> Spin motors at 80% duty while stationary. Check IMU yaw drift under vibration.</li>
+                        <li><strong>Outdoor Camera Mask:</strong> Point camera at outdoor lawn with direct midday sun and cast shadows.</li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+
+        <div class="warning-box">
+            <h4>⚠️ Anonymous Peer Review Finding: Common Blind Spot</h4>
+            <p>During peer review, the advisors discovered that all five had initially overlooked <strong>power rail sag during skid-steer pivot turns</strong>. When six high-torque motors hit stall current simultaneously on grass, battery voltage drops. Unless the Raspberry Pi 5 and ESP32 logic supplies have properly isolated DC-DC buck converters and smoothing capacitors, the compute stack will brown out mid-turn.</p>
+        </div>
+
+        <h2 class="section-header">5-Day Action Roadmap</h2>
+        <table>
+            <thead>
+                <tr>
+                    <th>Day</th>
+                    <th>Focus Area</th>
+                    <th>Action Item</th>
+                    <th>Pass / Fail Criteria</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td><strong>Day 1</strong></td>
+                    <td>Bench Electrical & Vibration</td>
+                    <td>Spin 6 motors on stand at variable speeds; log IMU FFT</td>
+                    <td>Yaw drift &lt; 0.5°/min; 0 brownout resets on ESP32/RPi</td>
+                </tr>
+                <tr>
+                    <td><strong>Day 2</strong></td>
+                    <td>Turf Odometry Calibration</td>
+                    <td>Drive 5.00 m straight on outdoor grass; tape measure check</td>
+                    <td>Physical distance error &lt; 5%; slip ratio constant calibrated</td>
+                </tr>
+                <tr>
+                    <td><strong>Day 3</strong></td>
+                    <td>Outdoor Vision Tuning</td>
+                    <td>Expose camera to direct sunlight & shadow boundaries</td>
+                    <td>Lane detection precision &gt; 95%; zero false pothole triggers</td>
+                </tr>
+                <tr>
+                    <td><strong>Day 4</strong></td>
+                    <td>RPLiDAR Obstacle APF</td>
+                    <td>Deploy rover against real obstacle barrels on turf</td>
+                    <td>Clearance &ge; 0.40 m; zero local minima oscillation</td>
+                </tr>
+                <tr>
+                    <td><strong>Day 5</strong></td>
+                    <td>Full Mission Verification</td>
+                    <td>End-to-end autonomous run with QR checkpoint & rosbags</td>
+                    <td>Complete course without manual intervention</td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+</body>
+</html>
