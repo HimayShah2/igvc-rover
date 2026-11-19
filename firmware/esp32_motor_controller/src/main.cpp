@@ -55,37 +55,37 @@ float actual_v_right = 0.0f;
 // Increment on forward rotation; decrement on reverse rotation
 void IRAM_ATTR isr_enc1() {
     portENTER_CRITICAL_ISR(&encMux);
-    if (digitalRead(ENC1_B) == LOW) enc_ticks[0]++; else enc_ticks[0]--;
+    if (digitalRead(ENC1_B) == LOW) enc_ticks[0] = enc_ticks[0] + 1; else enc_ticks[0] = enc_ticks[0] - 1;
     portEXIT_CRITICAL_ISR(&encMux);
 }
 
 void IRAM_ATTR isr_enc2() {
     portENTER_CRITICAL_ISR(&encMux);
-    if (digitalRead(ENC2_B) == LOW) enc_ticks[1]++; else enc_ticks[1]--;
+    if (digitalRead(ENC2_B) == LOW) enc_ticks[1] = enc_ticks[1] + 1; else enc_ticks[1] = enc_ticks[1] - 1;
     portEXIT_CRITICAL_ISR(&encMux);
 }
 
 void IRAM_ATTR isr_enc3() {
     portENTER_CRITICAL_ISR(&encMux);
-    if (digitalRead(ENC3_B) == LOW) enc_ticks[2]++; else enc_ticks[2]--;
+    if (digitalRead(ENC3_B) == LOW) enc_ticks[2] = enc_ticks[2] + 1; else enc_ticks[2] = enc_ticks[2] - 1;
     portEXIT_CRITICAL_ISR(&encMux);
 }
 
 void IRAM_ATTR isr_enc4() {
     portENTER_CRITICAL_ISR(&encMux);
-    if (digitalRead(ENC4_B) == LOW) enc_ticks[3]++; else enc_ticks[3]--;
+    if (digitalRead(ENC4_B) == LOW) enc_ticks[3] = enc_ticks[3] + 1; else enc_ticks[3] = enc_ticks[3] - 1;
     portEXIT_CRITICAL_ISR(&encMux);
 }
 
 void IRAM_ATTR isr_enc5() {
     portENTER_CRITICAL_ISR(&encMux);
-    if (digitalRead(ENC5_B) == LOW) enc_ticks[4]++; else enc_ticks[4]--;
+    if (digitalRead(ENC5_B) == LOW) enc_ticks[4] = enc_ticks[4] + 1; else enc_ticks[4] = enc_ticks[4] - 1;
     portEXIT_CRITICAL_ISR(&encMux);
 }
 
 void IRAM_ATTR isr_enc6() {
     portENTER_CRITICAL_ISR(&encMux);
-    if (digitalRead(ENC6_B) == LOW) enc_ticks[5]++; else enc_ticks[5]--;
+    if (digitalRead(ENC6_B) == LOW) enc_ticks[5] = enc_ticks[5] + 1; else enc_ticks[5] = enc_ticks[5] - 1;
     portEXIT_CRITICAL_ISR(&encMux);
 }
 
