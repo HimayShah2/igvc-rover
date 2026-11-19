@@ -10,6 +10,9 @@
   <xacro:property name="track_width"    value="0.58"/>
   <xacro:property name="wheelbase"      value="0.72"/>
 
+  <!-- BASE FOOTPRINT (Ground projection) -->
+  <link name="base_footprint"/>
+
   <!-- BASE LINK -->
   <link name="base_link">
     <visual>
@@ -34,8 +37,6 @@
     </inertial>
   </link>
 
-  <!-- BASE FOOTPRINT (Ground projection) -->
-  <link name="base_footprint"/>
   <joint name="base_footprint_joint" type="fixed">
     <parent link="base_footprint"/>
     <child link="base_link"/>
@@ -62,6 +63,7 @@
       </collision>
       <inertial>
         <mass value="1.5"/>
+        <origin xyz="0 0 0" rpy="0 0 0"/>
         <inertia ixx="0.005" ixy="0" ixz="0" iyy="0.005" iyz="0" izz="0.0075"/>
       </inertial>
     </link>
@@ -72,6 +74,14 @@
       <origin xyz="${x} ${y} ${wheel_radius}" rpy="0 0 0"/>
       <axis xyz="0 1 0"/>
     </joint>
+
+    <gazebo reference="${name}_link">
+      <mu1>1.2</mu1>
+      <mu2>0.9</mu2>
+      <kp>1000000.0</kp>
+      <kd>100.0</kd>
+      <material>Gazebo/Orange</material>
+    </gazebo>
   </xacro:macro>
 
   <!-- 6 WHEELS (Rocker-Bogie 6WD) -->
@@ -82,7 +92,7 @@
   <xacro:wheel name="wheel_mr" x="0.0"             y="${-track_width/2}"/>
   <xacro:wheel name="wheel_rr" x="${-wheelbase/2}" y="${-track_width/2}"/>
 
-  <!-- RPLIDAR LINK (Top center mount) -->
+  <!-- RPLIDAR C1/M1/R2 (Top center mount) -->
   <link name="lidar_link">
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0"/>
@@ -93,6 +103,16 @@
         <color rgba="0.1 0.3 0.8 1.0"/>
       </material>
     </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <cylinder radius="0.038" length="0.04"/>
+      </geometry>
+    </collision>
+    <inertial>
+      <mass value="0.2"/>
+      <inertia ixx="0.0001" ixy="0" ixz="0" iyy="0.0001" iyz="0" izz="0.0001"/>
+    </inertial>
   </link>
   <joint name="lidar_joint" type="fixed">
     <parent link="base_link"/>
@@ -101,14 +121,19 @@
   </joint>
 
   <!-- BNO085 IMU LINK (Center of chassis) -->
-  <link name="imu_link"/>
+  <link name="imu_link">
+    <inertial>
+      <mass value="0.05"/>
+      <inertia ixx="0.00001" ixy="0" ixz="0" iyy="0.00001" iyz="0" izz="0.00001"/>
+    </inertial>
+  </link>
   <joint name="imu_joint" type="fixed">
     <parent link="base_link"/>
     <child link="imu_link"/>
     <origin xyz="0.0 0.0 ${wheel_radius + 0.10}" rpy="0 0 0"/>
   </joint>
 
-  <!-- CAMERA LINK (Front mounted forward-facing) -->
+  <!-- CHASSIS CAMERA LINK (Front mounted forward-facing) -->
   <link name="camera_link">
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0"/>
@@ -119,6 +144,16 @@
         <color rgba="0.8 0.8 0.8 1.0"/>
       </material>
     </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.03 0.08 0.03"/>
+      </geometry>
+    </collision>
+    <inertial>
+      <mass value="0.1"/>
+      <inertia ixx="0.0001" ixy="0" ixz="0" iyy="0.0001" iyz="0" izz="0.0001"/>
+    </inertial>
   </link>
   <joint name="camera_joint" type="fixed">
     <parent link="base_link"/>
@@ -126,7 +161,7 @@
     <origin xyz="${chassis_length/2 + 0.02} 0.0 ${wheel_radius + 0.20}" rpy="0 0 0"/>
   </joint>
 
-  <!-- 4-DOF MANIPULATOR ARM -->
+  <!-- 4-DOF MANIPULATOR ARM (waist, shoulder, elbow, wrist + gripper) -->
   <link name="arm_base_link">
     <visual>
       <origin xyz="0 0 0.02" rpy="0 0 0"/>
@@ -137,6 +172,16 @@
         <color rgba="0.1 0.1 0.1 1.0"/>
       </material>
     </visual>
+    <collision>
+      <origin xyz="0 0 0.02" rpy="0 0 0"/>
+      <geometry>
+        <cylinder radius="0.05" length="0.04"/>
+      </geometry>
+    </collision>
+    <inertial>
+      <mass value="0.5"/>
+      <inertia ixx="0.001" ixy="0" ixz="0" iyy="0.001" iyz="0" izz="0.001"/>
+    </inertial>
   </link>
   <joint name="arm_base_joint" type="fixed">
     <parent link="base_link"/>
@@ -145,7 +190,12 @@
   </joint>
 
   <!-- Joint 1: Waist (Yaw) -->
-  <link name="arm_link_1"/>
+  <link name="arm_link_1">
+    <inertial>
+      <mass value="0.3"/>
+      <inertia ixx="0.0005" ixy="0" ixz="0" iyy="0.0005" iyz="0" izz="0.0005"/>
+    </inertial>
+  </link>
   <joint name="arm_joint_1" type="revolute">
     <parent link="arm_base_link"/>
     <child link="arm_link_1"/>
@@ -155,43 +205,180 @@
   </joint>
 
   <!-- Joint 2: Shoulder (Pitch) -->
-  <link name="arm_link_2"/>
+  <link name="arm_link_2">
+    <visual>
+      <origin xyz="0 0 0.06" rpy="0 0 0"/>
+      <geometry>
+        <cylinder radius="0.02" length="0.12"/>
+      </geometry>
+      <material name="silver"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0.06" rpy="0 0 0"/>
+      <geometry>
+        <cylinder radius="0.02" length="0.12"/>
+      </geometry>
+    </collision>
+    <inertial>
+      <mass value="0.4"/>
+      <origin xyz="0 0 0.06" rpy="0 0 0"/>
+      <inertia ixx="0.001" ixy="0" ixz="0" iyy="0.001" iyz="0" izz="0.0005"/>
+    </inertial>
+  </link>
   <joint name="arm_joint_2" type="revolute">
     <parent link="arm_link_1"/>
     <child link="arm_link_2"/>
-    <origin xyz="0 0 0.12" rpy="0 0 0"/>
+    <origin xyz="0 0 0.04" rpy="0 0 0"/>
     <axis xyz="0 1 0"/>
     <limit lower="-1.57" upper="1.57" effort="2.0" velocity="1.0"/>
   </joint>
 
   <!-- Joint 3: Elbow (Pitch) -->
-  <link name="arm_link_3"/>
+  <link name="arm_link_3">
+    <visual>
+      <origin xyz="0 0 0.075" rpy="0 0 0"/>
+      <geometry>
+        <cylinder radius="0.018" length="0.15"/>
+      </geometry>
+      <material name="silver"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0.075" rpy="0 0 0"/>
+      <geometry>
+        <cylinder radius="0.018" length="0.15"/>
+      </geometry>
+    </collision>
+    <inertial>
+      <mass value="0.3"/>
+      <origin xyz="0 0 0.075" rpy="0 0 0"/>
+      <inertia ixx="0.0008" ixy="0" ixz="0" iyy="0.0008" iyz="0" izz="0.0003"/>
+    </inertial>
+  </link>
   <joint name="arm_joint_3" type="revolute">
     <parent link="arm_link_2"/>
     <child link="arm_link_3"/>
-    <origin xyz="0 0 0.15" rpy="0 0 0"/>
+    <origin xyz="0 0 0.12" rpy="0 0 0"/>
     <axis xyz="0 1 0"/>
     <limit lower="-2.0" upper="2.0" effort="2.0" velocity="1.0"/>
   </joint>
 
-  <!-- Joint 4: Wrist (Pitch) -->
+  <!-- Joint 4: Wrist (Pitch) & Gripper -->
   <link name="gripper_link">
     <visual>
-      <origin xyz="0 0 0.04" rpy="0 0 0"/>
+      <origin xyz="0 0 0.05" rpy="0 0 0"/>
       <geometry>
-        <box size="0.05 0.04 0.08"/>
+        <box size="0.05 0.04 0.10"/>
       </geometry>
       <material name="red">
         <color rgba="0.9 0.1 0.1 1.0"/>
       </material>
     </visual>
+    <collision>
+      <origin xyz="0 0 0.05" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.05 0.04 0.10"/>
+      </geometry>
+    </collision>
+    <inertial>
+      <mass value="0.25"/>
+      <origin xyz="0 0 0.05" rpy="0 0 0"/>
+      <inertia ixx="0.0003" ixy="0" ixz="0" iyy="0.0003" iyz="0" izz="0.0002"/>
+    </inertial>
   </link>
   <joint name="arm_joint_4" type="revolute">
     <parent link="arm_link_3"/>
     <child link="gripper_link"/>
-    <origin xyz="0 0 0.10" rpy="0 0 0"/>
+    <origin xyz="0 0 0.15" rpy="0 0 0"/>
     <axis xyz="0 1 0"/>
     <limit lower="-1.57" upper="1.57" effort="2.0" velocity="1.0"/>
   </joint>
+
+  <!-- ================= GAZEBO HARMONIC SENSORS & PLUGINS ================= -->
+
+  <!-- RPLIDAR 2D SENSOR -->
+  <gazebo reference="lidar_link">
+    <sensor name="lidar" type="gpu_lidar">
+      <always_on>true</always_on>
+      <update_rate>10</update_rate>
+      <visualize>false</visualize>
+      <topic>scan</topic>
+      <ray>
+        <scan>
+          <horizontal>
+            <samples>360</samples>
+            <resolution>1</resolution>
+            <min_angle>-3.14159</min_angle>
+            <max_angle>3.14159</max_angle>
+          </horizontal>
+        </scan>
+        <range>
+          <min>0.15</min>
+          <max>12.0</max>
+          <resolution>0.01</resolution>
+        </range>
+      </ray>
+    </sensor>
+  </gazebo>
+
+  <!-- BNO085 IMU SENSOR -->
+  <gazebo reference="imu_link">
+    <sensor name="imu" type="imu">
+      <always_on>true</always_on>
+      <update_rate>100</update_rate>
+      <visualize>false</visualize>
+      <topic>imu/data</topic>
+    </sensor>
+  </gazebo>
+
+  <!-- CHASSIS CAMERA SENSOR -->
+  <gazebo reference="camera_link">
+    <sensor name="camera" type="camera">
+      <always_on>true</always_on>
+      <update_rate>30</update_rate>
+      <visualize>false</visualize>
+      <topic>camera/image_raw</topic>
+      <camera>
+        <!-- 102 deg diagonal FOV for Raspberry Pi Camera Module 3 Wide -->
+        <horizontal_fov>1.48</horizontal_fov>
+        <image>
+          <width>640</width>
+          <height>480</height>
+          <format>R8G8B8</format>
+        </image>
+        <clip>
+          <near>0.05</near>
+          <far>25.0</far>
+        </clip>
+      </camera>
+    </sensor>
+  </gazebo>
+
+  <!-- 6WD DIFFERENTIAL/SKID-STEER DRIVE CONTROLLER -->
+  <gazebo>
+    <plugin filename="gz-sim-diff-drive-system" name="gz::sim::systems::DiffDrive">
+      <left_joint>wheel_fl_joint</left_joint>
+      <left_joint>wheel_ml_joint</left_joint>
+      <left_joint>wheel_rl_joint</left_joint>
+      <right_joint>wheel_fr_joint</right_joint>
+      <right_joint>wheel_mr_joint</right_joint>
+      <right_joint>wheel_rr_joint</right_joint>
+      <wheel_separation>${track_width}</wheel_separation>
+      <wheel_radius>${wheel_radius}</wheel_radius>
+      <topic>cmd_vel</topic>
+      <odom_topic>model/igvc_rover/odometry</odom_topic>
+      <tf_topic>model/igvc_rover/tf</tf_topic>
+      <frame_id>odom</frame_id>
+      <child_frame_id>base_footprint</child_frame_id>
+      <max_linear_acceleration>1.5</max_linear_acceleration>
+      <max_angular_acceleration>2.0</max_angular_acceleration>
+    </plugin>
+  </gazebo>
+
+  <!-- JOINT STATE PUBLISHER -->
+  <gazebo>
+    <plugin filename="gz-sim-joint-state-publisher-system" name="gz::sim::systems::JointStatePublisher">
+      <topic>joint_states</topic>
+    </plugin>
+  </gazebo>
 
 </robot>
