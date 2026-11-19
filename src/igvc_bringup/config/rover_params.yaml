@@ -35,10 +35,18 @@
     serial_timeout_ms: 20
 
     # ----------------------------------------------------
-    # RPLiDAR 2D Laser Scanner Configuration
+    # RPLiDAR 2D Laser Scanner Configuration (Slamtec sllidar_ros2)
     # ----------------------------------------------------
+    channel_type: "serial"
+    serial_port: "/dev/ttyRPLIDAR"
+    serial_baudrate: 460800          # RPLiDAR C1 / R2 default baud (A1=115200, A2=256000)
+    frame_id: "lidar_link"
+    inverted: false
+    angle_compensate: true
+    scan_mode: "Standard"
+    scan_frequency: 10.0
     lidar_serial_port: "/dev/ttyRPLIDAR"
-    lidar_baud_rate: 460800          # RPLiDAR C1 / R2 default baud
+    lidar_baud_rate: 460800
     lidar_frame_id: "lidar_link"
     lidar_min_range: 0.15            # meters
     lidar_max_range: 12.0            # meters

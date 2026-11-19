@@ -28,6 +28,12 @@ def generate_launch_description():
         description='Source of IMU data: serial (ESP32 bridge) or i2c (RPi 5 direct hardware I2C)'
     )
 
+    lidar_driver_arg = DeclareLaunchArgument(
+        'lidar_driver',
+        default_value='sllidar',
+        description='LiDAR driver package: sllidar (official Slamtec sllidar_ros2) or rplidar (legacy rplidar_ros)'
+    )
+
     # BNO085 Direct I2C Driver Node (active when imu_source == 'i2c')
     bno085_i2c_node = Node(
         package='igvc_localization',
@@ -40,7 +46,28 @@ def generate_launch_description():
         respawn_delay=2.0
     )
 
-    # 1. RPLiDAR Driver Node
+    # 1a. Slamtec Official Modern ROS 2 Driver (sllidar_ros2)
+    sllidar_node = Node(
+        package='sllidar_ros2',
+        executable='sllidar_node',
+        name='sllidar_node',
+        output='screen',
+        parameters=[LaunchConfiguration('params_file'), {
+            'channel_type': 'serial',
+            'serial_port': '/dev/ttyRPLIDAR',
+            'serial_baudrate': 460800,
+            'frame_id': 'lidar_link',
+            'inverted': False,
+            'angle_compensate': True,
+            'scan_mode': 'Standard',
+            'scan_frequency': 10.0
+        }],
+        condition=LaunchConfigurationEquals('lidar_driver', 'sllidar'),
+        respawn=True,
+        respawn_delay=2.0
+    )
+
+    # 1b. Legacy RPLiDAR Driver Fallback (rplidar_ros)
     rplidar_node = Node(
         package='rplidar_ros',
         executable='rplidar_node',
@@ -55,6 +82,7 @@ def generate_launch_description():
             'angle_compensate': True,
             'scan_mode': 'Standard'
         }],
+        condition=LaunchConfigurationEquals('lidar_driver', 'rplidar'),
         respawn=True,
         respawn_delay=2.0
     )
@@ -92,6 +120,8 @@ def generate_launch_description():
         params_arg,
         use_sim_time_arg,
         imu_source_arg,
+        lidar_driver_arg,
+        sllidar_node,
         rplidar_node,
         bno085_i2c_node,
         camera_node,
