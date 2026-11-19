@@ -71,25 +71,29 @@ class SLlidarNode : public rclcpp::Node
         this->declare_parameter<int>("tcp_port", 20108);
         this->declare_parameter<std::string>("udp_ip","192.168.11.2");
         this->declare_parameter<int>("udp_port",8089);
-        this->declare_parameter<std::string>("serial_port", "/dev/ttyUSB0");
-        this->declare_parameter<int>("serial_baudrate",1000000);
-        this->declare_parameter<std::string>("frame_id","laser_frame");
+        this->declare_parameter<std::string>("serial_port", "/dev/rplidar");
+        this->declare_parameter<int>("serial_baudrate", 460800);
+        this->declare_parameter<std::string>("frame_id", "lidar_link");
         this->declare_parameter<bool>("inverted", false);
         this->declare_parameter<bool>("angle_compensate", false);
         this->declare_parameter<std::string>("scan_mode",std::string());
         this->declare_parameter<float>("scan_frequency",10);
+        this->declare_parameter<float>("angle_min_deg", 0.0f);
+        this->declare_parameter<float>("angle_max_deg", 360.0f);
         
         this->get_parameter_or<std::string>("channel_type", channel_type, "serial");
         this->get_parameter_or<std::string>("tcp_ip", tcp_ip, "192.168.0.7"); 
         this->get_parameter_or<int>("tcp_port", tcp_port, 20108);
         this->get_parameter_or<std::string>("udp_ip", udp_ip, "192.168.11.2"); 
         this->get_parameter_or<int>("udp_port", udp_port, 8089);
-        this->get_parameter_or<std::string>("serial_port", serial_port, "/dev/ttyUSB0"); 
-        this->get_parameter_or<int>("serial_baudrate", serial_baudrate, 1000000/*256000*/);//ros run for A1 A2, change to 256000 if A3
-        this->get_parameter_or<std::string>("frame_id", frame_id, "laser_frame");
+        this->get_parameter_or<std::string>("serial_port", serial_port, "/dev/rplidar"); 
+        this->get_parameter_or<int>("serial_baudrate", serial_baudrate, 460800);
+        this->get_parameter_or<std::string>("frame_id", frame_id, "lidar_link");
         this->get_parameter_or<bool>("inverted", inverted, false);
         this->get_parameter_or<bool>("angle_compensate", angle_compensate, false);
         this->get_parameter_or<std::string>("scan_mode", scan_mode, std::string());
+        this->get_parameter_or<float>("angle_min_deg", angle_min_deg, 0.0f);
+        this->get_parameter_or<float>("angle_max_deg", angle_max_deg, 360.0f);
         if(channel_type == "udp")
             this->get_parameter_or<float>("scan_frequency", scan_frequency, 20.0);
         else
@@ -196,6 +200,15 @@ class SLlidarNode : public rclcpp::Node
     static float getAngle(const sl_lidar_response_measurement_node_hq_t& node)
     {
         return node.angle_z_q14 * 90.f / 16384.f;
+    }
+
+    bool is_angle_in_range(float angle_deg) const
+    {
+        if (angle_min_deg <= angle_max_deg) {
+            return (angle_deg >= angle_min_deg && angle_deg <= angle_max_deg);
+        } else {
+            return (angle_deg >= angle_min_deg || angle_deg <= angle_max_deg);
+        }
     }
 
     void publish_scan(rclcpp::Publisher<sensor_msgs::msg::LaserScan>::SharedPtr& pub,
@@ -380,6 +393,9 @@ public:
                         for( ; i < count; i++ ) {
                             if (nodes[i].dist_mm_q2 != 0) {
                                 float angle = getAngle(nodes[i]);
+                                if (!is_angle_in_range(angle)) {
+                                    continue;
+                                }
                                 int angle_value = (int)(angle * angle_compensate_multiple);
                                 if ((angle_value - angle_compensate_offset) < 0) angle_compensate_offset = angle_value;
                                 for (j = 0; j < angle_compensate_multiple; j++) {
@@ -409,6 +425,15 @@ public:
                         i = count -1;
                         while (nodes[i--].dist_mm_q2 == 0);
                         end_node = i+1;
+
+                        for (int k = start_node; k <= end_node; k++) {
+                            if (nodes[k].dist_mm_q2 != 0) {
+                                float angle = getAngle(nodes[k]);
+                                if (!is_angle_in_range(angle)) {
+                                    nodes[k].dist_mm_q2 = 0;
+                                }
+                            }
+                        }
 
                         angle_min = DEG2RAD(getAngle(nodes[start_node]));
                         angle_max = DEG2RAD(getAngle(nodes[end_node]));
@@ -460,6 +485,8 @@ public:
     size_t angle_compensate_multiple = 1;//it stand of angle compensate at per 1 degree
     std::string scan_mode;
     float scan_frequency;
+    float angle_min_deg = 0.0f;
+    float angle_max_deg = 360.0f;
 
     ILidarDriver * drv;    
 };

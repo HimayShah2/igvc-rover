@@ -12,12 +12,14 @@ from launch_ros.actions import Node
 
 def generate_launch_description():
     channel_type =  LaunchConfiguration('channel_type', default='serial')
-    serial_port = LaunchConfiguration('serial_port', default='/dev/ttyUSB0')
+    serial_port = LaunchConfiguration('serial_port', default='/dev/rplidar')
     serial_baudrate = LaunchConfiguration('serial_baudrate', default='460800')
-    frame_id = LaunchConfiguration('frame_id', default='laser')
+    frame_id = LaunchConfiguration('frame_id', default='lidar_link')
     inverted = LaunchConfiguration('inverted', default='false')
     angle_compensate = LaunchConfiguration('angle_compensate', default='true')
     scan_mode = LaunchConfiguration('scan_mode', default='Standard')
+    angle_min_deg = LaunchConfiguration('angle_min_deg', default='0.0')
+    angle_max_deg = LaunchConfiguration('angle_max_deg', default='360.0')
 
     return LaunchDescription([
         DeclareLaunchArgument(
@@ -28,7 +30,7 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'serial_port',
             default_value=serial_port,
-            description='Specifying usb port to connected lidar'),
+            description='Specifying usb port to connected lidar (/dev/rplidar)'),
 
         DeclareLaunchArgument(
             'serial_baudrate',
@@ -38,7 +40,7 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'frame_id',
             default_value=frame_id,
-            description='Specifying frame_id of lidar'),
+            description='Specifying frame_id of lidar (lidar_link)'),
 
         DeclareLaunchArgument(
             'inverted',
@@ -55,6 +57,16 @@ def generate_launch_description():
             default_value=scan_mode,
             description='Specifying scan mode of lidar'),
 
+        DeclareLaunchArgument(
+            'angle_min_deg',
+            default_value=angle_min_deg,
+            description='Specifying minimum scan angle limit in degrees'),
+
+        DeclareLaunchArgument(
+            'angle_max_deg',
+            default_value=angle_max_deg,
+            description='Specifying maximum scan angle limit in degrees'),
+
         Node(
             package='sllidar_ros2',
             executable='sllidar_node',
@@ -65,7 +77,9 @@ def generate_launch_description():
                          'frame_id': frame_id,
                          'inverted': inverted, 
                          'angle_compensate': angle_compensate, 
-                         'scan_mode': scan_mode}],
+                         'scan_mode': scan_mode,
+                         'angle_min_deg': angle_min_deg,
+                         'angle_max_deg': angle_max_deg}],
             output='screen'),
     ])
 
