@@ -374,10 +374,52 @@
     </plugin>
   </gazebo>
 
-  <!-- JOINT STATE PUBLISHER -->
+  <!-- 4-DOF ARM JOINT POSITION CONTROLLERS -->
   <gazebo>
-    <plugin filename="gz-sim-joint-state-publisher-system" name="gz::sim::systems::JointStatePublisher">
-      <topic>joint_states</topic>
+    <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
+      <joint_name>arm_joint_1</joint_name>
+      <topic>/arm/joint_1/cmd_pos</topic>
+      <p_gain>100.0</p_gain>
+      <i_gain>1.0</i_gain>
+      <d_gain>5.0</d_gain>
+      <i_max>10.0</i_max>
+      <i_min>-10.0</i_min>
+    </plugin>
+  </gazebo>
+
+  <gazebo>
+    <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
+      <joint_name>arm_joint_2</joint_name>
+      <topic>/arm/joint_2/cmd_pos</topic>
+      <p_gain>150.0</p_gain>
+      <i_gain>2.0</i_gain>
+      <d_gain>10.0</d_gain>
+      <i_max>15.0</i_max>
+      <i_min>-15.0</i_min>
+    </plugin>
+  </gazebo>
+
+  <gazebo>
+    <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
+      <joint_name>arm_joint_3</joint_name>
+      <topic>/arm/joint_3/cmd_pos</topic>
+      <p_gain>100.0</p_gain>
+      <i_gain>1.0</i_gain>
+      <d_gain>5.0</d_gain>
+      <i_max>10.0</i_max>
+      <i_min>-10.0</i_min>
+    </plugin>
+  </gazebo>
+
+  <gazebo>
+    <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
+      <joint_name>arm_joint_4</joint_name>
+      <topic>/arm/joint_4/cmd_pos</topic>
+      <p_gain>50.0</p_gain>
+      <i_gain>0.5</i_gain>
+      <d_gain>2.0</d_gain>
+      <i_max>5.0</i_max>
+      <i_min>-5.0</i_min>
     </plugin>
   </gazebo>
 

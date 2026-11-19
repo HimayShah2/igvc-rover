@@ -3,6 +3,7 @@ import rclpy
 from rclpy.node import Node
 from nav_msgs.msg import Odometry
 from sensor_msgs.msg import JointState
+from std_msgs.msg import Float64
 from igvc_msgs.msg import EncoderState, ArmCommand, ArmFeedback
 
 
@@ -49,9 +50,13 @@ class SimulatedESP32BridgeNode(Node):
         self.arm_cmd_sub = self.create_subscription(
             ArmCommand, '/arm_cmd', self.arm_cmd_callback, 10)
 
-        # Publishers
         self.enc_pub = self.create_publisher(EncoderState, '/encoder_state', 10)
         self.arm_fb_pub = self.create_publisher(ArmFeedback, '/arm_feedback', 10)
+
+        # Gazebo joint position controller publishers
+        self.gz_arm_pubs = [
+            self.create_publisher(Float64, f'/arm/joint_{i}/cmd_pos', 10) for i in range(1, 5)
+        ]
 
         # 50 Hz Encoder Loop
         self.enc_timer = self.create_timer(0.02, self.publish_encoder_state)
@@ -105,6 +110,12 @@ class SimulatedESP32BridgeNode(Node):
         arm_fb.gripper_state = self.gripper_closed
         arm_fb.grip_current = 0.85 if self.gripper_closed else 0.10  # Amps
         self.arm_fb_pub.publish(arm_fb)
+
+        # Send current interpolated positions to Gazebo JointPositionControllers
+        for i in range(4):
+            f_msg = Float64()
+            f_msg.data = float(self.arm_positions[i])
+            self.gz_arm_pubs[i].publish(f_msg)
 
 
 def main(args=None):

@@ -21,6 +21,7 @@ setup(
         'console_scripts': [
             'serial_bridge_node = igvc_control.serial_bridge_node:main',
             'arm_ik_solver_node = igvc_control.arm_ik_solver_node:main',
+            'arm_manipulator_node = igvc_control.arm_manipulator_node:main',
         ],
     },
 )

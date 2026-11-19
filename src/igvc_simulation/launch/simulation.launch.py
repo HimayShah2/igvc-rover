@@ -13,11 +13,13 @@ def generate_launch_description():
     pkg_sim = get_package_share_directory('igvc_simulation')
     pkg_desc = get_package_share_directory('igvc_description')
     pkg_ros_gz_sim = get_package_share_directory('ros_gz_sim')
+    pkg_bringup = get_package_share_directory('igvc_bringup')
 
     # Paths
     world_file = os.path.join(pkg_sim, 'worlds', 'igvc_arena.sdf')
     xacro_file = os.path.join(pkg_desc, 'urdf', 'rover.urdf.xacro')
     bridge_config = os.path.join(pkg_sim, 'config', 'ros_gz_bridge.yaml')
+    checkpoint_map = os.path.join(pkg_bringup, 'config', 'checkpoint_map.yaml')
 
     # Process Xacro into robot_description XML
     doc = xacro.process_file(xacro_file)
@@ -144,6 +146,42 @@ def generate_launch_description():
         condition=IfCondition(start_stack),
     )
 
+    arm_manipulator = Node(
+        package='igvc_control',
+        executable='arm_manipulator_node',
+        name='arm_manipulator_node',
+        output='screen',
+        parameters=[{'use_sim_time': True}],
+        condition=IfCondition(start_stack),
+    )
+
+    camera_node = Node(
+        package='igvc_perception',
+        executable='camera_node',
+        name='camera_node',
+        output='screen',
+        parameters=[{'use_sim_time': True}],
+        condition=IfCondition(start_stack),
+    )
+
+    checkpoint_correction = Node(
+        package='igvc_localization',
+        executable='checkpoint_correction_node',
+        name='checkpoint_correction_node',
+        output='screen',
+        parameters=[{'use_sim_time': True, 'checkpoint_file': checkpoint_map}],
+        condition=IfCondition(start_stack),
+    )
+
+    slip_detector = Node(
+        package='igvc_localization',
+        executable='slip_detector_node',
+        name='slip_detector_node',
+        output='screen',
+        parameters=[{'use_sim_time': True}],
+        condition=IfCondition(start_stack),
+    )
+
     return LaunchDescription([
         declare_gui,
         declare_stack,
@@ -153,9 +191,13 @@ def generate_launch_description():
         bridge,
         esp32_bridge,
         pose_estimator,
+        checkpoint_correction,
+        slip_detector,
+        camera_node,
         lidar_obstacle,
         dynamic_obstacle,
         local_planner,
         task_fsm,
         arm_ik,
+        arm_manipulator,
     ])
