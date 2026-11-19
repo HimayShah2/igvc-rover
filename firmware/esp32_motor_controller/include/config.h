@@ -12,6 +12,7 @@ const float TICKS_PER_METER = CPR / (2.0f * PI * WHEEL_RADIUS);
 
 // ================= MOTOR DRIVE PINS (BTS7960 Dual H-Bridge) =================
 // 6 Motors: Bank Left (M1, M2, M3), Bank Right (M4, M5, M6)
+// Driven by 20 kHz LEDC PWM (8-bit resolution: 0-255)
 #define M1_PWM_R 25
 #define M1_PWM_L 26
 #define M2_PWM_R 27
@@ -26,41 +27,30 @@ const float TICKS_PER_METER = CPR / (2.0f * PI * WHEEL_RADIUS);
 #define M6_PWM_R 21
 #define M6_PWM_L 22
 
-// ================= ENCODER INPUT PINS =================
-// Channel A and B for quadrature direction sensing
-#define ENC1_A 34
+// ================= ENCODER INPUT PINS (6x Quadrature Channels) =================
+// Dual-channel (A + B) for bidirectional rotation sensing
+#define ENC1_A 34  // Left Front (Input-only pin)
 #define ENC1_B 35
-#define ENC2_A 32
+#define ENC2_A 32  // Left Middle
 #define ENC2_B 33
-#define ENC3_A 4
+#define ENC3_A 4   // Left Rear
 #define ENC3_B 16
 
-#define ENC4_A 18
+#define ENC4_A 18  // Right Front
 #define ENC4_B 19
-#define ENC5_A 23
+#define ENC5_A 23  // Right Middle
 #define ENC5_B 0
+#define ENC6_A 36  // Right Rear (Input-only VP pin)
+#define ENC6_B 39  // Right Rear (Input-only VN pin)
 
-// ================= 4-DOF MANIPULATOR & GRIPPER SERVO PINS =================
-// MG996R Metal-Gear Servos (50 Hz PWM via LEDC)
-#define SERVO_WAIST_PIN    1
-#define SERVO_SHOULDER_PIN 3
-#define SERVO_ELBOW_PIN    6  // Remappable to available GPIO or I2C PCA9685
-#define SERVO_WRIST_PIN    7
-#define SERVO_GRIPPER_PIN  8
-
-// Analog ADC Current Sensor for Gripper Stall / Force Closure (Input-only Pin 36)
-#define CURRENT_SENSE_PIN  36
-
-// Hardware E-Stop pin (Active LOW, internal/external pull-up, Input-only Pin 39)
+// ================= SAFETY & WATCHDOG =================
+// Hardware E-Stop pin (Active LOW, pulled HIGH externally, Pin 39 or dedicated switch)
+// Per AGENTS.md Section 5: 500ms failsafe watchdog
 #define ESTOP_PIN          39
 #define PIN_ESTOP          ESTOP_PIN
-
-// Watchdog timeout in milliseconds per AGENTS.md Section 5
 #define WATCHDOG_TIMEOUT_MS 500
 
-// ================= PROTOCOL CONSTANTS =================
+// Protocol Message IDs (AGENTS.md Section 5)
 #define PROTOCOL_START_BYTE 0xAA
 #define MSG_ENCODER_STATE   0x01
-#define MSG_ARM_FEEDBACK    0x02
 #define MSG_CMD_VEL         0x10
-#define MSG_ARM_CMD         0x11

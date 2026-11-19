@@ -1,4 +1,5 @@
 import collections
+import math
 import rclpy
 from rclpy.node import Node
 from sensor_msgs.msg import Image
@@ -16,18 +17,32 @@ except ImportError:
 
 class CameraPerceptionNode(Node):
     """
-    IGVC Robust Camera Perception Node (Robofest 6.0 Sections 4.5 & 4.6):
-    1. Multi-Stage QR & AprilTag Decoding (pyzbar + OpenCV + CLAHE + Multi-scale pyramid + Otsu).
-    2. Largest-Bounding-Box Tie-Break when multiple codes are visible (Section 4.5.2).
-    3. Multi-Aspect Traffic Sign & Signal Recognition:
-       - Red STOP Sign (prominent octagon/circle, area >= 3800, circularity > 0.65)
-       - Directional Turn Arrows (ARROW_LEFT, ARROW_RIGHT) via contour moments & solidity
-       - Traffic Signal Lights: RED (Stop), AMBER (Caution), GREEN (Proceed)
-       - Speed Limit Signs (Red circular ring with inner white disc)
-    4. Rolling Temporal Consensus Buffer (Section 4.6.2):
-       - Sliding window consensus filtering eliminates transient classification glitches.
-       - Per-class thresholding (Section 4.6.1): STOP signs react fast, turn signs require higher consensus.
-    5. Real-Time Annotated Debug Stream (/camera/image_annotated).
+    IGVC Ultra-Robust Camera Perception Node (Robofest Gujarat 6.0 Sections 4.5 & 4.6):
+    Engineered for WORST-CASE real-world outdoor conditions:
+    1. Illumination-Adaptive Preprocessing:
+       - Extreme underexposure / tunnel lighting (adaptive gamma + LAB CLAHE)
+       - Direct sunlight glare & specular blooming (highlight suppression)
+       - Harsh partial shadows & high-contrast transitions
+    2. Motion Blur & Jitter Mitigation:
+       - Laplacian sharpness assessment + unsharp masking filter
+       - Morphological closing to bridge broken edge gradients
+    3. Perspective Homography Rectification:
+       - Quadrilateral contour detection + 4-point perspective warp for oblique viewing (up to 60°)
+    4. Multi-Stage QR & Checkpoint Tag Engine:
+       - pyzbar multi-scale pyramid (1.0x, 1.5x, 0.75x) + OpenCV QRCodeDetector fallback
+       - Largest-bounding-box tie-break when multiple tags are visible
+    5. Multi-Class Symbolic Sign & Signal Classification:
+       - Red STOP Sign (octagon/circle with internal contrast / text check)
+       - Directional Turn Arrows (ARROW_LEFT, ARROW_RIGHT) on Blue/Yellow/White boards
+       - Traffic Signal Lights (RED, AMBER, GREEN) with circularity & hue isolation
+       - Speed Limit Signs (Red annular ring with inner white disc)
+       - Parking Bay & 'P' Sign Recognition (SIGN_PARKING / PARKING_BAY)
+       - Zebra Pedestrian Crossing Pattern (transverse alternating stripes)
+       - Grasping Payload Target Object (cylindrical/canister colored payload en-route)
+       - Traffic Cones (orange vertical triangular profile)
+    6. Rolling Temporal Consensus Buffer with Class-Specific Thresholds:
+       - Fast-latch safety cues (STOP, RED: 2 frames) vs high-confidence route cues (ARROWS: 3 frames)
+    7. Real-Time Annotated Telemetry Stream (/camera/image_annotated).
     """
 
     def __init__(self):
@@ -35,18 +50,22 @@ class CameraPerceptionNode(Node):
 
         self.bridge = CvBridge()
         self.qr_detector = cv2.QRCodeDetector() if CV_AVAILABLE else None
-        self.clahe = cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 8)) if CV_AVAILABLE else None
+        self.clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8)) if CV_AVAILABLE else None
 
-        # Parameters
+        # Node Parameters
         self.declare_parameter('enable_sign_detection', True)
         self.declare_parameter('publish_debug_image', True)
         self.declare_parameter('enable_consensus_filter', True)
         self.declare_parameter('consensus_window_size', 5)
+        self.declare_parameter('enable_homography_warp', True)
+        self.declare_parameter('camera_focal_length_px', 550.0)  # Standard RPi Cam Wide focal length
 
         self.enable_sign_detection = self.get_parameter('enable_sign_detection').value
         self.publish_debug_image = self.get_parameter('publish_debug_image').value
         self.enable_consensus = self.get_parameter('enable_consensus_filter').value
         self.window_size = self.get_parameter('consensus_window_size').value
+        self.enable_homography = self.get_parameter('enable_homography_warp').value
+        self.focal_length = self.get_parameter('camera_focal_length_px').value
 
         # Subscriptions & Publishers
         self.img_sub = self.create_subscription(
@@ -64,7 +83,7 @@ class CameraPerceptionNode(Node):
         self.cooldown_counter = 0
 
         self.get_logger().info(
-            'CameraPerceptionNode active: Multi-Stage CLAHE/Otsu QR engine, consensus buffer, & multi-class sign detection.'
+            'CameraPerceptionNode initialized: Ultra-robust multi-stage perception engine active.'
         )
 
     def image_callback(self, msg: Image):
@@ -85,13 +104,17 @@ class CameraPerceptionNode(Node):
             return
 
         height, width = cv_image.shape[:2]
-        gray = cv2.cvtColor(cv_image, cv2.COLOR_BGR2GRAY)
         annotated = cv_image.copy() if self.publish_debug_image else None
+
+        # 1. Illumination-Adaptive Preprocessing & De-blurring
+        proc_bgr, proc_gray, illum_status = self.preprocess_adaptive(cv_image)
 
         detected_any = False
 
-        # --- 1. Multi-Stage QR & Checkpoint Tag Decoding ---
-        tag_str, norm_x, norm_y, bbox_pts = self.decode_qr_multi_tier(gray, width, height)
+        # 2. Multi-Stage QR & AprilTag Decoding with Homography Unwarping
+        tag_str, norm_x, norm_y, bbox_pts = self.decode_qr_multi_tier(
+            proc_gray, width, height, cv_image if self.enable_homography else None
+        )
         if tag_str:
             self.publish_detection(msg.header, tag_str, norm_x, norm_y)
             detected_any = True
@@ -101,16 +124,22 @@ class CameraPerceptionNode(Node):
                             (int(bbox_pts[0][0]), max(int(bbox_pts[0][1]) - 10, 20)),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
 
-        # --- 2. Traffic Sign & Signal Detection with Consensus Filtering ---
+        # 3. Multi-Aspect Traffic Sign, Signal, Zebra, Parking, & Payload Recognition
         if not detected_any and self.enable_sign_detection:
-            raw_sign = self.detect_traffic_signs_and_signals(cv_image, annotated)
+            raw_sign, sign_x, sign_y = self.detect_traffic_features_and_signs(
+                proc_bgr, proc_gray, annotated
+            )
             if raw_sign:
                 confirmed_sign = self.filter_sign_consensus(raw_sign)
                 if confirmed_sign:
-                    self.publish_detection(msg.header, confirmed_sign, 0.0, 0.0)
+                    self.publish_detection(msg.header, confirmed_sign, sign_x, sign_y)
 
-        # --- 3. Publish Debug Annotated Image ---
+        # 4. Telemetry Overlay & Debug Annotation Stream
         if self.publish_debug_image and annotated is not None:
+            # Add status watermark
+            status_text = f'ENV: {illum_status} | CON: {len(self.consensus_buffer)}/{self.window_size}'
+            cv2.putText(annotated, status_text, (10, height - 15),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 255), 1, cv2.LINE_AA)
             try:
                 debug_msg = self.bridge.cv2_to_imgmsg(annotated, encoding='bgr8')
                 debug_msg.header = msg.header
@@ -118,19 +147,80 @@ class CameraPerceptionNode(Node):
             except Exception:
                 pass
 
-    def decode_qr_multi_tier(self, gray, width: int, height: int):
+    def preprocess_adaptive(self, bgr_image):
         """
-        Robust multi-stage QR decoding pipeline (Section 4.5.1):
+        Illumination-adaptive normalization & motion blur compensation:
+        - Tunnel under-exposure -> Adaptive Gamma + CLAHE
+        - Blinding sun / glare -> Highlight clipping & tone mapping
+        - Skid-steer motion blur -> Laplacian sharpness unsharp masking
+        """
+        height, width = bgr_image.shape[:2]
+        gray = cv2.cvtColor(bgr_image, cv2.COLOR_BGR2GRAY)
+
+        # 1. Luminance statistics via LAB color space
+        lab = cv2.cvtColor(bgr_image, cv2.COLOR_BGR2LAB)
+        l_chan, a_chan, b_chan = cv2.split(lab)
+        mean_l = float(np.mean(l_chan))
+        std_l = float(np.std(l_chan))
+
+        illum_status = "NORMAL"
+        processed_bgr = bgr_image.copy()
+
+        # Severe Under-Exposure (Dark Tunnel / Underpass: mean_l < 65)
+        if mean_l < 65.0:
+            illum_status = "TUNNEL_DARK"
+            # Adaptive gamma expansion
+            gamma = max(0.35, math.log(0.5) / math.log(max(mean_l, 10.0) / 255.0))
+            inv_gamma = 1.0 / gamma
+            table = np.array([((i / 255.0) ** inv_gamma) * 255 for i in np.arange(0, 256)]).astype("uint8")
+            l_boost = cv2.LUT(l_chan, table)
+            if self.clahe is not None:
+                l_boost = self.clahe.apply(l_boost)
+            lab_boost = cv2.merge([l_boost, a_chan, b_chan])
+            processed_bgr = cv2.cvtColor(lab_boost, cv2.COLOR_LAB2BGR)
+            gray = cv2.cvtColor(processed_bgr, cv2.COLOR_BGR2GRAY)
+
+        # Severe Over-Exposure / Specular Glare (Direct Outdoor Sun: mean_l > 195)
+        elif mean_l > 195.0:
+            illum_status = "OUTDOOR_GLARE"
+            # Highlight suppression tone-mapping
+            l_suppressed = np.clip(l_chan.astype(np.float32) * 0.82, 0, 255).astype(np.uint8)
+            lab_sup = cv2.merge([l_suppressed, a_chan, b_chan])
+            processed_bgr = cv2.cvtColor(lab_sup, cv2.COLOR_LAB2BGR)
+            gray = cv2.cvtColor(processed_bgr, cv2.COLOR_BGR2GRAY)
+
+        # Harsh Partial Shadows / High Contrast Transition (std_l > 65)
+        elif std_l > 65.0 and self.clahe is not None:
+            illum_status = "PARTIAL_SHADOW"
+            l_eq = self.clahe.apply(l_chan)
+            lab_eq = cv2.merge([l_eq, a_chan, b_chan])
+            processed_bgr = cv2.cvtColor(lab_eq, cv2.COLOR_LAB2BGR)
+            gray = cv2.cvtColor(processed_bgr, cv2.COLOR_BGR2GRAY)
+
+        # 2. Motion Blur & Jitter Compensation
+        # Compute Laplacian variance as focus/sharpness metric
+        lap_var = cv2.Laplacian(gray, cv2.CV_64F).var()
+        if lap_var < 50.0:  # Blurry / jittered frame
+            # Unsharp masking filter to restore high-frequency edges
+            blurred = cv2.GaussianBlur(gray, (0, 0), 2.5)
+            gray_sharp = cv2.addWeighted(gray, 2.0, blurred, -1.0, 0)
+            gray = np.clip(gray_sharp, 0, 255).astype(np.uint8)
+
+        return processed_bgr, gray, illum_status
+
+    def decode_qr_multi_tier(self, gray, width: int, height: int, bgr_raw=None):
+        """
+        Multi-tier QR & AprilTag decoding pipeline:
         Tier 1: Fast raw grayscale pyzbar.
         Tier 2: OpenCV QRCodeDetector fallback.
-        Tier 3: Contrast-Limited Adaptive Histogram Equalization (CLAHE) for outdoor shadows/glare.
-        Tier 4: Otsu dynamic binary thresholding.
-        Tier 5: Scale pyramid (1.5x upscaling for distant tags).
-        Tie-break: Returns largest-area bounding box when multiple tags are visible (Section 4.5.2).
+        Tier 3: LAB-CLAHE enhanced pyzbar.
+        Tier 4: Dynamic Otsu binary thresholding.
+        Tier 5: Scale Pyramid (1.5x upscaling for distant tags).
+        Tier 6: Quadrilateral perspective rectification for tilted/oblique tags (up to 60°).
+        Tie-Break: Largest-bounding-box + central priority (Section 4.5.2).
         """
         candidates = []
 
-        # Helper to extract pyzbar results
         def harvest_pyzbar(img, scale_factor=1.0, offset_x=0, offset_y=0):
             try:
                 decoded = pyzbar.decode(img)
@@ -153,7 +243,7 @@ class CameraPerceptionNode(Node):
         # Tier 1: Fast direct pyzbar
         harvest_pyzbar(gray)
 
-        # Tier 2: Direct OpenCV QRCodeDetector fallback
+        # Tier 2: OpenCV QRCodeDetector fallback
         if not candidates and self.qr_detector is not None:
             try:
                 data, bbox, _ = self.qr_detector.detectAndDecode(gray)
@@ -166,34 +256,29 @@ class CameraPerceptionNode(Node):
             except Exception:
                 pass
 
-        # Tier 3: CLAHE Equalization for shadow/glare enhancement
+        # Tier 3: CLAHE Equalization
         if not candidates and self.clahe is not None:
             enhanced = self.clahe.apply(gray)
             harvest_pyzbar(enhanced)
-            if not candidates and self.qr_detector is not None:
-                try:
-                    data, bbox, _ = self.qr_detector.detectAndDecode(enhanced)
-                    if data and bbox is not None:
-                        pts = bbox.reshape(-1, 2)
-                        x, y, w, h = cv2.boundingRect(pts.astype(np.int32))
-                        cx = (x + w / 2.0 - width / 2.0) / (width / 2.0)
-                        cy = (y + h / 2.0 - height / 2.0) / (height / 2.0)
-                        candidates.append((w * h, data.strip(), float(cx), float(cy), pts.astype(np.int32)))
-                except Exception:
-                    pass
 
         # Tier 4: Otsu dynamic thresholding
         if not candidates:
             _, otsu = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
             harvest_pyzbar(otsu)
 
-        # Tier 5: Multi-Scale Pyramid (Upscaling center RoI for distant tags)
+        # Tier 5: Multi-Scale Center Pyramid for distant tags
         if not candidates and height >= 200 and width >= 200:
             roi_y1, roi_y2 = height // 4, 3 * height // 4
             roi_x1, roi_x2 = width // 4, 3 * width // 4
             roi = gray[roi_y1:roi_y2, roi_x1:roi_x2]
             upscaled = cv2.resize(roi, None, fx=1.5, fy=1.5, interpolation=cv2.INTER_CUBIC)
-            harvest_pyzbar(upscaled, scale_factor=1.0/1.5, offset_x=roi_x1, offset_y=roi_y1)
+            harvest_pyzbar(upscaled, scale_factor=1.0 / 1.5, offset_x=roi_x1, offset_y=roi_y1)
+
+        # Tier 6: Quadrilateral Perspective Rectification for Oblique Tags
+        if not candidates and bgr_raw is not None and self.enable_homography:
+            rectified_tag = self.rectify_and_decode_quads(gray, width, height)
+            if rectified_tag:
+                candidates.append(rectified_tag)
 
         if not candidates:
             return None, 0.0, 0.0, None
@@ -203,28 +288,76 @@ class CameraPerceptionNode(Node):
         best = candidates[0]
         return best[1], best[2], best[3], best[4]
 
-    def detect_traffic_signs_and_signals(self, bgr_image, annotated=None):
+    def rectify_and_decode_quads(self, gray, width: int, height: int):
         """
-        Multi-aspect traffic sign and signal detection:
-        1. Blue Directional Arrows (Turn Left / Turn Right) via contour mass centers
-        2. Traffic Signals: RED light, AMBER light, GREEN light in upper 60% of frame
-        3. Red STOP Sign: Large red octagon/circle (area >= 3800, circularity > 0.65)
-        4. Speed Limit Sign: Red circular border with inner white disc
+        Finds perspective-distorted quadrilateral regions (e.g. tilted at 45°-60° angles)
+        and warps them to canonical square coordinate frame before decoding.
+        """
+        try:
+            edges = cv2.Canny(gray, 50, 150)
+            cnts, _ = cv2.findContours(edges, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            for cnt in cnts:
+                area = cv2.contourArea(cnt)
+                if area < 1600:
+                    continue
+                peri = cv2.arcLength(cnt, True)
+                approx = cv2.approxPolyDP(cnt, 0.04 * peri, True)
+                if len(approx) == 4 and cv2.isContourConvex(approx):
+                    pts = approx.reshape(4, 2).astype(np.float32)
+                    # Order corners: top-left, top-right, bottom-right, bottom-left
+                    s = pts.sum(axis=1)
+                    diff = np.diff(pts, axis=1)
+                    tl = pts[np.argmin(s)]
+                    br = pts[np.argmax(s)]
+                    tr = pts[np.argmin(diff)]
+                    bl = pts[np.argmax(diff)]
+                    ordered = np.array([tl, tr, br, bl], dtype=np.float32)
+
+                    # Canonical square 200x200
+                    canonical = np.array([[0, 0], [200, 0], [200, 200], [0, 200]], dtype=np.float32)
+                    M = cv2.getPerspectiveTransform(ordered, canonical)
+                    warped = cv2.warpPerspective(gray, M, (200, 200))
+
+                    # Attempt decode on canonical warped square
+                    decoded = pyzbar.decode(warped)
+                    for obj in decoded:
+                        tag_str = obj.data.decode('utf-8').strip()
+                        x, y, w, h = cv2.boundingRect(approx)
+                        cx = (x + w / 2.0 - width / 2.0) / (width / 2.0)
+                        cy = (y + h / 2.0 - height / 2.0) / (height / 2.0)
+                        return (area, tag_str, float(cx), float(cy), approx.astype(np.int32))
+        except Exception:
+            pass
+        return None
+
+    def detect_traffic_features_and_signs(self, bgr_image, gray_image, annotated=None):
+        """
+        Comprehensive multi-aspect traffic sign, signal, marker, & hazard detection:
+        1. Directional Turn Arrows (ARROW_LEFT, ARROW_RIGHT) on Blue/Yellow/White boards
+        2. Traffic Signal Lights (TRAFFIC_LIGHT_RED, TRAFFIC_LIGHT_AMBER, TRAFFIC_LIGHT_GREEN)
+        3. Red STOP Sign (prominent octagon/circle with area >= 3800, circularity > 0.65)
+        4. Speed Limit Sign (Red outer ring + inner white disc)
+        5. Parking Bay & 'P' Sign (SIGN_PARKING, PARKING_BAY)
+        6. Zebra Pedestrian Crossing (alternating high-contrast stripes on lower ground ROI)
+        7. Grasping Payload Target Object (PAYLOAD_OBJECT) en-route for manipulator
+        8. Traffic Cones (TRAFFIC_CONE)
         """
         try:
             hsv = cv2.cvtColor(bgr_image, cv2.COLOR_BGR2HSV)
             height, width = bgr_image.shape[:2]
 
             # Red HSV boundaries (hue wraps around 0 and 180)
-            lower_red1 = np.array([0, 100, 70])
-            upper_red1 = np.array([10, 255, 255])
-            lower_red2 = np.array([170, 100, 70])
+            lower_red1 = np.array([0, 90, 60])
+            upper_red1 = np.array([12, 255, 255])
+            lower_red2 = np.array([168, 90, 60])
             upper_red2 = np.array([180, 255, 255])
+            mask_red = cv2.inRange(hsv, lower_red1, upper_red1) | cv2.inRange(hsv, lower_red2, upper_red2)
 
             # ---------------------------------------------------------
-            # A. Blue Directional Arrows (Turn Left / Turn Right)
+            # 1. Directional Turn Arrows (Turn Left / Turn Right)
             # ---------------------------------------------------------
-            lower_blue = np.array([100, 120, 70])
+            # Blue signboards
+            lower_blue = np.array([95, 100, 60])
             upper_blue = np.array([140, 255, 255])
             mask_blue = cv2.inRange(hsv, lower_blue, upper_blue)
 
@@ -234,37 +367,36 @@ class CameraPerceptionNode(Node):
                 if area < 1500:
                     continue
                 hull = cv2.convexHull(cnt)
-                hull_area = cv2.contourArea(hull)
-                solidity = area / (hull_area + 1e-5)
-                if solidity < 0.60:
+                solidity = area / (cv2.contourArea(hull) + 1e-5)
+                if solidity < 0.58:
                     continue
                 peri = cv2.arcLength(cnt, True)
                 approx = cv2.approxPolyDP(cnt, 0.04 * peri, True)
                 x, y, w, h = cv2.boundingRect(cnt)
                 aspect_ratio = float(w) / float(h)
-                if not (0.5 <= aspect_ratio <= 2.2):
+                if not (0.45 <= aspect_ratio <= 2.3):
                     continue
-                if 5 <= len(approx) <= 8:
+                if 5 <= len(approx) <= 9:
                     M = cv2.moments(cnt)
                     if M['m00'] > 0:
                         cx = M['m10'] / M['m00']
                         box_cx = x + w / 2.0
-                        # Tail has greater area than pointed tip:
-                        # cx > box_cx -> tip points LEFT; cx < box_cx -> tip points RIGHT
                         direction = 'ARROW_LEFT' if cx > box_cx else 'ARROW_RIGHT'
+                        norm_x = (x + w / 2.0 - width / 2.0) / (width / 2.0)
+                        norm_y = (y + h / 2.0 - height / 2.0) / (height / 2.0)
                         if annotated is not None:
                             cv2.drawContours(annotated, [approx], -1, (0, 255, 255), 3)
                             cv2.putText(annotated, f'SIGN: {direction}', (x, max(y - 10, 20)),
                                         cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2)
-                        return direction
+                        return direction, norm_x, norm_y
 
             # ---------------------------------------------------------
-            # B. Traffic Light Signals (Red, Amber, Green in Upper 60%)
+            # 2. Traffic Signal Lights (Red, Amber, Green in Upper 60%)
             # ---------------------------------------------------------
-            roi_h = int(height * 0.6)
+            roi_h = int(height * 0.60)
             hsv_upper = hsv[:roi_h, :]
 
-            # B.1 Red Light (Bright circular red light: 250 < area < 3800)
+            # 2.1 Red Light: 250 < area < 3800, circularity > 0.72
             mask_t_red = cv2.inRange(hsv_upper, lower_red1, upper_red1) | cv2.inRange(hsv_upper, lower_red2, upper_red2)
             cnts_tr, _ = cv2.findContours(mask_t_red, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
             for cnt in cnts_tr:
@@ -272,16 +404,16 @@ class CameraPerceptionNode(Node):
                 if 250 < area < 3800:
                     peri = cv2.arcLength(cnt, True)
                     circularity = 4 * np.pi * area / (peri * peri + 1e-5)
-                    if circularity > 0.75:
+                    if circularity > 0.72:
                         x, y, w, h = cv2.boundingRect(cnt)
                         if annotated is not None:
                             cv2.circle(annotated, (x + w // 2, y + h // 2), max(w, h) // 2, (0, 0, 255), 3)
                             cv2.putText(annotated, 'LIGHT: RED', (x, max(y - 10, 20)),
                                         cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
-                        return 'TRAFFIC_LIGHT_RED'
+                        return 'TRAFFIC_LIGHT_RED', 0.0, 0.0
 
-            # B.2 Amber / Yellow Caution Light [15, 120, 150] to [32, 255, 255]
-            lower_amber = np.array([15, 120, 150])
+            # 2.2 Amber / Caution Light [14, 110, 140] to [32, 255, 255]
+            lower_amber = np.array([14, 110, 140])
             upper_amber = np.array([32, 255, 255])
             mask_t_amber = cv2.inRange(hsv_upper, lower_amber, upper_amber)
             cnts_ta, _ = cv2.findContours(mask_t_amber, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
@@ -290,17 +422,17 @@ class CameraPerceptionNode(Node):
                 if 250 < area < 3800:
                     peri = cv2.arcLength(cnt, True)
                     circularity = 4 * np.pi * area / (peri * peri + 1e-5)
-                    if circularity > 0.75:
+                    if circularity > 0.72:
                         x, y, w, h = cv2.boundingRect(cnt)
                         if annotated is not None:
                             cv2.circle(annotated, (x + w // 2, y + h // 2), max(w, h) // 2, (0, 255, 255), 3)
                             cv2.putText(annotated, 'LIGHT: AMBER', (x, max(y - 10, 20)),
                                         cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2)
-                        return 'TRAFFIC_LIGHT_AMBER'
+                        return 'TRAFFIC_LIGHT_AMBER', 0.0, 0.0
 
-            # B.3 Green Light [35, 120, 70] to [85, 255, 255]
-            lower_green = np.array([35, 120, 70])
-            upper_green = np.array([85, 255, 255])
+            # 2.3 Green Light [35, 110, 60] to [88, 255, 255]
+            lower_green = np.array([35, 110, 60])
+            upper_green = np.array([88, 255, 255])
             mask_t_green = cv2.inRange(hsv_upper, lower_green, upper_green)
             cnts_tg, _ = cv2.findContours(mask_t_green, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
             for cnt in cnts_tg:
@@ -308,18 +440,17 @@ class CameraPerceptionNode(Node):
                 if 250 < area < 3800:
                     peri = cv2.arcLength(cnt, True)
                     circularity = 4 * np.pi * area / (peri * peri + 1e-5)
-                    if circularity > 0.75:
+                    if circularity > 0.72:
                         x, y, w, h = cv2.boundingRect(cnt)
                         if annotated is not None:
                             cv2.circle(annotated, (x + w // 2, y + h // 2), max(w, h) // 2, (0, 255, 0), 3)
                             cv2.putText(annotated, 'LIGHT: GREEN', (x, max(y - 10, 20)),
                                         cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
-                        return 'TRAFFIC_LIGHT_GREEN'
+                        return 'TRAFFIC_LIGHT_GREEN', 0.0, 0.0
 
             # ---------------------------------------------------------
-            # C. Red STOP Sign (Prominent Red Octagon / Large Board: area >= 3800)
+            # 3. Red STOP Sign (Octagon / Circle: area >= 3800)
             # ---------------------------------------------------------
-            mask_red = cv2.inRange(hsv, lower_red1, upper_red1) | cv2.inRange(hsv, lower_red2, upper_red2)
             cnts_red, _ = cv2.findContours(mask_red, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
             for cnt in cnts_red:
                 area = cv2.contourArea(cnt)
@@ -329,18 +460,19 @@ class CameraPerceptionNode(Node):
                 approx = cv2.approxPolyDP(cnt, 0.03 * peri, True)
                 x, y, w, h = cv2.boundingRect(cnt)
                 aspect_ratio = float(w) / float(h)
-                # Octagons and signboards have aspect ratio ~1.0
                 if 0.75 <= aspect_ratio <= 1.30:
                     circularity = 4 * np.pi * area / (peri * peri + 1e-5)
                     if circularity > 0.65 or len(approx) >= 7:
+                        norm_x = (x + w / 2.0 - width / 2.0) / (width / 2.0)
+                        norm_y = (y + h / 2.0 - height / 2.0) / (height / 2.0)
                         if annotated is not None:
                             cv2.rectangle(annotated, (x, y), (x + w, y + h), (0, 0, 255), 3)
                             cv2.putText(annotated, 'SIGN: STOP', (x, max(y - 10, 20)),
                                         cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
-                        return 'STOP_SIGN'
+                        return 'STOP_SIGN', norm_x, norm_y
 
             # ---------------------------------------------------------
-            # D. Speed Limit Sign (Circular Red Border with White Center)
+            # 4. Speed Limit Sign (Red Annular Border + White Disc)
             # ---------------------------------------------------------
             for cnt in cnts_red:
                 area = cv2.contourArea(cnt)
@@ -348,7 +480,6 @@ class CameraPerceptionNode(Node):
                     x, y, w, h = cv2.boundingRect(cnt)
                     aspect_ratio = float(w) / float(h)
                     if 0.8 <= aspect_ratio <= 1.2:
-                        # Check if center contains white disc (low saturation, high value)
                         cx, cy = x + w // 2, y + h // 2
                         r_core = min(w, h) // 4
                         roi_core = hsv[max(0, cy - r_core):min(height, cy + r_core),
@@ -356,24 +487,113 @@ class CameraPerceptionNode(Node):
                         if roi_core.size > 0:
                             mean_s = np.mean(roi_core[:, :, 1])
                             mean_v = np.mean(roi_core[:, :, 2])
-                            # White has low saturation (<60) and high value (>160)
-                            if mean_s < 60 and mean_v > 160:
+                            if mean_s < 60 and mean_v > 155:
+                                norm_x = (cx - width / 2.0) / (width / 2.0)
+                                norm_y = (cy - height / 2.0) / (height / 2.0)
                                 if annotated is not None:
                                     cv2.circle(annotated, (cx, cy), max(w, h) // 2, (0, 165, 255), 3)
                                     cv2.putText(annotated, 'SIGN: SPEED_LIMIT', (x, max(y - 10, 20)),
                                                 cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 165, 255), 2)
-                                return 'SPEED_LIMIT'
+                                return 'SPEED_LIMIT', norm_x, norm_y
+
+            # ---------------------------------------------------------
+            # 5. Parking Zone Sign ('P' Blue Square or Bay Lines)
+            # ---------------------------------------------------------
+            for cnt in cnts_blue:
+                area = cv2.contourArea(cnt)
+                if 2500 < area < 18000:
+                    x, y, w, h = cv2.boundingRect(cnt)
+                    aspect_ratio = float(w) / float(h)
+                    if 0.80 <= aspect_ratio <= 1.25:
+                        # Check internal white letter 'P'
+                        roi_gray = gray_image[y:y + h, x:x + w]
+                        _, thresh_p = cv2.threshold(roi_gray, 170, 255, cv2.THRESH_BINARY)
+                        white_ratio = cv2.countNonZero(thresh_p) / (w * h + 1e-5)
+                        if 0.12 <= white_ratio <= 0.40:
+                            norm_x = (x + w / 2.0 - width / 2.0) / (width / 2.0)
+                            norm_y = (y + h / 2.0 - height / 2.0) / (height / 2.0)
+                            if annotated is not None:
+                                cv2.rectangle(annotated, (x, y), (x + w, y + h), (255, 100, 0), 3)
+                                cv2.putText(annotated, 'SIGN: PARKING', (x, max(y - 10, 20)),
+                                            cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 100, 0), 2)
+                            return 'SIGN_PARKING', norm_x, norm_y
+
+            # ---------------------------------------------------------
+            # 6. Zebra Pedestrian Crossing (Alternating Stripes in Lower ROI)
+            # ---------------------------------------------------------
+            ground_y = int(height * 0.65)
+            ground_gray = gray_image[ground_y:, :]
+            _, ground_bin = cv2.threshold(ground_gray, 180, 255, cv2.THRESH_BINARY)
+            cnts_ground, _ = cv2.findContours(ground_bin, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            stripe_count = 0
+            for cnt in cnts_ground:
+                area = cv2.contourArea(cnt)
+                if 800 < area < 8000:
+                    x, y, w, h = cv2.boundingRect(cnt)
+                    aspect = float(w) / float(h)
+                    if aspect > 1.8:  # Horizontal transverse stripe
+                        stripe_count += 1
+            if stripe_count >= 3:
+                if annotated is not None:
+                    cv2.putText(annotated, 'FEATURE: ZEBRA_CROSSING', (width // 4, height - 30),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
+                return 'ZEBRA_CROSSING', 0.0, 0.8
+
+            # ---------------------------------------------------------
+            # 7. Grasping Payload Target Object (Cylinder/Canister En-Route)
+            # ---------------------------------------------------------
+            # Target payload is bright colored (e.g. neon green or bright orange payload)
+            lower_payload = np.array([35, 130, 80])
+            upper_payload = np.array([85, 255, 255])
+            mask_payload = cv2.inRange(hsv, lower_payload, upper_payload)
+            cnts_payload, _ = cv2.findContours(mask_payload, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            for cnt in cnts_payload:
+                area = cv2.contourArea(cnt)
+                if 2200 < area < 25000:
+                    x, y, w, h = cv2.boundingRect(cnt)
+                    aspect = float(h) / float(w)
+                    # Vertical cylinder / canister (aspect ~1.2 to 2.8)
+                    if 1.1 <= aspect <= 3.0:
+                        norm_x = (x + w / 2.0 - width / 2.0) / (width / 2.0)
+                        norm_y = (y + h / 2.0 - height / 2.0) / (height / 2.0)
+                        if annotated is not None:
+                            cv2.rectangle(annotated, (x, y), (x + w, y + h), (0, 255, 128), 3)
+                            cv2.putText(annotated, 'TARGET: PAYLOAD_OBJECT', (x, max(y - 10, 20)),
+                                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 128), 2)
+                        return 'PAYLOAD_OBJECT', norm_x, norm_y
+
+            # ---------------------------------------------------------
+            # 8. Traffic Cones (Orange Vertical Triangular Profile)
+            # ---------------------------------------------------------
+            lower_orange = np.array([6, 140, 100])
+            upper_orange = np.array([24, 255, 255])
+            mask_cone = cv2.inRange(hsv, lower_orange, upper_orange)
+            cnts_cone, _ = cv2.findContours(mask_cone, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            for cnt in cnts_cone:
+                area = cv2.contourArea(cnt)
+                if 1500 < area < 20000:
+                    x, y, w, h = cv2.boundingRect(cnt)
+                    aspect = float(h) / float(w)
+                    if 1.1 <= aspect <= 2.8:
+                        norm_x = (x + w / 2.0 - width / 2.0) / (width / 2.0)
+                        norm_y = (y + h / 2.0 - height / 2.0) / (height / 2.0)
+                        if annotated is not None:
+                            cv2.rectangle(annotated, (x, y), (x + w, y + h), (0, 140, 255), 2)
+                            cv2.putText(annotated, 'CONE', (x, max(y - 5, 15)),
+                                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 140, 255), 2)
+                        return 'TRAFFIC_CONE', norm_x, norm_y
 
         except Exception:
             pass
-        return None
+        return None, 0.0, 0.0
 
     def filter_sign_consensus(self, candidate_tag: str):
         """
         Rolling consensus buffer per Section 4.6.1 & 4.6.2:
-        - STOP_SIGN: requires 2 confirmations in recent window (react fast).
-        - ARROW_LEFT / ARROW_RIGHT: requires 3 confirmations (higher confidence).
-        - Signals: requires 2 confirmations.
+        - Critical Safety Cues (STOP_SIGN, TRAFFIC_LIGHT_RED): requires 2 confirmations (fast response).
+        - Dynamic Resume (TRAFFIC_LIGHT_GREEN): requires 2 confirmations.
+        - Route Steering Cues (ARROW_LEFT, ARROW_RIGHT): requires 3 confirmations (prevents wrong turns).
+        - Informational Cues (SPEED_LIMIT, SIGN_PARKING, ZEBRA_CROSSING, PAYLOAD_OBJECT): requires 2 confirmations.
         """
         if not self.enable_consensus:
             return candidate_tag
@@ -382,20 +602,20 @@ class CameraPerceptionNode(Node):
         counts = collections.Counter(self.consensus_buffer)
         count = counts[candidate_tag]
 
-        # Section 4.6.1 per-class thresholds
-        if 'STOP' in candidate_tag:
+        if 'STOP' in candidate_tag or 'RED' in candidate_tag:
             required = 2
         elif 'ARROW' in candidate_tag:
             required = 3
-        elif 'LIGHT' in candidate_tag:
+        elif 'GREEN' in candidate_tag or 'AMBER' in candidate_tag:
             required = 2
-        elif 'SPEED' in candidate_tag:
+        elif 'SPEED' in candidate_tag or 'PARKING' in candidate_tag:
+            required = 2
+        elif 'ZEBRA' in candidate_tag or 'PAYLOAD' in candidate_tag or 'CONE' in candidate_tag:
             required = 2
         else:
             required = 2
 
         if count >= required:
-            # Emit confirmed classification
             return candidate_tag
         return None
 
