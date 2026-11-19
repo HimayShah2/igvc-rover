@@ -8,15 +8,15 @@ constexpr uint8_t ACCELEROMETER_RECEIVED   = 0x02;
 constexpr uint8_t GYROSCOPE_RECEIVED       = 0x04;
 
 BNO08xROS::BNO08xROS()
-    : Node("bno08x_ros")
+    : Node("bno08x_driver")
 {  
     this->init_parameters();
     this->init_comms();
     this->init_sensor();
 
     if (publish_imu_) {
-        this->imu_publisher_ = this->create_publisher<sensor_msgs::msg::Imu>("/imu", 10);
-        RCLCPP_INFO(this->get_logger(), "IMU Publisher created");
+        this->imu_publisher_ = this->create_publisher<sensor_msgs::msg::Imu>(imu_topic_, 10);
+        RCLCPP_INFO(this->get_logger(), "IMU Publisher created on topic: %s", imu_topic_.c_str());
         RCLCPP_INFO(this->get_logger(), "IMU Rate: %d", imu_rate_);
     }
 
@@ -120,7 +120,8 @@ void BNO08xROS::init_comms() {
  * 
  */
 void BNO08xROS::init_parameters() {
-    this->declare_parameter<std::string>("frame_id", "bno085");
+    this->declare_parameter<std::string>("frame_id", "imu_link");
+    this->declare_parameter<std::string>("imu_topic", "/imu/data");
 
     this->declare_parameter<bool>("publish.magnetic_field.enabled", true);
     this->declare_parameter<int>("publish.magnetic_field.rate", 100);
@@ -128,7 +129,7 @@ void BNO08xROS::init_parameters() {
     this->declare_parameter<int>("publish.imu.rate", 100);
 
     this->declare_parameter<bool>("i2c.enabled", true);
-    this->declare_parameter<std::string>("i2c.bus", "/dev/i2c-7");
+    this->declare_parameter<std::string>("i2c.bus", "/dev/i2c-1");
     this->declare_parameter<std::string>("i2c.address", "0x4A");
     this->declare_parameter<bool>("uart.enabled", false);
     this->declare_parameter<std::string>("uart.device", "/dev/ttyACM0");
@@ -136,6 +137,7 @@ void BNO08xROS::init_parameters() {
     this->declare_parameter<std::string>("spi.device", "/dev/spidev0.0");
 
     this->get_parameter("frame_id", frame_id_);
+    this->get_parameter("imu_topic", imu_topic_);
 
     this->get_parameter("publish.magnetic_field.enabled", publish_magnetic_field_);
     this->get_parameter("publish.magnetic_field.rate", magnetic_field_rate_);
@@ -206,6 +208,9 @@ void BNO08xROS::sensor_callback(void *cookie, sh2_SensorValue_t *sensor_value) {
 			this->mag_msg_.magnetic_field.x = sensor_value->un.magneticField.x;
 			this->mag_msg_.magnetic_field.y = sensor_value->un.magneticField.y;
 			this->mag_msg_.magnetic_field.z = sensor_value->un.magneticField.z;
+			this->mag_msg_.magnetic_field_covariance[0] = 1e-6;
+			this->mag_msg_.magnetic_field_covariance[4] = 1e-6;
+			this->mag_msg_.magnetic_field_covariance[8] = 1e-6;
 			this->mag_msg_.header.frame_id = this->frame_id_;
 			this->mag_msg_.header.stamp = this->get_clock()->now();
 			// IMU will still return infrequent magnetic field reports even if the report
@@ -214,23 +219,35 @@ void BNO08xROS::sensor_callback(void *cookie, sh2_SensorValue_t *sensor_value) {
 				this->mag_publisher_->publish(this->mag_msg_);
 			}
 			break;
-		case SH2_ROTATION_VECTOR:
+		case SH2_ROTATION_VECTOR: {
 			this->imu_msg_.orientation.x = sensor_value->un.rotationVector.i;
 			this->imu_msg_.orientation.y = sensor_value->un.rotationVector.j;
 			this->imu_msg_.orientation.z = sensor_value->un.rotationVector.k;
 			this->imu_msg_.orientation.w = sensor_value->un.rotationVector.real;
+			float rad_accuracy = sensor_value->un.rotationVector.accuracy;
+			double orient_var = (rad_accuracy > 0.0f) ? static_cast<double>(rad_accuracy * rad_accuracy) : 0.0025;
+			this->imu_msg_.orientation_covariance[0] = orient_var;
+			this->imu_msg_.orientation_covariance[4] = orient_var;
+			this->imu_msg_.orientation_covariance[8] = orient_var;
 			imu_received_flag_ |= ROTATION_VECTOR_RECEIVED;
 			break;
+		}
 		case SH2_ACCELEROMETER:
 			this->imu_msg_.linear_acceleration.x = sensor_value->un.accelerometer.x;
 			this->imu_msg_.linear_acceleration.y = sensor_value->un.accelerometer.y;
 			this->imu_msg_.linear_acceleration.z = sensor_value->un.accelerometer.z;
+			this->imu_msg_.linear_acceleration_covariance[0] = 0.01;
+			this->imu_msg_.linear_acceleration_covariance[4] = 0.01;
+			this->imu_msg_.linear_acceleration_covariance[8] = 0.01;
 			imu_received_flag_ |= ACCELEROMETER_RECEIVED;
 			break;
 		case SH2_GYROSCOPE_CALIBRATED:
 			this->imu_msg_.angular_velocity.x = sensor_value->un.gyroscope.x;
 			this->imu_msg_.angular_velocity.y = sensor_value->un.gyroscope.y;
 			this->imu_msg_.angular_velocity.z = sensor_value->un.gyroscope.z;
+			this->imu_msg_.angular_velocity_covariance[0] = 0.0001;
+			this->imu_msg_.angular_velocity_covariance[4] = 0.0001;
+			this->imu_msg_.angular_velocity_covariance[8] = 0.0001;
 			imu_received_flag_ |= GYROSCOPE_RECEIVED;
 			break;
 		default:

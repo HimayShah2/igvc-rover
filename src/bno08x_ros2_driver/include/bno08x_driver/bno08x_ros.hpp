@@ -46,6 +46,7 @@ private:
 
     // Parameters
     std::string frame_id_;
+    std::string imu_topic_;
     bool publish_magnetic_field_;
     int magnetic_field_rate_;
     bool publish_imu_;

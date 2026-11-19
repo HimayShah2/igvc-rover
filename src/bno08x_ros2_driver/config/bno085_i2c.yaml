@@ -1,16 +1,16 @@
 bno08x_driver:
   ros__parameters:
 
-    frame_id: "bno085"  # The frame_id to use for the sensor data
+    frame_id: "imu_link"  # REP 103/105 compliant frame matching rover.urdf.xacro
+    imu_topic: "/imu/data" # IGVC Rover contract topic
 
     # Communication Interface
     # Select the communication interface to use 
     # (only one interface can be enabled at a time)
-    # This requires a hardware change to the board
-    # (see documentation for more information)
+    # Raspberry Pi 5 I2C-1 on pins 3 (SDA) and 5 (SCL)
     i2c:
       enabled: true
-      bus: "/dev/i2c-7"
+      bus: "/dev/i2c-1"
       address: "0x4A"
 
     publish:
