@@ -252,5 +252,139 @@
     <model name="parking_pylon_rl"><static>true</static><pose>41.2 -5.7 0.25 0 0 0</pose><link name="l"><visual name="v"><geometry><cylinder><radius>0.04</radius><length>0.5</length></cylinder></geometry><material><diffuse>1 1 0 1</diffuse></material></visual></link></model>
     <model name="parking_pylon_rr"><static>true</static><pose>42.8 -5.7 0.25 0 0 0</pose><link name="l"><visual name="v"><geometry><cylinder><radius>0.04</radius><length>0.5</length></cylinder></geometry><material><diffuse>1 1 0 1</diffuse></material></visual></link></model>
 
+    <!-- ================= NARROW BRIDGE & UNDERPASS (document.pdf Stage 3) ================= -->
+    <!-- Narrow Bridge: 10 ft x 4 ft (3.0m x 1.2m), elevated 0.2m with side curbs -->
+    <model name="narrow_bridge">
+      <static>true</static>
+      <pose>16.0 -2.5 0.1 0 0 0</pose>
+      <link name="deck">
+        <collision name="c"><geometry><box><size>3.0 1.2 0.2</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>3.0 1.2 0.2</size></box></geometry><material><diffuse>0.5 0.35 0.2 1</diffuse></material></visual>
+      </link>
+      <!-- Left Safety Curb -->
+      <link name="curb_left">
+        <pose>0 0.55 0.2 0 0 0</pose>
+        <collision name="c"><geometry><box><size>3.0 0.1 0.2</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>3.0 0.1 0.2</size></box></geometry><material><diffuse>0.9 0.8 0.1 1</diffuse></material></visual>
+      </link>
+      <!-- Right Safety Curb -->
+      <link name="curb_right">
+        <pose>0 -0.55 0.2 0 0 0</pose>
+        <collision name="c"><geometry><box><size>3.0 0.1 0.2</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>3.0 0.1 0.2</size></box></geometry><material><diffuse>0.9 0.8 0.1 1</diffuse></material></visual>
+      </link>
+    </model>
+
+    <!-- ================= TRAFFIC SIGNALS & SIGNS (document.pdf PoC Task 4 & Finale Task 2) ================= -->
+    <!-- Octagonal Red STOP Sign at (24.0, 1.5) -->
+    <model name="stop_sign">
+      <static>true</static>
+      <pose>24.0 1.5 0.75 0 0 0</pose>
+      <link name="post">
+        <collision name="c"><geometry><cylinder><radius>0.03</radius><length>1.5</length></cylinder></geometry></collision>
+        <visual name="v"><geometry><cylinder><radius>0.03</radius><length>1.5</length></cylinder></geometry><material><diffuse>0.7 0.7 0.7 1</diffuse></material></visual>
+        <!-- Octagonal Red Face -->
+        <visual name="face">
+          <pose>0 0 0.6 0 1.57 0</pose>
+          <geometry><cylinder><radius>0.25</radius><length>0.02</length></cylinder></geometry>
+          <material><diffuse>0.9 0.05 0.05 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- 3-State Traffic Signal (Red/Amber/Green) at (27.0, 3.0) -->
+    <model name="traffic_signal">
+      <static>true</static>
+      <pose>27.0 3.0 1.0 0 0 0</pose>
+      <link name="mast">
+        <collision name="c"><geometry><cylinder><radius>0.04</radius><length>2.0</length></cylinder></geometry></collision>
+        <visual name="v"><geometry><cylinder><radius>0.04</radius><length>2.0</length></cylinder></geometry><material><diffuse>0.2 0.2 0.2 1</diffuse></material></visual>
+        <!-- Signal Housing -->
+        <visual name="housing">
+          <pose>0 0 0.8 0 0 0</pose>
+          <geometry><box><size>0.2 0.2 0.6</size></box></geometry>
+          <material><diffuse>0.1 0.1 0.1 1</diffuse></material>
+        </visual>
+        <!-- Red Lens -->
+        <visual name="red_lens">
+          <pose>0.11 0 0.95 0 1.57 0</pose>
+          <geometry><cylinder><radius>0.06</radius><length>0.03</length></cylinder></geometry>
+          <material><diffuse>1.0 0.0 0.0 1</diffuse></material>
+        </visual>
+        <!-- Amber Lens -->
+        <visual name="amber_lens">
+          <pose>0.11 0 0.80 0 1.57 0</pose>
+          <geometry><cylinder><radius>0.06</radius><length>0.03</length></cylinder></geometry>
+          <material><diffuse>1.0 0.6 0.0 1</diffuse></material>
+        </visual>
+        <!-- Green Lens -->
+        <visual name="green_lens">
+          <pose>0.11 0 0.65 0 1.57 0</pose>
+          <geometry><cylinder><radius>0.06</radius><length>0.03</length></cylinder></geometry>
+          <material><diffuse>0.0 0.9 0.1 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- Speed Limit 20 Sign at (8.0, -1.2) -->
+    <model name="speed_limit_sign">
+      <static>true</static>
+      <pose>8.0 -1.2 0.6 0 0 0</pose>
+      <link name="post">
+        <collision name="c"><geometry><cylinder><radius>0.025</radius><length>1.2</length></cylinder></geometry></collision>
+        <visual name="v"><geometry><cylinder><radius>0.025</radius><length>1.2</length></cylinder></geometry><material><diffuse>0.7 0.7 0.7 1</diffuse></material></visual>
+        <visual name="sign_face">
+          <pose>0 0 0.45 0 1.57 0</pose>
+          <geometry><box><size>0.3 0.3 0.02</size></box></geometry>
+          <material><diffuse>1.0 1.0 1.0 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- ================= 4 CHECKPOINT QR PYLONS (document.pdf Section 22) ================= -->
+    <!-- Checkpoint 1 (Start Gate): (5.0, 0.0) -->
+    <model name="checkpoint_01">
+      <static>true</static>
+      <pose>5.0 0.8 0.4 0 0 0</pose>
+      <link name="p"><visual name="v"><geometry><cylinder><radius>0.04</radius><length>0.8</length></cylinder></geometry><material><diffuse>0.2 0.8 0.2 1</diffuse></material></visual>
+      <visual name="tag"><pose>0 0 0.3 0 1.57 0</pose><geometry><box><size>0.25 0.25 0.02</size></box></geometry><material><diffuse>0.9 0.9 0.9 1</diffuse></material></visual></link>
+    </model>
+
+    <!-- Checkpoint 2 (Slalom): (12.5, 3.2) -->
+    <model name="checkpoint_02">
+      <static>true</static>
+      <pose>12.5 3.8 0.4 0 0 0</pose>
+      <link name="p"><visual name="v"><geometry><cylinder><radius>0.04</radius><length>0.8</length></cylinder></geometry><material><diffuse>0.2 0.8 0.2 1</diffuse></material></visual>
+      <visual name="tag"><pose>0 0 0.3 0 1.57 0</pose><geometry><box><size>0.25 0.25 0.02</size></box></geometry><material><diffuse>0.9 0.9 0.9 1</diffuse></material></visual></link>
+    </model>
+
+    <!-- Checkpoint 3 (Terrain Ramp Transition): (20.0, -2.5) -->
+    <model name="checkpoint_03">
+      <static>true</static>
+      <pose>20.0 -1.5 0.4 0 0 0</pose>
+      <link name="p"><visual name="v"><geometry><cylinder><radius>0.04</radius><length>0.8</length></cylinder></geometry><material><diffuse>0.2 0.8 0.2 1</diffuse></material></visual>
+      <visual name="tag"><pose>0 0 0.3 0 1.57 0</pose><geometry><box><size>0.25 0.25 0.02</size></box></geometry><material><diffuse>0.9 0.9 0.9 1</diffuse></material></visual></link>
+    </model>
+
+    <!-- Checkpoint 4 (Smart Decision Zone): (28.4, 4.1) -->
+    <model name="checkpoint_04">
+      <static>true</static>
+      <pose>28.4 4.8 0.4 0 0 0</pose>
+      <link name="p"><visual name="v"><geometry><cylinder><radius>0.04</radius><length>0.8</length></cylinder></geometry><material><diffuse>0.2 0.8 0.2 1</diffuse></material></visual>
+      <visual name="tag"><pose>0 0 0.3 0 1.57 0</pose><geometry><box><size>0.25 0.25 0.02</size></box></geometry><material><diffuse>0.9 0.9 0.9 1</diffuse></material></visual></link>
+    </model>
+
+    <!-- Finish Zone / Return Home Origin Marker (0.0, 0.0) -->
+    <model name="finish_zone_marker">
+      <static>true</static>
+      <pose>0.0 0.0 0.01 0 0 0</pose>
+      <link name="link">
+        <visual name="v">
+          <geometry><box><size>1.5 1.5 0.02</size></box></geometry>
+          <material><diffuse>0.1 0.6 0.9 0.8</diffuse></material>
+        </visual>
+      </link>
+    </model>
+
   </world>
 </sdf>
