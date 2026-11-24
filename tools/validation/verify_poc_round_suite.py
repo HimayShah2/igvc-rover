@@ -954,8 +954,8 @@ class PoCVerificationRunner:
 
         # Test 6.3: ESP32 500ms Motion Watchdog & E-Stop Protocol
         # Check firmware/esp32_motor_controller/include/config.h and main.cpp parameters
-        config_path = "/home/mouse/igvc_rover_ws/firmware/esp32_motor_controller/include/config.h"
-        main_cpp_path = "/home/mouse/igvc_rover_ws/firmware/esp32_motor_controller/src/main.cpp"
+        config_path = "/home/himayspc/igvc-rover-master/firmware/esp32_motor_controller/include/config.h"
+        main_cpp_path = "/home/himayspc/igvc-rover-master/firmware/esp32_motor_controller/src/main.cpp"
 
         has_watchdog = False
         has_estop = False

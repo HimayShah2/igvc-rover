@@ -180,7 +180,7 @@ def curses_interface(stdscr, node: PIDTunerNode):
 
             # Save to YAML
             elif key == ord('x') or key == ord('X'):
-                out_path = '/home/mouse/igvc_rover_ws/src/igvc_bringup/config/tuned_pid.yaml'
+                out_path = '/home/himayspc/igvc-rover-master/src/igvc_bringup/config/tuned_pid.yaml'
                 os.makedirs(os.path.dirname(out_path), exist_ok=True)
                 data = {
                     'pid_gains': {

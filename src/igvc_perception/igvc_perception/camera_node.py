@@ -10,10 +10,16 @@ from cv_bridge import CvBridge
 try:
     import cv2
     import numpy as np
-    from pyzbar import pyzbar
     CV_AVAILABLE = True
 except ImportError:
     CV_AVAILABLE = False
+
+try:
+    from pyzbar import pyzbar
+    PYZBAR_AVAILABLE = True
+except (ImportError, Exception):
+    PYZBAR_AVAILABLE = False
+    pyzbar = None
 
 
 class CameraPerceptionNode(Node):
@@ -228,6 +234,8 @@ class CameraPerceptionNode(Node):
         candidates = []
 
         def harvest_pyzbar(img, scale_factor=1.0, offset_x=0, offset_y=0):
+            if not PYZBAR_AVAILABLE or pyzbar is None:
+                return
             try:
                 decoded = pyzbar.decode(img)
                 for obj in decoded:

@@ -145,7 +145,7 @@ def curses_interface(stdscr, node: ArmJoggerNode):
 
             # Save Posture
             elif key == ord('s') or key == ord('S'):
-                out_path = '/home/mouse/igvc_rover_ws/src/igvc_bringup/config/arm_posture_presets.yaml'
+                out_path = '/home/himayspc/igvc-rover-master/src/igvc_bringup/config/arm_posture_presets.yaml'
                 os.makedirs(os.path.dirname(out_path), exist_ok=True)
                 preset_name = f"custom_pose_{int(time.time()) % 1000}"
                 entry = {

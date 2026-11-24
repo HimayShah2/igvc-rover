@@ -6,7 +6,7 @@
 
 set -e
 
-WORKSPACE_DIR="/home/mouse/igvc_rover_ws"
+WORKSPACE_DIR="/home/himayspc/igvc-rover-master"
 cd "$WORKSPACE_DIR"
 
 # Source ROS 2 environment

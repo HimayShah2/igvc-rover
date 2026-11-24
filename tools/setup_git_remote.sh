@@ -10,7 +10,7 @@ fi
 
 REMOTE_URL=$1
 
-cd /home/mouse/igvc_rover_ws
+cd /home/himayspc/igvc-rover-master
 
 if git remote | grep -q "origin"; then
     echo "Updating existing remote 'origin' to $REMOTE_URL..."

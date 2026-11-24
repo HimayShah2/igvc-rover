@@ -7,7 +7,7 @@ Generates all remaining packages, nodes, firmware, launch files, tools, and docs
 import os
 from pathlib import Path
 
-WS = Path("/home/mouse/igvc_rover_ws")
+WS = Path("/home/himayspc/igvc-rover-master")
 
 def write_file(rel_path: str, content: str):
     p = WS / rel_path
@@ -553,7 +553,7 @@ class CheckpointCorrectionNode(Node):
                 pkg_dir = get_package_share_directory('igvc_bringup')
                 cp_file = os.path.join(pkg_dir, 'config', 'checkpoint_map.yaml')
             except Exception:
-                cp_file = '/home/mouse/igvc_rover_ws/src/igvc_bringup/config/checkpoint_map.yaml'
+                cp_file = '/home/himayspc/igvc-rover-master/src/igvc_bringup/config/checkpoint_map.yaml'
 
         self.checkpoints = {}
         if os.path.exists(cp_file):
@@ -1735,7 +1735,7 @@ KERNEL=="ttyACM*", ATTRS{idVendor}=="303a", ATTRS{idProduct}=="1001", MODE:="077
 write_file("tools/setup_udev_rules.sh", """#!/bin/bash
 set -e
 echo "Setting up udev rules for IGVC Rover sensors and microcontrollers..."
-sudo cp /home/mouse/igvc_rover_ws/tools/99-igvc-rover.rules /etc/udev/rules.d/
+sudo cp /home/himayspc/igvc-rover-master/tools/99-igvc-rover.rules /etc/udev/rules.d/
 sudo udevadm control --reload-rules
 sudo udevadm trigger
 echo "udev rules reloaded successfully."

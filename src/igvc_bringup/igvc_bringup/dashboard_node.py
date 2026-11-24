@@ -493,7 +493,7 @@ class GroundControlStationNode(Node):
         self.arm_pub.publish(cmd)
 
     def update_pid_gains(self, kp: float, ki: float, kd: float, target_v: float = 0.0):
-        out_path = '/home/mouse/igvc_rover_ws/src/igvc_bringup/config/tuned_pid.yaml'
+        out_path = '/home/himayspc/igvc-rover-master/src/igvc_bringup/config/tuned_pid.yaml'
         try:
             import yaml
             data = {
@@ -545,7 +545,7 @@ class GroundControlStationNode(Node):
         return True, angles, "Solved OK"
 
     def update_apf_params(self, k_att: float, k_rep: float, d0: float, v_max: float, w_max: float):
-        params_file = '/home/mouse/igvc_rover_ws/src/igvc_bringup/config/rover_params.yaml'
+        params_file = '/home/himayspc/igvc-rover-master/src/igvc_bringup/config/rover_params.yaml'
         try:
             import yaml
             with open(params_file, 'r') as f:

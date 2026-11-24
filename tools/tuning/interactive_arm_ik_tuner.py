@@ -199,7 +199,7 @@ def curses_interface(stdscr, node: ArmIKTunerNode):
 
             # Save calibrated target
             elif key == ord('c') or key == ord('C'):
-                out_path = '/home/mouse/igvc_rover_ws/src/igvc_bringup/config/calibrated_grasp_pose.yaml'
+                out_path = '/home/himayspc/igvc-rover-master/src/igvc_bringup/config/calibrated_grasp_pose.yaml'
                 os.makedirs(os.path.dirname(out_path), exist_ok=True)
                 data = {
                     'payload_grasp_target': {

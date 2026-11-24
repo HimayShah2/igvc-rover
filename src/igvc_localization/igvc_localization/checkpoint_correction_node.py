@@ -24,7 +24,7 @@ class CheckpointCorrectionNode(Node):
                 pkg_dir = get_package_share_directory('igvc_bringup')
                 cp_file = os.path.join(pkg_dir, 'config', 'checkpoint_map.yaml')
             except Exception:
-                cp_file = '/home/mouse/igvc_rover_ws/src/igvc_bringup/config/checkpoint_map.yaml'
+                cp_file = '/home/himayspc/igvc-rover-master/src/igvc_bringup/config/checkpoint_map.yaml'
 
         self.checkpoints = {}
         if os.path.exists(cp_file):

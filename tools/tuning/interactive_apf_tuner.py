@@ -135,7 +135,7 @@ def curses_interface(stdscr, node: APFTunerNode):
 
             # Save to rover_params.yaml
             elif key == ord('s') or key == ord('S'):
-                params_file = '/home/mouse/igvc_rover_ws/src/igvc_bringup/config/rover_params.yaml'
+                params_file = '/home/himayspc/igvc-rover-master/src/igvc_bringup/config/rover_params.yaml'
                 try:
                     with open(params_file, 'r') as f:
                         data = yaml.safe_load(f) or {}
