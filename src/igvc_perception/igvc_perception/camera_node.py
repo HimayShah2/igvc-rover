@@ -4,6 +4,7 @@ import rclpy
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Image
+from geometry_msgs.msg import Vector3
 from igvc_msgs.msg import QRDetection
 from cv_bridge import CvBridge
 
@@ -79,6 +80,8 @@ class CameraPerceptionNode(Node):
             Image, '/camera/image_raw', self.image_callback, qos_profile_sensor_data)
         self.qr_pub = self.create_publisher(
             QRDetection, '/qr_detection', 10)
+        self.lane_pub = self.create_publisher(
+            Vector3, '/lane_offset', 10)
 
         if self.publish_debug_image:
             self.debug_pub = self.create_publisher(
@@ -144,7 +147,12 @@ class CameraPerceptionNode(Node):
             self.filter_sign_consensus(None)
 
         # 3.5 Robust Ground Plane Lane & Line Following Detection
-        self.detect_lane_and_path(proc_bgr, proc_gray, annotated)
+        lane_res = self.detect_lane_and_path(proc_bgr, proc_gray, annotated)
+        lane_msg = Vector3()
+        lane_msg.x = float(lane_res['lateral_error'])
+        lane_msg.y = float(math.radians(lane_res['heading_error_deg']))
+        lane_msg.z = 1.0 if (lane_res['left_found'] and lane_res['right_found']) else (0.5 if lane_res['detected'] else 0.0)
+        self.lane_pub.publish(lane_msg)
 
         # 4. Telemetry Overlay & Debug Annotation Stream
         if self.publish_debug_image and annotated is not None:
@@ -670,7 +678,18 @@ class CameraPerceptionNode(Node):
         upper_yellow = np.array([38, 255, 255], dtype=np.uint8)
         mask_yellow = cv2.inRange(hsv, lower_yellow, upper_yellow)
 
+        # Blue/Cyan boundary tape mask
+        lower_blue = np.array([95, 70, 80], dtype=np.uint8)
+        upper_blue = np.array([130, 255, 255], dtype=np.uint8)
+        mask_blue = cv2.inRange(hsv, lower_blue, upper_blue)
+
+        # Red/Orange boundary tape mask
+        mask_red1 = cv2.inRange(hsv, np.array([0, 80, 80], dtype=np.uint8), np.array([14, 255, 255], dtype=np.uint8))
+        mask_red2 = cv2.inRange(hsv, np.array([165, 80, 80], dtype=np.uint8), np.array([180, 255, 255], dtype=np.uint8))
+
         combined_mask = cv2.bitwise_or(mask_white, mask_yellow)
+        combined_mask = cv2.bitwise_or(combined_mask, mask_blue)
+        combined_mask = cv2.bitwise_or(combined_mask, cv2.bitwise_or(mask_red1, mask_red2))
 
         # Clean noise with morphological opening and closing
         kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))

@@ -2,7 +2,7 @@ import math
 import random
 import rclpy
 from rclpy.node import Node
-from geometry_msgs.msg import Twist, PoseStamped
+from geometry_msgs.msg import Twist, PoseStamped, Vector3
 from igvc_msgs.msg import ObstacleList
 
 
@@ -50,6 +50,11 @@ class LocalPlannerAPFNode(Node):
         self.target_waypoint = None
         self.obstacles = []
 
+        # Vision lane/boundary keeping state (/lane_offset)
+        self.lane_lat_err = 0.0
+        self.lane_hdg_err = 0.0
+        self.lane_conf = 0.0
+
         # Local minima escape & progress stall state
         self.perturbation_timer = 0
         self.perturb_yaw_bias = 0.0
@@ -60,6 +65,7 @@ class LocalPlannerAPFNode(Node):
         self.pose_sub = self.create_subscription(PoseStamped, '/pose', self.pose_cb, 10)
         self.wp_sub = self.create_subscription(PoseStamped, '/target_waypoint', self.wp_cb, 10)
         self.obs_sub = self.create_subscription(ObstacleList, '/obstacle_list', self.obs_cb, 10)
+        self.lane_sub = self.create_subscription(Vector3, '/lane_offset', self.lane_cb, 10)
         self.cmd_pub = self.create_publisher(Twist, '/cmd_vel', 10)
 
         # 20 Hz control loop
@@ -75,6 +81,11 @@ class LocalPlannerAPFNode(Node):
 
     def obs_cb(self, msg: ObstacleList):
         self.obstacles = msg.obstacles
+
+    def lane_cb(self, msg: Vector3):
+        self.lane_lat_err = float(msg.x)
+        self.lane_hdg_err = float(msg.y)
+        self.lane_conf = float(msg.z)
 
     def plan_step(self):
         if self.current_pose is None or self.target_waypoint is None:
@@ -186,8 +197,12 @@ class LocalPlannerAPFNode(Node):
             self.perturbation_timer -= 1
             yaw_err = math.atan2(math.sin(self.perturb_yaw_bias - rover_yaw), math.cos(self.perturb_yaw_bias - rover_yaw))
         else:
-            # Combine clear-corridor steering with gentle APF lateral centering
-            yaw_err = chosen_rel_yaw + max(-0.35, min(0.35, 0.25 * f_rep_local_y))
+            # Combine clear-corridor steering with APF lateral centering & vision boundary keeping
+            lane_steer = 0.0
+            if self.lane_conf >= 0.9 and chosen_rel_yaw == goal_yaw_err and min_fwd_surf_d > 0.85:
+                # Both left & right boundaries tracked cleanly: keep rover centered inside carpet/two-tape path
+                lane_steer = max(-0.40, min(0.40, -0.55 * self.lane_lat_err - 0.35 * self.lane_hdg_err))
+            yaw_err = chosen_rel_yaw + max(-0.35, min(0.35, 0.25 * f_rep_local_y)) + lane_steer
             yaw_err = math.atan2(math.sin(yaw_err), math.cos(yaw_err))
 
         # 5. Heading Error & Proportional Velocity Command (Section 7.3)
@@ -197,9 +212,9 @@ class LocalPlannerAPFNode(Node):
             cmd.linear.x = 0.0
             cmd.angular.z = max(-self.max_w, min(self.max_w, 2.5 * yaw_err))
         else:
-            prox_scale = min(1.0, max(0.45, min_fwd_surf_d / 0.65)) if min_fwd_surf_d < 0.65 else 1.0
-            dist_scale = min(1.0, max(0.45, dist_to_goal / 0.6))
-            forward_speed = self.max_v * prox_scale * dist_scale * max(0.15, math.cos(yaw_err))
+            prox_scale = min(1.0, max(0.55, min_fwd_surf_d / 0.65)) if min_fwd_surf_d < 0.65 else 1.0
+            dist_scale = min(1.0, max(0.55, dist_to_goal / 0.6))
+            forward_speed = self.max_v * prox_scale * dist_scale * max(0.20, math.cos(yaw_err))
             cmd.linear.x = float(forward_speed)
             cmd.angular.z = max(-self.max_w, min(self.max_w, 2.2 * yaw_err))
 
