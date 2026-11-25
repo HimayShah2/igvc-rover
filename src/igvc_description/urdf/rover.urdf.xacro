@@ -92,6 +92,82 @@
   <xacro:wheel name="wheel_mr" x="0.0"             y="${-track_width/2}"/>
   <xacro:wheel name="wheel_rr" x="${-wheelbase/2}" y="${-track_width/2}"/>
 
+  <!-- 3D ROCKER-BOGIE SUSPENSION LINKAGES & PASSIVE DIFFERENTIAL BAR -->
+  <xacro:macro name="rocker_bogie_side" params="side y_sign">
+    <!-- Rear Rocker Arm: Rear wheel (-0.36, 0.10) to Main Pivot (0.0, 0.28) -->
+    <link name="rocker_rear_${side}_link">
+      <visual>
+        <origin xyz="0 0 0" rpy="0 -0.46 0"/>
+        <geometry><box size="0.40 0.03 0.03"/></geometry>
+        <material name="silver"><color rgba="0.75 0.75 0.78 1.0"/></material>
+      </visual>
+    </link>
+    <joint name="rocker_rear_${side}_joint" type="fixed">
+      <parent link="base_link"/>
+      <child link="rocker_rear_${side}_link"/>
+      <origin xyz="-0.18 ${y_sign * (track_width/2 - 0.04)} 0.19" rpy="0 0 0"/>
+    </joint>
+
+    <!-- Front Rocker Arm: Main Pivot (0.0, 0.28) to Bogie Pivot (0.18, 0.21) -->
+    <link name="rocker_front_${side}_link">
+      <visual>
+        <origin xyz="0 0 0" rpy="0 0.37 0"/>
+        <geometry><box size="0.20 0.03 0.03"/></geometry>
+        <material name="silver"/>
+      </visual>
+    </link>
+    <joint name="rocker_front_${side}_joint" type="fixed">
+      <parent link="base_link"/>
+      <child link="rocker_front_${side}_link"/>
+      <origin xyz="0.09 ${y_sign * (track_width/2 - 0.04)} 0.245" rpy="0 0 0"/>
+    </joint>
+
+    <!-- Bogie Front Link: Bogie Pivot (0.18, 0.21) to Front Wheel (0.36, 0.10) -->
+    <link name="bogie_front_${side}_link">
+      <visual>
+        <origin xyz="0 0 0" rpy="0 0.55 0"/>
+        <geometry><box size="0.22 0.025 0.025"/></geometry>
+        <material name="silver"/>
+      </visual>
+    </link>
+    <joint name="bogie_front_${side}_joint" type="fixed">
+      <parent link="base_link"/>
+      <child link="bogie_front_${side}_link"/>
+      <origin xyz="0.27 ${y_sign * (track_width/2 - 0.04)} 0.155" rpy="0 0 0"/>
+    </joint>
+
+    <!-- Bogie Middle Link: Bogie Pivot (0.18, 0.21) to Middle Wheel (0.0, 0.10) -->
+    <link name="bogie_mid_${side}_link">
+      <visual>
+        <origin xyz="0 0 0" rpy="0 -0.55 0"/>
+        <geometry><box size="0.22 0.025 0.025"/></geometry>
+        <material name="silver"/>
+      </visual>
+    </link>
+    <joint name="bogie_mid_${side}_joint" type="fixed">
+      <parent link="base_link"/>
+      <child link="bogie_mid_${side}_link"/>
+      <origin xyz="0.09 ${y_sign * (track_width/2 - 0.04)} 0.155" rpy="0 0 0"/>
+    </joint>
+  </xacro:macro>
+
+  <xacro:rocker_bogie_side side="left" y_sign="1"/>
+  <xacro:rocker_bogie_side side="right" y_sign="-1"/>
+
+  <!-- Passive Top Differential Crossbar (500x300x190mm Electronics Box sits beneath) -->
+  <link name="diff_bar_link">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><box size="0.03 ${track_width - 0.08} 0.03"/></geometry>
+      <material name="silver"/>
+    </visual>
+  </link>
+  <joint name="diff_bar_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="diff_bar_link"/>
+    <origin xyz="0.0 0.0 ${chassis_height + wheel_radius + 0.02}" rpy="0 0 0"/>
+  </joint>
+
   <!-- RPLIDAR C1/M1/R2 (Top center mount) -->
   <link name="lidar_link">
     <visual>
@@ -191,6 +267,11 @@
 
   <!-- Joint 1: Waist (Yaw) -->
   <link name="arm_link_1">
+    <visual>
+      <origin xyz="0 0 0.02" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.038" length="0.04"/></geometry>
+      <material name="dark_gray"/>
+    </visual>
     <inertial>
       <mass value="0.3"/>
       <inertia ixx="0.0005" ixy="0" ixz="0" iyy="0.0005" iyz="0" izz="0.0005"/>

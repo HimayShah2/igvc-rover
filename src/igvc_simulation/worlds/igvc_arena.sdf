@@ -16,13 +16,20 @@
     </plugin>
     <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
 
-    <!-- Lighting -->
+    <!-- Scene Lighting & Outdoor Sky -->
+    <scene>
+      <ambient>0.65 0.65 0.65 1</ambient>
+      <background>0.70 0.82 0.95 1</background>
+      <shadows>true</shadows>
+    </scene>
+
+    <!-- Primary Sun Lighting (Illuminating front-facing signs & QR tags) -->
     <light type="directional" name="sun">
       <cast_shadows>true</cast_shadows>
       <pose>0 0 20 0 0 0</pose>
-      <diffuse>0.9 0.9 0.9 1</diffuse>
+      <diffuse>0.95 0.95 0.92 1</diffuse>
       <specular>0.3 0.3 0.3 1</specular>
-      <direction>-0.5 0.2 -1.0</direction>
+      <direction>0.4 -0.25 -0.85</direction>
     </light>
 
     <!-- Ground Plane (Grass / Asphalt Arena) -->
@@ -206,11 +213,14 @@
       <link name="link">
         <collision name="c"><geometry><cylinder><radius>0.04</radius><length>1.5</length></cylinder></geometry></collision>
         <visual name="v_post"><geometry><cylinder><radius>0.04</radius><length>1.5</length></cylinder></geometry><material><diffuse>0.8 0.8 0.8 1</diffuse></material></visual>
-        <!-- Signboard Face -->
+        <!-- Signboard Face with Real QR Texture -->
         <visual name="v_sign">
           <pose>0 0 0.5 0 1.57 0</pose>
           <geometry><box><size>0.4 0.4 0.02</size></box></geometry>
-          <material><diffuse>0.1 0.2 0.9 1</diffuse></material>
+          <material>
+            <diffuse>1 1 1 1</diffuse>
+            <pbr><metal><albedo_map>file:///home/himayspc/igvc-rover-master/src/igvc_simulation/textures/qr_branch_left.png</albedo_map></metal></pbr>
+          </material>
         </visual>
       </link>
     </model>
@@ -263,41 +273,56 @@
     <model name="parking_pylon_rr"><static>true</static><pose>42.8 -5.7 0.25 0 0 0</pose><link name="l"><visual name="v"><geometry><cylinder><radius>0.04</radius><length>0.5</length></cylinder></geometry><material><diffuse>1 1 0 1</diffuse></material></visual></link></model>
 
     <!-- ================= NARROW BRIDGE & UNDERPASS (document.pdf Stage 3) ================= -->
-    <!-- Narrow Bridge: 10 ft x 4 ft (3.0m x 1.2m), elevated 0.2m with side curbs -->
+    <!-- Narrow Bridge: 10 ft x 4 ft (3.0m x 1.2m), elevated 0.15m with smooth entry/exit ramps and safety curbs -->
     <model name="narrow_bridge">
       <static>true</static>
-      <pose>16.0 -2.5 0.1 0 0 0</pose>
+      <pose>16.0 -2.5 0.075 0 0 0</pose>
       <link name="deck">
-        <collision name="c"><geometry><box><size>3.0 1.2 0.2</size></box></geometry></collision>
-        <visual name="v"><geometry><box><size>3.0 1.2 0.2</size></box></geometry><material><diffuse>0.5 0.35 0.2 1</diffuse></material></visual>
+        <collision name="c"><geometry><box><size>3.0 1.2 0.15</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>3.0 1.2 0.15</size></box></geometry><material><diffuse>0.5 0.35 0.2 1</diffuse></material></visual>
+      </link>
+      <!-- Entry Ramp (x = -1.9 to -1.5) -->
+      <link name="ramp_entry">
+        <pose>-1.85 0 -0.04 0 -0.18 0</pose>
+        <collision name="c"><geometry><box><size>0.8 1.2 0.06</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.8 1.2 0.06</size></box></geometry><material><diffuse>0.5 0.35 0.2 1</diffuse></material></visual>
+      </link>
+      <!-- Exit Ramp (x = +1.5 to +1.9) -->
+      <link name="ramp_exit">
+        <pose>1.85 0 -0.04 0 0.18 0</pose>
+        <collision name="c"><geometry><box><size>0.8 1.2 0.06</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.8 1.2 0.06</size></box></geometry><material><diffuse>0.5 0.35 0.2 1</diffuse></material></visual>
       </link>
       <!-- Left Safety Curb -->
       <link name="curb_left">
-        <pose>0 0.55 0.2 0 0 0</pose>
-        <collision name="c"><geometry><box><size>3.0 0.1 0.2</size></box></geometry></collision>
-        <visual name="v"><geometry><box><size>3.0 0.1 0.2</size></box></geometry><material><diffuse>0.9 0.8 0.1 1</diffuse></material></visual>
+        <pose>0 0.55 0.15 0 0 0</pose>
+        <collision name="c"><geometry><box><size>3.0 0.1 0.15</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>3.0 0.1 0.15</size></box></geometry><material><diffuse>0.9 0.8 0.1 1</diffuse></material></visual>
       </link>
       <!-- Right Safety Curb -->
       <link name="curb_right">
-        <pose>0 -0.55 0.2 0 0 0</pose>
-        <collision name="c"><geometry><box><size>3.0 0.1 0.2</size></box></geometry></collision>
-        <visual name="v"><geometry><box><size>3.0 0.1 0.2</size></box></geometry><material><diffuse>0.9 0.8 0.1 1</diffuse></material></visual>
+        <pose>0 -0.55 0.15 0 0 0</pose>
+        <collision name="c"><geometry><box><size>3.0 0.1 0.15</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>3.0 0.1 0.15</size></box></geometry><material><diffuse>0.9 0.8 0.1 1</diffuse></material></visual>
       </link>
     </model>
 
     <!-- ================= TRAFFIC SIGNALS & SIGNS (document.pdf PoC Task 4 & Finale Task 2) ================= -->
-    <!-- Octagonal Red STOP Sign at (24.0, 1.5) -->
+    <!-- Octagonal Red STOP Sign at (24.0, 1.5) with Real PBR Texture -->
     <model name="stop_sign">
       <static>true</static>
       <pose>24.0 1.5 0.75 0 0 0</pose>
       <link name="post">
         <collision name="c"><geometry><cylinder><radius>0.03</radius><length>1.5</length></cylinder></geometry></collision>
         <visual name="v"><geometry><cylinder><radius>0.03</radius><length>1.5</length></cylinder></geometry><material><diffuse>0.7 0.7 0.7 1</diffuse></material></visual>
-        <!-- Octagonal Red Face -->
+        <!-- Textured STOP Sign Face -->
         <visual name="face">
-          <pose>0 0 0.6 0 1.57 0</pose>
-          <geometry><cylinder><radius>0.25</radius><length>0.02</length></cylinder></geometry>
-          <material><diffuse>0.9 0.05 0.05 1</diffuse></material>
+          <pose>0 0 0.55 0 1.57 0</pose>
+          <geometry><box><size>0.45 0.45 0.02</size></box></geometry>
+          <material>
+            <diffuse>1 1 1 1</diffuse>
+            <pbr><metal><albedo_map>file:///home/himayspc/igvc-rover-master/src/igvc_simulation/textures/sign_stop.png</albedo_map></metal></pbr>
+          </material>
         </visual>
       </link>
     </model>
@@ -345,8 +370,11 @@
         <visual name="v"><geometry><cylinder><radius>0.025</radius><length>1.2</length></cylinder></geometry><material><diffuse>0.7 0.7 0.7 1</diffuse></material></visual>
         <visual name="sign_face">
           <pose>0 0 0.45 0 1.57 0</pose>
-          <geometry><box><size>0.3 0.3 0.02</size></box></geometry>
-          <material><diffuse>1.0 1.0 1.0 1</diffuse></material>
+          <geometry><box><size>0.35 0.35 0.02</size></box></geometry>
+          <material>
+            <diffuse>1 1 1 1</diffuse>
+            <pbr><metal><albedo_map>file:///home/himayspc/igvc-rover-master/src/igvc_simulation/textures/sign_speed_20.png</albedo_map></metal></pbr>
+          </material>
         </visual>
       </link>
     </model>
@@ -357,7 +385,7 @@
       <static>true</static>
       <pose>5.0 0.8 0.4 0 0 0</pose>
       <link name="p"><visual name="v"><geometry><cylinder><radius>0.04</radius><length>0.8</length></cylinder></geometry><material><diffuse>0.2 0.8 0.2 1</diffuse></material></visual>
-      <visual name="tag"><pose>0 0 0.3 0 1.57 0</pose><geometry><box><size>0.25 0.25 0.02</size></box></geometry><material><diffuse>0.9 0.9 0.9 1</diffuse></material></visual></link>
+      <visual name="tag"><pose>0 0 0.3 0 1.57 0</pose><geometry><box><size>0.35 0.35 0.02</size></box></geometry><material><diffuse>1 1 1 1</diffuse><pbr><metal><albedo_map>file:///home/himayspc/igvc-rover-master/src/igvc_simulation/textures/qr_cp01.png</albedo_map></metal></pbr></material></visual></link>
     </model>
 
     <!-- Checkpoint 2 (Slalom): (12.5, 3.2) -->
@@ -365,7 +393,7 @@
       <static>true</static>
       <pose>12.5 3.8 0.4 0 0 0</pose>
       <link name="p"><visual name="v"><geometry><cylinder><radius>0.04</radius><length>0.8</length></cylinder></geometry><material><diffuse>0.2 0.8 0.2 1</diffuse></material></visual>
-      <visual name="tag"><pose>0 0 0.3 0 1.57 0</pose><geometry><box><size>0.25 0.25 0.02</size></box></geometry><material><diffuse>0.9 0.9 0.9 1</diffuse></material></visual></link>
+      <visual name="tag"><pose>0 0 0.3 0 1.57 0</pose><geometry><box><size>0.35 0.35 0.02</size></box></geometry><material><diffuse>1 1 1 1</diffuse><pbr><metal><albedo_map>file:///home/himayspc/igvc-rover-master/src/igvc_simulation/textures/qr_cp02.png</albedo_map></metal></pbr></material></visual></link>
     </model>
 
     <!-- Checkpoint 3 (Terrain Ramp Transition): (20.0, -2.5) -->
@@ -373,7 +401,7 @@
       <static>true</static>
       <pose>20.0 -1.5 0.4 0 0 0</pose>
       <link name="p"><visual name="v"><geometry><cylinder><radius>0.04</radius><length>0.8</length></cylinder></geometry><material><diffuse>0.2 0.8 0.2 1</diffuse></material></visual>
-      <visual name="tag"><pose>0 0 0.3 0 1.57 0</pose><geometry><box><size>0.25 0.25 0.02</size></box></geometry><material><diffuse>0.9 0.9 0.9 1</diffuse></material></visual></link>
+      <visual name="tag"><pose>0 0 0.3 0 1.57 0</pose><geometry><box><size>0.35 0.35 0.02</size></box></geometry><material><diffuse>1 1 1 1</diffuse><pbr><metal><albedo_map>file:///home/himayspc/igvc-rover-master/src/igvc_simulation/textures/qr_cp03.png</albedo_map></metal></pbr></material></visual></link>
     </model>
 
     <!-- Checkpoint 4 (Smart Decision Zone): (28.4, 4.1) -->
@@ -381,7 +409,7 @@
       <static>true</static>
       <pose>28.4 4.8 0.4 0 0 0</pose>
       <link name="p"><visual name="v"><geometry><cylinder><radius>0.04</radius><length>0.8</length></cylinder></geometry><material><diffuse>0.2 0.8 0.2 1</diffuse></material></visual>
-      <visual name="tag"><pose>0 0 0.3 0 1.57 0</pose><geometry><box><size>0.25 0.25 0.02</size></box></geometry><material><diffuse>0.9 0.9 0.9 1</diffuse></material></visual></link>
+      <visual name="tag"><pose>0 0 0.3 0 1.57 0</pose><geometry><box><size>0.35 0.35 0.02</size></box></geometry><material><diffuse>1 1 1 1</diffuse><pbr><metal><albedo_map>file:///home/himayspc/igvc-rover-master/src/igvc_simulation/textures/qr_cp04.png</albedo_map></metal></pbr></material></visual></link>
     </model>
 
     <!-- Finish Zone / Return Home Origin Marker (0.0, 0.0) -->
