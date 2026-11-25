@@ -18,7 +18,8 @@ class ArmManipulatorNode(Node):
     """
 
     # Pre-defined postures (radians) [joint_1 (waist), joint_2 (shoulder), joint_3 (elbow), joint_4 (wrist)]
-    POSTURE_HOME = [0.0, 1.20, -1.30, 0.10]         # Fully stowed within rover envelope
+    # POSTURE_HOME lifts the arm UP above the front LiDAR scan plane so it does not obstruct navigation
+    POSTURE_HOME = [0.0, 1.48, -0.20, 0.0]          # Stowed upright clear of front LiDAR
     POSTURE_READY = [0.0, 0.50, -0.80, 0.30]        # Extended forward, ready for action
     POSTURE_LOW_REACH = [0.0, 0.25, -0.60, 0.35]    # Reaching down to ground-level payload
 

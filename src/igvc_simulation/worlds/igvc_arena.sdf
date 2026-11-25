@@ -123,31 +123,31 @@
     </model>
 
     <!-- ================= STAGE 3: TERRAIN CHALLENGE ================= -->
-    <!-- Inclined Ramp Up (15 degrees) -->
+    <!-- Inclined Ramp Up (12 deg, plateau 0.36m so 2D LiDAR at 0.50m clears ramp surface) -->
     <model name="ramp_up">
       <static>true</static>
-      <pose>19.5 -2.5 0.25 0 0.26 0</pose>
+      <pose>19.5 -2.5 0.18 0 0.21 0</pose>
       <link name="link">
-        <collision name="c"><geometry><box><size>2.0 1.5 0.1</size></box></geometry></collision>
-        <visual name="v"><geometry><box><size>2.0 1.5 0.1</size></box></geometry><material><diffuse>0.7 0.7 0.7 1</diffuse></material></visual>
+        <collision name="c"><geometry><box><size>1.8 1.5 0.08</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>1.8 1.5 0.08</size></box></geometry><material><diffuse>0.7 0.7 0.7 1</diffuse></material></visual>
       </link>
     </model>
     <!-- Ramp Plateau -->
     <model name="ramp_plateau">
       <static>true</static>
-      <pose>21.0 -2.5 0.5 0 0 0</pose>
+      <pose>21.0 -2.5 0.36 0 0 0</pose>
       <link name="link">
-        <collision name="c"><geometry><box><size>1.2 1.5 0.1</size></box></geometry></collision>
-        <visual name="v"><geometry><box><size>1.2 1.5 0.1</size></box></geometry><material><diffuse>0.8 0.8 0.2 1</diffuse></material></visual>
+        <collision name="c"><geometry><box><size>1.4 1.5 0.08</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>1.4 1.5 0.08</size></box></geometry><material><diffuse>0.8 0.8 0.2 1</diffuse></material></visual>
       </link>
     </model>
     <!-- Inclined Ramp Down -->
     <model name="ramp_down">
       <static>true</static>
-      <pose>22.5 -2.5 0.25 0 -0.26 0</pose>
+      <pose>22.5 -2.5 0.18 0 -0.21 0</pose>
       <link name="link">
-        <collision name="c"><geometry><box><size>2.0 1.5 0.1</size></box></geometry></collision>
-        <visual name="v"><geometry><box><size>2.0 1.5 0.1</size></box></geometry><material><diffuse>0.7 0.7 0.7 1</diffuse></material></visual>
+        <collision name="c"><geometry><box><size>1.8 1.5 0.08</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>1.8 1.5 0.08</size></box></geometry><material><diffuse>0.7 0.7 0.7 1</diffuse></material></visual>
       </link>
     </model>
 
@@ -315,9 +315,9 @@
       <link name="post">
         <collision name="c"><geometry><cylinder><radius>0.03</radius><length>1.5</length></cylinder></geometry></collision>
         <visual name="v"><geometry><cylinder><radius>0.03</radius><length>1.5</length></cylinder></geometry><material><diffuse>0.7 0.7 0.7 1</diffuse></material></visual>
-        <!-- Textured STOP Sign Face -->
+        <!-- Textured STOP Sign Face at rover camera eye-level (offset -0.04m in front of pole) -->
         <visual name="face">
-          <pose>0 0 0.55 0 1.57 0</pose>
+          <pose>-0.04 0 -0.42 0 1.57 0</pose>
           <geometry><box><size>0.45 0.45 0.02</size></box></geometry>
           <material>
             <diffuse>1 1 1 1</diffuse>
@@ -385,7 +385,7 @@
       <static>true</static>
       <pose>5.0 0.8 0.4 0 0 0</pose>
       <link name="p"><visual name="v"><geometry><cylinder><radius>0.04</radius><length>0.8</length></cylinder></geometry><material><diffuse>0.2 0.8 0.2 1</diffuse></material></visual>
-      <visual name="tag"><pose>0 0 0.3 0 1.57 0</pose><geometry><box><size>0.35 0.35 0.02</size></box></geometry><material><diffuse>1 1 1 1</diffuse><pbr><metal><albedo_map>file:///home/himayspc/igvc-rover-master/src/igvc_simulation/textures/qr_cp01.png</albedo_map></metal></pbr></material></visual></link>
+      <visual name="tag"><pose>-0.06 0 -0.05 0 1.57 0</pose><geometry><box><size>0.45 0.45 0.02</size></box></geometry><material><diffuse>1 1 1 1</diffuse><pbr><metal><albedo_map>file:///home/himayspc/igvc-rover-master/src/igvc_simulation/textures/qr_cp01.png</albedo_map></metal></pbr></material></visual></link>
     </model>
 
     <!-- Checkpoint 2 (Slalom): (12.5, 3.2) -->

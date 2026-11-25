@@ -237,7 +237,7 @@ class CameraPerceptionNode(Node):
             if not PYZBAR_AVAILABLE or pyzbar is None:
                 return
             try:
-                decoded = pyzbar.decode(img)
+                decoded = pyzbar.decode(img, symbols=[pyzbar.ZBarSymbol.QRCODE])
                 for obj in decoded:
                     data = obj.data.decode('utf-8').strip()
                     r = obj.rect
@@ -333,7 +333,7 @@ class CameraPerceptionNode(Node):
                     warped = cv2.warpPerspective(gray, M, (200, 200))
 
                     # Attempt decode on canonical warped square
-                    decoded = pyzbar.decode(warped)
+                    decoded = pyzbar.decode(warped, symbols=[pyzbar.ZBarSymbol.QRCODE])
                     for obj in decoded:
                         tag_str = obj.data.decode('utf-8').strip()
                         x, y, w, h = cv2.boundingRect(approx)

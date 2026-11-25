@@ -5,7 +5,7 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rcl_interfaces.msg import SetParametersResult
 from sensor_msgs.msg import LaserScan
-from igvc_msgs.msg import Obstacle, ObstacleList
+from igvc_msgs.msg import Obstacle, ObstacleList, ArmFeedback
 
 
 class LidarObstacleNode(Node):
@@ -44,8 +44,12 @@ class LidarObstacleNode(Node):
 
         self.add_on_set_parameters_callback(self.parameters_callback)
 
+        self.arm_joints = [0.0, 1.48, -0.20, 0.0]
+
         self.scan_sub = self.create_subscription(
             LaserScan, '/scan', self.scan_callback, qos_profile_sensor_data)
+        self.arm_sub = self.create_subscription(
+            ArmFeedback, '/arm_feedback', self.arm_callback, 10)
         self.obs_pub = self.create_publisher(ObstacleList, '/obstacle_list', 10)
 
         self.get_logger().info(
@@ -90,6 +94,32 @@ class LidarObstacleNode(Node):
         )
         return SetParametersResult(successful=True)
 
+    def arm_callback(self, msg: ArmFeedback):
+        if len(msg.joint_positions) >= 4:
+            self.arm_joints = list(msg.joint_positions)
+
+    def _is_self_or_arm_occlusion(self, r: float, norm_angle: float, x: float, y: float) -> bool:
+        """
+        Compensate for front-mounted LiDAR self-occlusion:
+        1. Filter points inside the rover's own chassis footprint.
+        2. When the arm/gripper is lowered or extended (shoulder pitch < 1.15 rad) and
+           cannot move up out of the scan plane, filter out returns from the arm/gripper
+           inside its azimuth shadow so it does not create phantom obstacles.
+        """
+        # Rover chassis body footprint relative to front-mounted lidar_link (x=0.28)
+        if -0.70 < x < 0.14 and abs(y) < 0.34:
+            return True
+
+        # Arm / gripper occlusion sector when arm is stationary/low in the LiDAR plane
+        shoulder_pitch = self.arm_joints[1]
+        if shoulder_pitch < 1.15 and r < 0.52:
+            waist_yaw = self.arm_joints[0]
+            ang_diff = abs(math.atan2(math.sin(norm_angle - waist_yaw), math.cos(norm_angle - waist_yaw)))
+            if ang_diff < 0.45:
+                return True
+
+        return False
+
     def scan_callback(self, msg: LaserScan):
         pts = []
         angle = msg.angle_min
@@ -107,7 +137,8 @@ class LidarObstacleNode(Node):
             if in_sector and self.min_r < r < min(self.max_r, msg.range_max) and not math.isnan(r) and not math.isinf(r):
                 x = r * math.cos(angle)
                 y = r * math.sin(angle)
-                pts.append((x, y))
+                if not self._is_self_or_arm_occlusion(r, norm_angle, x, y):
+                    pts.append((x, y))
             angle += msg.angle_increment
 
         if not pts:
