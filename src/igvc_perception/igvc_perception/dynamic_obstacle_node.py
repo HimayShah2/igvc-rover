@@ -1,6 +1,7 @@
 import math
 import rclpy
 from rclpy.node import Node
+from geometry_msgs.msg import PoseStamped
 from igvc_msgs.msg import Obstacle, ObstacleList
 
 
@@ -30,29 +31,49 @@ class DynamicObstacleNode(Node):
         # Tracked obstacles: list of dicts:
         # {'x': float, 'y': float, 'vx': float, 'vy': float, 'speed': float, 'motion_count': int}
         self.tracked_tracks = []
-        self.last_time = None
+        self.last_time_sec = None
         self.clear_counter = 0
+        self.last_moving_obstacles = []
+        self.rover_pose = None  # (x, y, yaw) when /pose is available
 
+        self.pose_sub = self.create_subscription(PoseStamped, '/pose', self.pose_callback, 10)
         self.obs_sub = self.create_subscription(ObstacleList, '/obstacle_list', self.obs_callback, 10)
         self.dyn_pub = self.create_publisher(ObstacleList, '/dynamic_obstacles', 10)
 
-        self.get_logger().info('DynamicObstacleNode initialized with multi-frame confirmation.')
+        self.get_logger().info('DynamicObstacleNode initialized with ego-motion compensation & multi-frame confirmation.')
+
+    def pose_callback(self, msg: PoseStamped):
+        q = msg.pose.orientation
+        siny = 2.0 * (q.w * q.z + q.x * q.y)
+        cosy = 1.0 - 2.0 * (q.y * q.y + q.z * q.z)
+        self.rover_pose = (msg.pose.position.x, msg.pose.position.y, math.atan2(siny, cosy))
+
+    def _to_track_frame(self, ob: Obstacle):
+        if self.rover_pose is None:
+            return ob.x, ob.y
+        rx, ry, ryaw = self.rover_pose
+        wx = rx + ob.x * math.cos(ryaw) - ob.y * math.sin(ryaw)
+        wy = ry + ob.x * math.sin(ryaw) + ob.y * math.cos(ryaw)
+        return wx, wy
 
     def obs_callback(self, msg: ObstacleList):
-        now = self.get_clock().now()
+        stamp_sec = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+        now_sec = stamp_sec if stamp_sec > 0.0 else self.get_clock().now().nanoseconds * 1e-9
+
         dynamic_list = ObstacleList()
         dynamic_list.header = msg.header
 
-        if self.last_time is None:
-            self.last_time = now
+        if self.last_time_sec is None:
+            self.last_time_sec = now_sec
             for ob in msg.obstacles:
+                tx, ty = self._to_track_frame(ob)
                 self.tracked_tracks.append({
-                    'x': ob.x, 'y': ob.y, 'speed': 0.0, 'motion_count': 0
+                    'x': tx, 'y': ty, 'speed': 0.0, 'motion_count': 0
                 })
             return
 
-        dt = (now - self.last_time).nanoseconds * 1e-9
-        self.last_time = now
+        dt = now_sec - self.last_time_sec
+        self.last_time_sec = now_sec
 
         if dt < 0.02 or dt > 0.5:
             # Drop invalid intervals (too fast or lag)
@@ -62,12 +83,13 @@ class DynamicObstacleNode(Node):
         moving_obstacles = []
 
         for curr in msg.obstacles:
+            tx, ty = self._to_track_frame(curr)
             # Find nearest track from previous frame
             best_idx = None
             best_dist = self.match_dist
 
             for idx, track in enumerate(self.tracked_tracks):
-                d = math.hypot(curr.x - track['x'], curr.y - track['y'])
+                d = math.hypot(tx - track['x'], ty - track['y'])
                 if d < best_dist:
                     best_dist = d
                     best_idx = idx
@@ -85,7 +107,7 @@ class DynamicObstacleNode(Node):
                 is_moving = (motion_count >= self.consecutive_req)
 
                 new_tracks.append({
-                    'x': curr.x, 'y': curr.y, 'speed': speed, 'motion_count': motion_count
+                    'x': tx, 'y': ty, 'speed': speed, 'motion_count': motion_count
                 })
 
                 if is_moving:
@@ -93,21 +115,22 @@ class DynamicObstacleNode(Node):
             else:
                 # New obstacle cluster
                 new_tracks.append({
-                    'x': curr.x, 'y': curr.y, 'speed': 0.0, 'motion_count': 0
+                    'x': tx, 'y': ty, 'speed': 0.0, 'motion_count': 0
                 })
 
         self.tracked_tracks = new_tracks
 
-        # Update clear counter
+        # Update clear counter with true debounce latch
         if moving_obstacles:
             self.clear_counter = 0
+            self.last_moving_obstacles = moving_obstacles
             dynamic_list.obstacles = moving_obstacles
         else:
             self.clear_counter += 1
-            # If clear counter hasn't reached threshold, keep reporting dynamic condition
-            if self.clear_counter < self.clear_frames_req and self.tracked_tracks:
-                # Still in debounce clear window
-                pass
+            if self.clear_counter < self.clear_frames_req and self.last_moving_obstacles:
+                dynamic_list.obstacles = self.last_moving_obstacles
+            else:
+                self.last_moving_obstacles = []
 
         self.dyn_pub.publish(dynamic_list)
 

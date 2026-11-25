@@ -43,8 +43,11 @@ class SlipDetectorNode(Node):
         if self.last_imu_time is not None:
             dt = (now - self.last_imu_time).nanoseconds * 1e-9
             if 0.0 < dt < 0.1:
-                # Integrate forward acceleration with leaky decaying baseline
-                a_x = msg.linear_acceleration.x
+                # Gravity compensation from IMU quaternion pitch so ramps don't bias a_x
+                q = msg.orientation
+                sinp = 2.0 * (q.w * q.y - q.z * q.x)
+                sinp = max(-1.0, min(1.0, sinp))
+                a_x = msg.linear_acceleration.x - 9.81 * sinp
                 if abs(a_x) > 0.15:  # Noise threshold
                     self.v_imu = max(0.0, self.v_imu * 0.95 + a_x * dt)
         self.last_imu_time = now

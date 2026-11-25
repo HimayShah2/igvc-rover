@@ -109,7 +109,6 @@ class LidarObstacleNode(Node):
                 y = r * math.sin(angle)
                 pts.append((x, y))
             angle += msg.angle_increment
-            angle += msg.angle_increment
 
         if not pts:
             empty_list = ObstacleList()
@@ -125,7 +124,8 @@ class LidarObstacleNode(Node):
             prev_x, prev_y = pts[i - 1]
             x, y = pts[i]
             dist = math.hypot(x - prev_x, y - prev_y)
-            if dist < self.gap_th:
+            span = math.hypot(x - curr[0][0], y - curr[0][1])
+            if dist < self.gap_th and span < 0.45:
                 curr.append((x, y))
             else:
                 if len(curr) >= self.min_pts:
