@@ -42,11 +42,12 @@ class TaskStateMachineNode(Node):
         self.state = CompetitionState.INIT
         self.current_waypoint_idx = 0
 
-        # Base nominal course waypoints
+        # Base nominal course waypoints aligned with 3D Carpet & Two-Tape Boundary Path
         self.waypoints = [
-            (5.0, 0.0, "CP1: Start Gate"),
-            (12.5, 3.2, "CP2: Slalom Nav"),
-            (20.0, -2.5, "CP3: Terrain Ramp Entry"),
+            (6.0, 0.0, "CP1: Carpet Straight End / Left Turn"),
+            (12.5, 3.2, "CP2: Carpet Turn End / Two-Tape Entry"),
+            (15.5, 3.2, "CP2b: Two-Tape Straight End / Right Turn"),
+            (18.5, -2.5, "CP3: Terrain Ramp Entry"),
             (28.4, 4.1, "CP4: Decision Zone Entry"),
             (35.0, 0.0, "CP5: Payload Station"),
             (42.0, -5.0, "CP6: Parking Bay"),
@@ -79,6 +80,7 @@ class TaskStateMachineNode(Node):
         # Traffic rule compliance
         self.traffic_stop = False
         self.traffic_stop_timer = 0
+        self.stop_cooldown = 0
 
         # Publishers
         self.wp_pub = self.create_publisher(PoseStamped, '/target_waypoint', 10)
@@ -118,10 +120,11 @@ class TaskStateMachineNode(Node):
 
         # Handle Traffic Rule Compliance (PoC Task 4 & Finale Task 2)
         if 'STOP' in tag:
-            self.traffic_stop = True
-            self.traffic_stop_timer = 30  # 3.0 seconds at 10 Hz
-            self.cmd_pub.publish(Twist())
-            self.get_logger().warn(f'Traffic Compliance: {tag} detected! Halting rover for 3.0s.')
+            if not self.traffic_stop and self.stop_cooldown <= 0:
+                self.traffic_stop = True
+                self.traffic_stop_timer = 30  # 3.0 seconds at 10 Hz
+                self.cmd_pub.publish(Twist())
+                self.get_logger().warn(f'Traffic Compliance: {tag} detected! Halting rover for 3.0s.')
             return
         elif 'RED' in tag:
             self.traffic_stop = True
@@ -161,6 +164,9 @@ class TaskStateMachineNode(Node):
                 self.get_logger().info('Rover localized! Transitioned to NAVIGATE.')
 
         elif self.state == CompetitionState.NAVIGATE:
+            if self.stop_cooldown > 0:
+                self.stop_cooldown -= 1
+
             # 0. Check for active traffic stop (STOP sign / RED signal)
             if self.traffic_stop:
                 self.cmd_pub.publish(Twist())
@@ -168,6 +174,7 @@ class TaskStateMachineNode(Node):
                     self.traffic_stop_timer -= 1
                     if self.traffic_stop_timer == 0:
                         self.traffic_stop = False
+                        self.stop_cooldown = 80  # 8.0s cooldown to drive past the STOP sign
                         self.get_logger().info('Traffic stop duration completed. Resuming NAVIGATE.')
                 return
 

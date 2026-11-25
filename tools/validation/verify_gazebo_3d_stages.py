@@ -236,10 +236,10 @@ def main():
         node.qr = None
         node.qr_tags = []
         node.cp_corr = None
-        # Position rover 0.85m in front of checkpoint_01 (5.0, 0.8) facing +X
-        node.set_rover_pose(4.15, 0.8, 0.15, 0.0)
+        # Position rover 0.85m in front of checkpoint_02 (12.5, 3.8) facing +X
+        node.set_rover_pose(11.65, 3.8, 0.15, 0.0)
         node.spin_for(3.0)
-        qr_ok = any('IGVC_CP_01' in t for t in node.qr_tags)
+        qr_ok = any('IGVC_CP_02' in t for t in node.qr_tags)
         print(f"  • 3D QR Camera Detect: {node.qr_tags}")
 
         # Position rover 1.3m in front of stop_sign (24.0, 1.5) facing +X

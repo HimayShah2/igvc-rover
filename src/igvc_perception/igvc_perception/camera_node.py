@@ -380,6 +380,8 @@ class CameraPerceptionNode(Node):
             lower_red2 = np.array([168, 90, 60])
             upper_red2 = np.array([180, 255, 255])
             mask_red = cv2.inRange(hsv, lower_red1, upper_red1) | cv2.inRange(hsv, lower_red2, upper_red2)
+            # Exclude lower ground-tape ROI (bottom 35%) so floor boundary tapes don't trigger STOP/RED signs
+            mask_red[int(height * 0.65):, :] = 0
             # Morphological closing to bridge occlusions (poles, barrier posts, wires)
             kernel_bridge = cv2.getStructuringElement(cv2.MORPH_RECT, (29, 7))
             mask_red_conn = cv2.morphologyEx(mask_red, cv2.MORPH_CLOSE, kernel_bridge)
@@ -391,6 +393,7 @@ class CameraPerceptionNode(Node):
             lower_blue = np.array([95, 100, 60])
             upper_blue = np.array([140, 255, 255])
             mask_blue = cv2.inRange(hsv, lower_blue, upper_blue)
+            mask_blue[int(height * 0.65):, :] = 0
 
             cnts_blue, _ = cv2.findContours(mask_blue, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
             for cnt in cnts_blue:
@@ -662,7 +665,7 @@ class CameraPerceptionNode(Node):
         - Draws drivable lane corridor & steering target vector on annotated image
         """
         h, w = bgr.shape[:2]
-        roi_top = int(h * 0.45)
+        roi_top = int(h * 0.65)
         roi_bgr = bgr[roi_top:h, 0:w]
         h_roi = h - roi_top
 

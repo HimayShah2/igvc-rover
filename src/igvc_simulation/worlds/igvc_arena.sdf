@@ -68,14 +68,14 @@
     </model>
 
     <!-- ================= PATH 1: CARPET PATH WITH LEFT TURN (0,0) -> (6,0) -> (12.5,3.2) ================= -->
-    <!-- Dark Charcoal Carpet Base (1.6m wide) + White/Yellow Edge Tapes -->
+    <!-- Dark Charcoal Carpet Base (1.8m wide) + White/Yellow Edge Tapes -->
     <model name="carpet_straight_1">
       <static>true</static>
       <pose>3.0 0.0 0.003 0 0 0</pose>
       <link name="l">
-        <visual name="carpet"><geometry><box><size>6.4 1.6 0.005</size></box></geometry><material><diffuse>0.12 0.12 0.14 1</diffuse></material></visual>
-        <visual name="tape_l"><pose>0 0.78 0.004 0 0 0</pose><geometry><box><size>6.4 0.08 0.004</size></box></geometry><material><diffuse>0.95 0.95 0.95 1</diffuse></material></visual>
-        <visual name="tape_r"><pose>0 -0.78 0.004 0 0 0</pose><geometry><box><size>6.4 0.08 0.004</size></box></geometry><material><diffuse>0.95 0.85 0.05 1</diffuse></material></visual>
+        <visual name="carpet"><geometry><box><size>6.4 1.8 0.005</size></box></geometry><material><diffuse>0.12 0.12 0.14 1</diffuse></material></visual>
+        <visual name="tape_l"><pose>0 0.88 0.004 0 0 0</pose><geometry><box><size>6.4 0.08 0.004</size></box></geometry><material><diffuse>0.95 0.95 0.95 1</diffuse></material></visual>
+        <visual name="tape_r"><pose>0 -0.88 0.004 0 0 0</pose><geometry><box><size>6.4 0.08 0.004</size></box></geometry><material><diffuse>0.95 0.85 0.05 1</diffuse></material></visual>
       </link>
     </model>
     <!-- Carpet Left Turn Segment (6.0, 0.0) -> (12.5, 3.2) [angle = 0.457 rad, len = 7.25m] -->
@@ -83,9 +83,9 @@
       <static>true</static>
       <pose>9.25 1.6 0.003 0 0 0.457</pose>
       <link name="l">
-        <visual name="carpet"><geometry><box><size>7.4 1.6 0.005</size></box></geometry><material><diffuse>0.12 0.12 0.14 1</diffuse></material></visual>
-        <visual name="tape_l"><pose>0 0.78 0.004 0 0 0</pose><geometry><box><size>7.4 0.08 0.004</size></box></geometry><material><diffuse>0.95 0.95 0.95 1</diffuse></material></visual>
-        <visual name="tape_r"><pose>0 -0.78 0.004 0 0 0</pose><geometry><box><size>7.4 0.08 0.004</size></box></geometry><material><diffuse>0.95 0.85 0.05 1</diffuse></material></visual>
+        <visual name="carpet"><geometry><box><size>7.4 1.8 0.005</size></box></geometry><material><diffuse>0.12 0.12 0.14 1</diffuse></material></visual>
+        <visual name="tape_l"><pose>0 0.88 0.004 0 0 0</pose><geometry><box><size>7.4 0.08 0.004</size></box></geometry><material><diffuse>0.95 0.95 0.95 1</diffuse></material></visual>
+        <visual name="tape_r"><pose>0 -0.88 0.004 0 0 0</pose><geometry><box><size>7.4 0.08 0.004</size></box></geometry><material><diffuse>0.95 0.85 0.05 1</diffuse></material></visual>
       </link>
     </model>
 
@@ -95,8 +95,8 @@
       <static>true</static>
       <pose>14.0 3.2 0.004 0 0 0</pose>
       <link name="l">
-        <visual name="tape_left_yellow"><pose>0 0.80 0 0 0 0</pose><geometry><box><size>3.2 0.09 0.005</size></box></geometry><material><diffuse>0.98 0.85 0.05 1</diffuse></material></visual>
-        <visual name="tape_right_blue"><pose>0 -0.80 0 0 0 0</pose><geometry><box><size>3.2 0.09 0.005</size></box></geometry><material><diffuse>0.05 0.45 0.98 1</diffuse></material></visual>
+        <visual name="tape_left_yellow"><pose>0 0.88 0 0 0 0</pose><geometry><box><size>3.2 0.09 0.005</size></box></geometry><material><diffuse>0.98 0.85 0.05 1</diffuse></material></visual>
+        <visual name="tape_right_blue"><pose>0 -0.88 0 0 0 0</pose><geometry><box><size>3.2 0.09 0.005</size></box></geometry><material><diffuse>0.05 0.45 0.98 1</diffuse></material></visual>
       </link>
     </model>
     <!-- Segment 2B: Right Turn with Red & White Parallel Tapes on bare grass (15.5, 3.2) -> (18.5, -2.5) [angle=-1.086 rad, len=6.44m] -->
@@ -104,8 +104,8 @@
       <static>true</static>
       <pose>17.0 0.35 0.004 0 0 -1.086</pose>
       <link name="l">
-        <visual name="tape_left_red"><pose>0 0.80 0 0 0 0</pose><geometry><box><size>6.6 0.09 0.005</size></box></geometry><material><diffuse>0.95 0.12 0.12 1</diffuse></material></visual>
-        <visual name="tape_right_white"><pose>0 -0.80 0 0 0 0</pose><geometry><box><size>6.6 0.09 0.005</size></box></geometry><material><diffuse>0.98 0.98 0.98 1</diffuse></material></visual>
+        <visual name="tape_left_red"><pose>0 0.88 0 0 0 0</pose><geometry><box><size>6.6 0.09 0.005</size></box></geometry><material><diffuse>0.95 0.12 0.12 1</diffuse></material></visual>
+        <visual name="tape_right_white"><pose>0 -0.88 0 0 0 0</pose><geometry><box><size>6.6 0.09 0.005</size></box></geometry><material><diffuse>0.98 0.98 0.98 1</diffuse></material></visual>
       </link>
     </model>
 
@@ -128,10 +128,10 @@
     </model>
 
     <!-- ================= STAGE 2: STATIC OBSTACLES ================= -->
-    <!-- Traffic Cones -->
+    <!-- Traffic Cones (placed cleanly inside straight sections with room inside 1.8m path) -->
     <model name="cone_1">
       <static>true</static>
-      <pose>7.5 0.4 0.3 0 0 0</pose>
+      <pose>3.2 -0.35 0.3 0 0 0</pose>
       <link name="link">
         <collision name="c"><geometry><cylinder><radius>0.15</radius><length>0.6</length></cylinder></geometry></collision>
         <visual name="v"><geometry><cylinder><radius>0.15</radius><length>0.6</length></cylinder></geometry><material><diffuse>1.0 0.4 0.0 1</diffuse></material></visual>
@@ -139,7 +139,7 @@
     </model>
     <model name="cone_2">
       <static>true</static>
-      <pose>10.0 -0.5 0.3 0 0 0</pose>
+      <pose>14.2 3.55 0.3 0 0 0</pose>
       <link name="link">
         <collision name="c"><geometry><cylinder><radius>0.15</radius><length>0.6</length></cylinder></geometry></collision>
         <visual name="v"><geometry><cylinder><radius>0.15</radius><length>0.6</length></cylinder></geometry><material><diffuse>1.0 0.4 0.0 1</diffuse></material></visual>
@@ -165,10 +165,10 @@
     </model>
 
     <!-- ================= STAGE 3: TERRAIN CHALLENGE ================= -->
-    <!-- Inclined Ramp Up (12 deg, plateau 0.36m so 2D LiDAR at 0.50m clears ramp surface) -->
+    <!-- Inclined Ramp Up (12 deg: negative pitch slopes UP in +X) -->
     <model name="ramp_up">
       <static>true</static>
-      <pose>19.5 -2.5 0.18 0 0.21 0</pose>
+      <pose>19.45 -2.5 0.18 0 -0.21 0</pose>
       <link name="link">
         <collision name="c"><geometry><box><size>1.8 1.5 0.08</size></box></geometry></collision>
         <visual name="v"><geometry><box><size>1.8 1.5 0.08</size></box></geometry><material><diffuse>0.7 0.7 0.7 1</diffuse></material></visual>
@@ -183,10 +183,10 @@
         <visual name="v"><geometry><box><size>1.4 1.5 0.08</size></box></geometry><material><diffuse>0.8 0.8 0.2 1</diffuse></material></visual>
       </link>
     </model>
-    <!-- Inclined Ramp Down -->
+    <!-- Inclined Ramp Down (positive pitch slopes DOWN in +X) -->
     <model name="ramp_down">
       <static>true</static>
-      <pose>22.5 -2.5 0.18 0 -0.21 0</pose>
+      <pose>22.55 -2.5 0.18 0 0.21 0</pose>
       <link name="link">
         <collision name="c"><geometry><box><size>1.8 1.5 0.08</size></box></geometry></collision>
         <visual name="v"><geometry><box><size>1.8 1.5 0.08</size></box></geometry><material><diffuse>0.7 0.7 0.7 1</diffuse></material></visual>
@@ -422,13 +422,7 @@
     </model>
 
     <!-- ================= 4 CHECKPOINT QR PYLONS (document.pdf Section 22) ================= -->
-    <!-- Checkpoint 1 (Start Gate): (5.0, 0.0) -->
-    <model name="checkpoint_01">
-      <static>true</static>
-      <pose>5.0 0.8 0.4 0 0 0</pose>
-      <link name="p"><visual name="v"><geometry><cylinder><radius>0.04</radius><length>0.8</length></cylinder></geometry><material><diffuse>0.2 0.8 0.2 1</diffuse></material></visual>
-      <visual name="tag"><pose>-0.06 0 -0.05 0 1.57 0</pose><geometry><box><size>0.45 0.45 0.02</size></box></geometry><material><diffuse>1 1 1 1</diffuse><pbr><metal><albedo_map>file:///home/himayspc/igvc-rover-master/src/igvc_simulation/textures/qr_cp01.png</albedo_map></metal></pbr></material></visual></link>
-    </model>
+    <!-- Checkpoint 1 removed from start straightaway so rover follows carpet path cleanly without premature teleport -->
 
     <!-- Checkpoint 2 (Slalom): (12.5, 3.2) -->
     <model name="checkpoint_02">
