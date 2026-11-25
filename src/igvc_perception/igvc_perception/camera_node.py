@@ -129,9 +129,10 @@ class CameraPerceptionNode(Node):
             self.publish_detection(msg.header, tag_str, norm_x, norm_y)
             detected_any = True
             if annotated is not None and bbox_pts is not None:
-                cv2.polylines(annotated, [bbox_pts], True, (0, 255, 0), 3)
+                pts_2d = np.asarray(bbox_pts, dtype=np.int32).reshape(-1, 2)
+                cv2.polylines(annotated, [pts_2d], True, (0, 255, 0), 3)
                 cv2.putText(annotated, f'QR: {tag_str}',
-                            (int(bbox_pts[0][0]), max(int(bbox_pts[0][1]) - 10, 20)),
+                            (int(pts_2d[0][0]), max(int(pts_2d[0][1]) - 10, 20)),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
 
         # 3. Multi-Aspect Traffic Sign, Signal, Zebra, Parking, & Payload Recognition
@@ -288,13 +289,15 @@ class CameraPerceptionNode(Node):
             _, otsu = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
             harvest_pyzbar(otsu)
 
-        # Tier 5: Multi-Scale Center Pyramid for distant tags
+        # Tier 5: Multi-Scale Upper-Center Pyramid for distant/elevated tags
         if not candidates and height >= 200 and width >= 200:
-            roi_y1, roi_y2 = height // 4, 3 * height // 4
-            roi_x1, roi_x2 = width // 4, 3 * width // 4
+            roi_y1, roi_y2 = 0, int(0.75 * height)
+            roi_x1, roi_x2 = width // 6, 5 * width // 6
             roi = gray[roi_y1:roi_y2, roi_x1:roi_x2]
-            upscaled = cv2.resize(roi, None, fx=1.5, fy=1.5, interpolation=cv2.INTER_CUBIC)
-            harvest_pyzbar(upscaled, scale_factor=1.0 / 1.5, offset_x=roi_x1, offset_y=roi_y1)
+            upscaled = cv2.resize(roi, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
+            harvest_pyzbar(upscaled, scale_factor=0.5, offset_x=roi_x1, offset_y=roi_y1)
+            if not candidates and self.clahe is not None:
+                harvest_pyzbar(self.clahe.apply(upscaled), scale_factor=0.5, offset_x=roi_x1, offset_y=roi_y1)
 
         # Tier 6: Quadrilateral Perspective Rectification for Oblique Tags
         if not candidates and bgr_raw is not None and self.enable_homography:

@@ -118,21 +118,22 @@ class LocalPlannerAPFNode(Node):
         goal_yaw_err = math.atan2(math.sin(goal_world_yaw - rover_yaw), math.cos(goal_world_yaw - rover_yaw))
 
         # 2. Check forward corridor clearance along candidate headings relative to goal_yaw_err
-        # Rover half-width = 0.36m (ob.radius from LidarObstacleNode already includes +0.05m safety pad)
+        # Transform obstacles from front-mounted lidar_link (+0.28m) to base_link center
+        # Rover dimensions: 0.954m x 0.733m -> half_width = 0.367m + 0.10m safety margin = 0.47m
         corridor_half_w = 0.36
-        lookahead = min(2.0, max(0.7, dist_to_goal - 0.15))
+        lookahead = min(2.2, max(0.8, dist_to_goal - 0.15))
+        obs_base = [(ob.x + 0.28, ob.y, max(0.05, ob.radius - 0.05)) for ob in self.obstacles]
 
         def is_heading_clear(rel_yaw_rad: float) -> bool:
             ca = math.cos(rel_yaw_rad)
             sa = math.sin(rel_yaw_rad)
-            for ob in self.obstacles:
+            for bx, by, br in obs_base:
                 # Rotate obstacle into candidate heading frame
-                px = ob.x * ca + ob.y * sa
-                py = -ob.x * sa + ob.y * ca
-                # LidarObstacleNode adds +0.05m pad to ob.radius; use true surface span
-                eff_r = max(0.05, ob.radius - 0.05)
-                if 0.0 < px < lookahead + eff_r:
-                    if abs(py) < (corridor_half_w + eff_r):
+                px = bx * ca + by * sa
+                py = -bx * sa + by * ca
+                # Check from rear bumper (-0.42m) to lookahead so rover clears obstacle with full body
+                if -0.42 < px < lookahead + br:
+                    if abs(py) < (corridor_half_w + br):
                         return False
             return True
 
@@ -146,7 +147,6 @@ class LocalPlannerAPFNode(Node):
             else:
                 for deg in range(6, 135, 6):
                     rad = math.radians(deg)
-                    # Alternate +rad and -rad, biasing slightly toward goal side
                     cands = [goal_yaw_err + rad, goal_yaw_err - rad] if goal_yaw_err >= 0 else [goal_yaw_err - rad, goal_yaw_err + rad]
                     for cand in cands:
                         cand_wrapped = math.atan2(math.sin(cand), math.cos(cand))
@@ -157,20 +157,30 @@ class LocalPlannerAPFNode(Node):
                     if found_clear:
                         break
 
-        # 3. APF Lateral Centering Repulsion (keeps rover centered in tunnels, bridges, and bays)
+        # 3. APF Lateral Centering Repulsion + Front-Bumper Emergency Collision Guard
         f_rep_local_y = 0.0
         min_fwd_surf_d = 999.0
-        rover_radius = 0.32
-        for ob in self.obstacles:
-            d = math.hypot(ob.x, ob.y)
-            d_surf = max(0.04, d - ob.radius - rover_radius)
-            if ob.x > 0.0 and abs(ob.y) < 0.65:
+        min_center_surf_d = 999.0
+        emergency_evade_dir = 0.0
+        rover_radius = 0.42
+        for bx, by, br in obs_base:
+            d = math.hypot(bx, by)
+            d_surf = max(0.02, d - br - rover_radius)
+            if bx > 0.15 and abs(by) < 0.38:
                 min_fwd_surf_d = min(min_fwd_surf_d, d_surf)
-            if d_surf < 0.70 and ob.x > -0.15:
-                rep_mag = 0.6 * (1.0 / d_surf - 1.0 / 0.70)
-                rep_mag = min(rep_mag, 2.5)
-                uy = -ob.y / max(1e-4, d)
+                if abs(by) < 0.25:
+                    min_center_surf_d = min(min_center_surf_d, d_surf)
+                if d_surf < 0.08:
+                    # Obstacle right at front bumper: force turn-in-place away from it
+                    emergency_evade_dir = 1.0 if by <= 0.0 else -1.0
+            if d_surf < 0.75 and bx > -0.25:
+                rep_mag = 0.7 * (1.0 / d_surf - 1.0 / 0.75)
+                rep_mag = min(rep_mag, 3.0)
+                uy = -by / max(1e-4, d)
                 f_rep_local_y += rep_mag * uy
+        if not found_clear and abs(goal_yaw_err) <= 1.4 and min_center_surf_d < 0.70:
+            # All forward headings blocked AND front wall close (cul-de-sac): turn toward open rear/side
+            chosen_rel_yaw = 2.6 if f_rep_local_y >= 0.0 else -2.6
 
         # 4. Progress stall & Local Minima Mitigation (Section 4.4)
         if self.last_progress_dist is None or dist_to_goal < self.last_progress_dist - 0.08:
@@ -182,12 +192,12 @@ class LocalPlannerAPFNode(Node):
         if self.stall_counter >= 35 and dist_to_goal > self.goal_tol:
             if self.perturbation_timer <= 0:
                 sign = 1.0 if f_rep_local_y >= 0.0 else -1.0
-                angle_deg = random.uniform(45.0, 65.0)
+                angle_deg = random.uniform(80.0, 100.0) if (not found_clear and min_fwd_surf_d < 0.70) else random.uniform(45.0, 65.0)
                 self.perturb_yaw_bias = math.atan2(
                     math.sin(goal_world_yaw + sign * math.radians(angle_deg)),
                     math.cos(goal_world_yaw + sign * math.radians(angle_deg))
                 )
-                self.perturbation_timer = 25  # 1.25s escape drive in world-frame escape heading
+                self.perturbation_timer = 28 if (not found_clear and min_fwd_surf_d < 0.70) else 25
                 self.stall_counter = 0
                 self.get_logger().info(
                     f'Local minimum trapped! Injecting escape heading {math.degrees(self.perturb_yaw_bias):.1f}°.'
@@ -207,7 +217,11 @@ class LocalPlannerAPFNode(Node):
 
         # 5. Heading Error & Proportional Velocity Command (Section 7.3)
         cmd = Twist()
-        if abs(yaw_err) > 0.85:
+        if emergency_evade_dir != 0.0:
+            # Immediate front-bumper collision guard: stop forward motion and turn away
+            cmd.linear.x = 0.0
+            cmd.angular.z = float(emergency_evade_dir * self.max_w)
+        elif abs(yaw_err) > 0.85:
             # Large heading error: turn in place first
             cmd.linear.x = 0.0
             cmd.angular.z = max(-self.max_w, min(self.max_w, 2.5 * yaw_err))

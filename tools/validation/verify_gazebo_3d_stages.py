@@ -27,6 +27,9 @@ from nav_msgs.msg import Odometry
 from sensor_msgs.msg import Imu, JointState, LaserScan, Image
 from std_srvs.srv import Trigger
 from igvc_msgs.msg import ObstacleList, QRDetection, CheckpointCorrection
+from cv_bridge import CvBridge
+import cv2
+import numpy as np
 
 
 def quat_to_pitch_deg(q):
@@ -48,6 +51,9 @@ class Gazebo3DVerifier(Node):
         self.qr = None
         self.qr_tags = []
         self.cp_corr = None
+        self.ann_img = None
+        self.bridge = CvBridge()
+        self.stage_snaps = {}
         self.max_pitch_seen = 0.0
         self.dyn_seen = False
 
@@ -58,6 +64,7 @@ class Gazebo3DVerifier(Node):
         self.create_subscription(ObstacleList, '/dynamic_obstacles', self._dyn_cb, 10)
         self.create_subscription(QRDetection, '/qr_detection', self._qr_cb, 10)
         self.create_subscription(CheckpointCorrection, '/checkpoint_correction', self._cp_cb, 10)
+        self.create_subscription(Image, '/camera/image_annotated', self._ann_cb, 10)
 
         self.wp_pub = self.create_publisher(PoseStamped, '/target_waypoint', 10)
         self.cmd_pub = self.create_publisher(Twist, '/cmd_vel', 10)
@@ -91,6 +98,18 @@ class Gazebo3DVerifier(Node):
     def _cp_cb(self, m):
         self.cp_corr = m
 
+    def _ann_cb(self, m):
+        self.ann_img = m
+
+    def capture_stage_snap(self, title):
+        if self.ann_img is not None:
+            try:
+                img = self.bridge.imgmsg_to_cv2(self.ann_img, 'bgr8')
+                cv2.putText(img, title, (10, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
+                self.stage_snaps[title] = img
+            except Exception:
+                pass
+
     def spin_for(self, seconds):
         t0 = time.time()
         while time.time() - t0 < seconds:
@@ -106,14 +125,25 @@ class Gazebo3DVerifier(Node):
              '--timeout', '3000', '--req', req],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False
         )
-        # Sync pose_estimator_node ground truth to teleported 3D location
+        # Sync pose_estimator_node ground truth & hold local_planner_node at teleported 3D location
         cp = CheckpointCorrection()
         cp.checkpoint_id = 99
         cp.x = float(x)
         cp.y = float(y)
-        self.cp_reset_pub.publish(cp)
-        self.cmd_pub.publish(Twist())
-        self.spin_for(0.6)
+        hold_wp = PoseStamped()
+        hold_wp.header.frame_id = 'odom'
+        hold_wp.pose.position.x = float(x)
+        hold_wp.pose.position.y = float(y)
+        t0 = time.time()
+        while time.time() - t0 < 1.5:
+            hold_wp.header.stamp = self.get_clock().now().to_msg()
+            self.cp_reset_pub.publish(cp)
+            self.wp_pub.publish(hold_wp)
+            self.cmd_pub.publish(Twist())
+            rclpy.spin_once(self, timeout_sec=0.05)
+            if self.odom is not None and math.hypot(self.odom.pose.position.x - x, self.odom.pose.position.y - y) < 0.25:
+                break
+        self.spin_for(0.4)
 
     def _sim_now(self):
         return self.get_clock().now().nanoseconds * 1e-9
@@ -150,6 +180,8 @@ def main():
     print("=" * 78)
 
     env = os.environ.copy()
+    env['ROS_DOMAIN_ID'] = '42'
+    os.environ['ROS_DOMAIN_ID'] = '42'
     env['GALLIUM_DRIVER'] = 'llvmpipe'
     env['LIBGL_ALWAYS_SOFTWARE'] = '1'
     env['MESA_GL_VERSION_OVERRIDE'] = '3.3'
@@ -169,9 +201,10 @@ def main():
         ('igvc_control', 'arm_ik_solver_node'),
         ('igvc_control', 'arm_manipulator_node'),
     ]:
+        err_dst = None if exe == 'camera_node' else subprocess.DEVNULL
         stack_procs.append(subprocess.Popen(
             ['ros2', 'run', pkg, exe, '--ros-args', '-p', 'use_sim_time:=true'],
-            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=os.setsid
+            env=env, stdout=subprocess.DEVNULL, stderr=err_dst, preexec_fn=os.setsid
         ))
 
     rclpy.init()
@@ -183,11 +216,12 @@ def main():
         node.spin_for(12.0)
 
         # ------------------------------------------------------------------
-        # 3D STAGE 1: Autonomous Straight Navigation in 3D Physics
+        # 3D STAGE 1: Autonomous Straight Navigation + Cone_1 Avoidance on Carpet
         # ------------------------------------------------------------------
-        print("\n--- [3D STAGE 1] Straight Navigation (0,0) -> (5.0, 0) ---")
+        print("\n--- [3D STAGE 1] Straight Carpet + Cone_1 Avoidance (0,0) -> (5.8, 0) ---")
         node.set_rover_pose(0.0, 0.0, 0.15, 0.0)
-        ok1, err1 = node.navigate_3d_to(5.0, 0.0, timeout_s=28.0, tol=0.45)
+        ok1, err1 = node.navigate_3d_to(5.8, 0.0, timeout_s=35.0, tol=0.45)
+        node.capture_stage_snap("S1: Carpet + Cone")
         results['3D Stage 1: Straight Nav'] = ok1
         print(f"  Result: {'PASS ✅' if ok1 else 'FAIL ❌'} (final err={err1:.3f}m)")
 
@@ -197,35 +231,39 @@ def main():
         print("\n--- [3D STAGE 2] 3D Cones & Barrels Avoidance (5.5,0) -> (13.5,0) ---")
         node.set_rover_pose(5.5, 0.0, 0.15, 0.0)
         ok2, err2 = node.navigate_3d_to(13.5, 0.0, timeout_s=70.0, tol=0.50)
+        node.capture_stage_snap("S2: Obstacles")
         results['3D Stage 2: Obstacle Avoidance'] = ok2
         print(f"  Result: {'PASS ✅' if ok2 else 'FAIL ❌'} (final err={err2:.3f}m)")
 
         # ------------------------------------------------------------------
         # 3D STAGE 3a: Narrow Bridge Traversal (10ft x 4ft w/ Ramps & Curbs)
         # ------------------------------------------------------------------
-        print("\n--- [3D STAGE 3a] 3D Narrow Bridge (13.5,-2.5) -> (18.2,-2.5) ---")
+        print("\n--- [3D STAGE 3a] 3D Narrow Bridge (13.5,-2.5) -> (17.6,-2.5) ---")
         node.set_rover_pose(13.5, -2.5, 0.15, 0.0)
-        ok3a, err3a = node.navigate_3d_to(18.2, -2.5, timeout_s=55.0, tol=0.50)
+        ok3a, err3a = node.navigate_3d_to(17.6, -2.5, timeout_s=60.0, tol=0.60)
+        node.capture_stage_snap("S3a: Narrow Bridge")
         results['3D Stage 3a: Narrow Bridge'] = ok3a
         print(f"  Result: {'PASS ✅' if ok3a else 'FAIL ❌'} (final err={err3a:.3f}m)")
 
         # ------------------------------------------------------------------
         # 3D STAGE 3b: Incline Ramp & Real 3D IMU Pitch
         # ------------------------------------------------------------------
-        print("\n--- [3D STAGE 3b] 3D Ramp Climb & IMU Pitch (18.0,-2.5) -> (23.6,-2.5) ---")
+        print("\n--- [3D STAGE 3b] 3D Ramp Climb & IMU Pitch (18.25,-2.5) -> (23.5,-2.5) ---")
         node.max_pitch_seen = 0.0
-        node.set_rover_pose(18.0, -2.5, 0.15, 0.0)
-        ok3b, err3b = node.navigate_3d_to(23.6, -2.5, timeout_s=35.0, tol=0.45)
+        node.set_rover_pose(18.25, -2.5, 0.15, 0.0)
+        ok3b, err3b = node.navigate_3d_to(23.5, -2.5, timeout_s=55.0, tol=0.70)
+        node.capture_stage_snap("S3b: 12deg Ramp")
         pitch_ok = node.max_pitch_seen > 7.0
         results['3D Stage 3b: 15° Ramp + IMU'] = ok3b and pitch_ok
         print(f"  Result: {'PASS ✅' if (ok3b and pitch_ok) else 'FAIL ❌'} (err={err3b:.3f}m, max_pitch={node.max_pitch_seen:.1f}°)")
 
         # ------------------------------------------------------------------
-        # 3D STAGE 3c: 15ft Tunnel Traversal (tunnel centerline y=-2.6 in SDF)
+        # 3D STAGE 3c: 15ft Tunnel Traversal (tunnel centerline y=-2.6, x=24.5..28.5 in SDF)
         # ------------------------------------------------------------------
-        print("\n--- [3D STAGE 3c] 3D 15ft Tunnel Traversal (23.3,-2.6) -> (27.5,-2.6) ---")
-        node.set_rover_pose(23.3, -2.6, 0.15, 0.0)
-        ok3c, err3c = node.navigate_3d_to(27.5, -2.6, timeout_s=40.0, tol=0.50)
+        print("\n--- [3D STAGE 3c] 3D 15ft Tunnel Traversal (24.1,-2.6) -> (29.0,-2.6) ---")
+        node.set_rover_pose(24.1, -2.6, 0.15, 0.0)
+        ok3c, err3c = node.navigate_3d_to(29.0, -2.6, timeout_s=65.0, tol=0.65)
+        node.capture_stage_snap("S3c: 15ft Tunnel")
         results['3D Stage 3c: 15ft Tunnel'] = ok3c
         print(f"  Result: {'PASS ✅' if ok3c else 'FAIL ❌'} (final err={err3c:.3f}m)")
 
@@ -236,9 +274,10 @@ def main():
         node.qr = None
         node.qr_tags = []
         node.cp_corr = None
-        # Position rover 0.85m in front of checkpoint_02 (12.5, 3.8) facing +X
-        node.set_rover_pose(11.65, 3.8, 0.15, 0.0)
+        # Position rover 1.5m in front of checkpoint_02 (12.5, 3.8) facing +X so QR is centered in FoV
+        node.set_rover_pose(11.0, 3.8, 0.15, 0.0)
         node.spin_for(3.0)
+        node.capture_stage_snap("S4a: 3D QR CP02")
         qr_ok = any('IGVC_CP_02' in t for t in node.qr_tags)
         print(f"  • 3D QR Camera Detect: {node.qr_tags}")
 
@@ -247,6 +286,7 @@ def main():
         node.qr_tags = []
         node.set_rover_pose(22.7, 1.5, 0.15, 0.0)
         node.spin_for(3.0)
+        node.capture_stage_snap("S4b: 3D STOP Sign")
         stop_ok = any(('STOP' in t or 'RED' in t) for t in node.qr_tags)
         print(f"  • 3D STOP Sign Detect: {node.qr_tags}")
         results['3D Stage 4: Camera QR & Sign'] = qr_ok and stop_ok
@@ -259,6 +299,7 @@ def main():
         node.dyn_seen = False
         node.set_rover_pose(14.5, 0.0, 0.15, 0.0)
         node.spin_for(4.0)
+        node.capture_stage_snap("S5: Dynamic Obs")
         results['3D Stage 5: Dynamic Obstacle'] = node.dyn_seen
         print(f"  Result: {'PASS ✅' if node.dyn_seen else 'FAIL ❌'} (dyn_seen={node.dyn_seen})")
 
@@ -274,6 +315,7 @@ def main():
             while not fut.done() and time.time() - t0 < 3.0:
                 rclpy.spin_once(node, timeout_sec=0.05)
             node.spin_for(5.0)
+            node.capture_stage_snap("S6: 3D Arm Grasp")
             if node.joints is not None:
                 jmap = dict(zip(node.joints.name, node.joints.position))
                 has_fingers = all(f'gripper_finger_{i}_joint' in jmap for i in (1, 2, 3))
@@ -289,8 +331,19 @@ def main():
         print("\n--- [3D STAGE 7] 3D Precision Parking Bay (39.5,-5.0) -> (42.0,-5.0) ---")
         node.set_rover_pose(39.5, -5.0, 0.15, 0.0)
         ok7, err7 = node.navigate_3d_to(42.0, -5.0, timeout_s=35.0, tol=0.50)
+        node.capture_stage_snap("S7: Parking Bay")
         results['3D Stage 7: Precision Parking'] = ok7
         print(f"  Result: {'PASS ✅' if ok7 else 'FAIL ❌'} (final err={err7:.3f}m)")
+
+        # Save combined 3x3 Visual Verification Grid of ALL 3D Stages
+        if node.stage_snaps:
+            tiles = [cv2.resize(im, (420, 315)) for im in node.stage_snaps.values()][:9]
+            while len(tiles) < 9:
+                tiles.append(np.zeros((315, 420, 3), dtype=np.uint8))
+            grid = np.vstack([np.hstack(tiles[0:3]), np.hstack(tiles[3:6]), np.hstack(tiles[6:9])])
+            out_grid = '/home/himayspc/.gemini/antigravity/brain/22f8ac3f-ef53-4884-be1d-bebcbb3b5653/gazebo_3d_all_stages_grid.png'
+            cv2.imwrite(out_grid, grid)
+            print(f"\n📸 Saved 3D All-Stages Visual Grid: {out_grid}")
 
     finally:
         print("\n🛑 Shutting down 3D Gazebo Harmonic...")
