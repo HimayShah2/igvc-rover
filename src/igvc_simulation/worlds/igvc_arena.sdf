@@ -225,7 +225,7 @@
     </model>
 
     <!-- ================= STAGE 5: DYNAMIC OBSTACLE ================= -->
-    <!-- Moving obstacle cylinder across path -->
+    <!-- Moving obstacle cylinder patrolling across path (16.5, 2.0) <-> (16.5, -2.0) -->
     <model name="dynamic_obstacle">
       <pose>16.5 2.0 0.4 0 0 0</pose>
       <link name="link">
@@ -243,6 +243,16 @@
         <collision name="c"><geometry><cylinder><radius>0.25</radius><length>0.8</length></cylinder></geometry></collision>
         <visual name="v"><geometry><cylinder><radius>0.25</radius><length>0.8</length></cylinder></geometry><material><diffuse>0.9 0.1 0.8 1</diffuse></material></visual>
       </link>
+      <plugin filename="gz-sim-trajectory-follower-system" name="gz::sim::systems::TrajectoryFollower">
+        <link_name>link</link_name>
+        <loop>true</loop>
+        <force>25.0</force>
+        <torque>10.0</torque>
+        <waypoints>
+          <waypoint>16.5 2.0</waypoint>
+          <waypoint>16.5 -2.0</waypoint>
+        </waypoints>
+      </plugin>
     </model>
 
     <!-- ================= STAGE 6: PRECISION PARKING BAY ================= -->

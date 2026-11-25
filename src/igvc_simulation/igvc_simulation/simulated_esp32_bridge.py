@@ -3,7 +3,7 @@ import rclpy
 from rclpy.node import Node
 from nav_msgs.msg import Odometry
 from sensor_msgs.msg import JointState
-from std_msgs.msg import Float64
+from std_msgs.msg import Float64, Empty
 from igvc_msgs.msg import EncoderState, ArmCommand, ArmFeedback
 
 
@@ -57,6 +57,12 @@ class SimulatedESP32BridgeNode(Node):
         self.gz_arm_pubs = [
             self.create_publisher(Float64, f'/arm/joint_{i}/cmd_pos', 10) for i in range(1, 5)
         ]
+        self.gz_gripper_pubs = [
+            self.create_publisher(Float64, f'/arm/gripper_{i}/cmd_pos', 10) for i in range(1, 4)
+        ]
+        self.gz_attach_pub = self.create_publisher(Empty, '/arm/gripper/attach', 10)
+        self.gz_detach_pub = self.create_publisher(Empty, '/arm/gripper/detach', 10)
+        self.prev_gripper_closed = False
 
         # 50 Hz Encoder Loop
         self.enc_timer = self.create_timer(0.02, self.publish_encoder_state)
@@ -116,6 +122,20 @@ class SimulatedESP32BridgeNode(Node):
             f_msg = Float64()
             f_msg.data = float(self.arm_positions[i])
             self.gz_arm_pubs[i].publish(f_msg)
+
+        # Command 3-finger gripper joints + Gazebo DetachableJoint attach/detach
+        finger_angle = 0.25 if self.gripper_closed else -0.35
+        for pub in self.gz_gripper_pubs:
+            g_msg = Float64()
+            g_msg.data = finger_angle
+            pub.publish(g_msg)
+
+        if self.gripper_closed != self.prev_gripper_closed:
+            if self.gripper_closed:
+                self.gz_attach_pub.publish(Empty())
+            else:
+                self.gz_detach_pub.publish(Empty())
+            self.prev_gripper_closed = self.gripper_closed
 
 
 def main(args=None):

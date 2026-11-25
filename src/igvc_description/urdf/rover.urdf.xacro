@@ -293,14 +293,53 @@
     <limit lower="-1.57" upper="1.57" effort="2.0" velocity="1.0"/>
   </joint>
 
+  <!-- 3-FINGER ARTICULATED GRIPPER (MG996R Servo-Driven, 120 deg spacing) -->
+  <xacro:macro name="gripper_finger" params="idx yaw_angle">
+    <link name="gripper_finger_${idx}_link">
+      <visual>
+        <origin xyz="0.025 0 0.035" rpy="0 0 0"/>
+        <geometry>
+          <box size="0.012 0.015 0.07"/>
+        </geometry>
+        <material name="dark_gray"/>
+      </visual>
+      <collision>
+        <origin xyz="0.025 0 0.035" rpy="0 0 0"/>
+        <geometry>
+          <box size="0.012 0.015 0.07"/>
+        </geometry>
+      </collision>
+      <inertial>
+        <mass value="0.03"/>
+        <origin xyz="0.025 0 0.035" rpy="0 0 0"/>
+        <inertia ixx="0.00001" ixy="0" ixz="0" iyy="0.00001" iyz="0" izz="0.00001"/>
+      </inertial>
+    </link>
+    <joint name="gripper_finger_${idx}_joint" type="revolute">
+      <parent link="gripper_link"/>
+      <child link="gripper_finger_${idx}_link"/>
+      <origin xyz="${0.025 * cos(yaw_angle)} ${0.025 * sin(yaw_angle)} 0.09" rpy="0 0 ${yaw_angle}"/>
+      <axis xyz="0 1 0"/>
+      <limit lower="-0.6" upper="0.6" effort="1.0" velocity="2.0"/>
+    </joint>
+    <gazebo reference="gripper_finger_${idx}_link">
+      <mu1>1.5</mu1>
+      <mu2>1.5</mu2>
+    </gazebo>
+  </xacro:macro>
+
+  <xacro:gripper_finger idx="1" yaw_angle="0.0"/>
+  <xacro:gripper_finger idx="2" yaw_angle="2.0944"/>
+  <xacro:gripper_finger idx="3" yaw_angle="4.1888"/>
+
   <!-- ================= GAZEBO HARMONIC SENSORS & PLUGINS ================= -->
 
-  <!-- RPLIDAR 2D SENSOR -->
+  <!-- RPLIDAR 2D SENSOR (Physical Spec: 10 Hz, 360 deg, 0.15-12m, 1.5cm Gaussian noise) -->
   <gazebo reference="lidar_link">
     <sensor name="lidar" type="gpu_lidar">
       <always_on>true</always_on>
       <update_rate>10</update_rate>
-      <visualize>false</visualize>
+      <visualize>true</visualize>
       <topic>scan</topic>
       <ray>
         <scan>
@@ -316,21 +355,38 @@
           <max>12.0</max>
           <resolution>0.01</resolution>
         </range>
+        <noise>
+          <type>gaussian</type>
+          <mean>0.0</mean>
+          <stddev>0.015</stddev>
+        </noise>
       </ray>
     </sensor>
   </gazebo>
 
-  <!-- BNO085 IMU SENSOR -->
+  <!-- BNO085 9-DOF IMU SENSOR (100 Hz, MEMS Gaussian Noise) -->
   <gazebo reference="imu_link">
     <sensor name="imu" type="imu">
       <always_on>true</always_on>
       <update_rate>100</update_rate>
       <visualize>false</visualize>
       <topic>imu/data</topic>
+      <imu>
+        <angular_velocity>
+          <x><noise type="gaussian"><mean>0.0</mean><stddev>0.0002</stddev></noise></x>
+          <y><noise type="gaussian"><mean>0.0</mean><stddev>0.0002</stddev></noise></y>
+          <z><noise type="gaussian"><mean>0.0</mean><stddev>0.0002</stddev></noise></z>
+        </angular_velocity>
+        <linear_acceleration>
+          <x><noise type="gaussian"><mean>0.0</mean><stddev>0.017</stddev></noise></x>
+          <y><noise type="gaussian"><mean>0.0</mean><stddev>0.017</stddev></noise></y>
+          <z><noise type="gaussian"><mean>0.0</mean><stddev>0.017</stddev></noise></z>
+        </linear_acceleration>
+      </imu>
     </sensor>
   </gazebo>
 
-  <!-- CHASSIS CAMERA SENSOR -->
+  <!-- CHASSIS CAMERA SENSOR (RPi Cam 3 Wide Spec: 102 deg FOV, 640x480 @ 30Hz, Gaussian noise) -->
   <gazebo reference="camera_link">
     <sensor name="camera" type="camera">
       <always_on>true</always_on>
@@ -349,6 +405,11 @@
           <near>0.05</near>
           <far>25.0</far>
         </clip>
+        <noise>
+          <type>gaussian</type>
+          <mean>0.0</mean>
+          <stddev>0.007</stddev>
+        </noise>
       </camera>
     </sensor>
   </gazebo>
@@ -420,6 +481,44 @@
       <d_gain>2.0</d_gain>
       <i_max>5.0</i_max>
       <i_min>-5.0</i_min>
+    </plugin>
+  </gazebo>
+
+  <!-- 3-FINGER GRIPPER JOINT CONTROLLERS -->
+  <gazebo>
+    <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
+      <joint_name>gripper_finger_1_joint</joint_name>
+      <topic>/arm/gripper_1/cmd_pos</topic>
+      <p_gain>20.0</p_gain><i_gain>0.2</i_gain><d_gain>1.0</d_gain>
+    </plugin>
+    <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
+      <joint_name>gripper_finger_2_joint</joint_name>
+      <topic>/arm/gripper_2/cmd_pos</topic>
+      <p_gain>20.0</p_gain><i_gain>0.2</i_gain><d_gain>1.0</d_gain>
+    </plugin>
+    <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
+      <joint_name>gripper_finger_3_joint</joint_name>
+      <topic>/arm/gripper_3/cmd_pos</topic>
+      <p_gain>20.0</p_gain><i_gain>0.2</i_gain><d_gain>1.0</d_gain>
+    </plugin>
+  </gazebo>
+
+  <!-- GAZEBO DETACHABLE JOINT FOR RELIABLE 3D PAYLOAD GRASPING -->
+  <gazebo>
+    <plugin filename="gz-sim-detachable-joint-system" name="gz::sim::systems::DetachableJoint">
+      <parent_link>gripper_link</parent_link>
+      <child_model>payload_object</child_model>
+      <child_link>link</child_link>
+      <attach_topic>/arm/gripper/attach</attach_topic>
+      <detach_topic>/arm/gripper/detach</detach_topic>
+      <output_topic>/arm/gripper/state</output_topic>
+    </plugin>
+  </gazebo>
+
+  <!-- JOINT STATE PUBLISHER (Required for TF & RViz2) -->
+  <gazebo>
+    <plugin filename="gz-sim-joint-state-publisher-system" name="gz::sim::systems::JointStatePublisher">
+      <topic>/joint_states</topic>
     </plugin>
   </gazebo>
 
