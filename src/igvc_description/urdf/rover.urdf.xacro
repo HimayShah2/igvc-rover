@@ -8,7 +8,7 @@
   <xacro:property name="wheel_radius"   value="0.10"/>
   <xacro:property name="wheel_width"    value="0.08"/>
   <xacro:property name="track_width"    value="0.58"/>
-  <xacro:property name="wheelbase"      value="0.72"/>
+  <xacro:property name="wheelbase"      value="0.754"/>  <!-- 0.754 + 2*0.10 = 0.954m (95.4 cm per PDF) -->
 
   <!-- BASE FOOTPRINT (Ground projection) -->
   <link name="base_footprint"/>
