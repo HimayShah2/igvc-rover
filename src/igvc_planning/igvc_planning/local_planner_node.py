@@ -1,263 +1,315 @@
 import math
 import random
+import numpy as np
 import rclpy
 from rclpy.node import Node
 from geometry_msgs.msg import Twist, PoseStamped, Vector3
 from igvc_msgs.msg import ObstacleList
+from sensor_msgs.msg import LaserScan
+from rclpy.qos import qos_profile_sensor_data
 
 
-class LocalPlannerAPFNode(Node):
+class LocalPlannerNode(Node):
     """
-    Artificial Potential Field (APF) Motion Planner (Report Section 4.4):
-    Total force: F_total = F_att + F_rep
+    Sample-and-score local planner (Dynamic-Window / DWB style, the Nav2 default family).
 
-    - Attractive Force:
-      F_att = k_att * (p_goal - p_rover)
+    Every cycle it:
+      1. keeps obstacles in a world-frame memory (the 160 deg LiDAR only sees ahead of the rover, so an
+         obstacle that is beside the body must not be forgotten),
+      2. rolls out candidate constant-(v, w) arcs over a short horizon,
+      3. rejects arcs whose swept rover footprint (0.954 x 0.733 m rectangle) would hit an obstacle
+         or that cannot be stopped before the contact point,
+      4. picks the arc with the best weighted score of goal progress, end-heading, clearance and speed.
 
-    - Repulsive Force:
-      For each obstacle cluster j within d0 influence radius:
-      F_rep,j = k_rep * (1/d_j - 1/d_0) * (1 / d_j^2) * u_hat(rover -> obstacle, j)
-
-    - Local Minima Mitigation (Section 4.4):
-      If ||F_total|| < epsilon while ||p_goal - p_rover|| > tolerance,
-      inject randomized orthogonal perturbation angle delta_theta in [+/-30 deg, +/-60 deg]
-      persisted for 1.5 seconds (30 cycles at 20 Hz).
-
-    - Speed & Steering Law (Section 7.3):
-      Proportional heading tracking converting net force vector to smooth (v, omega).
+    The old artificial-potential-field force law is gone; a stall detector still injects an escape
+    waypoint for the local-minimum case (report section 4.4).
     """
+
+    # rover footprint in base_link (wheels outermost). Overall 0.954 x 0.733 m (document, p.3)
+    HALF_L = 0.477
+    HALF_W = 0.3665
+    LIDAR_X = 0.425          # lidar_link offset ahead of base_link
 
     def __init__(self):
         super().__init__('local_planner_node')
-
-        self.declare_parameter('k_att', 1.2)
-        self.declare_parameter('k_rep', 2.8)
-        self.declare_parameter('d_rep_influence', 1.8)     # d0 in meters
-        self.declare_parameter('max_v', 0.8)               # m/s (safe speed limit for RPi 5)
+        self.declare_parameter('max_v', 0.6)               # m/s (60 RPM x r 0.10 m = 0.628 m/s ceiling)
         self.declare_parameter('max_w', 1.4)               # rad/s
-        self.declare_parameter('goal_tolerance', 0.15)     # meters
-        self.declare_parameter('track_width', 0.58)        # W in meters
+        self.declare_parameter('goal_tolerance', 0.15)     # m
+        self.declare_parameter('horizon_s', 3.0)
+        self.declare_parameter('safety_margin', 0.07)      # m of free space kept around the footprint
+        self.declare_parameter('max_decel', 0.8)           # m/s^2 used for the stoppability check
+        self.declare_parameter('obstacle_memory_s', 30.0)
+        # A 2D LiDAR cannot tell a climbable ramp from a wall. Rectangles [xmin, ymin, xmax, ymax, ...] (world frame)
+        # where LiDAR returns are NOT treated as obstacles. Empty by default: nothing about the field layout is assumed.
+        # The mission/state-machine layer (or a test) declares a climbable structure here; all-zero = no zone.
+        self.declare_parameter('traversable_zones', [0.0, 0.0, 0.0, 0.0])
+        self.declare_parameter('lane_topic', '/lane_offset')  # camera lane cue; the colour-agnostic estimator publishes /lane_offset_v2
+        self.declare_parameter('lane_enabled', False)      # camera lane bias is OFF until the lane estimator passes s1b (see docs/UPDATES.md)
 
-        self.k_att = self.get_parameter('k_att').value
-        self.k_rep = self.get_parameter('k_rep').value
-        self.d_0 = self.get_parameter('d_rep_influence').value
         self.max_v = self.get_parameter('max_v').value
         self.max_w = self.get_parameter('max_w').value
         self.goal_tol = self.get_parameter('goal_tolerance').value
-        self.W = self.get_parameter('track_width').value
+        self.T = self.get_parameter('horizon_s').value
+        self.margin = self.get_parameter('safety_margin').value
+        self.a_dec = self.get_parameter('max_decel').value
+        self.mem_s = self.get_parameter('obstacle_memory_s').value
+        z = list(self.get_parameter('traversable_zones').value)
+        self.zones = [tuple(z[i:i + 4]) for i in range(0, len(z) - 3, 4) if any(abs(v) > 1e-9 for v in z[i:i + 4])]
+        self.rev_cycles = 0
+
+        self.dt = 0.15
+        self.steps = int(round(self.T / self.dt))
+        self.v_samples = np.array([0.0, 0.10, 0.20, 0.30, 0.40, 0.50, 0.60]) * (self.max_v / 0.6)
+        fr = np.array([0.02, 0.05, 0.10, 0.18, 0.28, 0.4, 0.55, 0.7, 0.85, 1.0])   # dense near 0 for corridors
+        self.w_samples = np.concatenate([-self.max_w * fr[::-1], [0.0], self.max_w * fr])
+        self.rev_v = -0.15
 
         self.current_pose = None
         self.target_waypoint = None
         self.obstacles = []
+        self.mem = {}                      # cell -> (wx, wy, t_last_seen): raw LiDAR points in the world frame
+        self.scan_pts = np.zeros((0, 2))   # latest scan in base_link
+        self.CELL = 0.06
+        self.PT_R = 0.04                   # radius given to every LiDAR point
 
-        # Vision lane/boundary keeping state (/lane_offset)
         self.lane_lat_err = 0.0
         self.lane_hdg_err = 0.0
         self.lane_conf = 0.0
+        self.lane_hist = []               # recent (lat, hdg) samples: the camera is only trusted while it is self-consistent
 
-        # Local minima escape & progress stall state
-        self.perturbation_timer = 0
-        self.perturb_yaw_bias = 0.0
-        self.last_progress_dist = None
-        self.stall_counter = 0
-        self.escape_sign = 1.0
+        self.prev_w = 0.0
+        self.progress_ref = None           # (distance, time)
+        self.escape_goal = None            # (x, y, expiry_time)
 
-        self.pose_sub = self.create_subscription(PoseStamped, '/pose', self.pose_cb, 10)
-        self.wp_sub = self.create_subscription(PoseStamped, '/target_waypoint', self.wp_cb, 10)
-        self.obs_sub = self.create_subscription(ObstacleList, '/obstacle_list', self.obs_cb, 10)
-        self.lane_sub = self.create_subscription(Vector3, '/lane_offset', self.lane_cb, 10)
+        self.create_subscription(PoseStamped, '/pose', self.pose_cb, 10)
+        self.create_subscription(PoseStamped, '/target_waypoint', self.wp_cb, 10)
+        self.create_subscription(ObstacleList, '/obstacle_list', self.obs_cb, 10)
+        self.create_subscription(LaserScan, '/scan', self.scan_cb, qos_profile_sensor_data)
+        self.create_subscription(Vector3, self.get_parameter('lane_topic').value, self.lane_cb, 10)
         self.cmd_pub = self.create_publisher(Twist, '/cmd_vel', 10)
 
-        # 20 Hz control loop
-        self.timer = self.create_timer(0.05, self.plan_step)
+        self.create_timer(0.1, self.plan_step)   # 10 Hz
+        self.get_logger().info('LocalPlannerNode (rollout planner with obstacle memory) running at 10 Hz.')
 
-        self.get_logger().info('LocalPlannerAPFNode running at 20 Hz with Section 4.4 local-minima mitigation.')
-
-    def pose_cb(self, msg: PoseStamped):
+    # ---------------------------------------------------------------- callbacks
+    def pose_cb(self, msg):
         self.current_pose = msg
 
-    def wp_cb(self, msg: PoseStamped):
+    def wp_cb(self, msg):
         if self.target_waypoint is None or math.hypot(
             msg.pose.position.x - self.target_waypoint.pose.position.x,
             msg.pose.position.y - self.target_waypoint.pose.position.y,
         ) > 0.20:
-            self.last_progress_dist = None
-            self.stall_counter = 0
-            self.perturbation_timer = 0
+            self.progress_ref = None
+            self.escape_goal = None
         self.target_waypoint = msg
 
-    def obs_cb(self, msg: ObstacleList):
+    def obs_cb(self, msg):
         self.obstacles = msg.obstacles
 
-    def lane_cb(self, msg: Vector3):
+    def lane_cb(self, msg):
         self.lane_lat_err = float(msg.x)
         self.lane_hdg_err = float(msg.y)
         self.lane_conf = float(msg.z)
+        self.lane_hist = (self.lane_hist + [(self.lane_lat_err, self.lane_hdg_err)])[-8:]
 
+    # ------------------------------------------------------------------ memory
+    def scan_cb(self, msg):
+        r = np.asarray(msg.ranges, dtype=float)
+        ang = msg.angle_min + msg.angle_increment * np.arange(r.size)
+        ok = np.isfinite(r) & (r > max(msg.range_min, 0.05)) & (r < min(msg.range_max, 5.0))
+        self.scan_pts = np.stack([r[ok] * np.cos(ang[ok]) + self.LIDAR_X, r[ok] * np.sin(ang[ok])], axis=1)
+
+    def _update_memory(self, rx, ry, yaw, now):
+        """World-frame memory of raw LiDAR points (30 s). The 160 deg LiDAR cannot see beside the body, so points
+        are kept; a remembered point is dropped only when the LiDAR can see its location now and returns nothing
+        near it (moving obstacles leave no ghosts). Points inside `traversable_zones` (ramps) are ignored."""
+        c, s = math.cos(yaw), math.sin(yaw)
+        P = self.scan_pts
+        if P.shape[0]:
+            wx = rx + c * P[:, 0] - s * P[:, 1]
+            wy = ry + s * P[:, 0] + c * P[:, 1]
+            keep = np.ones(wx.shape, dtype=bool)
+            for z in self.zones:
+                keep &= ~((wx >= z[0]) & (wx <= z[2]) & (wy >= z[1]) & (wy <= z[3]))
+            wx, wy = wx[keep], wy[keep]
+        else:
+            wx = wy = np.zeros(0)
+        # drop stale / contradicted points
+        cell = self.CELL
+        if self.mem:
+            keys = list(self.mem.keys())
+            arr = np.array([self.mem[k] for k in keys])
+            lx = (arr[:, 0] - rx) * c + (arr[:, 1] - ry) * s - self.LIDAR_X
+            ly = -(arr[:, 0] - rx) * s + (arr[:, 1] - ry) * c
+            rng, brg = np.hypot(lx, ly), np.arctan2(ly, lx)
+            visible = (rng > 0.4) & (rng < 4.0) & (np.abs(brg) < math.radians(70))
+            alive = (now - arr[:, 2]) <= self.mem_s
+            if visible.any() and wx.size:
+                near = np.zeros(arr.shape[0], dtype=bool)
+                for k in np.nonzero(visible)[0]:
+                    near[k] = bool(np.any((wx - arr[k, 0]) ** 2 + (wy - arr[k, 1]) ** 2 < 0.15 ** 2))
+                alive &= ~(visible & ~near)
+            elif visible.any():
+                alive &= ~visible
+            self.mem = {k: tuple(a) for k, a, ok_ in zip(keys, arr, alive) if ok_}
+        for x_, y_ in zip(wx, wy):
+            self.mem[(int(x_ // cell), int(y_ // cell))] = (float(x_), float(y_), now)
+        if not self.mem:
+            return np.zeros((0, 3))
+        arr = np.array(list(self.mem.values()))
+        dx, dy = arr[:, 0] - rx, arr[:, 1] - ry
+        bx, by = dx * c + dy * s, -dx * s + dy * c
+        sel = np.hypot(bx, by) < 3.5                       # rollouts reach ~2.3 m + footprint
+        return np.stack([bx[sel], by[sel], np.full(sel.sum(), self.PT_R)], axis=1)
+
+    # --------------------------------------------------------------- rollouts
+    def _rollout(self, v, w):
+        th = w * self.dt * np.arange(1, self.steps + 1)
+        if abs(w) < 1e-3:
+            x = v * self.dt * np.arange(1, self.steps + 1)
+            y = np.zeros_like(x)
+        else:
+            x = v / w * np.sin(th)
+            y = v / w * (1.0 - np.cos(th))
+        return x, y, th
+
+    def _clearance(self, x, y, th, obs):
+        """Free distance between the footprint rectangle and each obstacle disc, per pose. -> (steps,)"""
+        if obs.shape[0] == 0:
+            return np.full(x.shape, 9.0)
+        dx = obs[None, :, 0] - x[:, None]
+        dy = obs[None, :, 1] - y[:, None]
+        c, s = np.cos(th)[:, None], np.sin(th)[:, None]
+        lx = dx * c + dy * s
+        ly = -dx * s + dy * c
+        ex = np.maximum(np.abs(lx) - self.HALF_L, 0.0)
+        ey = np.maximum(np.abs(ly) - self.HALF_W, 0.0)
+        d = np.hypot(ex, ey) - obs[None, :, 2]
+        return d.min(axis=1)
+
+    def _best_arc(self, goal_b, obs, heading_bias):
+        """Score all arcs. goal_b = goal in base_link frame. Returns (v, w, found)"""
+        gdist0 = math.hypot(goal_b[0], goal_b[1])
+        v_cap = min(self.max_v, max(0.12, 0.9 * gdist0))
+        cands = [(float(v), float(w)) for v in self.v_samples if v <= v_cap + 1e-6 for w in self.w_samples]
+        if v_cap < self.v_samples[-1]:
+            cands += [(float(v_cap), float(w)) for w in self.w_samples]
+        best, best_score = None, -1e9
+        horizon_len = max(self.max_v * self.T, 0.3)
+        for v, w in cands:
+            x, y, th = self._rollout(v, w)
+            clr = self._clearance(x, y, th, obs)
+            hit = np.nonzero(clr < self.margin)[0]
+            n_ok = len(clr) if hit.size == 0 else int(hit[0])
+            if hit.size:
+                travelled = v * self.dt * n_ok
+                if v > 0.0 and travelled < v * v / (2.0 * self.a_dec) + 0.05:
+                    continue                      # cannot stop in time
+                if v == 0.0 and n_ok == 0:
+                    continue                      # rotating in place would sweep into something
+            if n_ok == 0:
+                continue
+            xe, ye, te = x[n_ok - 1], y[n_ok - 1], th[n_ok - 1]
+            dist_end = math.hypot(goal_b[0] - xe, goal_b[1] - ye)
+            progress = (gdist0 - dist_end) / min(horizon_len, max(gdist0, 0.3))
+            bearing = math.atan2(goal_b[1] - ye, goal_b[0] - xe) + heading_bias
+            herr = abs(math.atan2(math.sin(bearing - te), math.cos(bearing - te))) / math.pi
+            min_clr = float(clr[:n_ok].min())
+            score = (1.6 * progress - 1.1 * herr + 0.7 * min(min_clr, 0.8) / 0.8
+                     + 0.15 * v / self.max_v - 0.12 * abs(w - self.prev_w) / self.max_w)
+            if hit.size:
+                score -= 0.8                      # truncated arc: obstacle ahead
+            if score > best_score:
+                best, best_score = (v, w), score
+        if best is not None:
+            return best[0], best[1], True
+        # nothing forward is admissible: back out slowly
+        if self.rev_cycles > 10:
+            return 0.0, 0.0, False                 # reversed for 1 s already: let the stall escape take over
+        for w in (0.0, 0.7, -0.7):
+            x, y, th = self._rollout(self.rev_v, w)
+            if self._clearance(x, y, th, obs).min() >= self.margin * 0.5:
+                return self.rev_v, w, True
+        return 0.0, 0.0, False
+
+    def _nearest(self, obs):
+        if obs.shape[0] == 0:
+            return 9.0
+        return float(self._clearance(np.zeros(1), np.zeros(1), np.zeros(1), obs).min())
+
+    def _lane_consistent(self):
+        """The camera lane estimate is a soft cue. Accept it only when the last few samples agree with each other
+        (a detector that flickers between frames reports confidence but carries no information)."""
+        if len(self.lane_hist) < 5:
+            return False
+        a = np.array(self.lane_hist)
+        return bool(a[:, 0].std() < 0.08 and a[:, 1].std() < 0.12)
+
+    # ----------------------------------------------------------------- control
     def plan_step(self):
         if self.current_pose is None or self.target_waypoint is None:
             return
-
+        now = self.get_clock().now().nanoseconds * 1e-9
         rx = self.current_pose.pose.position.x
         ry = self.current_pose.pose.position.y
-
-        # Extract yaw from quaternion
         q = self.current_pose.pose.orientation
-        siny_cosp = 2.0 * (q.w * q.z + q.x * q.y)
-        cosy_cosp = 1.0 - 2.0 * (q.y * q.y + q.z * q.z)
-        rover_yaw = math.atan2(siny_cosp, cosy_cosp)
+        yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
 
         gx = self.target_waypoint.pose.position.x
         gy = self.target_waypoint.pose.position.y
-
-        dist_to_goal = math.hypot(gx - rx, gy - ry)
-        if dist_to_goal < self.goal_tol:
-            # Reached goal tolerance
+        dist_goal = math.hypot(gx - rx, gy - ry)
+        if dist_goal < self.goal_tol:
             self.cmd_pub.publish(Twist())
+            self.prev_w = 0.0
             return
 
-        # 1. Attractive vector in world & base_link frame
-        dx_goal = gx - rx
-        dy_goal = gy - ry
-        cos_y = math.cos(rover_yaw)
-        sin_y = math.sin(rover_yaw)
-        goal_world_yaw = math.atan2(dy_goal, dx_goal)
-        goal_yaw_err = math.atan2(math.sin(goal_world_yaw - rover_yaw), math.cos(goal_world_yaw - rover_yaw))
+        obs = self._update_memory(rx, ry, yaw, now)
 
-        # 2. Check forward corridor clearance along candidate headings relative to goal_yaw_err
-        # Transform obstacles from front-mounted lidar_link (+0.28m) to base_link center
-        # Rover dimensions: 0.954m x 0.733m -> half_width = 0.367m + 0.10m safety margin = 0.47m
-        corridor_half_w = 0.36
-        lookahead = min(2.2, max(0.8, dist_to_goal - 0.15))
-        obs_base = [(ob.x + 0.28, ob.y, max(0.05, ob.radius - 0.05)) for ob in self.obstacles]
-
-        def is_heading_clear(rel_yaw_rad: float) -> bool:
-            ca = math.cos(rel_yaw_rad)
-            sa = math.sin(rel_yaw_rad)
-            for bx, by, br in obs_base:
-                # Rotate obstacle into candidate heading frame
-                px = bx * ca + by * sa
-                py = -bx * sa + by * ca
-                # Check from rear bumper (-0.42m) to lookahead so rover clears obstacle with full body
-                if -0.42 < px < lookahead + br:
-                    if abs(py) < (corridor_half_w + br):
-                        return False
-            return True
-
-        # Search outward from goal_yaw_err for the nearest clear corridor heading
-        chosen_rel_yaw = goal_yaw_err
-        found_clear = False
-        if abs(goal_yaw_err) <= 1.4:
-            if is_heading_clear(goal_yaw_err):
-                chosen_rel_yaw = goal_yaw_err
-                found_clear = True
+        # stall detector -> escape waypoint (local minima, report 4.4)
+        if self.progress_ref is None or dist_goal < self.progress_ref[0] - 0.15:
+            self.progress_ref = (dist_goal, now)
+        elif now - self.progress_ref[1] > 6.0:
+            sign = random.choice((-1.0, 1.0))
+            ang = math.atan2(gy - ry, gx - rx) + sign * math.radians(random.uniform(60.0, 100.0))
+            self.escape_goal = (rx + 1.5 * math.cos(ang), ry + 1.5 * math.sin(ang), now + 3.5)
+            self.progress_ref = (dist_goal, now)
+            self.get_logger().info(f'No progress for 6 s: escape waypoint at {math.degrees(ang):.0f} deg.')
+        tx, ty = gx, gy
+        if self.escape_goal is not None:
+            if now < self.escape_goal[2]:
+                tx, ty = self.escape_goal[0], self.escape_goal[1]
             else:
-                # Prefer dodging toward the path interior when camera tracks boundaries
-                if self.lane_conf >= 0.5 and abs(self.lane_lat_err) > 0.10:
-                    prefer_left = (self.lane_lat_err < 0.0)
-                else:
-                    prefer_left = (goal_yaw_err >= 0.0)
-                for deg in range(6, 135, 6):
-                    rad = math.radians(deg)
-                    cands = [goal_yaw_err + rad, goal_yaw_err - rad] if prefer_left else [goal_yaw_err - rad, goal_yaw_err + rad]
-                    for cand in cands:
-                        cand_wrapped = math.atan2(math.sin(cand), math.cos(cand))
-                        if abs(cand_wrapped) <= 2.2 and is_heading_clear(cand_wrapped):
-                            chosen_rel_yaw = cand_wrapped
-                            found_clear = True
-                            break
-                    if found_clear:
-                        break
+                self.escape_goal = None
 
-        # 3. APF Lateral Centering Repulsion + Front-Bumper Emergency Collision Guard
-        f_rep_local_y = 0.0
-        min_fwd_surf_d = 999.0
-        min_center_surf_d = 999.0
-        emergency_evade_dir = 0.0
-        rover_radius = 0.42
-        for bx, by, br in obs_base:
-            d = math.hypot(bx, by)
-            d_surf = max(0.02, d - br - rover_radius)
-            if bx > 0.15 and abs(by) < 0.38:
-                min_fwd_surf_d = min(min_fwd_surf_d, d_surf)
-                if abs(by) < 0.25:
-                    min_center_surf_d = min(min_center_surf_d, d_surf)
-                if d_surf < 0.08:
-                    # Obstacle right at front bumper: force turn-in-place away from it
-                    emergency_evade_dir = 1.0 if by <= 0.0 else -1.0
-            if d_surf < 0.75 and bx > -0.25:
-                rep_mag = 0.7 * (1.0 / d_surf - 1.0 / 0.75)
-                rep_mag = min(rep_mag, 3.0)
-                uy = -by / max(1e-4, d)
-                f_rep_local_y += rep_mag * uy
-        if not found_clear and abs(goal_yaw_err) <= 1.4 and min_center_surf_d < 0.70:
-            # All forward headings blocked AND front wall close (cul-de-sac): turn toward open rear/side
-            chosen_rel_yaw = 2.6 if f_rep_local_y >= 0.0 else -2.6
+        c, s = math.cos(yaw), math.sin(yaw)
+        goal_b = (( tx - rx) * c + (ty - ry) * s, -(tx - rx) * s + (ty - ry) * c)
 
-        # 4. Progress stall & Local Minima Mitigation (Section 4.4)
-        if self.last_progress_dist is None or dist_to_goal < self.last_progress_dist - 0.08:
-            self.last_progress_dist = dist_to_goal
-            self.stall_counter = 0
-        else:
-            self.stall_counter += 1
+        # gentle camera lane-keeping as a heading bias, only when the way is open
+        bias = 0.0
+        if self.get_parameter('lane_enabled').value and self.lane_conf >= 0.5 and self.escape_goal is None and self._lane_consistent():
+            gain = 1.0 if self.lane_conf >= 0.9 else 0.65
+            bias = gain * max(-0.35, min(0.35, -0.5 * self.lane_lat_err - 0.3 * self.lane_hdg_err))
 
-        if self.stall_counter >= 35 and dist_to_goal > self.goal_tol:
-            if self.perturbation_timer <= 0:
-                sign = 1.0 if f_rep_local_y >= 0.0 else -1.0
-                angle_deg = random.uniform(80.0, 100.0) if (not found_clear and min_fwd_surf_d < 0.70) else random.uniform(45.0, 65.0)
-                self.perturb_yaw_bias = math.atan2(
-                    math.sin(goal_world_yaw + sign * math.radians(angle_deg)),
-                    math.cos(goal_world_yaw + sign * math.radians(angle_deg))
-                )
-                self.perturbation_timer = 28 if (not found_clear and min_fwd_surf_d < 0.70) else 25
-                self.stall_counter = 0
-                self.get_logger().info(
-                    f'Local minimum trapped! Injecting escape heading {math.degrees(self.perturb_yaw_bias):.1f}°.'
-                )
-
-        if self.perturbation_timer > 0:
-            self.perturbation_timer -= 1
-            yaw_err = math.atan2(math.sin(self.perturb_yaw_bias - rover_yaw), math.cos(self.perturb_yaw_bias - rover_yaw))
-        else:
-            # Combine clear-corridor steering with APF lateral centering & simultaneous camera boundary keeping
-            lane_steer = 0.0
-            if self.lane_conf >= 0.9:
-                if chosen_rel_yaw == goal_yaw_err and min_fwd_surf_d > 0.70:
-                    # Path clear ahead: full vision centering inside carpet/two-tape boundaries
-                    lane_steer = max(-0.40, min(0.40, -0.55 * self.lane_lat_err - 0.35 * self.lane_hdg_err))
-                elif abs(self.lane_lat_err) > 0.25 and min_fwd_surf_d > 0.30:
-                    # Avoiding an obstacle with LiDAR while approaching path boundary: soft boundary repulsion
-                    excess = abs(self.lane_lat_err) - 0.25
-                    sign_inward = -1.0 if self.lane_lat_err > 0.0 else 1.0
-                    lane_steer = max(-0.35, min(0.35, sign_inward * 0.85 * excess))
-            elif self.lane_conf >= 0.5 and chosen_rel_yaw == goal_yaw_err and min_fwd_surf_d > 0.85:
-                lane_steer = max(-0.30, min(0.30, 0.65 * (-0.55 * self.lane_lat_err - 0.35 * self.lane_hdg_err)))
-            yaw_err = chosen_rel_yaw + max(-0.40, min(0.40, 0.28 * f_rep_local_y)) + lane_steer
-            yaw_err = math.atan2(math.sin(yaw_err), math.cos(yaw_err))
-
-        # 5. Heading Error & Proportional Velocity Command (Section 7.3)
+        v, w, ok = self._best_arc(goal_b, obs, bias)
+        self.rev_cycles = self.rev_cycles + 1 if v < 0.0 else 0
+        self.get_logger().info(
+            f'plan: goal_b=({goal_b[0]:.2f},{goal_b[1]:.2f}) n_obs={len(obs)} nearest={self._nearest(obs):.2f} -> v={v:.2f} w={w:.2f} ok={ok}',
+            throttle_duration_sec=3.0)
         cmd = Twist()
-        if emergency_evade_dir != 0.0:
-            # Immediate front-bumper collision guard: stop forward motion and turn away
-            cmd.linear.x = 0.0
-            cmd.angular.z = float(emergency_evade_dir * self.max_w)
-        elif abs(yaw_err) > 0.85:
-            # Large heading error: turn in place first
-            cmd.linear.x = 0.0
-            cmd.angular.z = max(-self.max_w, min(self.max_w, 2.5 * yaw_err))
-        else:
-            prox_scale = min(1.0, max(0.55, min_fwd_surf_d / 0.65)) if min_fwd_surf_d < 0.65 else 1.0
-            dist_scale = min(1.0, max(0.55, dist_to_goal / 0.6))
-            forward_speed = self.max_v * prox_scale * dist_scale * max(0.20, math.cos(yaw_err))
-            cmd.linear.x = float(forward_speed)
-            cmd.angular.z = max(-self.max_w, min(self.max_w, 2.2 * yaw_err))
-
+        cmd.linear.x = float(v)
+        cmd.angular.z = float(max(-self.max_w, min(self.max_w, w)))
+        self.prev_w = cmd.angular.z
         self.cmd_pub.publish(cmd)
+
+
+# kept so older imports keep working
+LocalPlannerAPFNode = LocalPlannerNode
 
 
 def main(args=None):
     rclpy.init(args=args)
-    node = LocalPlannerAPFNode()
+    node = LocalPlannerNode()
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:

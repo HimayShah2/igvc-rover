@@ -36,14 +36,18 @@ def generate_launch_description():
     declare_stack = DeclareLaunchArgument(
         'start_stack', default_value='true', description='Set true to start autonomy navigation stack'
     )
+    declare_world = DeclareLaunchArgument(
+        'world_file', default_value=world_file, description='SDF world to load (tests use colour variants)'
+    )
     declare_rviz = DeclareLaunchArgument(
         'rviz', default_value='false', description='Set true to start RViz2 visualization'
     )
 
     # 1. Start Gazebo Sim (Harmonic)
     from launch.substitutions import PythonExpression
+    world_arg = LaunchConfiguration('world_file')
     gz_args = PythonExpression([
-        f"'-s -r {world_file}' if '", use_gui, f"' == 'false' else '-r {world_file}'"
+        "'-s -r ' + '", world_arg, "' if '", use_gui, "' == 'false' else '-r ' + '", world_arg, "'"
     ])
     gz_sim = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
@@ -101,7 +105,7 @@ def generate_launch_description():
         executable='pose_estimator_node',
         name='pose_estimator_node',
         output='screen',
-        parameters=[{'use_sim_time': True}],
+        parameters=[{'use_sim_time': True, 'test_mode': True}],
         condition=IfCondition(start_stack),
     )
 
@@ -201,6 +205,7 @@ def generate_launch_description():
         declare_gui,
         declare_stack,
         declare_rviz,
+        declare_world,
         gz_sim,
         robot_state_publisher,
         spawn_rover,
