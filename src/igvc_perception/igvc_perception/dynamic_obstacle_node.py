@@ -20,7 +20,7 @@ class DynamicObstacleNode(Node):
 
         self.declare_parameter('speed_threshold', 0.18)       # m/s
         self.declare_parameter('match_dist_limit', 0.60)      # meters
-        self.declare_parameter('consecutive_frames_req', 3)   # Frames required to confirm motion
+        self.declare_parameter('consecutive_frames_req', 4)   # Frames required to confirm motion
         self.declare_parameter('confirm_clear_frames', 15)    # ~1.5s clear before releasing lock
 
         self.speed_th = self.get_parameter('speed_threshold').value
@@ -52,8 +52,11 @@ class DynamicObstacleNode(Node):
         if self.rover_pose is None:
             return ob.x, ob.y
         rx, ry, ryaw = self.rover_pose
-        wx = rx + ob.x * math.cos(ryaw) - ob.y * math.sin(ryaw)
-        wy = ry + ob.x * math.sin(ryaw) + ob.y * math.cos(ryaw)
+        # Convert lidar_link (+0.425m forward of base_link) to base_link before rotating into world frame
+        lx = ob.x + 0.425
+        ly = ob.y
+        wx = rx + lx * math.cos(ryaw) - ly * math.sin(ryaw)
+        wy = ry + lx * math.sin(ryaw) + ly * math.cos(ryaw)
         return wx, wy
 
     def obs_callback(self, msg: ObstacleList):
@@ -68,7 +71,8 @@ class DynamicObstacleNode(Node):
             for ob in msg.obstacles:
                 tx, ty = self._to_track_frame(ob)
                 self.tracked_tracks.append({
-                    'x': tx, 'y': ty, 'speed': 0.0, 'motion_count': 0
+                    'x': tx, 'y': ty, 'orig_x': tx, 'orig_y': ty, 'orig_t': now_sec,
+                    'speed': 0.0, 'motion_count': 0
                 })
             return
 
@@ -99,15 +103,28 @@ class DynamicObstacleNode(Node):
                 speed = best_dist / dt
 
                 motion_count = prev_track['motion_count']
-                if speed > self.speed_th:
-                    motion_count += 1
-                else:
-                    motion_count = max(0, motion_count - 1)
+                orig_x = prev_track['orig_x']
+                orig_y = prev_track['orig_y']
+                orig_t = prev_track['orig_t']
 
-                is_moving = (motion_count >= self.consecutive_req)
+                if speed > self.speed_th:
+                    motion_count = min(self.consecutive_req + 1, motion_count + 1)
+                else:
+                    motion_count = max(0, motion_count - 2)
+                    if motion_count == 0:
+                        orig_x, orig_y, orig_t = tx, ty, now_sec
+
+                span_dt = now_sec - orig_t
+                net_speed = math.hypot(tx - orig_x, ty - orig_y) / span_dt if span_dt >= 0.25 else speed
+                is_moving = (
+                    motion_count >= self.consecutive_req
+                    and speed > self.speed_th * 0.5
+                    and net_speed > self.speed_th * 0.8
+                )
 
                 new_tracks.append({
-                    'x': tx, 'y': ty, 'speed': speed, 'motion_count': motion_count
+                    'x': tx, 'y': ty, 'orig_x': orig_x, 'orig_y': orig_y, 'orig_t': orig_t,
+                    'speed': speed, 'motion_count': motion_count
                 })
 
                 if is_moving:
@@ -115,7 +132,8 @@ class DynamicObstacleNode(Node):
             else:
                 # New obstacle cluster
                 new_tracks.append({
-                    'x': tx, 'y': ty, 'speed': 0.0, 'motion_count': 0
+                    'x': tx, 'y': ty, 'orig_x': tx, 'orig_y': ty, 'orig_t': now_sec,
+                    'speed': 0.0, 'motion_count': 0
                 })
 
         self.tracked_tracks = new_tracks

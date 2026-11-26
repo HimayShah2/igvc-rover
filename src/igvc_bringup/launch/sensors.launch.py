@@ -2,7 +2,7 @@ import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
-from launch.conditions import LaunchConfigurationEquals
+from launch.conditions import IfCondition, LaunchConfigurationEquals
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
@@ -28,10 +28,16 @@ def generate_launch_description():
         description='Source of IMU data: serial (ESP32 bridge), bno08x_driver (C++ SH2 I2C driver), or i2c (Python direct I2C)'
     )
 
-    lidar_driver_arg = DeclareLaunchArgument(
-        'lidar_driver',
-        default_value='sllidar',
-        description='LiDAR driver package: sllidar (official Slamtec sllidar_ros2) or rplidar (legacy rplidar_ros)'
+    enable_lidar_arg = DeclareLaunchArgument(
+        'enable_lidar',
+        default_value='true',
+        description='Start the stock sllidar_ros2 driver for RPLiDAR'
+    )
+
+    enable_camera_driver_arg = DeclareLaunchArgument(
+        'enable_camera_driver',
+        default_value='false',
+        description='Start camera_ros (libcamera) CSI-2 driver for RPi Camera Module 3 (off by default in sim)'
     )
 
     # BNO08x Modern C++ SH-2 I2C Driver Node (active when imu_source == 'bno08x_driver')
@@ -68,7 +74,7 @@ def generate_launch_description():
         respawn_delay=2.0
     )
 
-    # 1a. Slamtec Official Modern ROS 2 Driver (sllidar_ros2)
+    # 1. Slamtec Official Modern ROS 2 Driver (sllidar_ros2)
     sllidar_node = Node(
         package='sllidar_ros2',
         executable='sllidar_node',
@@ -84,32 +90,29 @@ def generate_launch_description():
             'scan_mode': 'Standard',
             'scan_frequency': 10.0
         }],
-        condition=LaunchConfigurationEquals('lidar_driver', 'sllidar'),
+        condition=IfCondition(LaunchConfiguration('enable_lidar')),
         respawn=True,
         respawn_delay=2.0
     )
 
-    # 1b. Legacy RPLiDAR Driver Fallback (rplidar_ros)
-    rplidar_node = Node(
-        package='rplidar_ros',
-        executable='rplidar_node',
-        name='rplidar_driver',
+    # 2a. RPi Camera Module 3 Hardware Driver (camera_ros / libcamera, off by default in sim)
+    camera_ros_node = Node(
+        package='camera_ros',
+        executable='camera_node',
+        name='camera_driver_node',
         output='screen',
-        parameters=[LaunchConfiguration('params_file'), {
-            'channel_type': 'serial',
-            'serial_port': '/dev/ttyRPLIDAR',
-            'serial_baudrate': 460800,
-            'frame_id': 'lidar_link',
-            'inverted': False,
-            'angle_compensate': True,
-            'scan_mode': 'Standard'
+        parameters=[{
+            'width': 640,
+            'height': 480,
+            'format': 'RGB888',
         }],
-        condition=LaunchConfigurationEquals('lidar_driver', 'rplidar'),
+        remappings=[('/camera/image_raw', '/camera/image_raw')],
+        condition=IfCondition(LaunchConfiguration('enable_camera_driver')),
         respawn=True,
         respawn_delay=2.0
     )
 
-    # 2. Camera Perception Node (QR / AprilTag / Obstacle perception)
+    # 2b. Camera Perception Node (QR / AprilTag / Obstacle perception)
     camera_node = Node(
         package='igvc_perception',
         executable='camera_node',
@@ -142,11 +145,12 @@ def generate_launch_description():
         params_arg,
         use_sim_time_arg,
         imu_source_arg,
-        lidar_driver_arg,
+        enable_lidar_arg,
+        enable_camera_driver_arg,
         sllidar_node,
-        rplidar_node,
         bno08x_driver_node,
         bno085_i2c_node,
+        camera_ros_node,
         camera_node,
         lidar_obstacle_node,
         dynamic_obstacle_node
