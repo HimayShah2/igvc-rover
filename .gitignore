@@ -49,3 +49,11 @@ venv/
 *.pem
 *.key
 *_secret*
+
+# Simulation logs, variant SDFs, and generated validation JSON outputs
+sim.log
+**/sim.log
+_variant_*.sdf
+**/_variant_*.sdf
+tools/validation/robust/results/*.json
+tools/validation/results/*.json
