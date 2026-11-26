@@ -113,15 +113,12 @@ void setRightMotors(float pwm) {
     if (pwm > 0.0f) {
         ledcWrite(M4_PWM_R, duty); ledcWrite(M4_PWM_L, 0);
         ledcWrite(M5_PWM_R, duty); ledcWrite(M5_PWM_L, 0);
-        ledcWrite(M6_PWM_R, duty); ledcWrite(M6_PWM_L, 0);
     } else if (pwm < 0.0f) {
         ledcWrite(M4_PWM_R, 0); ledcWrite(M4_PWM_L, duty);
         ledcWrite(M5_PWM_R, 0); ledcWrite(M5_PWM_L, duty);
-        ledcWrite(M6_PWM_R, 0); ledcWrite(M6_PWM_L, duty);
     } else {
         ledcWrite(M4_PWM_R, 0); ledcWrite(M4_PWM_L, 0);
         ledcWrite(M5_PWM_R, 0); ledcWrite(M5_PWM_L, 0);
-        ledcWrite(M6_PWM_R, 0); ledcWrite(M6_PWM_L, 0);
     }
 }
 
@@ -176,28 +173,50 @@ void processIncomingPacket(uint8_t id, uint8_t len, const uint8_t* payload) {
 }
 
 void parseSerialPackets() {
-    while (Serial.available() >= 5) {
-        if (Serial.peek() != PROTOCOL_START_BYTE) {
-            Serial.read();
-            continue;
-        }
+    enum RxState { WAIT_START, WAIT_ID, WAIT_LEN, WAIT_PAYLOAD, WAIT_CS };
+    static RxState rx_state = WAIT_START;
+    static uint8_t rx_id = 0;
+    static uint8_t rx_len = 0;
+    static uint8_t rx_idx = 0;
+    static uint8_t rx_cs = 0;
+    static uint8_t rx_payload[64];
 
-        Serial.read(); // Consume START_BYTE
-        uint8_t id = Serial.read();
-        uint8_t len = Serial.read();
-
-        if (Serial.available() < (len + 1)) {
-            return;
-        }
-
-        uint8_t payload[64];
-        Serial.readBytes(payload, len);
-        uint8_t received_cs = Serial.read();
-        uint8_t calculated_cs = id ^ len;
-        for (int i = 0; i < len; i++) calculated_cs ^= payload[i];
-
-        if (received_cs == calculated_cs) {
-            processIncomingPacket(id, len, payload);
+    while (Serial.available() > 0) {
+        uint8_t b = static_cast<uint8_t>(Serial.read());
+        switch (rx_state) {
+            case WAIT_START:
+                if (b == PROTOCOL_START_BYTE) {
+                    rx_state = WAIT_ID;
+                }
+                break;
+            case WAIT_ID:
+                rx_id = b;
+                rx_cs = b;
+                rx_state = WAIT_LEN;
+                break;
+            case WAIT_LEN:
+                rx_len = b;
+                if (rx_len > sizeof(rx_payload)) {
+                    rx_state = WAIT_START;
+                } else {
+                    rx_cs ^= rx_len;
+                    rx_idx = 0;
+                    rx_state = (rx_len == 0) ? WAIT_CS : WAIT_PAYLOAD;
+                }
+                break;
+            case WAIT_PAYLOAD:
+                rx_payload[rx_idx++] = b;
+                rx_cs ^= b;
+                if (rx_idx >= rx_len) {
+                    rx_state = WAIT_CS;
+                }
+                break;
+            case WAIT_CS:
+                rx_state = WAIT_START;
+                if (b == rx_cs) {
+                    processIncomingPacket(rx_id, rx_len, rx_payload);
+                }
+                break;
         }
     }
 }
@@ -205,18 +224,18 @@ void parseSerialPackets() {
 void setup() {
     Serial.begin(115200);
 
-    // E-Stop pin mode
-    pinMode(ESTOP_PIN, INPUT_PULLUP);
+    // E-Stop pin mode (GPIO 39 is input-only with no internal pull-up; uses external 10k pull-up)
+    pinMode(ESTOP_PIN, INPUT);
 
     // BTS7960 Motor PWM Setup (20 kHz, 8-bit LEDC per Arduino ESP32 Core 3.x)
     const uint32_t MOTOR_PWM_FREQ = 20000;
     const uint8_t MOTOR_PWM_RES = 8;
-    const uint8_t motor_pins[12] = {
+    const uint8_t motor_pins[10] = {
         M1_PWM_R, M1_PWM_L, M2_PWM_R, M2_PWM_L, M3_PWM_R, M3_PWM_L,
-        M4_PWM_R, M4_PWM_L, M5_PWM_R, M5_PWM_L, M6_PWM_R, M6_PWM_L
+        M4_PWM_R, M4_PWM_L, M5_PWM_R, M5_PWM_L
     };
 
-    for (int i = 0; i < 12; i++) {
+    for (int i = 0; i < 10; i++) {
         ledcAttach(motor_pins[i], MOTOR_PWM_FREQ, MOTOR_PWM_RES);
         ledcWrite(motor_pins[i], 0);
     }
@@ -227,7 +246,7 @@ void setup() {
     pinMode(ENC3_A, INPUT_PULLUP); pinMode(ENC3_B, INPUT_PULLUP);
     pinMode(ENC4_A, INPUT_PULLUP); pinMode(ENC4_B, INPUT_PULLUP);
     pinMode(ENC5_A, INPUT_PULLUP); pinMode(ENC5_B, INPUT_PULLUP);
-    pinMode(ENC6_A, INPUT); pinMode(ENC6_B, INPUT);
+    pinMode(ENC6_A, INPUT); pinMode(ENC6_B, INPUT_PULLUP);
 
     // Attach all 6 encoder interrupts
     attachInterrupt(digitalPinToInterrupt(ENC1_A), isr_enc1, RISING);

@@ -17,40 +17,39 @@ class ArmManipulatorNode(Node):
     - Publishes /arm_cmd to serial bridge (or simulated ESP32 bridge).
     """
 
-    # Pre-defined postures (radians) [joint_1 (waist), joint_2 (shoulder), joint_3 (elbow), joint_4 (wrist)]
-    # POSTURE_HOME lifts the arm UP above the front LiDAR scan plane so it does not obstruct navigation
-    POSTURE_HOME = [0.0, 1.48, -0.20, 0.0]          # Stowed upright clear of front LiDAR
-    POSTURE_READY = [0.0, 0.50, -0.80, 0.30]        # Extended forward, ready for action
-    POSTURE_LOW_REACH = [0.0, 0.25, -0.60, 0.35]    # Reaching down to ground-level payload
+    # Joint angle convention (matches arm_ik_solver_node and the URDF): measured UP from horizontal,
+    # zero = arm pointing forward. [joint_1 waist yaw, joint_2 shoulder, joint_3 elbow, joint_4 wrist]
+    # Stow pose from COMPLETE_SYSTEM_GUIDE 8.2: q = (0, 75 deg, -110 deg, 35 deg)
+    POSTURE_HOME = [0.0, math.radians(75.0), math.radians(-110.0), math.radians(35.0)]
+    # URDF joint limits (rad) for [j1, j2, j3, j4]
+    JOINT_MIN = [-1.57, -0.78, -2.09, -1.57]
+    JOINT_MAX = [1.57, 1.57, 0.52, 1.57]
+    # Cartesian waypoints in arm_base_link frame (guide 8.2): pre-grasp (0.25, 0, 0.15), grasp z = 0.04, lift z = 0.22
+    PRE_GRASP = (0.25, 0.0, 0.15)
+    GRASP = (0.25, 0.0, 0.04)
+    LIFT = (0.25, 0.0, 0.22)
 
     def __init__(self):
         super().__init__('arm_manipulator_node')
 
-        # Publishers & Subscribers
         self.cmd_pub = self.create_publisher(ArmCommand, '/arm_cmd', 10)
         self.fb_sub = self.create_subscription(ArmFeedback, '/arm_feedback', self.feedback_cb, 10)
-
-        # Service Client for Inverse Kinematics
         self.ik_client = self.create_client(SolveIK, '/solve_ik')
 
-        # Service Servers for high-level arm operations
-        self.pickup_srv = self.create_service(
-            Trigger, '/arm/execute_pickup', self.pickup_service_cb)
-        self.stow_srv = self.create_service(
-            Trigger, '/arm/stow', self.stow_service_cb)
+        self.pickup_srv = self.create_service(Trigger, '/arm/execute_pickup', self.pickup_service_cb)
+        self.stow_srv = self.create_service(Trigger, '/arm/stow', self.stow_service_cb)
 
-        # Internal state
         self.current_joints = list(self.POSTURE_HOME)
         self.gripper_closed = False
         self.grip_current = 0.0
         self.is_busy = False
+        self.postures = {}
+        self.ik_futures = {}
 
-        # Sequence runner timer (10 Hz)
         self.seq_stage = None
         self.seq_timer = 0
         self.timer = self.create_timer(0.1, self.sequence_tick)
-
-        self.get_logger().info('ArmManipulatorNode active. Ready for pick-and-place trajectories.')
+        self.get_logger().info('ArmManipulatorNode active (IK-driven pick-and-place, guide 8.2 waypoints).')
 
     def feedback_cb(self, msg: ArmFeedback):
         if len(msg.joint_positions) >= 4:
@@ -63,12 +62,20 @@ class ArmManipulatorNode(Node):
             response.success = False
             response.message = 'Manipulator is currently executing another trajectory.'
             return response
-
+        if not self.ik_client.service_is_ready():
+            response.success = False
+            response.message = '/solve_ik service not available.'
+            return response
+        self.ik_futures = {}
+        for name, (x, y, z) in (('pre', self.PRE_GRASP), ('grasp', self.GRASP), ('lift', self.LIFT)):
+            req = SolveIK.Request()
+            req.x, req.y, req.z, req.phi = float(x), float(y), float(z), 0.0
+            self.ik_futures[name] = self.ik_client.call_async(req)
         self.is_busy = True
-        self.seq_stage = 'APPROACH'
+        self.seq_stage = 'SOLVE_IK'
         self.seq_timer = 0
         response.success = True
-        response.message = 'Initiated automated payload pick-and-place sequence.'
+        response.message = 'Initiated IK-driven pick sequence.'
         return response
 
     def stow_service_cb(self, request, response):
@@ -79,43 +86,63 @@ class ArmManipulatorNode(Node):
         response.message = 'Arm commanded to STOW/HOME position.'
         return response
 
+    def _abort(self, why: str):
+        self.get_logger().error(f'Arm: sequence aborted: {why}')
+        self.send_command(self.POSTURE_HOME, gripper_close=False)
+        self.seq_stage = None
+        self.is_busy = False
+
     def sequence_tick(self):
         if not self.is_busy or self.seq_stage is None:
             return
-
         self.seq_timer += 1
 
-        if self.seq_stage == 'APPROACH':
-            # Step 1: Open gripper and move to ready posture
-            self.send_command(self.POSTURE_READY, gripper_close=False)
-            if self.seq_timer >= 15:  # 1.5 seconds
-                self.seq_stage = 'REACH_PAYLOAD'
-                self.seq_timer = 0
-                self.get_logger().info('Arm: Approached target. Lowering to grasp...')
+        if self.seq_stage == 'SOLVE_IK':
+            if not all(f.done() for f in self.ik_futures.values()):
+                if self.seq_timer > 30:
+                    self._abort('IK service timeout')
+                return
+            for name, fut in self.ik_futures.items():
+                res = fut.result()
+                if res is None or not res.success:
+                    self._abort(f'IK failed for {name}: {None if res is None else res.message}')
+                    return
+                q = list(res.joint_angles)
+                for i in range(4):
+                    if not (self.JOINT_MIN[i] - 1e-3 <= q[i] <= self.JOINT_MAX[i] + 1e-3):
+                        self._abort(f'IK result for {name} violates joint {i + 1} limit: {q[i]:.3f} rad')
+                        return
+                self.postures[name] = q
+            self.seq_stage, self.seq_timer = 'PRE_GRASP', 0
+            self.get_logger().info('Arm: IK solved. Moving to pre-grasp.')
+
+        elif self.seq_stage == 'PRE_GRASP':
+            self.send_command(self.postures['pre'], gripper_close=False)
+            if self.seq_timer >= 25:
+                self.seq_stage, self.seq_timer = 'REACH_PAYLOAD', 0
 
         elif self.seq_stage == 'REACH_PAYLOAD':
-            # Step 2: Descend to payload grasp posture
-            self.send_command(self.POSTURE_LOW_REACH, gripper_close=False)
-            if self.seq_timer >= 15:
-                self.seq_stage = 'CLOSE_GRIPPER'
-                self.seq_timer = 0
-                self.get_logger().info('Arm: In position. Clamping gripper...')
+            self.send_command(self.postures['grasp'], gripper_close=False)
+            if self.seq_timer >= 25:
+                self.seq_stage, self.seq_timer = 'CLOSE_GRIPPER', 0
 
         elif self.seq_stage == 'CLOSE_GRIPPER':
-            # Step 3: Clamp gripper around payload
-            self.send_command(self.POSTURE_LOW_REACH, gripper_close=True)
-            if self.seq_timer >= 15:
-                self.seq_stage = 'LIFT'
-                self.seq_timer = 0
-                self.get_logger().info(f'Arm: Payload gripped (Current={self.grip_current:.2f}A). Lifting...')
+            self.send_command(self.postures['grasp'], gripper_close=True)
+            if self.seq_timer >= 20:
+                self.seq_stage, self.seq_timer = 'LIFT', 0
+                self.get_logger().info(f'Arm: gripper closed (current={self.grip_current:.2f} A). Lifting.')
 
         elif self.seq_stage == 'LIFT':
-            # Step 4: Lift payload into safe transport posture
+            self.send_command(self.postures['lift'], gripper_close=True)
+            if self.seq_timer >= 25:
+                self.seq_stage, self.seq_timer = 'CARRY', 0
+
+        elif self.seq_stage == 'CARRY':
             self.send_command(self.POSTURE_HOME, gripper_close=True)
-            if self.seq_timer >= 20:
+            if self.seq_timer >= 30:
                 self.seq_stage = None
                 self.is_busy = False
-                self.get_logger().info('Arm: Pick-and-place sequence successfully completed!')
+                self.get_logger().info('Arm: pick sequence complete, payload in carry/stow posture.')
 
     def send_command(self, joint_angles, gripper_close: bool):
         cmd = ArmCommand()

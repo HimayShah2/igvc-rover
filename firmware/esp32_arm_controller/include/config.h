@@ -18,4 +18,7 @@
 #define SERVO_MIN_US 500
 #define SERVO_MAX_US 2500
 
+// Safety watchdog timeout on incoming /arm_cmd frames (ms)
+#define WATCHDOG_TIMEOUT_MS 500
+
 #endif // CONFIG_H
