@@ -82,6 +82,8 @@ All nodes must communicate using these precise topic names and types. No unautho
 | `/qr_detection` | `igvc_msgs/msg/QRDetection` | `camera_node` | `checkpoint_correction_node` | Event | Decoded QR text, tag coordinates, checkpoint ID |
 | `/checkpoint_correction` | `igvc_msgs/msg/CheckpointCorrection` | `checkpoint_correction_node` | `pose_estimator_node` | Event | Absolute ground-truth position reset $(x_{tag}, y_{tag})$ |
 | `/slip_ratio` | `igvc_msgs/msg/SlipRatio` | `slip_detector_node` | `task_state_machine` | 10 Hz | Metric $s = \frac{\|v_{enc} - v_{imu}\|}{v_{enc} + \epsilon}$ for terrain caution |
+| `/lane_offset` | `geometry_msgs/msg/Vector3` | `lane_estimator_node` / `camera_node` | `local_planner_node` | 15–30 Hz | Lateral lane offset (`x`), heading error (`y`), confidence (`z` in `[0, 1]`) |
+| `/estop` | `std_msgs/msg/Bool` | safety / test harness | `simulated_esp32_bridge` / `serial_bridge_node` | Event | Software/hardware E-stop latch (`True` = latched brake, `False` = clear) |
 
 ---
 
@@ -106,12 +108,15 @@ $$\omega_{L} = \frac{v_L}{r}, \quad \omega_{R} = \frac{v_R}{r}$$
    $$x \leftarrow x_{\text{tag}, i}, \quad y \leftarrow y_{\text{tag}, i}$$
    Heading $\theta$ is **NOT** reset to avoid introducing visual observation noise into the stable fused IMU attitude.
 
-### C. Artificial Potential Field (APF) Motion Planning
-Total force vector $\vec{F}_{\text{total}} = \vec{F}_{\text{att}} + \vec{F}_{\text{rep}}$:
-- **Attractive Force**: $\vec{F}_{\text{att}} = k_{\text{att}} \cdot (\vec{p}_{\text{goal}} - \vec{p}_{\text{rover}})$
-- **Repulsive Force**: For each obstacle $j$ within influence radius $d_0$:
-  $$\vec{F}_{\text{rep}, j} = \begin{cases} k_{\text{rep}} \left( \frac{1}{d_j} - \frac{1}{d_0} \right) \frac{1}{d_j^2} \hat{u}_{\text{rover} \to \text{obstacle}, j} & \text{if } d_j \le d_0 \\ 0 & \text{otherwise} \end{cases}$$
-- **Local Minima Mitigation**: If $\|\vec{F}_{\text{total}}\| < \epsilon$ while $\|\vec{p}_{\text{goal}} - \vec{p}_{\text{rover}}\| > \text{tol}$, inject a randomized orthogonal perturbation angle $\delta\theta \in [\pm 30^\circ, \pm 60^\circ]$ for $1.5\text{ s}$.
+### C. Local Motion Planning (rollout planner — replaced APF on 2026-11-26)
+The local planner (`local_planner_node`) is a **sample-and-score rollout planner** (Dynamic-Window / Nav2-DWB family). APF is retired: it traps in local minima, oscillates between obstacles and ignores footprint and speed limits.
+Every cycle (10 Hz) it:
+1. Keeps LiDAR obstacles in a **world-frame memory** (30 s; an entry is dropped only when the LiDAR can see that spot and reports nothing). The mounted LiDAR has a partial 160° field of view, so obstacles beside the body must not be forgotten.
+2. Rolls out constant-$(v,\omega)$ arcs over a 3 s horizon ($v \le 0.6$ m/s, $|\omega| \le 1.4$ rad/s).
+3. Rejects arcs whose swept **0.954 × 0.733 m footprint** comes within the 0.07 m safety margin of an obstacle, or that cannot stop ($a = 0.8$ m/s²) before the contact point.
+4. Chooses the arc with the best score: goal progress + end-heading error + clearance + speed − steering change; a truncated arc is penalised.
+5. If it makes <0.15 m of progress for 6 s it drives to a temporary **escape waypoint** (60–100° off the goal bearing, 3.5 s). Planned next: a rolling-grid A\* over the same memory for true dead ends.
+Wheel odometry still gives distance only; the IMU is the sole heading authority (section B). Test it with `tools/validation/robust/s1_navigation.py`.
 
 ---
 
