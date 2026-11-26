@@ -117,6 +117,8 @@ When Return-to-Home (RTH) is commanded or Stage 8 is completed:
 
 ## 4. Artificial Potential Field (APF) Motion Planning
 
+> **Update 2026-11-26:** the local planner is now a rollout (DWA/DWB-style) planner with world-frame obstacle memory, not APF. See `CLAUDE.md` section 4C and `docs/UPDATES.md` section 7. The APF material below is historical (it is the report's design).
+
 The rover executes local obstacle avoidance using an Artificial Potential Field algorithm operating at 20 Hz.
 
 ### 4.1 Force Field Formulation

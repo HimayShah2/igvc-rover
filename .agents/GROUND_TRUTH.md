@@ -205,7 +205,7 @@ INIT → NAVIGATE → [OBSTACLE_AVOIDANCE] → TERRAIN → DECISION_ZONE → GRA
 
 States:
   INIT:               Calibrate IMU, verify sensors, wait for start signal
-  NAVIGATE:           Follow waypoint sequence, basic APF obstacle avoidance
+  NAVIGATE:           Follow waypoint sequence, rollout-planner obstacle avoidance (APF retired 2026-11-26)
   OBSTACLE_AVOIDANCE: Enhanced avoidance when obstacle_list is non-empty
   TERRAIN:            Reduced speed, slip-detection active, careful traversal
   DECISION_ZONE:      Read QR/sign, pick route branch
