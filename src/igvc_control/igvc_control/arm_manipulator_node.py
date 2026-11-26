@@ -2,8 +2,10 @@ import math
 import time
 import rclpy
 from rclpy.node import Node
+from geometry_msgs.msg import Point
 from igvc_msgs.msg import ArmCommand, ArmFeedback
 from igvc_msgs.srv import SolveIK
+from std_msgs.msg import String
 from std_srvs.srv import Trigger
 
 
@@ -32,13 +34,29 @@ class ArmManipulatorNode(Node):
     def __init__(self):
         super().__init__('arm_manipulator_node')
 
+        self.declare_parameter('target_x', self.GRASP[0])
+        self.declare_parameter('target_y', self.GRASP[1])
+        self.declare_parameter('target_z', self.GRASP[2])
+        self.declare_parameter('pre_grasp_dx', 0.00)
+        self.declare_parameter('pre_grasp_dz', 0.14)
+        self.declare_parameter('grasp_dz', 0.04)
+        self.declare_parameter('lift_dz', 0.15)
+        self.declare_parameter('grasp_phi', -0.92)
+
         self.cmd_pub = self.create_publisher(ArmCommand, '/arm_cmd', 10)
+        self.status_pub = self.create_publisher(String, '/arm/status', 10)
         self.fb_sub = self.create_subscription(ArmFeedback, '/arm_feedback', self.feedback_cb, 10)
+        self.target_sub = self.create_subscription(Point, '/arm/target_pose', self.target_pose_cb, 10)
         self.ik_client = self.create_client(SolveIK, '/solve_ik')
 
         self.pickup_srv = self.create_service(Trigger, '/arm/execute_pickup', self.pickup_service_cb)
         self.stow_srv = self.create_service(Trigger, '/arm/stow', self.stow_service_cb)
 
+        self.target_point = (
+            float(self.get_parameter('target_x').value),
+            float(self.get_parameter('target_y').value),
+            float(self.get_parameter('target_z').value),
+        )
         self.current_joints = list(self.POSTURE_HOME)
         self.gripper_closed = False
         self.grip_current = 0.0
@@ -57,6 +75,14 @@ class ArmManipulatorNode(Node):
         self.gripper_closed = msg.gripper_state
         self.grip_current = msg.grip_current
 
+    def target_pose_cb(self, msg: Point):
+        self.target_point = (float(msg.x), float(msg.y), float(msg.z))
+
+    def _pub_status(self, status: str):
+        m = String()
+        m.data = status
+        self.status_pub.publish(m)
+
     def pickup_service_cb(self, request, response):
         if self.is_busy:
             response.success = False
@@ -66,16 +92,28 @@ class ArmManipulatorNode(Node):
             response.success = False
             response.message = '/solve_ik service not available.'
             return response
+        tx, ty, tz = self.target_point
+        pre_dx = float(self.get_parameter('pre_grasp_dx').value)
+        pre_dz = float(self.get_parameter('pre_grasp_dz').value)
+        grasp_dz = float(self.get_parameter('grasp_dz').value)
+        lift_dz = float(self.get_parameter('lift_dz').value)
+        phi = float(self.get_parameter('grasp_phi').value)
+        waypoints = (
+            ('pre', (tx + pre_dx, ty, tz + pre_dz)),
+            ('grasp', (tx, ty, tz + grasp_dz)),
+            ('lift', (tx, ty, tz + lift_dz)),
+        )
         self.ik_futures = {}
-        for name, (x, y, z) in (('pre', self.PRE_GRASP), ('grasp', self.GRASP), ('lift', self.LIFT)):
+        for name, (x, y, z) in waypoints:
             req = SolveIK.Request()
-            req.x, req.y, req.z, req.phi = float(x), float(y), float(z), 0.0
+            req.x, req.y, req.z, req.phi = float(x), float(y), float(z), phi
             self.ik_futures[name] = self.ik_client.call_async(req)
         self.is_busy = True
         self.seq_stage = 'SOLVE_IK'
         self.seq_timer = 0
+        self._pub_status('BUSY')
         response.success = True
-        response.message = 'Initiated IK-driven pick sequence.'
+        response.message = f'Initiated IK-driven pick sequence for ({tx:.3f}, {ty:.3f}, {tz:.3f}).'
         return response
 
     def stow_service_cb(self, request, response):
@@ -91,6 +129,7 @@ class ArmManipulatorNode(Node):
         self.send_command(self.POSTURE_HOME, gripper_close=False)
         self.seq_stage = None
         self.is_busy = False
+        self._pub_status(f'REFUSED: {why}')
 
     def sequence_tick(self):
         if not self.is_busy or self.seq_stage is None:
@@ -142,6 +181,7 @@ class ArmManipulatorNode(Node):
             if self.seq_timer >= 30:
                 self.seq_stage = None
                 self.is_busy = False
+                self._pub_status('SUCCEEDED')
                 self.get_logger().info('Arm: pick sequence complete, payload in carry/stow posture.')
 
     def send_command(self, joint_angles, gripper_close: bool):

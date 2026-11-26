@@ -33,6 +33,9 @@ class ArmIKSolverNode(Node):
         self.L2 = self.get_parameter('link_2').value
         self.L3 = self.get_parameter('link_3').value
         self.h0 = self.get_parameter('waist_height').value
+        # URDF joint limits (rad): [waist, shoulder, elbow, wrist]
+        self.joint_min = [-1.57, -0.78, -2.09, -1.57]
+        self.joint_max = [1.57, 1.57, 0.52, 1.57]
 
         self.get_logger().info(
             f'ArmIKSolverNode service ready (L1={self.L1}m, L2={self.L2}m, L3={self.L3}m, h0={self.h0}m).'
@@ -92,8 +95,18 @@ class ArmIKSolverNode(Node):
         theta3 = math.atan2(math.sin(theta3), math.cos(theta3))
         theta4 = math.atan2(math.sin(theta4), math.cos(theta4))
 
+        joints = [float(theta1), float(theta2), float(theta3), float(theta4)]
+        for i, q in enumerate(joints):
+            if not (self.joint_min[i] - 1e-3 <= q <= self.joint_max[i] + 1e-3):
+                response.success = False
+                response.message = (
+                    f'Joint {i + 1} angle {q:.3f} rad outside URDF limits '
+                    f'[{self.joint_min[i]:.2f}, {self.joint_max[i]:.2f}]'
+                )
+                return response
+
         response.success = True
-        response.joint_angles = [float(theta1), float(theta2), float(theta3), float(theta4)]
+        response.joint_angles = joints
         response.message = (
             f'IK solved: j1={math.degrees(theta1):.1f}°, j2={math.degrees(theta2):.1f}°, '
             f'j3={math.degrees(theta3):.1f}°, j4={math.degrees(theta4):.1f}°'
