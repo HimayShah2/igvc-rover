@@ -84,6 +84,7 @@ All nodes must communicate using these precise topic names and types. No unautho
 | `/slip_ratio` | `igvc_msgs/msg/SlipRatio` | `slip_detector_node` | `task_state_machine` | 10 Hz | Metric $s = \frac{\|v_{enc} - v_{imu}\|}{v_{enc} + \epsilon}$ for terrain caution |
 | `/lane_offset` | `geometry_msgs/msg/Vector3` | `lane_estimator_node` / `camera_node` | `local_planner_node` | 15–30 Hz | Lateral lane offset (`x`), heading error (`y`), confidence (`z` in `[0, 1]`) |
 | `/estop` | `std_msgs/msg/Bool` | safety / test harness | `simulated_esp32_bridge` / `serial_bridge_node` | Event | Software/hardware E-stop latch (`True` = latched brake, `False` = clear) |
+| `/odometry/filtered_own` | `nav_msgs/msg/Odometry` | `pose_estimator_node` | downstream EKF / diagnostics | 50 Hz | Fused 2D pose + twist with covariances |
 
 ---
 
