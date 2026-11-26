@@ -6,6 +6,9 @@ BNO080 myIMU;
 
 #define PROTOCOL_START_BYTE 0xAA
 #define MSG_IMU_DATA        0x20
+#ifndef IMU_USE_GAME_ROTATION_VECTOR
+#define IMU_USE_GAME_ROTATION_VECTOR 1  // Default 1: gyro+accel only (avoids motor/steel mag interference; ~0.5 deg/min drift)
+#endif
 
 void setup() {
     Serial.begin(115200);
@@ -15,7 +18,11 @@ void setup() {
         // IMU Init Failed
     }
     Wire.setClock(400000); // 400kHz I2C
-    myIMU.enableRotationVector(10); // 10ms = 100 Hz
+#if IMU_USE_GAME_ROTATION_VECTOR
+    myIMU.enableGameRotationVector(10); // 10ms = 100 Hz (no magnetometer)
+#else
+    myIMU.enableRotationVector(10);     // 10ms = 100 Hz (9-DOF magnetometer fusion)
+#endif
     myIMU.enableGyro(10);
     myIMU.enableAccelerometer(10);
 }

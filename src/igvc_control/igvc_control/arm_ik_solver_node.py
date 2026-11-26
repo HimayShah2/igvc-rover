@@ -24,10 +24,10 @@ class ArmIKSolverNode(Node):
         self.srv = self.create_service(SolveIK, '/solve_ik', self.solve_ik_callback)
 
         # Link lengths from report (meters)
-        self.declare_parameter('link_1', 0.12)  # Shoulder-to-elbow
-        self.declare_parameter('link_2', 0.15)  # Elbow-to-wrist
-        self.declare_parameter('link_3', 0.10)  # Wrist-to-gripper-contact
-        self.declare_parameter('waist_height', 0.08)  # h0: waist height above base_link
+        self.declare_parameter('link_1', 0.15)  # Upper arm: shoulder-to-elbow (guide 8.1)
+        self.declare_parameter('link_2', 0.14)  # Forearm: elbow-to-wrist
+        self.declare_parameter('link_3', 0.08)  # Wrist-to-grasp-centre
+        self.declare_parameter('waist_height', 0.12)  # h0: shoulder height above arm_base_link (0.04 + 0.08 in URDF)
 
         self.L1 = self.get_parameter('link_1').value
         self.L2 = self.get_parameter('link_2').value

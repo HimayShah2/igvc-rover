@@ -67,36 +67,55 @@ void send_arm_feedback() {
 }
 
 void parse_serial_packet() {
-    while (Serial.available() >= 5) {
-        if (Serial.peek() != START_BYTE) {
-            Serial.read();
-            continue;
-        }
+    enum RxState { WAIT_START, WAIT_ID, WAIT_LEN, WAIT_PAYLOAD, WAIT_CS };
+    static RxState rx_state = WAIT_START;
+    static uint8_t rx_id = 0;
+    static uint8_t rx_len = 0;
+    static uint8_t rx_idx = 0;
+    static uint8_t rx_cs = 0;
+    static uint8_t rx_payload[64];
 
-        Serial.read();  // Consume START_BYTE
-        uint8_t msg_id = Serial.read();
-        uint8_t len = Serial.read();
-
-        if (Serial.available() < (len + 1)) {
-            return;
-        }
-
-        uint8_t payload[64];
-        Serial.readBytes(payload, len);
-        uint8_t received_cs = Serial.read();
-        uint8_t calculated_cs = compute_checksum(msg_id, len, payload);
-
-        if (received_cs != calculated_cs) {
-            continue;
-        }
-
-        if (msg_id == MSG_ARM_CMD && len >= 17) {
-            memcpy(&arm_target_angles[0], &payload[0], 4);
-            memcpy(&arm_target_angles[1], &payload[4], 4);
-            memcpy(&arm_target_angles[2], &payload[8], 4);
-            memcpy(&arm_target_angles[3], &payload[12], 4);
-            gripper_closed_target = (payload[16] != 0);
-            last_cmd_time = millis();
+    while (Serial.available() > 0) {
+        uint8_t b = static_cast<uint8_t>(Serial.read());
+        switch (rx_state) {
+            case WAIT_START:
+                if (b == START_BYTE) {
+                    rx_state = WAIT_ID;
+                }
+                break;
+            case WAIT_ID:
+                rx_id = b;
+                rx_cs = b;
+                rx_state = WAIT_LEN;
+                break;
+            case WAIT_LEN:
+                rx_len = b;
+                if (rx_len > sizeof(rx_payload)) {
+                    rx_state = WAIT_START;
+                } else {
+                    rx_cs ^= rx_len;
+                    rx_idx = 0;
+                    rx_state = (rx_len == 0) ? WAIT_CS : WAIT_PAYLOAD;
+                }
+                break;
+            case WAIT_PAYLOAD:
+                rx_payload[rx_idx++] = b;
+                rx_cs ^= b;
+                if (rx_idx >= rx_len) {
+                    rx_state = WAIT_CS;
+                }
+                break;
+            case WAIT_CS:
+                rx_state = WAIT_START;
+                if (b == rx_cs && rx_id == MSG_ARM_CMD && rx_len >= 17) {
+                    memcpy(&arm_target_angles[0], &rx_payload[0], 4);
+                    memcpy(&arm_target_angles[1], &rx_payload[4], 4);
+                    memcpy(&arm_target_angles[2], &rx_payload[8], 4);
+                    memcpy(&arm_target_angles[3], &rx_payload[12], 4);
+                    gripper_closed_target = (rx_payload[16] != 0);
+                    last_cmd_time = millis();
+                }
+                break;
         }
     }
 }
@@ -135,6 +154,14 @@ void setup() {
 void loop() {
     parse_serial_packet();
 
+    uint32_t now = millis();
+    // 500 ms /arm_cmd watchdog: halt ongoing joint slew safely if command stream stops
+    if (now - last_cmd_time > WATCHDOG_TIMEOUT_MS) {
+        for (int i = 0; i < 4; i++) {
+            arm_target_angles[i] = arm_current_angles[i];
+        }
+    }
+
     // Smooth trajectory interpolation (prevent servo gear stripping)
     float max_step = 0.04f;  // ~2.0 rad/s at 50 Hz loop
     for (int i = 0; i < 4; i++) {
@@ -155,7 +182,6 @@ void loop() {
     servo_gripper.writeMicroseconds(gripper_closed_current ? 2200 : 1000);  // Closed vs Open
 
     // Emit ArmFeedback at 10 Hz (every 100 ms)
-    uint32_t now = millis();
     if (now - last_feedback_time >= 100) {
         last_feedback_time = now;
         send_arm_feedback();
