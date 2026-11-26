@@ -1,4 +1,5 @@
 import math
+import os
 import random
 from typing import List, Optional, Tuple
 
@@ -141,12 +142,18 @@ class SimulatedESP32BridgeNode(Node):
         self.imu_yaw_noise_std = float(self.get_parameter('imu_yaw_noise_std').value)
         self.imu_gyro_noise_std = float(self.get_parameter('imu_gyro_noise_std').value)
         self.imu_accel_noise_std = float(self.get_parameter('imu_accel_noise_std').value)
-        self.enable_realistic_noise = bool(self.get_parameter('enable_realistic_noise').value)
+        self.enable_realistic_noise = bool(self.get_parameter('enable_realistic_noise').value) or (
+            os.environ.get('IGVC_SIM_REALISTIC_NOISE', '0') == '1'
+        )
         self.imu_yaw_bias_drift_deg_per_min = float(
             self.get_parameter('imu_yaw_bias_drift_deg_per_min').value
         )
-        self.wheel_scale_factor = float(self.get_parameter('wheel_scale_factor').value)
-        self.slick_slip_gain = float(self.get_parameter('slick_slip_gain').value)
+        self.wheel_scale_factor = float(
+            os.environ.get('IGVC_WHEEL_SCALE_FACTOR', self.get_parameter('wheel_scale_factor').value)
+        )
+        self.slick_slip_gain = float(
+            os.environ.get('IGVC_SLICK_SLIP_GAIN', self.get_parameter('slick_slip_gain').value)
+        )
         self.watchdog_timeout_s = float(self.get_parameter('watchdog_timeout_s').value)
         self.ticks_per_meter = self.encoder_cpr / (2.0 * math.pi * self.wheel_radius)
         self.rng = random.Random(int(self.get_parameter('seed').value))
@@ -393,7 +400,8 @@ class SimulatedESP32BridgeNode(Node):
             f_msg.data = float(self.arm_positions[i])
             self.gz_arm_pubs[i].publish(f_msg)
 
-        finger_angle = 0.25 if self.gripper_closed else -0.35
+        # Finger axis is +Y at radial +0.025 m: negative angle closes inward, positive opens outward
+        finger_angle = -0.45 if self.gripper_closed else 0.40
         for pub in self.gz_gripper_pubs:
             g_msg = Float64()
             g_msg.data = finger_angle
