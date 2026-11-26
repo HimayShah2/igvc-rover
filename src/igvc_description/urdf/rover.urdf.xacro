@@ -234,7 +234,8 @@
   <joint name="camera_joint" type="fixed">
     <parent link="base_link"/>
     <child link="camera_link"/>
-    <origin xyz="${chassis_length/2 + 0.02} 0.0 ${wheel_radius + 0.20}" rpy="0 0 0"/>
+    <!-- Pitched 0.08 rad (~4.6 deg) downward so ground lane boundaries and elevated signs/QR are both in FoV -->
+    <origin xyz="${chassis_length/2 + 0.02} 0.0 ${wheel_radius + 0.20}" rpy="0 0.08 0"/>
   </joint>
 
   <!-- 4-DOF MANIPULATOR ARM (waist, shoulder, elbow, wrist + gripper) -->

@@ -110,6 +110,8 @@ class PoseEstimatorNode(Node):
             self.y += distance * math.sin(self.yaw)
 
     def checkpoint_callback(self, msg: CheckpointCorrection):
+        if msg.checkpoint_id != 99 and math.hypot(msg.x - self.x, msg.y - self.y) > 3.5:
+            return
         self.get_logger().info(
             f'>>> Checkpoint {msg.checkpoint_id} Reset: ({self.x:.3f}, {self.y:.3f}) -> ({msg.x:.3f}, {msg.y:.3f})')
         self.x = float(msg.x)

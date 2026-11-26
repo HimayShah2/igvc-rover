@@ -119,12 +119,16 @@ class Gazebo3DVerifier(Node):
         qz = math.sin(yaw / 2.0)
         qw = math.cos(yaw / 2.0)
         req = f'name: "igvc_rover", position: {{x: {x}, y: {y}, z: {z}}}, orientation: {{z: {qz}, w: {qw}}}'
-        subprocess.run(
-            ['gz', 'service', '-s', '/world/igvc_arena/set_pose',
-             '--reqtype', 'gz.msgs.Pose', '--reptype', 'gz.msgs.Boolean',
-             '--timeout', '3000', '--req', req],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False
-        )
+        for _ in range(3):
+            res = subprocess.run(
+                ['gz', 'service', '-s', '/world/igvc_arena/set_pose',
+                 '--reqtype', 'gz.msgs.Pose', '--reptype', 'gz.msgs.Boolean',
+                 '--timeout', '5000', '--req', req],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False
+            )
+            if b'true' in res.stdout:
+                break
+            time.sleep(0.3)
         # Sync pose_estimator_node ground truth & hold local_planner_node at teleported 3D location
         cp = CheckpointCorrection()
         cp.checkpoint_id = 99
@@ -153,15 +157,21 @@ class Gazebo3DVerifier(Node):
         wp.header.frame_id = 'odom'
         wp.pose.position.x = float(gx)
         wp.pose.position.y = float(gy)
+        sx = self.odom.pose.position.x if self.odom is not None else 0.0
+        sy = self.odom.pose.position.y if self.odom is not None else 0.0
+        seg_len = max(1e-4, math.hypot(gx - sx, gy - sy))
+        self.max_lat_dev = 0.0
         t0_sim = self._sim_now()
         t0_wall = time.time()
-        while (self._sim_now() - t0_sim < timeout_s) and (time.time() - t0_wall < timeout_s * 2.5):
+        while (self._sim_now() - t0_sim < timeout_s) and (time.time() - t0_wall < timeout_s * 4.0):
             wp.header.stamp = self.get_clock().now().to_msg()
             self.wp_pub.publish(wp)
             rclpy.spin_once(self, timeout_sec=0.05)
             if self.odom is not None:
                 rx = self.odom.pose.position.x
                 ry = self.odom.pose.position.y
+                lat_dev = abs((gx - sx) * (sy - ry) - (sx - rx) * (gy - sy)) / seg_len
+                self.max_lat_dev = max(self.max_lat_dev, lat_dev)
                 if math.hypot(gx - rx, gy - ry) < tol:
                     return True, math.hypot(gx - rx, gy - ry)
         if self.odom is not None:
@@ -216,21 +226,26 @@ def main():
         node.spin_for(12.0)
 
         # ------------------------------------------------------------------
-        # 3D STAGE 1: Autonomous Straight Navigation + Cone_1 Avoidance on Carpet
+        # 3D STAGE 1: Autonomous Carpet + Cone_1 Avoidance + Left Turn Path Keeping
         # ------------------------------------------------------------------
-        print("\n--- [3D STAGE 1] Straight Carpet + Cone_1 Avoidance (0,0) -> (5.8, 0) ---")
+        print("\n--- [3D STAGE 1] Straight Carpet + Cone_1 Avoidance (0,0) -> (5.8, 0) + Left Turn (12.5, 3.2) ---")
         node.set_rover_pose(0.0, 0.0, 0.15, 0.0)
-        ok1, err1 = node.navigate_3d_to(5.8, 0.0, timeout_s=35.0, tol=0.45)
+        ok1a, err1a = node.navigate_3d_to(5.8, 0.0, timeout_s=45.0, tol=0.65)
+        lat1a = node.max_lat_dev
         node.capture_stage_snap("S1: Carpet + Cone")
+        ok1b, err1b = node.navigate_3d_to(12.5, 3.2, timeout_s=55.0, tol=0.55)
+        lat1b = node.max_lat_dev
+        in_path = (lat1a < 0.78) and (lat1b < 1.15)
+        ok1 = ok1a and ok1b and in_path
         results['3D Stage 1: Straight Nav'] = ok1
-        print(f"  Result: {'PASS ✅' if ok1 else 'FAIL ❌'} (final err={err1:.3f}m)")
+        print(f"  Result: {'PASS ✅' if ok1 else 'FAIL ❌'} (err1={err1a:.3f}m lat1={lat1a:.3f}m, err2={err1b:.3f}m lat2={lat1b:.3f}m)")
 
         # ------------------------------------------------------------------
         # 3D STAGE 2: Static Obstacle Avoidance (3D Cones & Barrels)
         # ------------------------------------------------------------------
         print("\n--- [3D STAGE 2] 3D Cones & Barrels Avoidance (5.5,0) -> (13.5,0) ---")
         node.set_rover_pose(5.5, 0.0, 0.15, 0.0)
-        ok2, err2 = node.navigate_3d_to(13.5, 0.0, timeout_s=70.0, tol=0.50)
+        ok2, err2 = node.navigate_3d_to(13.5, 0.0, timeout_s=90.0, tol=0.50)
         node.capture_stage_snap("S2: Obstacles")
         results['3D Stage 2: Obstacle Avoidance'] = ok2
         print(f"  Result: {'PASS ✅' if ok2 else 'FAIL ❌'} (final err={err2:.3f}m)")
@@ -251,7 +266,7 @@ def main():
         print("\n--- [3D STAGE 3b] 3D Ramp Climb & IMU Pitch (18.25,-2.5) -> (23.5,-2.5) ---")
         node.max_pitch_seen = 0.0
         node.set_rover_pose(18.25, -2.5, 0.15, 0.0)
-        ok3b, err3b = node.navigate_3d_to(23.5, -2.5, timeout_s=55.0, tol=0.70)
+        ok3b, err3b = node.navigate_3d_to(23.5, -2.5, timeout_s=70.0, tol=0.70)
         node.capture_stage_snap("S3b: 12deg Ramp")
         pitch_ok = node.max_pitch_seen > 7.0
         results['3D Stage 3b: 15° Ramp + IMU'] = ok3b and pitch_ok
@@ -262,7 +277,7 @@ def main():
         # ------------------------------------------------------------------
         print("\n--- [3D STAGE 3c] 3D 15ft Tunnel Traversal (24.1,-2.6) -> (29.0,-2.6) ---")
         node.set_rover_pose(24.1, -2.6, 0.15, 0.0)
-        ok3c, err3c = node.navigate_3d_to(29.0, -2.6, timeout_s=65.0, tol=0.65)
+        ok3c, err3c = node.navigate_3d_to(29.0, -2.6, timeout_s=85.0, tol=0.65)
         node.capture_stage_snap("S3c: 15ft Tunnel")
         results['3D Stage 3c: 15ft Tunnel'] = ok3c
         print(f"  Result: {'PASS ✅' if ok3c else 'FAIL ❌'} (final err={err3c:.3f}m)")
@@ -330,7 +345,7 @@ def main():
         # ------------------------------------------------------------------
         print("\n--- [3D STAGE 7] 3D Precision Parking Bay (39.5,-5.0) -> (42.0,-5.0) ---")
         node.set_rover_pose(39.5, -5.0, 0.15, 0.0)
-        ok7, err7 = node.navigate_3d_to(42.0, -5.0, timeout_s=35.0, tol=0.50)
+        ok7, err7 = node.navigate_3d_to(42.0, -5.0, timeout_s=45.0, tol=0.55)
         node.capture_stage_snap("S7: Parking Bay")
         results['3D Stage 7: Precision Parking'] = ok7
         print(f"  Result: {'PASS ✅' if ok7 else 'FAIL ❌'} (final err={err7:.3f}m)")

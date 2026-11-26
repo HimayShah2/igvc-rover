@@ -107,7 +107,7 @@ class LidarObstacleNode(Node):
            inside its azimuth shadow so it does not create phantom obstacles.
         """
         # Rover chassis body footprint relative to front-mounted lidar_link (x=0.28)
-        if -0.70 < x < 0.14 and abs(y) < 0.34:
+        if -0.76 < x < 0.20 and abs(y) < 0.38:
             return True
 
         # Arm / gripper occlusion sector when arm is stationary/low in the LiDAR plane

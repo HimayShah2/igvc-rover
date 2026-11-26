@@ -674,9 +674,9 @@ class CameraPerceptionNode(Node):
 
         hsv = cv2.cvtColor(roi_bgr, cv2.COLOR_BGR2HSV)
 
-        # White line mask (high brightness, low saturation)
-        lower_white = np.array([0, 0, 175], dtype=np.uint8)
-        upper_white = np.array([180, 65, 255], dtype=np.uint8)
+        # White line mask (high brightness, low saturation — excludes pale green grass even under glare)
+        lower_white = np.array([0, 0, 205], dtype=np.uint8)
+        upper_white = np.array([180, 42, 255], dtype=np.uint8)
         mask_white = cv2.inRange(hsv, lower_white, upper_white)
 
         # Yellow line mask (warm hue, moderate saturation)
@@ -693,9 +693,12 @@ class CameraPerceptionNode(Node):
         mask_red1 = cv2.inRange(hsv, np.array([0, 80, 80], dtype=np.uint8), np.array([14, 255, 255], dtype=np.uint8))
         mask_red2 = cv2.inRange(hsv, np.array([165, 80, 80], dtype=np.uint8), np.array([180, 255, 255], dtype=np.uint8))
 
-        combined_mask = cv2.bitwise_or(mask_white, mask_yellow)
-        combined_mask = cv2.bitwise_or(combined_mask, mask_blue)
-        combined_mask = cv2.bitwise_or(combined_mask, cv2.bitwise_or(mask_red1, mask_red2))
+        # Background-invariant tape isolation: discard any color mask covering >30% of ROI (that color is the floor!)
+        roi_area = float(h_roi * w)
+        combined_mask = np.zeros((h_roi, w), dtype=np.uint8)
+        for m in (mask_white, mask_yellow, mask_blue, cv2.bitwise_or(mask_red1, mask_red2)):
+            if np.count_nonzero(m) < 0.30 * roi_area:
+                combined_mask = cv2.bitwise_or(combined_mask, m)
 
         # Clean noise with morphological opening and closing
         kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
@@ -710,22 +713,71 @@ class CameraPerceptionNode(Node):
         m_left = cv2.moments(left_half)
         m_right = cv2.moments(right_half)
 
-        left_x = int(m_left['m10'] / (m_left['m00'] + 1e-5)) if m_left['m00'] > 500 else None
+        # Surface-contrast fallback (CIELAB chromaticity + strong luminance) when inside != outside color (ignores shadows!)
+        if m_left['m00'] <= 15000 or m_right['m00'] <= 15000:
+            roi_lab = cv2.cvtColor(roi_bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
+            patch = roi_lab[int(h_roi * 0.55):, int(w * 0.38):int(w * 0.62)]
+            med_lab = np.median(patch.reshape(-1, 3), axis=0)
+            delta_ab = np.linalg.norm(roi_lab[:, :, 1:] - med_lab[1:], axis=2)
+            delta_l = np.abs(roi_lab[:, :, 0] - med_lab[0])
+            outside_mask = ((delta_ab > 18.0) | (delta_l > 60.0)).astype(np.uint8) * 255
+            k3 = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
+            outside_mask = cv2.morphologyEx(outside_mask, cv2.MORPH_OPEN, k3)
+            edge_mask = cv2.morphologyEx(outside_mask, cv2.MORPH_GRADIENT, k3)
+            if m_left['m00'] <= 15000:
+                m_l_edge = cv2.moments(edge_mask[:, :mid_x])
+                if m_l_edge['m00'] > 15000:
+                    clean_mask[:, :mid_x] = cv2.bitwise_or(clean_mask[:, :mid_x], edge_mask[:, :mid_x])
+                    left_half = clean_mask[:, :mid_x]
+                    m_left = cv2.moments(left_half)
+            if m_right['m00'] <= 15000:
+                m_r_edge = cv2.moments(edge_mask[:, mid_x:])
+                if m_r_edge['m00'] > 15000:
+                    clean_mask[:, mid_x:] = cv2.bitwise_or(clean_mask[:, mid_x:], edge_mask[:, mid_x:])
+                    right_half = clean_mask[:, mid_x:]
+                    m_right = cv2.moments(right_half)
+
+        left_x = int(m_left['m10'] / (m_left['m00'] + 1e-5)) if m_left['m00'] > 15000 else None
         left_y = int(m_left['m01'] / (m_left['m00'] + 1e-5)) + roi_top if left_x is not None else None
 
-        right_x = int(m_right['m10'] / (m_right['m00'] + 1e-5)) + mid_x if m_right['m00'] > 500 else None
+        right_x = int(m_right['m10'] / (m_right['m00'] + 1e-5)) + mid_x if m_right['m00'] > 15000 else None
         right_y = int(m_right['m01'] / (m_right['m00'] + 1e-5)) + roi_top if right_x is not None else None
+
+        # Near vs Far band center estimation to identify Left/Right turns without walls
+        split_y = h_roi // 2
+        def _band_center(y0, y1):
+            ml = cv2.moments(clean_mask[y0:y1, :mid_x])
+            mr = cv2.moments(clean_mask[y0:y1, mid_x:])
+            lx = int(ml['m10'] / (ml['m00'] + 1e-5)) if ml['m00'] > 2500 else None
+            rx = int(mr['m10'] / (mr['m00'] + 1e-5)) + mid_x if mr['m00'] > 2500 else None
+            if lx is not None and rx is not None:
+                return (lx + rx) // 2
+            if lx is not None:
+                return min(w - 1, lx + 190)
+            if rx is not None:
+                return max(0, rx - 190)
+            return None
+
+        near_cx = _band_center(split_y, h_roi)
+        far_cx = _band_center(0, split_y)
 
         detected = False
         path_x = mid_x
         lat_err = 0.0
         hdg_err_deg = 0.0
+        turn_dir = 'STRAIGHT'
 
         if left_x is not None and right_x is not None:
             detected = True
-            path_x = (left_x + right_x) // 2
+            path_x = near_cx if near_cx is not None else (left_x + right_x) // 2
+            look_cx = far_cx if far_cx is not None else (left_x + right_x) // 2
             lat_err = round((path_x - mid_x) / (w * 0.5), 3)
-            hdg_err_deg = round(math.degrees(math.atan2(path_x - mid_x, h_roi)), 1)
+            turn_dx = look_cx - path_x
+            hdg_err_deg = round(math.degrees(math.atan2((look_cx - mid_x) * 0.65 + turn_dx * 0.65, max(1, split_y))), 1)
+            if turn_dx < -18:
+                turn_dir = 'TURN_LEFT'
+            elif turn_dx > 18:
+                turn_dir = 'TURN_RIGHT'
 
             if annotated is not None:
                 corridor_pts = np.array([
@@ -740,36 +792,49 @@ class CameraPerceptionNode(Node):
 
                 cv2.circle(annotated, (left_x, left_y), 6, (255, 200, 0), -1)
                 cv2.circle(annotated, (right_x, right_y), 6, (255, 200, 0), -1)
-                cv2.line(annotated, (mid_x, h - 5), (path_x, (left_y + right_y) // 2), (0, 240, 255), 2)
+                cv2.line(annotated, (mid_x, h - 5), (look_cx, roi_top + split_y // 2), (0, 240, 255), 2)
                 cv2.circle(annotated, (path_x, (left_y + right_y) // 2), 7, (0, 240, 255), -1)
 
         elif left_x is not None:
             detected = True
-            path_x = left_x + 120
+            path_x = near_cx if near_cx is not None else min(w - 1, left_x + 190)
+            look_cx = far_cx if far_cx is not None else path_x
             lat_err = round((path_x - mid_x) / (w * 0.5), 3)
-            hdg_err_deg = round(math.degrees(math.atan2(path_x - mid_x, h_roi)), 1)
+            turn_dx = look_cx - path_x
+            hdg_err_deg = round(math.degrees(math.atan2((look_cx - mid_x) * 0.65 + turn_dx * 0.65, max(1, split_y))), 1)
+            if turn_dx < -18:
+                turn_dir = 'TURN_LEFT'
+            elif turn_dx > 18:
+                turn_dir = 'TURN_RIGHT'
             if annotated is not None:
                 cv2.circle(annotated, (left_x, left_y), 6, (255, 200, 0), -1)
-                cv2.line(annotated, (mid_x, h - 5), (path_x, left_y), (0, 240, 255), 2)
+                cv2.line(annotated, (mid_x, h - 5), (look_cx, left_y), (0, 240, 255), 2)
 
         elif right_x is not None:
             detected = True
-            path_x = right_x - 120
+            path_x = near_cx if near_cx is not None else max(0, right_x - 190)
+            look_cx = far_cx if far_cx is not None else path_x
             lat_err = round((path_x - mid_x) / (w * 0.5), 3)
-            hdg_err_deg = round(math.degrees(math.atan2(path_x - mid_x, h_roi)), 1)
+            turn_dx = look_cx - path_x
+            hdg_err_deg = round(math.degrees(math.atan2((look_cx - mid_x) * 0.65 + turn_dx * 0.65, max(1, split_y))), 1)
+            if turn_dx < -18:
+                turn_dir = 'TURN_LEFT'
+            elif turn_dx > 18:
+                turn_dir = 'TURN_RIGHT'
             if annotated is not None:
                 cv2.circle(annotated, (right_x, right_y), 6, (255, 200, 0), -1)
-                cv2.line(annotated, (mid_x, h - 5), (path_x, right_y), (0, 240, 255), 2)
+                cv2.line(annotated, (mid_x, h - 5), (look_cx, right_y), (0, 240, 255), 2)
 
         if annotated is not None:
-            lane_str = f"LANE: {'TRACKED' if detected else 'SEARCH'} | e_y: {lat_err:+.2f} | hdg: {hdg_err_deg:+.1f} deg"
+            lane_str = f"LANE: {'TRACKED' if detected else 'SEARCH'} ({turn_dir}) | e_y: {lat_err:+.2f} | hdg: {hdg_err_deg:+.1f} deg"
             cv2.putText(annotated, lane_str, (10, 30),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.48, (0, 240, 255) if detected else (180, 180, 180), 1, cv2.LINE_AA)
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 240, 255) if detected else (180, 180, 180), 1, cv2.LINE_AA)
 
         return {
             'detected': detected,
             'lateral_error': lat_err,
             'heading_error_deg': hdg_err_deg,
+            'turn_direction': turn_dir,
             'left_found': left_x is not None,
             'right_found': right_x is not None
         }

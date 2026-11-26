@@ -77,6 +77,13 @@ class LocalPlannerAPFNode(Node):
         self.current_pose = msg
 
     def wp_cb(self, msg: PoseStamped):
+        if self.target_waypoint is None or math.hypot(
+            msg.pose.position.x - self.target_waypoint.pose.position.x,
+            msg.pose.position.y - self.target_waypoint.pose.position.y,
+        ) > 0.20:
+            self.last_progress_dist = None
+            self.stall_counter = 0
+            self.perturbation_timer = 0
         self.target_waypoint = msg
 
     def obs_cb(self, msg: ObstacleList):
@@ -145,9 +152,14 @@ class LocalPlannerAPFNode(Node):
                 chosen_rel_yaw = goal_yaw_err
                 found_clear = True
             else:
+                # Prefer dodging toward the path interior when camera tracks boundaries
+                if self.lane_conf >= 0.5 and abs(self.lane_lat_err) > 0.10:
+                    prefer_left = (self.lane_lat_err < 0.0)
+                else:
+                    prefer_left = (goal_yaw_err >= 0.0)
                 for deg in range(6, 135, 6):
                     rad = math.radians(deg)
-                    cands = [goal_yaw_err + rad, goal_yaw_err - rad] if goal_yaw_err >= 0 else [goal_yaw_err - rad, goal_yaw_err + rad]
+                    cands = [goal_yaw_err + rad, goal_yaw_err - rad] if prefer_left else [goal_yaw_err - rad, goal_yaw_err + rad]
                     for cand in cands:
                         cand_wrapped = math.atan2(math.sin(cand), math.cos(cand))
                         if abs(cand_wrapped) <= 2.2 and is_heading_clear(cand_wrapped):
@@ -207,12 +219,20 @@ class LocalPlannerAPFNode(Node):
             self.perturbation_timer -= 1
             yaw_err = math.atan2(math.sin(self.perturb_yaw_bias - rover_yaw), math.cos(self.perturb_yaw_bias - rover_yaw))
         else:
-            # Combine clear-corridor steering with APF lateral centering & vision boundary keeping
+            # Combine clear-corridor steering with APF lateral centering & simultaneous camera boundary keeping
             lane_steer = 0.0
-            if self.lane_conf >= 0.9 and chosen_rel_yaw == goal_yaw_err and min_fwd_surf_d > 0.85:
-                # Both left & right boundaries tracked cleanly: keep rover centered inside carpet/two-tape path
-                lane_steer = max(-0.40, min(0.40, -0.55 * self.lane_lat_err - 0.35 * self.lane_hdg_err))
-            yaw_err = chosen_rel_yaw + max(-0.35, min(0.35, 0.25 * f_rep_local_y)) + lane_steer
+            if self.lane_conf >= 0.9:
+                if chosen_rel_yaw == goal_yaw_err and min_fwd_surf_d > 0.70:
+                    # Path clear ahead: full vision centering inside carpet/two-tape boundaries
+                    lane_steer = max(-0.40, min(0.40, -0.55 * self.lane_lat_err - 0.35 * self.lane_hdg_err))
+                elif abs(self.lane_lat_err) > 0.25 and min_fwd_surf_d > 0.30:
+                    # Avoiding an obstacle with LiDAR while approaching path boundary: soft boundary repulsion
+                    excess = abs(self.lane_lat_err) - 0.25
+                    sign_inward = -1.0 if self.lane_lat_err > 0.0 else 1.0
+                    lane_steer = max(-0.35, min(0.35, sign_inward * 0.85 * excess))
+            elif self.lane_conf >= 0.5 and chosen_rel_yaw == goal_yaw_err and min_fwd_surf_d > 0.85:
+                lane_steer = max(-0.30, min(0.30, 0.65 * (-0.55 * self.lane_lat_err - 0.35 * self.lane_hdg_err)))
+            yaw_err = chosen_rel_yaw + max(-0.40, min(0.40, 0.28 * f_rep_local_y)) + lane_steer
             yaw_err = math.atan2(math.sin(yaw_err), math.cos(yaw_err))
 
         # 5. Heading Error & Proportional Velocity Command (Section 7.3)
