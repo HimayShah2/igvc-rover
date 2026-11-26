@@ -289,10 +289,10 @@ class CameraPerceptionNode(Node):
             _, otsu = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
             harvest_pyzbar(otsu)
 
-        # Tier 5: Multi-Scale Upper-Center Pyramid for distant/elevated tags
+        # Tier 5: Multi-Scale Upper-Center Pyramid for distant/oblique tags
         if not candidates and height >= 200 and width >= 200:
-            roi_y1, roi_y2 = 0, int(0.75 * height)
-            roi_x1, roi_x2 = width // 6, 5 * width // 6
+            roi_y1, roi_y2 = 0, int(0.80 * height)
+            roi_x1, roi_x2 = width // 12, 11 * width // 12
             roi = gray[roi_y1:roi_y2, roi_x1:roi_x2]
             upscaled = cv2.resize(roi, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
             harvest_pyzbar(upscaled, scale_factor=0.5, offset_x=roi_x1, offset_y=roi_y1)
@@ -385,7 +385,8 @@ class CameraPerceptionNode(Node):
             mask_red = cv2.inRange(hsv, lower_red1, upper_red1) | cv2.inRange(hsv, lower_red2, upper_red2)
             # Exclude lower ground-tape ROI (bottom 35%) so floor boundary tapes don't trigger STOP/RED signs
             mask_red[int(height * 0.65):, :] = 0
-            # Morphological closing to bridge occlusions (poles, barrier posts, wires)
+            # Morphological closing: tight 5x5 pass preserves unmerged signs; wide 29x7 pass bridges pole splits
+            mask_red_tight = cv2.morphologyEx(mask_red, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
             kernel_bridge = cv2.getStructuringElement(cv2.MORPH_RECT, (29, 7))
             mask_red_conn = cv2.morphologyEx(mask_red, cv2.MORPH_CLOSE, kernel_bridge)
 
@@ -399,137 +400,227 @@ class CameraPerceptionNode(Node):
             mask_blue[int(height * 0.65):, :] = 0
 
             cnts_blue, _ = cv2.findContours(mask_blue, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            cnts_blue = sorted(cnts_blue, key=cv2.contourArea, reverse=True)
             for cnt in cnts_blue:
                 area = cv2.contourArea(cnt)
-                if area < 2000:
+                if area < 450:
                     continue
-                hull = cv2.convexHull(cnt)
-                solidity = area / (cv2.contourArea(hull) + 1e-5)
-                if not (0.60 <= solidity <= 0.88):
-                    continue
-                peri = cv2.arcLength(cnt, True)
-                approx = cv2.approxPolyDP(cnt, 0.04 * peri, True)
                 x, y, w, h = cv2.boundingRect(cnt)
                 aspect_ratio = float(w) / float(h)
                 if not (0.50 <= aspect_ratio <= 2.2):
                     continue
-                if 5 <= len(approx) <= 9:
+                norm_x = (x + w / 2.0 - width / 2.0) / (width / 2.0)
+                norm_y = (y + h / 2.0 - height / 2.0) / (height / 2.0)
+
+                hull = cv2.convexHull(cnt)
+                solidity = area / (cv2.contourArea(hull) + 1e-5)
+                peri = cv2.arcLength(cnt, True)
+                approx = cv2.approxPolyDP(cnt, 0.04 * peri, True)
+
+                # Case A: Cut-out arrow silhouette (polygon concavity)
+                if area >= 1500 and (0.60 <= solidity <= 0.88) and (5 <= len(approx) <= 9):
                     M = cv2.moments(cnt)
                     if M['m00'] > 0:
                         cx = M['m10'] / M['m00']
                         box_cx = x + w / 2.0
                         direction = 'ARROW_LEFT' if cx > box_cx else 'ARROW_RIGHT'
-                        norm_x = (x + w / 2.0 - width / 2.0) / (width / 2.0)
-                        norm_y = (y + h / 2.0 - height / 2.0) / (height / 2.0)
                         if annotated is not None:
                             cv2.drawContours(annotated, [approx], -1, (0, 255, 255), 3)
                             cv2.putText(annotated, f'SIGN: {direction}', (x, max(y - 10, 20)),
                                         cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2)
                         return direction, norm_x, norm_y
 
+                # Case B: Solid blue square/board enclosing a horizontal hole-free white arrow symbol (distinct from tall/holed 'P')
+                if 0.68 <= solidity <= 1.0 and 0.60 <= aspect_ratio <= 1.55:
+                    pad_x, pad_y = max(2, int(w * 0.12)), max(2, int(h * 0.12))
+                    if w > 2 * pad_x + 4 and h > 2 * pad_y + 4:
+                        inner_hsv = hsv[y + pad_y:y + h - pad_y, x + pad_x:x + w - pad_x]
+                        # White symbol on blue board stays low-saturation even when shaded (V >= 65)
+                        mask_inner_w = cv2.inRange(inner_hsv, np.array([0, 0, 65]), np.array([180, 90, 255]))
+                        cnts_iw, hier_iw = cv2.findContours(mask_inner_w, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+                        if cnts_iw and hier_iw is not None:
+                            top_indices = [idx for idx, hr in enumerate(hier_iw[0]) if hr[3] == -1]
+                            if top_indices:
+                                best_idx = max(top_indices, key=lambda idx: cv2.contourArea(cnts_iw[idx]))
+                                has_hole = (hier_iw[0][best_idx][2] != -1)
+                                c_iw = cnts_iw[best_idx]
+                                area_iw = cv2.contourArea(c_iw)
+                                sol_iw = area_iw / (cv2.contourArea(cv2.convexHull(c_iw)) + 1e-5)
+                                approx_iw = cv2.approxPolyDP(c_iw, 0.03 * cv2.arcLength(c_iw, True), True)
+                                ix, iy, iw, ih = cv2.boundingRect(c_iw)
+                                if (
+                                    not has_hole
+                                    and iw >= ih * 0.90
+                                    and area_iw > 0.08 * (w * h)
+                                    and (0.45 <= sol_iw <= 0.88)
+                                    and (4 <= len(approx_iw) <= 10)
+                                ):
+                                    M_iw = cv2.moments(c_iw)
+                                    if M_iw['m00'] > 0:
+                                        cx_iw = M_iw['m10'] / M_iw['m00']
+                                        third = max(1, iw // 3)
+                                        l_col = mask_inner_w[iy:iy + ih, ix:ix + third]
+                                        r_col = mask_inner_w[iy:iy + ih, ix + iw - third:ix + iw]
+                                        l_span = int((l_col > 0).any(axis=1).sum())
+                                        r_span = int((r_col > 0).any(axis=1).sum())
+                                        left_score = ((l_span - r_span) / max(1.0, float(ih))) + 2.0 * (
+                                            (cx_iw - (ix + iw / 2.0)) / max(1.0, float(iw))
+                                        )
+                                        direction = 'ARROW_LEFT' if left_score > 0.0 else 'ARROW_RIGHT'
+                                        if annotated is not None:
+                                            cv2.rectangle(annotated, (x, y), (x + w, y + h), (0, 255, 255), 3)
+                                            cv2.putText(annotated, f'SIGN: {direction}', (x, max(y - 10, 20)),
+                                                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2)
+                                        return direction, norm_x, norm_y
+
             # ---------------------------------------------------------
-            # 2. Traffic Signal Lights (Red, Amber, Green in Upper 60%)
+            # 2. Red Signs BEFORE Red Traffic Lights (so distant STOP/SPEED_LIMIT never trigger TRAFFIC_LIGHT_RED)
+            # ---------------------------------------------------------
+            cnts_tight, _ = cv2.findContours(mask_red_tight, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            cnts_conn, _ = cv2.findContours(mask_red_conn, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            cnts_red = sorted(cnts_tight, key=cv2.contourArea, reverse=True) + sorted(
+                cnts_conn, key=cv2.contourArea, reverse=True
+            )
+            for cnt in cnts_red:
+                area = cv2.contourArea(cnt)
+                x, y, w, h = cv2.boundingRect(cnt)
+                aspect_ratio = float(w) / float(h)
+                if not (0.70 <= aspect_ratio <= 1.35):
+                    continue
+                norm_x = (x + w / 2.0 - width / 2.0) / (width / 2.0)
+                norm_y = (y + h / 2.0 - height / 2.0) / (height / 2.0)
+                cx_box, cy_box = x + w // 2, y + h // 2
+                r_core = max(1, min(w, h) // 4)
+                roi_core = hsv[max(0, cy_box - r_core):min(height, cy_box + r_core),
+                               max(0, cx_box - r_core):min(width, cx_box + r_core)]
+
+                # Pole-split annular SPEED_LIMIT ring: convex hull stays circular even if a pole opens one rim
+                if 180 <= area and w >= 20 and h >= 20 and 0.75 <= aspect_ratio <= 1.30:
+                    hull = cv2.convexHull(cnt)
+                    hull_area = cv2.contourArea(hull)
+                    hull_peri = cv2.arcLength(hull, True)
+                    hull_circ = 4 * np.pi * hull_area / (hull_peri * hull_peri + 1e-5)
+                    roi_red = mask_red[y:y + h, x:x + w]
+                    l_red = cv2.countNonZero(roi_red[:, :w // 2])
+                    r_red = cv2.countNonZero(roi_red[:, w // 2:])
+                    tot_red = l_red + r_red
+                    if (
+                        hull_area >= 450
+                        and hull_circ > 0.76
+                        and 0.15 <= (area / (hull_area + 1e-5)) <= 0.65
+                        and tot_red > 0
+                        and min(l_red, r_red) >= 0.20 * tot_red
+                        and roi_core.size > 0
+                        and np.mean(roi_core[:, :, 1]) < 75
+                        and np.mean(roi_core[:, :, 2]) > 40
+                    ):
+                        if annotated is not None:
+                            cv2.circle(annotated, (cx_box, cy_box), max(w, h) // 2, (0, 165, 255), 3)
+                            cv2.putText(annotated, 'SIGN: SPEED_LIMIT', (x, max(y - 10, 20)),
+                                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 165, 255), 2)
+                        return 'SPEED_LIMIT', norm_x, norm_y
+
+                if area < 700:
+                    continue
+                peri = cv2.arcLength(cnt, True)
+                approx = cv2.approxPolyDP(cnt, 0.03 * peri, True)
+                circularity = 4 * np.pi * area / (peri * peri + 1e-5)
+                if circularity > 0.66 or (area >= 2000 and len(approx) >= 7):
+                    if roi_core.size > 0:
+                        mean_s = np.mean(roi_core[:, :, 1])
+                        mean_v = np.mean(roi_core[:, :, 2])
+                        if mean_s < 75 and mean_v > 40:
+                            if annotated is not None:
+                                cv2.circle(annotated, (cx_box, cy_box), max(w, h) // 2, (0, 165, 255), 3)
+                                cv2.putText(annotated, 'SIGN: SPEED_LIMIT', (x, max(y - 10, 20)),
+                                            cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 165, 255), 2)
+                            return 'SPEED_LIMIT', norm_x, norm_y
+
+                    # Require substantial raw red pixel density (rejects morph-bridged noise/clutter)
+                    roi_raw_red = mask_red[y:y + h, x:x + w]
+                    red_fill = cv2.countNonZero(roi_raw_red) / float(max(1, w * h))
+                    if red_fill < 0.35:
+                        continue
+
+                    # Distinguish STOP_SIGN from small solid red traffic-light lens:
+                    # STOP signs either have large area (>= 3800) OR clear white 'STOP' lettering inside
+                    roi_sign_hsv = hsv[y:y + h, x:x + w]
+                    white_inner = cv2.inRange(roi_sign_hsv, np.array([0, 0, 50]), np.array([180, 110, 255]))
+                    white_ratio = cv2.countNonZero(white_inner) / float(max(1, w * h))
+                    if area >= 3800 or white_ratio >= 0.03:
+                        if annotated is not None:
+                            cv2.rectangle(annotated, (x, y), (x + w, y + h), (0, 0, 255), 3)
+                            cv2.putText(annotated, 'SIGN: STOP', (x, max(y - 10, 20)),
+                                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
+                        return 'STOP_SIGN', norm_x, norm_y
+
+            # ---------------------------------------------------------
+            # 3. Traffic Signal Lights (Red, Amber, Green in Upper 60%)
             # ---------------------------------------------------------
             roi_h = int(height * 0.60)
             hsv_upper = hsv[:roi_h, :]
 
-            # 2.1 Red Light: 250 < area < 3800, circularity > 0.75, aspect ~ 1.0
+            # 3.1 Red Light: 65 < area < 3800 (covers 1-5m), circularity > 0.72, uniform saturated lens (no white text)
             mask_t_red = cv2.inRange(hsv_upper, lower_red1, upper_red1) | cv2.inRange(hsv_upper, lower_red2, upper_red2)
             cnts_tr, _ = cv2.findContours(mask_t_red, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
             for cnt in cnts_tr:
                 area = cv2.contourArea(cnt)
-                if 250 < area < 3800:
+                if 65 < area < 3800:
                     x, y, w, h = cv2.boundingRect(cnt)
                     aspect_ratio = float(w) / float(h)
-                    if 0.80 <= aspect_ratio <= 1.25:
+                    if 0.75 <= aspect_ratio <= 1.30:
                         peri = cv2.arcLength(cnt, True)
                         circularity = 4 * np.pi * area / (peri * peri + 1e-5)
-                        if circularity > 0.75:
+                        if circularity > 0.72:
+                            roi_lens = hsv_upper[y:y + h, x:x + w]
+                            lens_white = cv2.inRange(roi_lens, np.array([0, 0, 55]), np.array([180, 95, 255]))
+                            if (cv2.countNonZero(lens_white) / float(max(1, w * h))) > 0.05:
+                                continue
                             if annotated is not None:
                                 cv2.circle(annotated, (x + w // 2, y + h // 2), max(w, h) // 2, (0, 0, 255), 3)
                                 cv2.putText(annotated, 'LIGHT: RED', (x, max(y - 10, 20)),
                                             cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
                             return 'TRAFFIC_LIGHT_RED', 0.0, 0.0
 
-            # 2.2 Amber / Caution Light [14, 110, 140] to [32, 255, 255]
+            # 3.2 Amber / Caution Light [14, 110, 140] to [32, 255, 255]
             lower_amber = np.array([14, 110, 140])
             upper_amber = np.array([32, 255, 255])
             mask_t_amber = cv2.inRange(hsv_upper, lower_amber, upper_amber)
             cnts_ta, _ = cv2.findContours(mask_t_amber, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
             for cnt in cnts_ta:
                 area = cv2.contourArea(cnt)
-                if 250 < area < 3800:
+                if 65 < area < 3800:
                     x, y, w, h = cv2.boundingRect(cnt)
                     aspect_ratio = float(w) / float(h)
-                    if 0.80 <= aspect_ratio <= 1.25:
+                    if 0.75 <= aspect_ratio <= 1.30:
                         peri = cv2.arcLength(cnt, True)
                         circularity = 4 * np.pi * area / (peri * peri + 1e-5)
-                        if circularity > 0.75:
+                        if circularity > 0.72:
                             if annotated is not None:
                                 cv2.circle(annotated, (x + w // 2, y + h // 2), max(w, h) // 2, (0, 255, 255), 3)
                                 cv2.putText(annotated, 'LIGHT: AMBER', (x, max(y - 10, 20)),
                                             cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2)
                             return 'TRAFFIC_LIGHT_AMBER', 0.0, 0.0
 
-            # 2.3 Green Light [35, 110, 60] to [88, 255, 255]
+            # 3.3 Green Light [35, 110, 60] to [88, 255, 255]
             lower_green = np.array([35, 110, 60])
             upper_green = np.array([88, 255, 255])
             mask_t_green = cv2.inRange(hsv_upper, lower_green, upper_green)
             cnts_tg, _ = cv2.findContours(mask_t_green, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
             for cnt in cnts_tg:
                 area = cv2.contourArea(cnt)
-                if 250 < area < 3800:
+                if 65 < area < 3800:
                     x, y, w, h = cv2.boundingRect(cnt)
                     aspect_ratio = float(w) / float(h)
-                    if 0.80 <= aspect_ratio <= 1.25:
+                    if 0.75 <= aspect_ratio <= 1.30:
                         peri = cv2.arcLength(cnt, True)
                         circularity = 4 * np.pi * area / (peri * peri + 1e-5)
-                        if circularity > 0.75:
+                        if circularity > 0.72:
                             if annotated is not None:
                                 cv2.circle(annotated, (x + w // 2, y + h // 2), max(w, h) // 2, (0, 255, 0), 3)
                                 cv2.putText(annotated, 'LIGHT: GREEN', (x, max(y - 10, 20)),
                                             cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
                             return 'TRAFFIC_LIGHT_GREEN', 0.0, 0.0
-
-            # ---------------------------------------------------------
-            # 3. Red Signs: Speed Limit (White Core) vs STOP Sign (Red Core)
-            # ---------------------------------------------------------
-            cnts_red, _ = cv2.findContours(mask_red_conn, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-            for cnt in cnts_red:
-                area = cv2.contourArea(cnt)
-                if area < 3000:
-                    continue
-                peri = cv2.arcLength(cnt, True)
-                approx = cv2.approxPolyDP(cnt, 0.03 * peri, True)
-                x, y, w, h = cv2.boundingRect(cnt)
-                aspect_ratio = float(w) / float(h)
-                if 0.75 <= aspect_ratio <= 1.30:
-                    circularity = 4 * np.pi * area / (peri * peri + 1e-5)
-                    if circularity > 0.60 or len(approx) >= 7:
-                        # Check core saturation to distinguish Speed Limit (white center) from STOP (red center)
-                        cx_box, cy_box = x + w // 2, y + h // 2
-                        r_core = max(1, min(w, h) // 4)
-                        roi_core = hsv[max(0, cy_box - r_core):min(height, cy_box + r_core),
-                                       max(0, cx_box - r_core):min(width, cx_box + r_core)]
-                        norm_x = (x + w / 2.0 - width / 2.0) / (width / 2.0)
-                        norm_y = (y + h / 2.0 - height / 2.0) / (height / 2.0)
-
-                        if roi_core.size > 0:
-                            mean_s = np.mean(roi_core[:, :, 1])
-                            mean_v = np.mean(roi_core[:, :, 2])
-                            if mean_s < 70 and mean_v > 140:
-                                if annotated is not None:
-                                    cv2.circle(annotated, (cx_box, cy_box), max(w, h) // 2, (0, 165, 255), 3)
-                                    cv2.putText(annotated, 'SIGN: SPEED_LIMIT', (x, max(y - 10, 20)),
-                                                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 165, 255), 2)
-                                return 'SPEED_LIMIT', norm_x, norm_y
-
-                        # Otherwise, solid red core -> STOP_SIGN
-                        if annotated is not None:
-                            cv2.rectangle(annotated, (x, y), (x + w, y + h), (0, 0, 255), 3)
-                            cv2.putText(annotated, 'SIGN: STOP', (x, max(y - 10, 20)),
-                                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
-                        return 'STOP_SIGN', norm_x, norm_y
 
             # ---------------------------------------------------------
             # 4. Parking Zone Sign ('P' Blue Square or Bay Lines)
@@ -679,8 +770,8 @@ class CameraPerceptionNode(Node):
         upper_white = np.array([180, 42, 255], dtype=np.uint8)
         mask_white = cv2.inRange(hsv, lower_white, upper_white)
 
-        # Yellow line mask (warm hue, moderate saturation)
-        lower_yellow = np.array([16, 50, 90], dtype=np.uint8)
+        # Yellow line mask (warm hue, excludes orange traffic cones H=6..17)
+        lower_yellow = np.array([18, 50, 90], dtype=np.uint8)
         upper_yellow = np.array([38, 255, 255], dtype=np.uint8)
         mask_yellow = cv2.inRange(hsv, lower_yellow, upper_yellow)
 
@@ -689,9 +780,14 @@ class CameraPerceptionNode(Node):
         upper_blue = np.array([130, 255, 255], dtype=np.uint8)
         mask_blue = cv2.inRange(hsv, lower_blue, upper_blue)
 
-        # Red/Orange boundary tape mask
-        mask_red1 = cv2.inRange(hsv, np.array([0, 80, 80], dtype=np.uint8), np.array([14, 255, 255], dtype=np.uint8))
-        mask_red2 = cv2.inRange(hsv, np.array([165, 80, 80], dtype=np.uint8), np.array([180, 255, 255], dtype=np.uint8))
+        # Red boundary tape mask (strict red H<=5 or H>=168 so orange cones H=7..17 are excluded)
+        mask_red1 = cv2.inRange(hsv, np.array([0, 80, 80], dtype=np.uint8), np.array([5, 255, 255], dtype=np.uint8))
+        mask_red2 = cv2.inRange(hsv, np.array([168, 80, 80], dtype=np.uint8), np.array([180, 255, 255], dtype=np.uint8))
+
+        # Orange traffic-cone exclusion mask (bright saturated orange H=6..17, S>=180, V>=160, small ROI footprint)
+        mask_orange_cone = cv2.inRange(hsv, np.array([6, 180, 160], dtype=np.uint8), np.array([17, 255, 255], dtype=np.uint8))
+        if np.count_nonzero(mask_orange_cone) >= 0.12 * float(h_roi * w):
+            mask_orange_cone[:] = 0
 
         # Background-invariant tape isolation: discard any color mask covering >30% of ROI (that color is the floor!)
         roi_area = float(h_roi * w)
@@ -723,7 +819,11 @@ class CameraPerceptionNode(Node):
             outside_mask = ((delta_ab > 18.0) | (delta_l > 60.0)).astype(np.uint8) * 255
             k3 = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
             outside_mask = cv2.morphologyEx(outside_mask, cv2.MORPH_OPEN, k3)
+            # Do not let orange traffic cones inside the lane generate fake contrast edges
+            cone_dil = cv2.dilate(mask_orange_cone, k3, iterations=2)
+            outside_mask = cv2.bitwise_and(outside_mask, cv2.bitwise_not(cone_dil))
             edge_mask = cv2.morphologyEx(outside_mask, cv2.MORPH_GRADIENT, k3)
+            edge_mask = cv2.bitwise_and(edge_mask, cv2.bitwise_not(cone_dil))
             if m_left['m00'] <= 15000:
                 m_l_edge = cv2.moments(edge_mask[:, :mid_x])
                 if m_l_edge['m00'] > 15000:

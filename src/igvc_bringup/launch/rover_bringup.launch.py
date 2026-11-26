@@ -3,7 +3,7 @@ from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 
 def generate_launch_description():
@@ -25,6 +25,12 @@ def generate_launch_description():
         description='Path to competition checkpoint coordinate YAML file'
     )
 
+    imu_source_arg = DeclareLaunchArgument(
+        'imu_source',
+        default_value='serial',
+        description='Single IMU source for /imu/data: serial, bno08x_driver, or i2c'
+    )
+
     # 1. Robot Model & URDF State Publisher
     robot_description_launch = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
@@ -39,7 +45,10 @@ def generate_launch_description():
         executable='serial_bridge_node',
         name='serial_bridge_node',
         output='screen',
-        parameters=[LaunchConfiguration('params_file')],
+        parameters=[
+            LaunchConfiguration('params_file'),
+            {'enable_imu_serial': PythonExpression(["'", LaunchConfiguration('imu_source'), "' == 'serial'"])}
+        ],
         respawn=True,
         respawn_delay=2.0
     )
@@ -58,7 +67,10 @@ def generate_launch_description():
         PythonLaunchDescriptionSource(
             os.path.join(pkg_bringup, 'launch', 'sensors.launch.py')
         ),
-        launch_arguments={'params_file': LaunchConfiguration('params_file')}.items()
+        launch_arguments={
+            'params_file': LaunchConfiguration('params_file'),
+            'imu_source': LaunchConfiguration('imu_source'),
+        }.items()
     )
 
     # 5. Localization Nodes
@@ -120,6 +132,7 @@ def generate_launch_description():
     return LaunchDescription([
         params_arg,
         checkpoint_arg,
+        imu_source_arg,
         robot_description_launch,
         serial_bridge_node,
         arm_ik_node,

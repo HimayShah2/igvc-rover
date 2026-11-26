@@ -22,9 +22,9 @@ class LidarObstacleNode(Node):
         super().__init__('lidar_obstacle_node')
 
         self.declare_parameter('gap_threshold', 0.25)   # meters
-        self.declare_parameter('min_cluster_points', 3)
+        self.declare_parameter('min_cluster_points', 2)
         self.declare_parameter('max_range', 8.0)        # meters
-        self.declare_parameter('min_range', 0.15)       # meters
+        self.declare_parameter('min_range', 0.12)       # meters (tighter: catch close obstacles)
         self.declare_parameter('scan_fov_deg', 360.0)   # Field of view (30° - 360°)
         self.declare_parameter('min_angle_deg', -180.0) # Lower angle limit (degrees)
         self.declare_parameter('max_angle_deg', 180.0)  # Upper angle limit (degrees)
@@ -106,13 +106,16 @@ class LidarObstacleNode(Node):
            cannot move up out of the scan plane, filter out returns from the arm/gripper
            inside its azimuth shadow so it does not create phantom obstacles.
         """
-        # Rover chassis body footprint relative to front-mounted lidar_link (x=0.28)
-        if -0.76 < x < 0.20 and abs(y) < 0.38:
+        # Rover chassis body footprint relative to front-mounted lidar_link (x=0.28m from base_link)
+        # Chassis spans from -0.76m (rear) to +0.10m (front face from lidar) in lidar_link frame
+        # Half-width 0.37m in y: use 0.35 to avoid eating nearby obstacles at side
+        if -0.76 < x < 0.10 and abs(y) < 0.35:
             return True
 
-        # Arm / gripper occlusion sector when arm is stationary/low in the LiDAR plane
+        # Arm / gripper occlusion sector ONLY when arm is tilted forward into scan plane
+        # When shoulder_pitch ~ 0.0 (vertical stowed), arm rises behind/above lidar at r < 0.05m
         shoulder_pitch = self.arm_joints[1]
-        if shoulder_pitch < 1.15 and r < 0.52:
+        if 0.15 < shoulder_pitch < 1.15 and r < 0.48:
             waist_yaw = self.arm_joints[0]
             ang_diff = abs(math.atan2(math.sin(norm_angle - waist_yaw), math.cos(norm_angle - waist_yaw)))
             if ang_diff < 0.45:

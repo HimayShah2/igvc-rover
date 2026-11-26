@@ -1,4 +1,6 @@
+import math
 import rclpy
+from geometry_msgs.msg import PoseStamped
 from rclpy.node import Node
 import yaml
 import os
@@ -17,6 +19,12 @@ class CheckpointCorrectionNode(Node):
         super().__init__('checkpoint_correction_node')
 
         self.declare_parameter('checkpoint_file', '')
+        # The map stores where the ROVER stands when it scans the tag. A QR can decode from several metres away, so a
+        # blind reset would teleport the estimate ahead of the true position. Accept only when the current estimate
+        # is already within this gate of the checkpoint (it then only removes drift).
+        self.declare_parameter('max_gate_m', 0.5)
+        self.gate = float(self.get_parameter('max_gate_m').value)
+        self.pose = None
         cp_file = self.get_parameter('checkpoint_file').value
 
         if not cp_file:
@@ -36,8 +44,12 @@ class CheckpointCorrectionNode(Node):
             self.get_logger().warn(f'Checkpoint file {cp_file} not found!')
 
         self.qr_sub = self.create_subscription(QRDetection, '/qr_detection', self.qr_callback, 10)
+        self.create_subscription(PoseStamped, '/pose', self.pose_cb, 10)
         self.corr_pub = self.create_publisher(CheckpointCorrection, '/checkpoint_correction', 10)
         self.last_corrected_id = None
+
+    def pose_cb(self, msg: PoseStamped):
+        self.pose = msg.pose.position
 
     def qr_callback(self, msg: QRDetection):
         tag = msg.tag_id.strip()
@@ -50,7 +62,10 @@ class CheckpointCorrectionNode(Node):
                 target_coords = (info['x'], info['y'])
                 break
 
-        if matched_id is not None:
+        if matched_id is not None and self.pose is not None:
+            gap = math.hypot(self.pose.x - target_coords[0], self.pose.y - target_coords[1])
+            if gap > self.gate:
+                return   # tag seen from too far away: ignore, do not teleport the estimate
             corr = CheckpointCorrection()
             corr.checkpoint_id = int(matched_id)
             corr.x = float(target_coords[0])

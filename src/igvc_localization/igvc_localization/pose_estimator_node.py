@@ -48,9 +48,11 @@ class PoseEstimatorNode(Node):
         self.declare_parameter('publish_rate', 50.0)        # Hz
         self.declare_parameter('odom_frame', 'odom')
         self.declare_parameter('base_frame', 'base_link')
+        self.declare_parameter('test_mode', False)
 
         self.wheel_radius = self.get_parameter('wheel_radius').value
         self.encoder_cpr = self.get_parameter('encoder_cpr').value
+        self.test_mode = bool(self.get_parameter('test_mode').value)
         self.meters_per_tick = (2.0 * math.pi * self.wheel_radius) / self.encoder_cpr
 
         # State variables (world/odom frame)
@@ -110,7 +112,8 @@ class PoseEstimatorNode(Node):
             self.y += distance * math.sin(self.yaw)
 
     def checkpoint_callback(self, msg: CheckpointCorrection):
-        if msg.checkpoint_id != 99 and math.hypot(msg.x - self.x, msg.y - self.y) > 3.5:
+        allow_teleport_bypass = self.test_mode and msg.checkpoint_id == 99
+        if not allow_teleport_bypass and math.hypot(msg.x - self.x, msg.y - self.y) > 3.5:
             return
         self.get_logger().info(
             f'>>> Checkpoint {msg.checkpoint_id} Reset: ({self.x:.3f}, {self.y:.3f}) -> ({msg.x:.3f}, {msg.y:.3f})')

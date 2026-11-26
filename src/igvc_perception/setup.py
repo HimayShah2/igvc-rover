@@ -22,6 +22,7 @@ setup(
             'lidar_obstacle_node = igvc_perception.lidar_obstacle_node:main',
             'camera_node = igvc_perception.camera_node:main',
             'dynamic_obstacle_node = igvc_perception.dynamic_obstacle_node:main',
+            'lane_estimator_node = igvc_perception.lane_estimator_node:main',
         ],
     },
 )
