@@ -5,6 +5,7 @@ from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
 
 from geometry_msgs.msg import PoseStamped, TransformStamped, Quaternion
+from nav_msgs.msg import Odometry
 from sensor_msgs.msg import Imu
 from igvc_msgs.msg import EncoderState, CheckpointCorrection
 import tf2_ros
@@ -82,6 +83,7 @@ class PoseEstimatorNode(Node):
 
         # Publishers & TF Broadcaster
         self.pose_pub = self.create_publisher(PoseStamped, '/pose', 10)
+        self.odom_pub = self.create_publisher(Odometry, '/odometry/filtered_own', 10)
         self.tf_broadcaster = tf2_ros.TransformBroadcaster(self)
 
         rate = self.get_parameter('publish_rate').value
@@ -110,6 +112,12 @@ class PoseEstimatorNode(Node):
         if abs(distance) < 2.0:
             self.x += distance * math.cos(self.yaw)
             self.y += distance * math.sin(self.yaw)
+            now_ns = self.get_clock().now().nanoseconds
+            dt = 0.02
+            if self.last_encoder_time is not None and now_ns > self.last_encoder_time:
+                dt = max(0.005, min(0.20, (now_ns - self.last_encoder_time) * 1e-9))
+            self.last_encoder_time = now_ns
+            self.linear_velocity = distance / dt
 
     def checkpoint_callback(self, msg: CheckpointCorrection):
         allow_teleport_bypass = self.test_mode and msg.checkpoint_id == 99
@@ -136,6 +144,31 @@ class PoseEstimatorNode(Node):
         pose.pose.position.z = 0.0
         pose.pose.orientation = yaw_to_quaternion(self.yaw)
         self.pose_pub.publish(pose)
+
+        # Publish nav_msgs/Odometry with covariances for downstream EKF compatibility
+        odom = Odometry()
+        odom.header = pose.header
+        odom.child_frame_id = self.get_parameter('base_frame').value
+        odom.pose.pose = pose.pose
+        odom.pose.covariance = [
+            0.02, 0.0, 0.0, 0.0, 0.0, 0.0,
+            0.0, 0.02, 0.0, 0.0, 0.0, 0.0,
+            0.0, 0.0, 1e6, 0.0, 0.0, 0.0,
+            0.0, 0.0, 0.0, 1e6, 0.0, 0.0,
+            0.0, 0.0, 0.0, 0.0, 1e6, 0.0,
+            0.0, 0.0, 0.0, 0.0, 0.0, 0.005,
+        ]
+        odom.twist.twist.linear.x = float(self.linear_velocity)
+        odom.twist.twist.angular.z = float(self.angular_velocity)
+        odom.twist.covariance = [
+            0.01, 0.0, 0.0, 0.0, 0.0, 0.0,
+            0.0, 1e6, 0.0, 0.0, 0.0, 0.0,
+            0.0, 0.0, 1e6, 0.0, 0.0, 0.0,
+            0.0, 0.0, 0.0, 1e6, 0.0, 0.0,
+            0.0, 0.0, 0.0, 0.0, 1e6, 0.0,
+            0.0, 0.0, 0.0, 0.0, 0.0, 0.005,
+        ]
+        self.odom_pub.publish(odom)
 
         # Broadcast TF (odom -> base_link)
         t = TransformStamped()
