@@ -1,0 +1,18 @@
+# Open spec parameters for S4 friction-grasp validation (defaults match current URDF / igvc_arena.sdf)
+payload:
+  radius_m: 0.035
+  length_m: 0.12
+  mass_kg: 0.15
+  pedestal_top_z_m: 0.33
+
+servo:
+  model: MG996R
+  max_effort_nm: 1.1
+  gripper_finger_effort_nm: 1.0
+  finger_mu: 1.5
+
+limits:
+  stow_height_rule_m: 0.527
+  min_lift_m: 0.08
+  joint_min: [-1.57, -0.78, -2.09, -1.57]
+  joint_max: [1.57, 1.57, 0.52, 1.57]
