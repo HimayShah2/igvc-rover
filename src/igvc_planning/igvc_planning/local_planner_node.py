@@ -4,7 +4,7 @@ import numpy as np
 import rclpy
 from rclpy.node import Node
 from geometry_msgs.msg import Twist, PoseStamped, Vector3
-from std_msgs.msg import Float32
+from std_msgs.msg import Bool, Float32
 from igvc_msgs.msg import ObstacleList
 from sensor_msgs.msg import LaserScan
 from rclpy.qos import qos_profile_sensor_data
@@ -122,12 +122,19 @@ class LocalPlannerNode(Node):
                                  QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.create_subscription(Float32, '/speed_limit', self.speed_limit_cb,
                                  QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        # /planner_pause (latched): True = another node (the vision grasp) drives /cmd_vel; the planner then publishes nothing
+        self.paused = False
+        self.create_subscription(Bool, '/planner_pause', self.pause_cb,
+                                 QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.cmd_pub = self.create_publisher(Twist, '/cmd_vel', 10)
 
         self.create_timer(0.1, self.plan_step)   # 10 Hz
         self.get_logger().info('LocalPlannerNode (rollout planner with obstacle memory) running at 10 Hz.')
 
     # ---------------------------------------------------------------- callbacks
+    def pause_cb(self, msg):
+        self.paused = bool(msg.data)
+
     def speed_limit_cb(self, msg):
         self.speed_limit = float(msg.data)
 
@@ -531,6 +538,8 @@ class LocalPlannerNode(Node):
 
     # ----------------------------------------------------------------- control
     def plan_step(self):
+        if self.paused:
+            return
         if self.current_pose is None or self.target_waypoint is None:
             return
         now = self.get_clock().now().nanoseconds * 1e-9

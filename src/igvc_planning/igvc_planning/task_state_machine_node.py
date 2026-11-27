@@ -6,8 +6,9 @@ import rclpy
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy
 from enum import Enum
-from geometry_msgs.msg import PoseStamped, Twist
-from std_msgs.msg import Float32
+from geometry_msgs.msg import Point, PointStamped, PoseStamped, Twist
+from std_msgs.msg import Bool, Float32, String
+from std_srvs.srv import Trigger
 from igvc_msgs.msg import ObstacleList, SlipRatio, ArmCommand, ArmFeedback, QRDetection
 from igvc_msgs.srv import SolveIK
 
@@ -87,7 +88,7 @@ class TaskStateMachineNode(Node):
                 (15.5, 3.2, "CP2b: Two-Tape Straight End / Right Turn"),
                 (18.5, -2.5, "CP3: Terrain Ramp Entry"),
                 (25.95, 4.1, "CP4: Decision Zone Entry"),
-                (35.0, 0.0, "CP5: Payload Station"),
+                (34.0, 0.0, "CP5: Payload Station"),
                 (42.0, -5.0, "CP6: Parking Bay"),
                 (0.0, 0.0, "CP0: Return Home Origin"),
             ]
@@ -117,6 +118,28 @@ class TaskStateMachineNode(Node):
         # Grasp state machine sub-counter
         self.grasp_substep = 0
         self.grasp_timer = 0
+        # Vision-guided grasp (closed loop on /payload_target; falls back to the fixed-pose sequence when the payload is not seen)
+        self.vg_stage = 'FIND'
+        self.vg_ticks = 0
+        self.vg_lost = 0
+        self.vg_hist = []
+        self.vg_pickup_future = None
+        self.vg_start = None
+        self.vg_prepose = None            # None = not asked yet, 'pending' = IK call in flight, 'done'
+        self.vg_prepose_future = None
+        self.vg_prepose_t = 0
+        self.payload_target = None            # (x, y, z in arm_base_link, receive time)
+        self.arm_status = ''
+        self.declare_parameter('grasp_use_vision', True)
+        self.declare_parameter('grasp_find_timeout_s', 20.0)
+        self.declare_parameter('grasp_arm_x_m', 0.25)       # wanted payload distance from the arm base (middle of the reachable band)
+        self.declare_parameter('grasp_prepose_x_m', 0.55)   # raise the arm to pre-grasp once the payload is this close (stowed gripper reaches ~0.30 m)
+        self.declare_parameter('grasp_backoff_x_m', 0.50)   # payload closer than this: reverse first, raising the arm there would sweep it off
+        self.declare_parameter('grasp_prepose_dz_m', 0.14)
+        self.declare_parameter('grasp_phi', -0.92)
+        self.declare_parameter('grasp_search_m', 0.8)       # longest creep while looking for the payload
+        self.declare_parameter('grasp_x_tol_m', 0.02)
+        self.declare_parameter('grasp_y_tol_m', 0.02)
 
         # Traffic rule compliance
         self.traffic_stop = False
@@ -140,6 +163,8 @@ class TaskStateMachineNode(Node):
         # latched: a planner that starts (or finishes discovery) after the sign was read still gets the active cap
         limit_qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.speed_limit_pub = self.create_publisher(Float32, '/speed_limit', limit_qos)
+        self.pause_pub = self.create_publisher(Bool, '/planner_pause', limit_qos)
+        self._set_planner_pause(False)           # a fresh run starts with the planner driving
         self._publish_speed_limit(0.0)           # a fresh run starts uncapped (clears a cap latched by an earlier run)
 
         # Subscribers
@@ -148,6 +173,10 @@ class TaskStateMachineNode(Node):
         self.slip_sub = self.create_subscription(SlipRatio, '/slip_ratio', self.slip_cb, 10)
         self.arm_sub = self.create_subscription(ArmFeedback, '/arm_feedback', self.arm_cb, 10)
         self.qr_sub = self.create_subscription(QRDetection, '/qr_detection', self.qr_cb, 10)
+        self.payload_sub = self.create_subscription(PointStamped, '/payload_target', self.payload_cb, 10)
+        self.arm_status_sub = self.create_subscription(String, '/arm/status', self.arm_status_cb, 10)
+        self.arm_target_pub = self.create_publisher(Point, '/arm/target_pose', 10)
+        self.pickup_cli = self.create_client(Trigger, '/arm/execute_pickup')
 
         # Service client for Arm Inverse Kinematics
         self.ik_client = self.create_client(SolveIK, '/solve_ik')
@@ -169,6 +198,16 @@ class TaskStateMachineNode(Node):
 
     def arm_cb(self, msg: ArmFeedback):
         pass
+
+    def payload_cb(self, msg: PointStamped):
+        self.payload_target = (msg.point.x, msg.point.y, msg.point.z, self.get_clock().now().nanoseconds * 1e-9)
+
+    def arm_status_cb(self, msg: String):
+        self.arm_status = msg.data
+
+    def _set_planner_pause(self, paused: bool):
+        m = Bool(); m.data = bool(paused)
+        self.pause_pub.publish(m)
 
     def _publish_speed_limit(self, limit_mps: float):
         self.active_speed_limit = float(limit_mps)
@@ -407,6 +446,11 @@ class TaskStateMachineNode(Node):
                     self.state = CompetitionState.PAYLOAD_GRASP
                     self.grasp_substep = 0
                     self.grasp_timer = 0
+                    self.vg_stage, self.vg_ticks, self.vg_lost, self.vg_hist, self.vg_start = 'FIND', 0, 0, [], None
+                    self.vg_prepose, self.vg_prepose_future = None, None
+                    self.vg_pickup_future = None
+                    self.arm_status = ''
+                    self._set_planner_pause(True)          # the grasp controller owns /cmd_vel until the payload is secured
                     self.cmd_pub.publish(Twist())
                     self.get_logger().info('Entering PAYLOAD_GRASP sequence.')
                     return
@@ -453,11 +497,145 @@ class TaskStateMachineNode(Node):
                 self.publish_waypoint()
 
         elif self.state == CompetitionState.PAYLOAD_GRASP:
-            self.cmd_pub.publish(Twist())
-            self.execute_grasp_sequence()
+            if self.get_parameter('grasp_use_vision').value and self.vg_stage != 'LEGACY':
+                self.execute_vision_grasp()
+            else:
+                self.cmd_pub.publish(Twist())
+                self.execute_grasp_sequence()
 
         elif self.state == CompetitionState.PARKING:
             self.state = CompetitionState.NAVIGATE
+
+    def _finish_grasp(self):
+        self._set_planner_pause(False)
+        self.get_logger().info('Payload secured! Resuming navigation.')
+        self.current_waypoint_idx += 1
+        self.publish_waypoint()
+        self.state = CompetitionState.NAVIGATE
+
+    def execute_vision_grasp(self):
+        """Closed-loop grasp. FIND (stand still, wait for the camera to see the payload) -> ALIGN (creep / turn until the payload sits
+        grasp_arm_x_m ahead of the arm base and centred) -> PICK (hand the averaged target to the arm and wait for SUCCEEDED).
+        No payload seen, or the arm refuses -> the old fixed-pose sequence (LEGACY) so the mission never hangs here."""
+        now = self.get_clock().now().nanoseconds * 1e-9
+        self.vg_ticks += 1
+        fresh = self.payload_target is not None and now - self.payload_target[3] < 0.6
+        want_x = float(self.get_parameter('grasp_arm_x_m').value)
+        tol_x = float(self.get_parameter('grasp_x_tol_m').value)
+        tol_y = float(self.get_parameter('grasp_y_tol_m').value)
+
+        def to_legacy(why):
+            self.get_logger().warn(f'Vision grasp: {why}; falling back to the fixed-pose sequence.')
+            self.vg_stage = 'LEGACY'
+            self.grasp_substep = 0
+            self.grasp_timer = 0
+            self.cmd_pub.publish(Twist())
+
+        if self.vg_stage == 'FIND':
+            # stand still for 2 s, then creep forward (<= 0.08 m/s, <= grasp_search_m) until the camera sees the payload
+            if self.vg_start is None and self.current_pose is not None:
+                self.vg_start = (self.current_pose.pose.position.x, self.current_pose.pose.position.y)
+            if fresh:
+                self.cmd_pub.publish(Twist())
+                self.vg_stage, self.vg_ticks, self.vg_lost, self.vg_hist = 'ALIGN', 0, 0, []
+                self.get_logger().info('Vision grasp: payload seen, aligning.')
+            else:
+                crept = 0.0
+                if self.vg_start is not None and self.current_pose is not None:
+                    crept = math.hypot(self.current_pose.pose.position.x - self.vg_start[0],
+                                       self.current_pose.pose.position.y - self.vg_start[1])
+                cmd = Twist()
+                if self.vg_ticks > 20 and crept < float(self.get_parameter('grasp_search_m').value):
+                    cmd.linear.x = 0.08
+                self.cmd_pub.publish(cmd)
+                if self.vg_ticks > 10.0 * float(self.get_parameter('grasp_find_timeout_s').value) or (
+                        self.vg_ticks > 20 and crept >= float(self.get_parameter('grasp_search_m').value) and self.vg_ticks > 60):
+                    to_legacy(f'payload not seen (crept {crept:.2f} m)')
+
+        elif self.vg_stage == 'ALIGN':
+            if not fresh:
+                self.cmd_pub.publish(Twist())
+                self.vg_lost += 1
+                if self.vg_lost % 10 == 1:
+                    self.get_logger().info(f'Vision grasp: target not fresh (camera lost the payload); last seen {now - self.payload_target[3]:.2f} s ago at ({self.payload_target[0]:.2f}, {self.payload_target[1]:.2f})')
+                if self.vg_lost > 40:
+                    to_legacy('payload lost during alignment')
+                return
+            self.vg_lost = 0
+            tx, ty, tz, _ = self.payload_target
+            ex, ey = tx - want_x, ty
+            # The stowed gripper reaches ~0.30 m ahead of the arm base and would push the payload off its pedestal on the final creep:
+            # raise the arm to the pre-grasp pose (open, above the payload) while the payload is still ~0.5 m away.
+            if self.vg_prepose is None and tx < float(self.get_parameter('grasp_backoff_x_m').value):
+                cmd = Twist(); cmd.linear.x = -0.06           # too close to raise the arm: back off (<= 0.4 s of data lag is fine at 6 cm/s)
+                self.cmd_pub.publish(cmd)
+                return
+            if self.vg_prepose is None and tx < float(self.get_parameter('grasp_prepose_x_m').value):
+                if self.ik_client.service_is_ready():
+                    rq = SolveIK.Request()
+                    rq.x, rq.y, rq.z = float(want_x), 0.0, float(tz + float(self.get_parameter('grasp_prepose_dz_m').value))
+                    rq.phi = float(self.get_parameter('grasp_phi').value)
+                    self.vg_prepose_future = self.ik_client.call_async(rq)
+                    self.vg_prepose = 'pending'
+                else:
+                    self.vg_prepose = 'done'                  # no IK service: carry on (the old behaviour)
+            if self.vg_prepose == 'pending':
+                self.cmd_pub.publish(Twist())
+                if self.vg_prepose_future.done():
+                    r = self.vg_prepose_future.result()
+                    if r is not None and r.success:
+                        am = ArmCommand(); am.joint_angles = [float(j) for j in r.joint_angles]; am.gripper_close = False
+                        self.arm_pub.publish(am)
+                        self.vg_prepose, self.vg_prepose_t = 'moving', 0
+                        self.get_logger().info('Vision grasp: arm raised to the pre-grasp pose.')
+                    else:
+                        self.vg_prepose = 'done'
+                return
+            if self.vg_prepose == 'moving':
+                self.cmd_pub.publish(Twist())
+                self.vg_prepose_t += 1
+                if self.vg_prepose_t > 40:                    # 4 s for the servos to get there
+                    self.vg_prepose = 'done'
+                return
+            self.get_logger().info(f'Vision grasp: target ({tx:.3f}, {ty:.3f}, {tz:.3f}) err ({ex:+.3f}, {ey:+.3f})', throttle_duration_sec=1.0)
+            cmd = Twist()
+            if abs(ey) > tol_y or abs(ex) > tol_x:
+                self.vg_hist = []
+                bearing = math.atan2(ty, tx + 0.275)           # payload bearing seen from the rover centre
+                cmd.angular.z = float(max(-0.25, min(0.25, 1.5 * bearing))) if abs(ey) > tol_y else 0.0
+                if abs(ex) > tol_x and abs(bearing) < 0.20:
+                    cmd.linear.x = float(max(-0.06, min(0.08, 0.8 * ex)))
+                self.cmd_pub.publish(cmd)
+            else:
+                self.cmd_pub.publish(Twist())
+                self.vg_hist.append((tx, ty, tz))
+                if len(self.vg_hist) >= 8:
+                    ax = sum(h[0] for h in self.vg_hist) / len(self.vg_hist)
+                    ay = sum(h[1] for h in self.vg_hist) / len(self.vg_hist)
+                    az = sum(h[2] for h in self.vg_hist) / len(self.vg_hist)
+                    tgt = Point(); tgt.x, tgt.y, tgt.z = float(ax), float(ay), float(az)
+                    self.arm_target_pub.publish(tgt)
+                    self.get_logger().info(f'Vision grasp: aligned, target in arm frame ({ax:.3f}, {ay:.3f}, {az:.3f}); picking.')
+                    self.vg_stage, self.vg_ticks = 'PICK', 0
+                    self.arm_status = ''
+
+        elif self.vg_stage == 'PICK':
+            self.cmd_pub.publish(Twist())
+            if self.vg_pickup_future is None and self.vg_ticks > 5:          # let /arm/target_pose arrive first
+                if self.pickup_cli.service_is_ready():
+                    self.vg_pickup_future = self.pickup_cli.call_async(Trigger.Request())
+                elif self.vg_ticks > 100:
+                    to_legacy('/arm/execute_pickup not available')
+            elif self.vg_pickup_future is not None and self.vg_pickup_future.done():
+                res = self.vg_pickup_future.result()
+                if res is None or not res.success:
+                    to_legacy('pickup request refused')
+                elif self.arm_status == 'SUCCEEDED':
+                    self._finish_grasp()
+                elif self.arm_status.startswith('REFUSED'):
+                    to_legacy(f'arm {self.arm_status}')
+            if self.vg_ticks > 600 and self.state == CompetitionState.PAYLOAD_GRASP and self.vg_stage == 'PICK':
+                to_legacy('pick timed out (60 s)')
 
     def execute_grasp_sequence(self):
         # 4-Step Grasping Sequence: Open -> Reach -> Grasp -> Stowed Lift
@@ -491,10 +669,7 @@ class TaskStateMachineNode(Node):
             arm_msg.gripper_close = True
             self.arm_pub.publish(arm_msg)
             if self.grasp_timer > 20:
-                self.get_logger().info('Payload secured! Resuming navigation.')
-                self.current_waypoint_idx += 1
-                self.publish_waypoint()
-                self.state = CompetitionState.NAVIGATE
+                self._finish_grasp()
 
     def publish_waypoint(self, quiet: bool = False):
         if self.current_waypoint_idx < len(self.waypoints):

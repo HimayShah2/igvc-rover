@@ -4,7 +4,7 @@ import rclpy
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Image
-from geometry_msgs.msg import Vector3
+from geometry_msgs.msg import PointStamped, Vector3
 from igvc_msgs.msg import QRDetection
 from cv_bridge import CvBridge
 
@@ -67,6 +67,20 @@ class CameraPerceptionNode(Node):
         self.declare_parameter('consensus_window_size', 5)
         self.declare_parameter('enable_homography_warp', True)
         self.declare_parameter('camera_focal_length_px', 350.5)  # 640px @ hfov=1.48 rad
+        # Payload (grasp target). Size and colour are NOT in any rulebook document: sim assumes a 0.12 m tall red cylinder.
+        # Hue ranges are OpenCV HSV (H 0-179), flat list [h_lo, h_hi, ...]; red wraps round 0, so it needs two ranges.
+        self.declare_parameter('payload_height_m', 0.12)
+        self.declare_parameter('payload_min_area_px', 600)     # px^2 of the colour blob: small enough to see the payload from ~1.2 m
+        self.declare_parameter('payload_radius_m', 0.035)      # the bottom edge seen is the NEAR side: add this to reach the axis
+        self.declare_parameter('payload_base_z_m', 0.33)       # height of the surface the payload stands on (sim: pedestal top)
+        self.declare_parameter('payload_hue_ranges', [0, 5, 170, 179, 35, 85])     # red (two ranges) and neon green
+        self.declare_parameter('payload_min_sat', 130)
+        self.declare_parameter('payload_min_val', 12)
+        self.declare_parameter('camera_x_m', 0.325)            # camera_link x in base_link (URDF: chassis_length/2 - 0.05)
+        self.declare_parameter('camera_z_m', 0.40)             # camera_link z in base_link
+        self.declare_parameter('camera_pitch_rad', 0.08)       # nose-down pitch
+        self.declare_parameter('arm_base_x_m', 0.275)          # arm_base_link in base_link
+        self.declare_parameter('arm_base_z_m', 0.35)
 
         self.enable_sign_detection = self.get_parameter('enable_sign_detection').value
         self.publish_debug_image = self.get_parameter('publish_debug_image').value
@@ -82,6 +96,8 @@ class CameraPerceptionNode(Node):
             QRDetection, '/qr_detection', 10)
         self.lane_pub = self.create_publisher(
             Vector3, '/lane_offset', 10)
+        # grasp target in the arm_base_link frame (x forward, y left, z up): input of /arm/target_pose
+        self.payload_pub = self.create_publisher(PointStamped, '/payload_target', 10)
 
         if self.publish_debug_image:
             self.debug_pub = self.create_publisher(
@@ -714,19 +730,24 @@ class CameraPerceptionNode(Node):
             # 7. Grasping Payload Target Object (Cylinder/Canister En-Route)
             # ---------------------------------------------------------
             # Target payload is bright colored (e.g. neon green or bright orange payload)
-            lower_payload = np.array([35, 130, 80])
-            upper_payload = np.array([85, 255, 255])
-            mask_payload = cv2.inRange(hsv, lower_payload, upper_payload)
+            hr = [int(v) for v in self.get_parameter('payload_hue_ranges').value]
+            smin = int(self.get_parameter('payload_min_sat').value)
+            vmin = int(self.get_parameter('payload_min_val').value)
+            mask_payload = np.zeros(hsv.shape[:2], dtype=np.uint8)
+            for i in range(0, len(hr) - 1, 2):
+                mask_payload |= cv2.inRange(hsv, np.array([hr[i], smin, vmin]), np.array([hr[i + 1], 255, 255]))
             cnts_payload, _ = cv2.findContours(mask_payload, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            pmin = float(self.get_parameter('payload_min_area_px').value)
             for cnt in cnts_payload:
                 area = cv2.contourArea(cnt)
-                if 2200 < area < 25000:
+                if pmin < area < 30000:
                     x, y, w, h = cv2.boundingRect(cnt)
                     aspect = float(h) / float(w)
                     # Vertical cylinder / canister (aspect ~1.2 to 2.8)
                     if 1.1 <= aspect <= 3.0:
                         norm_x = (x + w / 2.0 - width / 2.0) / (width / 2.0)
                         norm_y = (y + h / 2.0 - height / 2.0) / (height / 2.0)
+                        self._publish_payload_target(mask_payload, x, y, w, h, width, height)
                         if annotated is not None:
                             cv2.rectangle(annotated, (x, y), (x + w, y + h), (0, 255, 128), 3)
                             cv2.putText(annotated, 'TARGET: PAYLOAD_OBJECT', (x, max(y - 10, 20)),
@@ -757,6 +778,41 @@ class CameraPerceptionNode(Node):
         except Exception:
             pass
         return None, 0.0, 0.0
+
+    def _publish_payload_target(self, mask, bx, by, bw, bh, img_w, img_h):
+        """Payload position in the arm_base_link frame from the camera alone (pinhole model, ground-plane ranging).
+        The payload stands on a surface of known height (payload_base_z_m), so the image row of its BOTTOM edge fixes the distance:
+        the ray through that row meets the surface plane at a computable range. This needs no payload size, and it ignores the top of
+        the blob (the stowed arm is in the camera's view and its red parts merge with the payload there). Sideways position is the
+        middle of the blob on its lowest rows."""
+        fx = float(self.focal_length) if self.focal_length > 1.0 else (img_w / 2.0) / math.tan(1.48 / 2.0)
+        H = float(self.get_parameter('payload_height_m').value)
+        base_z = float(self.get_parameter('payload_base_z_m').value)
+        cam_z = float(self.get_parameter('camera_z_m').value)
+        y0, y1 = int(by + 0.80 * bh), int(by + bh)                      # lowest 20 % of the blob
+        cols = np.nonzero((mask[y0:y1, bx:bx + bw] > 0).any(axis=0))[0]
+        if cols.size == 0:
+            return
+        cx_px = bx + 0.5 * (cols.min() + cols.max())
+        vb = float(by + bh) - img_h / 2.0                                # bottom edge row, from the image centre (+ = down)
+        u = cx_px - img_w / 2.0
+        pitch = float(self.get_parameter('camera_pitch_rad').value)      # optical axis points this far BELOW horizontal
+        cp, sp = math.cos(pitch), math.sin(pitch)
+        down = sp + (vb / fx) * cp                                       # ray drop per unit depth (> 0: pointing below horizontal)
+        if cam_z - base_z <= 0.0 or down < 0.02:
+            return                                                       # the ray never reaches the surface plane
+        d = (cam_z - base_z) / down                                      # depth along the optical axis at the plane crossing
+        # ray (x forward, y left, z up) in base_link axes = axis + left * (-u/fx) + up * (-v/fx); point = depth * ray
+        fwd = d * (cp - (vb / fx) * sp) + float(self.get_parameter('payload_radius_m').value)
+        lateral = -d * u / fx
+        up = (base_z - cam_z) + 0.5 * H                                  # payload centre relative to the camera
+        msg = PointStamped()
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.header.frame_id = 'arm_base_link'
+        msg.point.x = float(self.get_parameter('camera_x_m').value + fwd - self.get_parameter('arm_base_x_m').value)
+        msg.point.y = float(lateral)
+        msg.point.z = float(self.get_parameter('camera_z_m').value + up - self.get_parameter('arm_base_z_m').value)
+        self.payload_pub.publish(msg)
 
     def _estimate_sign_distance(self, phys_height_m: float, px_h: int, norm_x: float, img_w: int):
         """Estimate forward distance (m) and lateral offset (m) using pinhole camera geometry."""
