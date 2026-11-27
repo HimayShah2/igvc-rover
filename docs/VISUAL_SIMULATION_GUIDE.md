@@ -88,9 +88,9 @@ python3 tools/simulation/interactive_mission_controller.py
 
 ### Scenario 2: Dynamic Moving Obstacle Avoidance
 * **What you see**:
-  - A purple cylinder (`dynamic_obstacle`) oscillates across the rover's path at $x = 16.5\text{ m}$.
-  - `dynamic_obstacle_node` computes its velocity vector and passes it to the state machine.
-  - The rover decelerates or dynamically reroutes around the moving body.
+  - In the 3D arena, the purple cylinder (`dynamic_obstacle`) at $x = 16.5\text{ m}$ does NOT move. Its TrajectoryFollower plugin (patrol $y = +2.0\text{ m}$ to $y = -1.4\text{ m}$) pushes with 25 N, which is below the ground friction of 44 N; raising the force makes the cylinder tumble.
+  - The moving-obstacle test `tools/validation/robust/s3_dynamic.py` (S3) moves a kinematic cylinder with the Gazebo set_pose service instead. Result: 2/8 cases pass (same direction ahead, parked in lane). Failing cases include a slow crossing (passed in three runs, failed in the last full run), a fast crossing, a crossing close to the start, head-on in lane, two crossing patrols and a 45 deg crossing.
+  - The planner handles moving obstacles by stop, measure, wait, cross.
 
 ### Scenario 3: 15° Incline Ramp & Skid-Steer Slip
 * **What you see**:

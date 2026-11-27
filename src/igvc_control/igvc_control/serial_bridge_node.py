@@ -5,6 +5,7 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from geometry_msgs.msg import Twist
 from sensor_msgs.msg import Imu
+from std_msgs.msg import Float32
 from igvc_msgs.msg import EncoderState, ArmCommand, ArmFeedback
 
 START_BYTE = 0xAA
@@ -25,6 +26,10 @@ class SerialBridgeNode(Node):
     - Receives Message 0x01 from Motor ESP32 -> publishes /encoder_state (50 Hz)
     - Receives Message 0x02 from Arm ESP32 -> publishes /arm_feedback (10 Hz)
     - Receives Message 0x20 from IMU Bridge -> publishes /imu/data (100 Hz)
+    - Receives Message 0x03 (battery voltage, `<f`) -> publishes /battery_voltage (5 Hz)
+
+    single_port:=true is the Arduino Mega mode: ONE USB-Serial link carries every frame in both directions (frames are told
+    apart by MSG_ID), `port` is that link. The three-port mode (motor/arm/imu ports) is kept for the retired ESP32 boards.
     """
 
     def __init__(self):
@@ -35,6 +40,8 @@ class SerialBridgeNode(Node):
         self.declare_parameter('imu_port', '/dev/ttyESP32_IMU')
         self.declare_parameter('enable_imu_serial', True)
         self.declare_parameter('baud_rate', 115200)
+        self.declare_parameter('single_port', False)
+        self.declare_parameter('port', '/dev/ttyMEGA')
 
         motor_port = self.get_parameter('motor_port').value
         arm_port = self.get_parameter('arm_port').value
@@ -42,11 +49,18 @@ class SerialBridgeNode(Node):
         self.enable_imu_serial = bool(self.get_parameter('enable_imu_serial').value)
         baud = self.get_parameter('baud_rate').value
 
-        self.ser_motor = self._open_serial('Motor ESP32', motor_port, baud)
-        self.ser_arm = self._open_serial('Arm ESP32', arm_port, baud)
-        self.ser_imu = (
-            self._open_serial('IMU ESP32', imu_port, baud) if self.enable_imu_serial else None
-        )
+        self.single_port = bool(self.get_parameter('single_port').value)
+        if self.single_port:
+            self.ser_main = self._open_serial('Arduino Mega', self.get_parameter('port').value, baud)
+            self.ser_motor = self.ser_arm = self.ser_main      # commands for every subsystem leave on the one link
+            self.ser_imu = None                                # nothing is read from here: ser_main carries IMU frames too
+        else:
+            self.ser_main = None
+            self.ser_motor = self._open_serial('Motor ESP32', motor_port, baud)
+            self.ser_arm = self._open_serial('Arm ESP32', arm_port, baud)
+            self.ser_imu = (
+                self._open_serial('IMU ESP32', imu_port, baud) if self.enable_imu_serial else None
+            )
 
         # Publishers
         self.enc_pub = self.create_publisher(EncoderState, '/encoder_state', 10)
@@ -55,6 +69,7 @@ class SerialBridgeNode(Node):
             self.create_publisher(Imu, '/imu/data', qos_profile_sensor_data)
             if self.enable_imu_serial else None
         )
+        self.battery_pub = self.create_publisher(Float32, '/battery_voltage', 10)
 
         # Subscribers
         self.cmd_sub = self.create_subscription(Twist, '/cmd_vel', self.cmd_vel_callback, 10)
@@ -66,6 +81,7 @@ class SerialBridgeNode(Node):
         self.motor_rx_buffer = bytearray()
         self.arm_rx_buffer = bytearray()
         self.imu_rx_buffer = bytearray()
+        self.main_rx_buffer = bytearray()
 
     def _open_serial(self, label: str, port: str, baud: int):
         try:
@@ -97,6 +113,13 @@ class SerialBridgeNode(Node):
             self.ser_arm.write(packet)
 
     def read_serial(self):
+        if self.single_port:
+            if self.ser_main and self.ser_main.is_open and self.ser_main.in_waiting:
+                self.main_rx_buffer.extend(self.ser_main.read(self.ser_main.in_waiting))
+                for msg_id, length, payload in self._drain_frames(self.main_rx_buffer):
+                    self._dispatch(msg_id, length, payload)
+            return
+
         if self.ser_motor and self.ser_motor.is_open and self.ser_motor.in_waiting:
             self.motor_rx_buffer.extend(self.ser_motor.read(self.ser_motor.in_waiting))
             self.process_motor_buffer()
@@ -143,43 +166,59 @@ class SerialBridgeNode(Node):
         arm_fb.grip_current = float(current)
         self.arm_fb_pub.publish(arm_fb)
 
+    def _handle_encoder(self, payload: bytes):
+        ticks = struct.unpack('<6i', payload[0:24])
+        seq, estop = struct.unpack('<IB', payload[24:29])
+        enc_msg = EncoderState()
+        enc_msg.ticks = list(ticks)
+        enc_msg.seq = seq
+        enc_msg.estop = bool(estop)
+        self.enc_pub.publish(enc_msg)
+
+    def _handle_imu(self, payload: bytes):
+        # 4 floats quat (w,x,y,z), 3 gyro, 3 accel
+        qw, qx, qy, qz, gx, gy, gz, ax, ay, az = struct.unpack('<10f', payload)
+        imu_msg = Imu()
+        imu_msg.header.stamp = self.get_clock().now().to_msg()
+        imu_msg.header.frame_id = 'imu_link'
+        imu_msg.orientation.w = qw
+        imu_msg.orientation.x = qx
+        imu_msg.orientation.y = qy
+        imu_msg.orientation.z = qz
+        imu_msg.angular_velocity.x = gx
+        imu_msg.angular_velocity.y = gy
+        imu_msg.angular_velocity.z = gz
+        imu_msg.linear_acceleration.x = ax
+        imu_msg.linear_acceleration.y = ay
+        imu_msg.linear_acceleration.z = az
+        self.imu_pub.publish(imu_msg)
+
+    def _dispatch(self, msg_id: int, length: int, payload: bytes):
+        """Route one valid frame by MSG_ID and exact length. Unknown ids / lengths are dropped."""
+        if msg_id == 0x01 and length == 29:
+            self._handle_encoder(payload)
+        elif msg_id == 0x02 and length == 21:
+            self._handle_arm_feedback(payload)
+        elif msg_id == 0x03 and length == 4:
+            volts, = struct.unpack('<f', payload)
+            self.battery_pub.publish(Float32(data=float(volts)))
+        elif msg_id == 0x20 and length == 40 and self.imu_pub is not None:
+            self._handle_imu(payload)
+
     def process_motor_buffer(self):
         for msg_id, length, payload in self._drain_frames(self.motor_rx_buffer):
-            if msg_id == 0x01 and length == 29:
-                ticks = struct.unpack('<6i', payload[0:24])
-                seq, estop = struct.unpack('<IB', payload[24:29])
-                enc_msg = EncoderState()
-                enc_msg.ticks = list(ticks)
-                enc_msg.seq = seq
-                enc_msg.estop = bool(estop)
-                self.enc_pub.publish(enc_msg)
-            elif msg_id == 0x02 and length == 21:
-                self._handle_arm_feedback(payload)
+            if msg_id in (0x01, 0x02, 0x03):
+                self._dispatch(msg_id, length, payload)
 
     def process_arm_buffer(self):
         for msg_id, length, payload in self._drain_frames(self.arm_rx_buffer):
-            if msg_id == 0x02 and length == 21:
-                self._handle_arm_feedback(payload)
+            if msg_id == 0x02:
+                self._dispatch(msg_id, length, payload)
 
     def process_imu_buffer(self):
         for msg_id, length, payload in self._drain_frames(self.imu_rx_buffer):
-            if msg_id == 0x20 and length == 40 and self.imu_pub is not None:
-                # 4 floats quat (w,x,y,z), 3 gyro, 3 accel
-                qw, qx, qy, qz, gx, gy, gz, ax, ay, az = struct.unpack('<10f', payload)
-                imu_msg = Imu()
-                imu_msg.header.stamp = self.get_clock().now().to_msg()
-                imu_msg.header.frame_id = 'imu_link'
-                imu_msg.orientation.w = qw
-                imu_msg.orientation.x = qx
-                imu_msg.orientation.y = qy
-                imu_msg.orientation.z = qz
-                imu_msg.angular_velocity.x = gx
-                imu_msg.angular_velocity.y = gy
-                imu_msg.angular_velocity.z = gz
-                imu_msg.linear_acceleration.x = ax
-                imu_msg.linear_acceleration.y = ay
-                imu_msg.linear_acceleration.z = az
-                self.imu_pub.publish(imu_msg)
+            if msg_id == 0x20:
+                self._dispatch(msg_id, length, payload)
 
 
 def main(args=None):
