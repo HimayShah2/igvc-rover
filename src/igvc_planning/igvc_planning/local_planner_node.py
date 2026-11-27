@@ -40,6 +40,7 @@ class LocalPlannerNode(Node):
         self.declare_parameter('safety_margin', 0.07)      # m of free space kept around the footprint
         self.declare_parameter('max_decel', 0.8)           # m/s^2 used for the stoppability check
         self.declare_parameter('obstacle_memory_s', 30.0)
+        self.declare_parameter('pose_jump_reset_m', 1.5)   # pose step between two ticks above this = teleport: drop all world-frame state
         # A 2D LiDAR cannot tell a climbable ramp from a wall. Rectangles [xmin, ymin, xmax, ymax, ...] (world frame)
         # where LiDAR returns are NOT treated as obstacles. Empty by default: nothing about the field layout is assumed.
         # The mission/state-machine layer (or a test) declares a climbable structure here; all-zero = no zone.
@@ -63,6 +64,7 @@ class LocalPlannerNode(Node):
         self.margin = self.get_parameter('safety_margin').value
         self.a_dec = self.get_parameter('max_decel').value
         self.mem_s = self.get_parameter('obstacle_memory_s').value
+        self.pose_jump_m = float(self.get_parameter('pose_jump_reset_m').value)
         z = list(self.get_parameter('traversable_zones').value)
         self.zones = [tuple(z[i:i + 4]) for i in range(0, len(z) - 3, 4) if any(abs(v) > 1e-9 for v in z[i:i + 4])]
         self.rev_cycles = 0
@@ -70,6 +72,7 @@ class LocalPlannerNode(Node):
         self.heading = None                # (x, y, yaw): final heading wanted at the waypoint (x, y), from /target_heading
         self.dyn_last_raw = None
         self.yield_state, self.yield_t0 = 'GO', 0.0
+        self.yield_seen_t = 0.0
         self.evading = False
         self.unmeasured_ok_after = 0.0     # until this time an UNMEASURED track cannot start a stop (it already timed out once: a wall edge)
         self.cl_hist = []                  # (t, wx, wy) of the nearest scan point straight ahead
@@ -107,6 +110,7 @@ class LocalPlannerNode(Node):
         self.last_yaw = None               # (yaw, t)
         self.progress_ref = None           # (distance, time)
         self.escape_goal = None            # (x, y, expiry_time)
+        self.backout_until = 0.0           # after a stall escape: reverse arcs are candidates until this time
 
         self.create_subscription(PoseStamped, '/pose', self.pose_cb, 10)
         self.create_subscription(PoseStamped, '/target_waypoint', self.wp_cb, 10)
@@ -171,6 +175,10 @@ class LocalPlannerNode(Node):
         without a detection."""
         c, s = math.cos(yaw), math.sin(yaw)
         still = self.meas_speed < 0.08
+        if still and self.last_yaw is not None and now - self.last_yaw[1] > 1e-3:
+            # last_yaw still holds the previous tick's (yaw, t) here: it is overwritten later in the same tick
+            yaw_rate = abs(math.atan2(math.sin(yaw - self.last_yaw[0]), math.cos(yaw - self.last_yaw[0]))) / (now - self.last_yaw[1])
+            still = yaw_rate < 0.15                     # turning on the spot also sweeps the LiDAR arc: no velocity learning
         if self.dyn_pending is not None:
             for ox, oy, orad in self.dyn_pending:
                 bx = ox + self.LIDAR_X
@@ -302,15 +310,21 @@ class LocalPlannerNode(Node):
                     stop_d = self.meas_speed ** 2 / (2.0 * self.a_dec) + 0.25
                     if gap > stop_d or abs(by) < self.HALF_W + tr['r']:
                         self.yield_state, self.yield_t0 = 'YIELD', now
+                        self.yield_seen_t = now
                         self.get_logger().info(f'yield: moving obstacle {gap:.2f} m ahead, stopping')
                         break
             if self.yield_state == 'GO':
                 return False
         # YIELD
-        if not ahead or all(now - tr['t'] > 1.5 for tr, *_ in ahead):
+        fresh = [a for a in ahead if now - a[0]['t'] <= 1.5]
+        if fresh:
+            self.yield_seen_t = now
+        elif now - self.yield_seen_t > 1.5:
             self.yield_state = 'GO'
             self.get_logger().info('yield: nothing seen for 1.5 s, resuming')
             return False
+        else:
+            return True                                    # track missing for a short time: keep holding
         if self.meas_speed > 0.1:
             return True                                    # still braking
         for tr, bx, by, vbx, vby in ahead:
@@ -427,13 +441,13 @@ class LocalPlannerNode(Node):
             rng, brg = np.hypot(lx, ly), np.arctan2(ly, lx)
             visible = (rng > 0.4) & (rng < 4.0) & (np.abs(brg) < math.radians(70))
             alive = (now - arr[:, 2]) <= self.mem_s
-            if visible.any() and wx.size:
+            if wx.size == 0:
+                pass                       # an empty scan is no evidence that anything is gone (dropout): keep the memory, expire by age only
+            elif visible.any():
                 near = np.zeros(arr.shape[0], dtype=bool)
                 for k in np.nonzero(visible)[0]:
                     near[k] = bool(np.any((wx - arr[k, 0]) ** 2 + (wy - arr[k, 1]) ** 2 < 0.15 ** 2))
                 alive &= ~(visible & ~near)
-            elif visible.any():
-                alive &= ~visible
             self.mem = {k: tuple(a) for k, a, ok_ in zip(keys, arr, alive) if ok_}
         for x_, y_ in zip(wx, wy):
             self.mem[(int(x_ // cell), int(y_ // cell))] = (float(x_), float(y_), now)
@@ -480,7 +494,8 @@ class LocalPlannerNode(Node):
         if v_cap < self.v_samples[-1]:
             cands += [(float(v_cap), float(w)) for w in self.w_samples]
         evading = self.evading and pose is not None
-        if evading:
+        backing = pose is not None and now < self.backout_until
+        if evading or backing:
             cands += [(self.rev_v, float(w)) for w in self.w_samples]
         best, best_score = None, -1e9
         horizon_len = max(self.max_v * self.T, 0.3)
@@ -519,6 +534,8 @@ class LocalPlannerNode(Node):
                      + 0.15 * v / self.max_v - 0.12 * abs(w - self.prev_w) / self.max_w)
             if hit.size:
                 score -= 0.8                      # truncated arc: obstacle ahead
+            if backing and v < 0.0:
+                score += 1.5                      # stall back-out: reversing must beat a tiny in-place rotation
             if score > best_score:
                 best, best_score = (v, w), score
         if best is not None:
@@ -563,6 +580,25 @@ class LocalPlannerNode(Node):
         q = self.current_pose.pose.orientation
         yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
 
+        # pose jump (test teleport): world-frame state belongs to the old place. The pose is stored on every tick that reads it.
+        if self.prev_pose_t is not None and math.hypot(rx - self.prev_pose_t[0], ry - self.prev_pose_t[1]) > self.pose_jump_m:
+            self.mem = {}
+            self.dyn_tracks = []
+            self.dyn_pending = None
+            self.cl_hist = []
+            self.escape_goal = None
+            self.backout_until = 0.0
+            self.progress_ref = None
+            self.yield_state = 'GO'
+            self.yield_seen_t = 0.0
+            self.unmeasured_ok_after = 0.0
+            self.meas_speed = 0.0
+            self.get_logger().info(f'Pose jump > {self.pose_jump_m:.2f} m: planner memory and tracks cleared.')
+        elif self.prev_pose_t is not None and 0.02 < now - self.prev_pose_t[2] < 0.5:
+            inst = math.hypot(rx - self.prev_pose_t[0], ry - self.prev_pose_t[1]) / (now - self.prev_pose_t[2])
+            self.meas_speed += 0.4 * (inst - self.meas_speed)
+        self.prev_pose_t = (rx, ry, now)
+
         gx = self.target_waypoint.pose.position.x
         gy = self.target_waypoint.pose.position.y
         dist_goal = math.hypot(gx - rx, gy - ry)
@@ -574,7 +610,7 @@ class LocalPlannerNode(Node):
                 x, y, th = self._rollout(0.0, w)
                 if self._clearance(x, y, th, self._update_memory(rx, ry, yaw, now)).min() >= self.margin * 0.5:
                     cmd = Twist()
-                    cmd.angular.z = float(w / self.yaw_gain)
+                    cmd.angular.z = float(max(-self.max_w, min(self.max_w, w / self.yaw_gain)))
                     self.cmd_pub.publish(cmd)
                     self.prev_w = 0.0
                     self.last_cmd = (0.0, cmd.angular.z)
@@ -607,8 +643,20 @@ class LocalPlannerNode(Node):
             self.progress_ref = (dist_goal, now, gx, gy)
         elif now - self.progress_ref[1] > 6.0:
             sign = random.choice((-1.0, 1.0))
-            ang = math.atan2(gy - ry, gx - rx) + sign * math.radians(random.uniform(60.0, 100.0))
+            base = math.atan2(gy - ry, gx - rx)
+            ang = base
+            for k in range(6):                      # alternate sides; accept the first candidate whose straight path is clear
+                ang = base + sign * math.radians(random.uniform(60.0, 100.0))
+                rel = ang - yaw
+                st = np.arange(1, 16) * 0.1
+                clr = self._clearance(st * math.cos(rel), st * math.sin(rel), np.full(st.shape, rel), obs)
+                if float(clr.min()) >= self.margin:
+                    break
+                sign = -sign
+            else:
+                self.get_logger().info('Escape waypoint: no clear candidate in 6 tries, using the last one.')
             self.escape_goal = (rx + 1.5 * math.cos(ang), ry + 1.5 * math.sin(ang), now + 3.5)
+            self.backout_until = now + 3.0
             self.progress_ref = (dist_goal, now, gx, gy)
             self.get_logger().info(f'No progress for 6 s: escape waypoint at {math.degrees(ang):.0f} deg.')
         tx, ty = gx, gy

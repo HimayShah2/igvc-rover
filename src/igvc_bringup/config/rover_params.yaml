@@ -28,9 +28,9 @@
     # ----------------------------------------------------
     # Serial Bridge & IMU Hardware Interfaces
     # ----------------------------------------------------
-    motor_serial_port: "/dev/ttyESP32_MOTOR"
-    motor_baud_rate: 115200
-    imu_serial_port: "/dev/ttyESP32_IMU"
+    motor_port: "/dev/ttyESP32_MOTOR"
+    baud_rate: 115200
+    imu_port: "/dev/ttyESP32_IMU"
     imu_baud_rate: 115200
     serial_timeout_ms: 20
     bno085_i2c_bus: "/dev/i2c-1"      # RPi 5 Hardware I2C bus 1 (Pin 3 SDA, Pin 5 SCL)
@@ -51,9 +51,9 @@
     lidar_serial_port: "/dev/ttyRPLIDAR"
     lidar_baud_rate: 460800
     lidar_frame_id: "lidar_link"
-    lidar_min_range: 0.15            # meters
-    lidar_max_range: 12.0            # meters
-    cluster_gap_threshold: 0.25      # Euclidean distance threshold for clustering (meters)
+    min_range: 0.12                 # meters (lidar_obstacle_node; was 0.15 under an ignored key, kept node default 0.12)
+    max_range: 8.0                  # meters (lidar_obstacle_node; was 12.0 under an ignored key, kept effective 8.0)
+    gap_threshold: 0.25              # Euclidean distance threshold for clustering (meters)
     min_cluster_points: 3
     scan_fov_deg: 160.0              # Field of View (30.0 - 360.0 degrees)
     min_angle_deg: -80.0            # Min scan angle (degrees)
