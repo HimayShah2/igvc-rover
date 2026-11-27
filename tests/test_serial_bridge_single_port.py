@@ -1,0 +1,137 @@
+"""Single-link (Arduino Mega) mode of serial_bridge_node, driven through a pseudo-terminal that plays the Mega.
+
+Every frame type goes through the REAL bridge node: Mega -> Pi (0x01 encoder/E-stop, 0x02 arm feedback, 0x20 IMU, 0x03 battery voltage)
+and Pi -> Mega (0x10 cmd_vel, 0x11 arm command). Also checks resilience: garbage bytes, a bad checksum, an unknown id, a wrong length,
+and a frame split across two writes must not publish anything wrong or lose the next good frame.
+Needs a sourced ROS 2 Jazzy environment with the workspace built; skipped otherwise.
+"""
+import os
+import select
+import struct
+import time
+
+import pytest
+
+rclpy = pytest.importorskip('rclpy')
+pytest.importorskip('igvc_msgs.msg')
+pytest.importorskip('serial')
+
+from rclpy.executors import SingleThreadedExecutor            # noqa: E402
+from rclpy.node import Node                                    # noqa: E402
+from rclpy.qos import qos_profile_sensor_data                  # noqa: E402
+from geometry_msgs.msg import Twist                            # noqa: E402
+from sensor_msgs.msg import Imu                                # noqa: E402
+from std_msgs.msg import Float32                               # noqa: E402
+from igvc_msgs.msg import ArmCommand, ArmFeedback, EncoderState  # noqa: E402
+from igvc_control.serial_bridge_node import SerialBridgeNode, START_BYTE, compute_checksum  # noqa: E402
+
+
+def frame(msg_id: int, payload: bytes) -> bytes:
+    return bytes([START_BYTE, msg_id, len(payload)]) + payload + bytes([compute_checksum(msg_id, len(payload), payload)])
+
+
+def read_frames(fd, window_s=0.6):
+    """Collect every complete frame the bridge wrote to the Mega side of the pty."""
+    buf = bytearray()
+    t0 = time.time()
+    while time.time() - t0 < window_s:
+        r, _, _ = select.select([fd], [], [], 0.05)
+        if r:
+            buf.extend(os.read(fd, 4096))
+    frames = []
+    while len(buf) >= 4:
+        if buf[0] != START_BYTE:
+            buf.pop(0)
+            continue
+        n = buf[2]
+        if len(buf) < 4 + n:
+            break
+        mid, payload, cs = buf[1], bytes(buf[3:3 + n]), buf[3 + n]
+        del buf[:4 + n]
+        assert compute_checksum(mid, n, payload) == cs, 'the bridge sent a frame with a bad checksum'
+        frames.append((mid, payload))
+    return frames
+
+
+@pytest.fixture()
+def rig():
+    old_domain = os.environ.get('ROS_DOMAIN_ID')
+    os.environ['ROS_DOMAIN_ID'] = '87'                         # private domain: never collides with a running stack
+    master, slave = os.openpty()
+    name = os.ttyname(slave)
+    if rclpy.ok():                      # other test modules leave the global context initialised; they re-init on demand
+        rclpy.shutdown()
+    rclpy.init(args=['--ros-args', '-p', 'single_port:=true', '-p', f'port:={name}'])
+    bridge = SerialBridgeNode()
+    tester = Node('single_port_tester')
+    got = dict(enc=[], arm=[], imu=[], bat=[])
+    tester.create_subscription(EncoderState, '/encoder_state', lambda m: got['enc'].append(m), 10)
+    tester.create_subscription(ArmFeedback, '/arm_feedback', lambda m: got['arm'].append(m), 10)
+    tester.create_subscription(Imu, '/imu/data', lambda m: got['imu'].append(m), qos_profile_sensor_data)
+    tester.create_subscription(Float32, '/battery_voltage', lambda m: got['bat'].append(m), 10)
+    cmd_pub = tester.create_publisher(Twist, '/cmd_vel', 10)
+    arm_pub = tester.create_publisher(ArmCommand, '/arm_cmd', 10)
+    ex = SingleThreadedExecutor()
+    ex.add_node(bridge)
+    ex.add_node(tester)
+
+    def spin(seconds):
+        t0 = time.time()
+        while time.time() - t0 < seconds:
+            ex.spin_once(timeout_sec=0.02)
+
+    yield dict(master=master, spin=spin, got=got, cmd_pub=cmd_pub, arm_pub=arm_pub, bridge=bridge)
+    ex.shutdown()
+    bridge.destroy_node()
+    tester.destroy_node()
+    rclpy.shutdown()
+    os.close(master)
+    os.close(slave)
+    if old_domain is None:
+        os.environ.pop('ROS_DOMAIN_ID', None)
+    else:
+        os.environ['ROS_DOMAIN_ID'] = old_domain
+
+
+def test_mega_to_pi_all_frame_types(rig):
+    m, spin, got = rig['master'], rig['spin'], rig['got']
+    spin(1.0)                                                       # let discovery settle
+    enc = struct.pack('<6iIB', 0, 0, 0, 0, 0, 0, 5, 1)             # encoder-less: ticks zero, E-stop byte set
+    arm = struct.pack('<4fBf', 0.1, -0.2, 0.3, 0.4, 1, 0.55)
+    imu = struct.pack('<10f', 1.0, 0.0, 0.0, 0.0, 0.01, 0.02, 0.03, 0.0, 0.0, 9.81)
+    bat = struct.pack('<f', 11.7)
+    os.write(m, b'\x00\x13\xff')                                    # garbage before the first frame
+    os.write(m, frame(0x01, enc))
+    bad = bytearray(frame(0x03, bat)); bad[-1] ^= 0xFF
+    os.write(m, bytes(bad))                                         # bad checksum: must be dropped
+    os.write(m, frame(0x7F, b'abcd'))                               # unknown id: dropped
+    os.write(m, frame(0x03, b'\x00\x00'))                           # known id, wrong length: dropped
+    arm_frame = frame(0x02, arm)
+    os.write(m, arm_frame[:7]); spin(0.1); os.write(m, arm_frame[7:])   # one frame split across two writes
+    os.write(m, frame(0x20, imu))
+    os.write(m, frame(0x03, bat))
+    spin(1.0)
+
+    assert len(got['enc']) == 1 and got['enc'][0].estop is True and got['enc'][0].seq == 5 and list(got['enc'][0].ticks) == [0] * 6
+    assert len(got['arm']) == 1
+    assert all(abs(a - b) < 1e-5 for a, b in zip(got['arm'][0].joint_positions, [0.1, -0.2, 0.3, 0.4]))
+    assert got['arm'][0].gripper_state is True and abs(got['arm'][0].grip_current - 0.55) < 1e-5
+    assert len(got['imu']) == 1 and got['imu'][0].orientation.w == 1.0 and abs(got['imu'][0].linear_acceleration.z - 9.81) < 1e-4
+    assert len(got['bat']) == 1 and abs(got['bat'][0].data - 11.7) < 1e-4, 'only the good battery frame may be published'
+
+
+def test_pi_to_mega_commands(rig):
+    m, spin = rig['master'], rig['spin']
+    spin(1.0)
+    tw = Twist(); tw.linear.x = 0.3; tw.angular.z = -0.2
+    rig['cmd_pub'].publish(tw)
+    ac = ArmCommand(); ac.joint_angles = [0.5, 0.6, 0.7, 0.8]; ac.gripper_close = True
+    rig['arm_pub'].publish(ac)
+    spin(0.3)
+    frames = read_frames(m)
+    by_id = {mid: payload for mid, payload in frames}
+    assert 0x10 in by_id and 0x11 in by_id, f'frames seen: {[hex(i) for i, _ in frames]}'
+    v, w = struct.unpack('<ff', by_id[0x10])
+    assert abs(v - 0.3) < 1e-5 and abs(w + 0.2) < 1e-5
+    j0, j1, j2, j3, grip = struct.unpack('<ffffB', by_id[0x11])
+    assert all(abs(a - b) < 1e-5 for a, b in zip((j0, j1, j2, j3), (0.5, 0.6, 0.7, 0.8))) and grip == 1

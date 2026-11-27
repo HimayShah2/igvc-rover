@@ -11,13 +11,13 @@
 | :--- | :--- | :--- | :--- |
 | **Compute** | Jetson Orin Nano 8GB | **Raspberry Pi 5 (16GB RAM, aarch64)** | **NO CUDA / NO NVIDIA GPU**. All inference (YOLOv8-nano, OpenCV) runs on 4-core Cortex-A76 CPU or optional NPU (Hailo-8L). Never write CUDA/TensorRT code. |
 | **OS & Middleware** | Ubuntu 22.04 / Humble | **Ubuntu 24.04.5 LTS (Noble Numbat) / ROS 2 Jazzy Jalisco** | Python 3.12 default (NO `distutils`). ROS 2 Jazzy packages only (`ros-jazzy-*`). Use `ament_python` and `ament_cmake`. |
-| **Microcontroller (Low-level)** | STM32G474RE | **Multiple ESP32-WROOM-32** (USB-Serial) | Dual-core Tensilica Xtensa @ 240MHz. 520KB SRAM. GPIO34-39 are INPUT-ONLY (no PWM). Arduino Core 3.x / FreeRTOS. No `analogWrite` (use `ledcWrite`). |
-| **IMU** | BNO085 breakout | **BNO085 9-DOF** (I2C interface) | Connected via I2C to dedicated ESP32 IMU Bridge (Address: `0x4A`, ALT: `0x4B`). Onboard Sensor Hub fusion outputs stable quaternions. |
+| **Microcontroller (Low-level)** | STM32G474RE | **One Arduino Mega 2560** (ATmega2560, USB-Serial) replacing the ESP32 boards (decision 2026-11-27; migration in progress, firmware not yet bench-verified) | 16 MHz AVR, **8 KB SRAM** (no dynamic allocation, small buffers), 5 V logic, 54 digital pins (15 PWM), 16 analog inputs (10-bit), 4 hardware UARTs, I2C on pins 20/21. Default `analogWrite` is 490/980 Hz: the 20 kHz motor PWM needs timer register setup. The Servo library takes Timer5 (pins 44-46 lose `analogWrite`). |
+| **IMU** | BNO085 breakout | **BNO085 9-DOF** (I2C interface) | Planned on the Mega's I2C (SDA 20, SCL 21; address `0x4A`, ALT `0x4B`). UNVERIFIED: confirm the breakout is 5 V-tolerant on I2C (else level-shift) and that the BNO085 library fits in 8 KB SRAM (fallback: a small separate IMU board). Onboard Sensor Hub fusion outputs stable quaternions. |
 | **LiDAR** | RPLiDAR (C1/M1/R2) | **RPLiDAR C1/M1/R2** (USB direct to RPi 5) | 2D 360° laser rangefinder. Appears as `/dev/ttyUSB*` (udev aliased to `/dev/rplidar`). |
 | **Camera** | Chassis camera | **To Be Procured** (RPi Camera Module 3 Wide recommended) | Currently simulated or USB webcam stub. Procure 102° Wide FoV CSI-2 cam to prevent USB bus saturation. |
 | **Motors** | 6× RMCS-5030 Planetary | 6× RMCS-5030 Planetary Geared DC | 12V, 60 RPM no-load, 40 kgf·cm rated, **39,524 CPR** quadrature encoder on output shaft. |
-| **Motor Drivers** | 3× BTS7960 Dual H-Bridge | 3× BTS7960 (43A peak/channel) | 6 channels driven by ESP32 PWM (20 kHz frequency). |
-| **Arm Servos** | 5× MG996R Digital Servos | 5× MG996R (4-DOF serial arm + 3-finger gripper) | Driven by 50 Hz PWM from ESP32. Separate 5V/6V buck converter rail. |
+| **Motor Drivers** | 3× BTS7960 Dual H-Bridge | 3× BTS7960 (43A peak/channel) | 6 channels driven by Mega PWM (20 kHz target, needs timer setup). |
+| **Arm Servos** | 5× MG996R Digital Servos | 5× MG996R (4-DOF serial arm + 3-finger gripper) | Driven by 50 Hz PWM from the Mega (Servo library). Separate 5V/6V buck converter rail. |
 | **Drive Kinematics** | Rocker-Bogie 6WD | Rocker-Bogie 6-Wheel Skid-Steer | Skid-steer lateral scrub causes wheel odometry heading drift. **IMU is the SOLE heading authority**. Wheel encoders provide distance only. |
 
 ---
@@ -26,9 +26,9 @@
 
 ### Rule A: Never Hallucinate Hardware or Runtimes
 1. **RPi 5 has NO GPU**: Never write `device="cuda"`, `torch.cuda.is_available()`, or TensorRT pipelines. YOLOv8 must run with PyTorch CPU or ONNX Runtime CPU (`yolov8n.onnx` or `yolov8n_ncnn_model`).
-2. **ESP32 is NOT Linux**: Do not write POSIX threads, file I/O, or ROS 2 client libraries expecting full Linux OS on ESP32. ESP32 runs bare-metal FreeRTOS/Arduino.
-3. **GPIO34 to GPIO39 on ESP32 are strictly INPUT-ONLY**: Never use them for motor PWM or servo signals.
-4. **No `analogWrite()` on ESP32**: Use ESP32 LEDC PWM API: `ledcAttach(pin, freq, resolution)` and `ledcWrite(pin, duty)`.
+2. **The Mega is NOT Linux**: Do not write POSIX threads, file I/O, or ROS 2 client libraries for it. It is a bare-metal 8-bit AVR with 8 KB SRAM: no dynamic allocation, no large buffers. (The retired ESP32 boards were bare-metal FreeRTOS/Arduino.)
+3. **Mega pins are 5 V logic and drive only signal inputs** (BTS7960 inputs, servo signal lines, divider into an analog pin); never power a load from a pin. Do not feed 3.3 V-only parts without level shifting. (Retired ESP32 rule: GPIO34-39 were input-only.)
+4. **Mega PWM**: `analogWrite()` exists but runs at 490/980 Hz; use timer registers for 20 kHz on the motor pins and keep motor PWM off pins 44-46 while the Servo library is used. (Retired ESP32 rule: use `ledcAttach`/`ledcWrite`.)
 5. **No `distutils` in Python 3.12**: Ubuntu 24.04 uses Python 3.12 where `distutils` is completely removed. Always use `setuptools`.
 
 ### Rule B: ROS 2 Jazzy Strict Syntax Guardrails
@@ -88,6 +88,7 @@ All nodes must communicate using these precise topic names and types. No unautho
 | `/odometry/filtered_own` | `nav_msgs/msg/Odometry` | `pose_estimator_node` | downstream EKF / diagnostics | 50 Hz | Fused 2D pose + twist with covariances |
 | `/speed_limit` | `std_msgs/msg/Float32` | `task_state_machine_node` | `local_planner_node` | Event | Active speed cap in m/s (`<= 0` means no limit) |
 | `/target_heading` | `geometry_msgs/msg/Vector3` | `task_state_machine_node` (parking) / test harness | `local_planner_node` | Event, latched | Final heading wanted at a waypoint: `x`,`y` = the waypoint it applies to, `z` = yaw (rad, odom frame). The planner turns on the spot to it once inside the goal tolerance. Absent/other waypoints = no heading requirement |
+| `/battery_voltage` | `std_msgs/msg/Float32` | `serial_bridge_node` (Mega frame `0x03`) / `simulated_esp32_bridge` | `pose_estimator_node` | 5 Hz | Battery voltage in V for the motor-model speed estimate (resistor divider into a Mega analog pin on the real rover). Subscribed only when `speed_source` is not `encoders` |
 
 ---
 
@@ -134,7 +135,7 @@ Frame layout: `[0xAA] [MSG_ID] [LEN] [PAYLOAD...] [CHECKSUM]`
 - `CHECKSUM` = 1 byte: XOR of `MSG_ID ^ LEN ^ PAYLOAD[0] ^ ... ^ PAYLOAD[LEN-1]`
 
 ### Heartbeat & Failsafe:
-The ESP32 firmware **MUST** implement a 500ms watchdog on `0x10` (`/cmd_vel`). If no valid motion packet is received within 500ms, the ESP32 automatically sets all 6 motor PWM outputs to 0 (neutral brake).
+The low-level firmware (Mega; previously the ESP32 motor board) **MUST** implement a 500ms watchdog on `0x10` (`/cmd_vel`). If no valid motion packet is received within 500ms, the ESP32 automatically sets all 6 motor PWM outputs to 0 (neutral brake).
 
 ---
 

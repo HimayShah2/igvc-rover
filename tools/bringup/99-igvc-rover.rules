@@ -26,3 +26,9 @@ SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", ATTRS{seria
 
 # Board 6: Auxiliary / Bench Spare (open question)
 SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", ATTRS{serial}=="REPLACE_WITH_ESP32_AUX_SERIAL", SYMLINK+="esp32_aux", MODE="0666", GROUP="dialout"
+
+# Arduino Mega 2560 R3 (official, ATmega16U2 USB bridge): the ONE low-level controller replacing both ESP32 boards.
+# Motors + arm servos + BNO085 + battery voltage all travel over this single link (serial_bridge_node single_port:=true).
+SUBSYSTEM=="tty", ATTRS{idVendor}=="2341", ATTRS{idProduct}=="0042", SYMLINK+="ttyMEGA", MODE="0666", GROUP="dialout"
+# A clone with a CH340 USB bridge shows up as 1a86:7523 with no serial number: pin it by USB port instead, e.g.
+#   SUBSYSTEM=="tty", KERNELS=="<usb-port-path from udevadm info -a -n /dev/ttyUSB0>", SYMLINK+="ttyMEGA", MODE="0666", GROUP="dialout"
