@@ -177,6 +177,12 @@ fi
 source "$WORKSPACE_DIR/install/setup.bash"
 set -u
 
+# Gazebo Harmonic's Qt/Ogre2 GUI segfaults under a Wayland session on this machine (Intel Arrow Lake); XWayland (xcb) works.
+# Do not combine with --software-gl unless the GPU driver itself fails: llvmpipe crashes at render-engine load here.
+if [ -z "${QT_QPA_PLATFORM:-}" ] && [ -n "${WAYLAND_DISPLAY:-}" ]; then
+    export QT_QPA_PLATFORM=xcb
+fi
+
 if [ "$SOFTWARE_GL" = true ]; then
     export GALLIUM_DRIVER=llvmpipe
     export LIBGL_ALWAYS_SOFTWARE=1
