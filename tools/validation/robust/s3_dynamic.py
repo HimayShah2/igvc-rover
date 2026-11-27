@@ -121,9 +121,12 @@ class Mover:
         self.running = False
 
 
-def run_case(name, patrols, start, goal, timeout_s):
+def run_case(name, patrols, start, goal, timeout_s, idx=0):
     world = make_world(patrols, name)
     log_dir = os.environ.get('S3_LOGS')
+    if log_dir:
+        log_dir = os.path.join(log_dir, '%02d_%s' % (idx, re.sub(r'[^a-z0-9]+', '_', name.lower()).strip('_')))
+        os.makedirs(log_dir, exist_ok=True)
     sim = Sim(stack=True, log_dir=log_dir, world_file=world)
     res = None
     try:
@@ -193,9 +196,9 @@ def run_case(name, patrols, start, goal, timeout_s):
 
 def main():
     only = sys.argv[1:]; out = []
-    for name, patrols, start, goal, tmo in CASES:
+    for idx, (name, patrols, start, goal, tmo) in enumerate(CASES):
         if only and not any(o in name for o in only): continue
-        r = run_case(name, patrols, start, goal, tmo)
+        r = run_case(name, patrols, start, goal, tmo, idx)
         out.append(r)
         print(f"[{'PASS' if r['passed'] else 'FAIL'}] {name}: reached={r['reached']} err={r['final_err']:.2f} "
               f"clr={r['min_clearance']:.2f}({r['clr_obstacle']}) waited={r['waited_s']:.1f}s resumed={r['resumed']} "

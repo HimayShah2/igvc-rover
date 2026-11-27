@@ -69,7 +69,11 @@ def generate_launch_description():
         output='screen',
         parameters=[
             LaunchConfiguration('params_file'),
-            {'enable_imu_serial': PythonExpression(["'", LaunchConfiguration('imu_source'), "' == 'serial'"])}
+            {
+                'single_port': True,
+                'port': '/dev/ttyMEGA',
+                'enable_imu_serial': PythonExpression(["'", LaunchConfiguration('imu_source'), "' == 'serial'"]),
+            }
         ],
         respawn=True,
         respawn_delay=2.0

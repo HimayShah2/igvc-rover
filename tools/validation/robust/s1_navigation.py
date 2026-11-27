@@ -31,6 +31,7 @@ def main():
         sim.start(); time.sleep(4); n = Rc(sim.gt); n.spin_for(2)
         for name, (sx, sy, syaw), (gx, gy), tol, lat in CASES:
             if only and not any(o in name for o in only): continue
+            print(f'CASE_START {name} {time.time():.3f}', flush=True)
             n.teleport(sx, sy, syaw); n.wait_sim(1.0)
             m = n.drive_to(gx, gy, timeout_s=90, tol=tol, line_from=(sx, sy))
             n.wait_sim(1.0)

@@ -354,7 +354,7 @@ class GroundControlStationNode(Node):
     def slip_cb(self, msg: SlipRatio):
         with self.state_lock:
             self.telemetry['slip'] = {
-                'ratio': round(float(msg.slip_ratio), 3),
+                'ratio': round(float(msg.ratio), 3),
                 'traction_loss': bool(msg.traction_loss)
             }
 
@@ -411,9 +411,9 @@ class GroundControlStationNode(Node):
     def arm_cb(self, msg: ArmFeedback):
         with self.state_lock:
             self.telemetry['arm'] = {
-                'joints': [round(j, 3) for j in msg.joint_angles],
+                'joints': [round(j, 3) for j in msg.joint_positions],
                 'gripper': int(msg.gripper_state),
-                'current': round(float(msg.gripper_current), 2)
+                'current': round(float(msg.grip_current), 2)
             }
 
     def map_cb(self, msg: OccupancyGrid):
@@ -483,11 +483,11 @@ class GroundControlStationNode(Node):
             cmd.gripper_close = False
             self.log_event("Arm moving to stowed travel posture.", "INFO")
         elif action == 'open':
-            cmd.joint_angles = list(self.telemetry['arm']['joint_positions'][:4])
+            cmd.joint_angles = list(self.telemetry['arm']['joints'][:4])
             cmd.gripper_close = False
             self.log_event("Gripper opened.", "INFO")
         elif action == 'close':
-            cmd.joint_angles = list(self.telemetry['arm']['joint_positions'][:4])
+            cmd.joint_angles = list(self.telemetry['arm']['joints'][:4])
             cmd.gripper_close = True
             self.log_event("Gripper closed.", "INFO")
         self.arm_pub.publish(cmd)
