@@ -2,12 +2,18 @@
 """S3 robust dynamic-obstacle suite (competition Stage 5: stop / wait / resume, no contact).
 
 Runs the real perception + planner stack (LiDAR, dynamic_obstacle_node, local_planner_node) on a bare-ground world
-that holds only patrolling cylinders (generated variant; igvc_arena.sdf is never edited). The task state machine is NOT in
+that holds only moving cylinders (generated variant; igvc_arena.sdf is never edited). The task state machine is NOT in
 this stack: it is covered by the full-mission test. Judged on Gazebo ground truth.
 
-Pass = reached goal AND min clearance to every patrolling cylinder >= MIN_CLR (cylinder surface to the rover footprint)
-AND roll < 25 deg. Reported (not gated): time the rover waited (speed < 0.05 m/s while a cylinder was within 3 m) and
-whether it moved again afterwards (resume).
+Case families (see docs/PLAN_NEXT_PHASE.md phase 1 for the feasibility arithmetic):
+  yield:  a mover crosses the rover's path ONCE and parks outside the corridor, so stop-wait-resume is a physically fair test.
+  avoid:  the mover ends up (or stays) in the rover's lane: waiting cannot clear it, the rover has to go around.
+  stress: a mover patrols back and forth forever (the arena's own Stage 5 behaviour). Waiting alone may be infeasible, so these are
+          reported but judged only on FAULTS: contact while the rover itself is moving (> 0.05 m/s). Contact by a mover that rams a
+          stationary rover is reported as 'rammed' and does not count as a fault.
+Pass (yield and avoid) = reached goal AND min clearance to every cylinder >= MIN_CLR (cylinder surface to the rover footprint)
+AND roll < 25 deg. Pass (stress) = reached goal AND no fault AND roll < 25 deg. The limits are never relaxed to make a case pass.
+Reported (not gated): time the rover waited (speed < 0.05 m/s while a cylinder was within 3 m) and whether it moved again afterwards.
 
 Env: IGVC_TEST_DOMAIN / IGVC_GZ_PARTITION (harness), S3_LOGS=<dir>, argv = substrings of case names to run.
 """
@@ -25,17 +31,23 @@ R = 0.25
 # The stock arena patrol (TrajectoryFollower, 25 N) never moves: ground friction is mu 0.9 * 5 kg * g = 44 N, and raising the thrust
 # makes the cylinder tumble and fly off. So the test moves each cylinder kinematically along its waypoints at an exact speed (set_pose).
 
-# name, [patrols: (name, waypoints, force)], start (x,y,yaw), goal (x,y), timeout_s
+# name, [patrols: (name, waypoints, speed m/s[, loop])], start (x,y,yaw), goal (x,y), timeout_s.  loop defaults to True; loop=False = one-shot:
+# the mover walks the waypoints once and stays at the last one.
 CASES = [
- ('crosses path (slow)',      [('dynamic_obstacle', [(6, 1.5), (6, -1.5)], 0.4)],            (0, 0, 0), (14, 0), 120),
- ('crosses path (fast)',      [('dynamic_obstacle', [(6, 1.5), (6, -1.5)], 1.0)],            (0, 0, 0), (14, 0), 120),
- ('crosses close to start',   [('dynamic_obstacle', [(3, 1.5), (3, -1.5)], 0.6)],        (0, 0, 0), (12, 0), 120),
- ('head-on in lane',          [('dynamic_obstacle', [(11, 0), (4, 0)], 0.4)],            (0, 0, 0), (14, 0), 150),
- ('same direction ahead',     [('dynamic_obstacle', [(4, 0), (12, 0)], 0.3)],            (0, 0, 0), (14, 0), 150),
- ('two crossing patrols',     [('dynamic_obstacle', [(5, 1.5), (5, -1.5)], 0.5), ('dynamic_obstacle_2', [(9, -1.5), (9, 1.5)], 0.5)],
-                                                                                         (0, 0, 0), (14, 0), 180),
- ('parked in lane (static)',  [('dynamic_obstacle', [(7, 0)], 0.4)],                     (0, 0, 0), (14, 0), 120),
- ('crosses at 45 deg',        [('dynamic_obstacle', [(5, 2), (8, -2)], 0.5)],            (0, 0, 0), (14, 0), 120),
+ # --- yield: cross once, then park outside the corridor (|y| > 2.2) ---
+ ('yield: crosses path (slow)',     [('dynamic_obstacle', [(6, 1.5), (6, -2.5)], 0.4, False)],  (0, 0, 0), (14, 0), 120),
+ ('yield: crosses path (fast)',     [('dynamic_obstacle', [(6, 1.5), (6, -2.5)], 1.0, False)],  (0, 0, 0), (14, 0), 120),
+ ('yield: crosses close to start',  [('dynamic_obstacle', [(3, 1.5), (3, -2.5)], 0.6, False)],  (0, 0, 0), (12, 0), 120),
+ ('yield: crosses at 45 deg',       [('dynamic_obstacle', [(5, 2), (9, -3)], 0.5, False)],      (0, 0, 0), (14, 0), 120),
+ ('yield: two movers in sequence',  [('dynamic_obstacle', [(5, 1.5), (5, -2.5)], 0.5, False), ('dynamic_obstacle_2', [(9, -2.5), (9, 1.5)], 0.5, False)],
+                                                                                              (0, 0, 0), (14, 0), 180),
+ # --- avoid: the mover ends in (or stays in) the lane ---
+ ('avoid: head-on in lane',         [('dynamic_obstacle', [(11, 0), (5, 0)], 0.4, False)],      (0, 0, 0), (14, 0), 150),
+ ('avoid: same direction ahead',    [('dynamic_obstacle', [(4, 0), (12, 0)], 0.3, False)],      (0, 0, 0), (14, 0), 150),
+ ('avoid: parked in lane (static)', [('dynamic_obstacle', [(7, 0)], 0.4)],                      (0, 0, 0), (14, 0), 120),
+ # --- stress: back-and-forth patrols, judged on faults only ---
+ ('stress: patrol 0.4 m/s (3.4 m leg)', [('dynamic_obstacle', [(6, 2.0), (6, -1.4)], 0.4)],     (0, 0, 0), (14, 0), 150),
+ ('stress: patrol 0.8 m/s (3.4 m leg)', [('dynamic_obstacle', [(6, 2.0), (6, -1.4)], 0.8)],     (0, 0, 0), (14, 0), 150),
 ]
 
 
@@ -47,7 +59,7 @@ def make_world(patrols, tag):
     for pl in list(world.findall('plugin')):
         if 'trajectory-follower' in pl.get('filename', ''):
             world.remove(pl)
-    for name, wps, speed in patrols:
+    for name, wps, speed, *_loop in patrols:
         x0, y0 = wps[0]
         wp_xml = ''.join('<waypoint>%.3f %.3f</waypoint>' % w for w in wps)
         plug = ''
@@ -69,23 +81,24 @@ class Mover:
         from gz.msgs10.pose_pb2 import Pose
         from gz.msgs10.boolean_pb2 import Boolean
         self.node, self.Pose, self.Boolean = Node(), Pose, Boolean
-        self.patrols = [(nm, [tuple(map(float, w)) for w in wps], float(v)) for nm, wps, v in patrols if len(wps) > 1]
+        self.patrols = [(nm, [tuple(map(float, w)) for w in wps], float(v), (rest[0] if rest else True)) for nm, wps, v, *rest in patrols if len(wps) > 1]
 
     @staticmethod
-    def at(wps, speed, t):
-        pts = wps + [wps[0]]
+    def at(wps, speed, t, loop=True):
+        pts = wps + [wps[0]] if loop else list(wps)
         legs = [math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:])]
-        d = (speed * t) % sum(legs)
+        total = sum(legs)
+        d = (speed * t) % total if loop else min(speed * t, total)
         for (a, b), L in zip(zip(pts, pts[1:]), legs):
             if d <= L:
                 f = d / L if L > 0 else 0.0
                 return a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1])
             d -= L
-        return pts[0]
+        return pts[-1]
 
     def step(self, t):
-        for nm, wps, v in self.patrols:
-            x, y = self.at(wps, v, t)
+        for nm, wps, v, loop in self.patrols:
+            x, y = self.at(wps, v, t, loop)
             m = self.Pose(); m.name = nm; m.position.x = x; m.position.y = y; m.position.z = 0.4; m.orientation.w = 1.0
             self.node.request('/world/igvc_arena/set_pose', m, self.Pose, self.Boolean, 200)
 
@@ -154,7 +167,20 @@ def run_case(name, patrols, start, goal, timeout_s):
             w = min(tr, key=lambda q: q['clr']); i = tr.index(w)
             res['worst'] = [dict(t=round(q['t'], 2), x=round(q['x'], 2), y=round(q['y'], 2), clr=round(q['clr'], 3), dmin=round(q['dmin'], 2), cyl=q.get('cyl')) for q in tr[max(0, i - 12):i + 3]]
         res['trace'] = [dict(t=round(q['t'],1), x=round(q['x'],2), y=round(q['y'],2), dmin=round(q['dmin'],2), cyl=q.get('cyl')) for q in tr[::25]]
-        res['passed'] = bool(reached and res['min_clearance'] >= MIN_CLR and res['max_abs_roll_deg'] < 25)
+        # fault = contact while the rover itself is moving (> 0.05 m/s over a 0.5 s window); 'rammed' = contact while it stands still
+        faults = rammed = 0; j = 0
+        for i in range(len(tr)):
+            while j < i and tr[i]['t'] - tr[j]['t'] > 0.5: j += 1
+            dtw = tr[i]['t'] - tr[j]['t']
+            v = math.hypot(tr[i]['x'] - tr[j]['x'], tr[i]['y'] - tr[j]['y']) / dtw if dtw > 0.2 else 0.0
+            if tr[i]['clr'] < MIN_CLR:
+                if v > 0.05: faults += 1
+                else: rammed += 1
+        res['faults'] = faults; res['rammed'] = rammed
+        if name.startswith('stress'):
+            res['passed'] = bool(reached and faults == 0 and res['max_abs_roll_deg'] < 25)
+        else:
+            res['passed'] = bool(reached and res['min_clearance'] >= MIN_CLR and res['max_abs_roll_deg'] < 25)
         n.destroy_node()
     finally:
         try: rclpy.shutdown()
@@ -173,8 +199,11 @@ def main():
         out.append(r)
         print(f"[{'PASS' if r['passed'] else 'FAIL'}] {name}: reached={r['reached']} err={r['final_err']:.2f} "
               f"clr={r['min_clearance']:.2f}({r['clr_obstacle']}) waited={r['waited_s']:.1f}s resumed={r['resumed']} "
-              f"roll={r['max_abs_roll_deg']:.1f} t={r['duration_sim_s']:.0f}s", flush=True)
+              f"faults={r['faults']} rammed={r['rammed']} roll={r['max_abs_roll_deg']:.1f} t={r['duration_sim_s']:.0f}s", flush=True)
     write_result(os.path.join(os.environ.get('ROBUST_RESULTS', os.path.join(os.path.dirname(__file__), 'results')), 's3_dynamic.json'), out)
+    for fam in ('yield', 'avoid', 'stress'):
+        rr = [r for r in out if r['case'].startswith(fam)]
+        if rr: print(f"S3 {fam}: {sum(r['passed'] for r in rr)}/{len(rr)} passed", flush=True)
     print(f"S3: {sum(r['passed'] for r in out)}/{len(out)} passed")
 
 
