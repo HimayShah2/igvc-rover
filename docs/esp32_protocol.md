@@ -124,7 +124,10 @@ Mega -> Pi: 50 x 33 + 10 x 25 + 100 x 44 + 5 x 8 = 6,340 B/s against 11,520 B/s 
 ### 4.3 Receive rules (verified by `tests/test_serial_bridge_single_port.py`)
 The bridge drops, without publishing and without losing the next good frame: bytes before a start byte, a frame with a bad checksum, an unknown MSG_ID, a known MSG_ID with the wrong length, and it reassembles a frame split across reads.
 
-### 4.4 Safety on the Mega (to be implemented in firmware and bench-tested; NOT verified)
+### 4.4 Safety on the Mega (implemented in `firmware/mega_controller`, compiles; behaviour NOT verified on a board)
 * 500 ms watchdog on `0x10`: no valid frame in 500 ms drives every motor PWM to 0.
 * Hardware E-stop input (normally closed, active-low with pull-up on a digital pin): pressed -> all PWM 0 and `estop_active = 1` in `0x01`.
 * The Mega has 8 KB SRAM and 5 V logic; see CLAUDE.md section 1 for the constraints (timer PWM at 20 kHz, Servo library timer, BNO085 logic level and library size).
+
+### 4.5 Firmware and tests
+`firmware/mega_controller` (PlatformIO, `megaatmega2560`) implements this section. Its frame layer (`include/protocol.h`) is tested against the Python bridge on the host by `tests/test_mega_firmware_protocol.py`. Timing, PWM, watchdog, E-stop, servos and the BNO085 are bench items (see the firmware README).
