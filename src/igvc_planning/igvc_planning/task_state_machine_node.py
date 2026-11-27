@@ -1,8 +1,13 @@
+import base64
+import json
 import math
+import re
 import rclpy
 from rclpy.node import Node
+from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy
 from enum import Enum
 from geometry_msgs.msg import PoseStamped, Twist
+from std_msgs.msg import Float32
 from igvc_msgs.msg import ObstacleList, SlipRatio, ArmCommand, ArmFeedback, QRDetection
 from igvc_msgs.srv import SolveIK
 
@@ -42,26 +47,61 @@ class TaskStateMachineNode(Node):
         self.state = CompetitionState.INIT
         self.current_waypoint_idx = 0
 
+        self.declare_parameter('waypoints_json', '')
+        self.declare_parameter('max_stop_dist_m', 0.90)
+        self.declare_parameter('max_signal_dist_m', 3.0)
+        self.declare_parameter('max_arrow_dist_m', 2.0)
+        self.declare_parameter('max_speed_dist_m', 2.5)
+        self.declare_parameter('min_sign_dist_m', 0.35)
+        self.declare_parameter('sign_confirm_count', 2)
+        self.declare_parameter('sign_confirm_window_s', 0.8)
+        self.declare_parameter('amber_slow_ticks', 10)
+        self.declare_parameter('amber_slow_speed_mps', 0.20)
+        self.declare_parameter('decision_wait_only', True)
+        self.declare_parameter('enable_dynamic_stop', True)
+
+        self.max_stop_dist_m = float(self.get_parameter('max_stop_dist_m').value)
+        self.max_signal_dist_m = float(self.get_parameter('max_signal_dist_m').value)
+        self.max_arrow_dist_m = float(self.get_parameter('max_arrow_dist_m').value)
+        self.max_speed_dist_m = float(self.get_parameter('max_speed_dist_m').value)
+        self.min_sign_dist_m = float(self.get_parameter('min_sign_dist_m').value)
+        self.sign_confirm_count = int(self.get_parameter('sign_confirm_count').value)
+        self.sign_confirm_window_s = float(self.get_parameter('sign_confirm_window_s').value)
+        self.amber_slow_ticks = int(self.get_parameter('amber_slow_ticks').value)
+        self.amber_slow_speed_mps = float(self.get_parameter('amber_slow_speed_mps').value)
+        self.decision_wait_only = bool(self.get_parameter('decision_wait_only').value)
+        self.enable_dynamic_stop = bool(self.get_parameter('enable_dynamic_stop').value)
+
         # Base nominal course waypoints aligned with 3D Carpet & Two-Tape Boundary Path
-        self.waypoints = [
-            (6.0, 0.0, "CP1: Carpet Straight End / Left Turn"),
-            (12.5, 3.2, "CP2: Carpet Turn End / Two-Tape Entry"),
-            (15.5, 3.2, "CP2b: Two-Tape Straight End / Right Turn"),
-            (18.5, -2.5, "CP3: Terrain Ramp Entry"),
-            (28.4, 4.1, "CP4: Decision Zone Entry"),
-            (35.0, 0.0, "CP5: Payload Station"),
-            (42.0, -5.0, "CP6: Parking Bay"),
-            (0.0, 0.0, "CP0: Return Home Origin"),
-        ]
+        wp_json = str(self.get_parameter('waypoints_json').value).strip()
+        if wp_json.startswith('b64:'):
+            wp_json = base64.b64decode(wp_json[4:].strip()).decode('utf-8')
+        elif wp_json.startswith('json:'):
+            wp_json = wp_json[5:].strip()
+        if wp_json:
+            self.waypoints = [tuple(w) for w in json.loads(wp_json)]
+        else:
+            self.waypoints = [
+                (6.0, 0.0, "CP1: Carpet Straight End / Left Turn"),
+                (12.5, 3.2, "CP2: Carpet Turn End / Two-Tape Entry"),
+                (15.5, 3.2, "CP2b: Two-Tape Straight End / Right Turn"),
+                (18.5, -2.5, "CP3: Terrain Ramp Entry"),
+                (25.95, 4.1, "CP4: Decision Zone Entry"),
+                (35.0, 0.0, "CP5: Payload Station"),
+                (42.0, -5.0, "CP6: Parking Bay"),
+                (0.0, 0.0, "CP0: Return Home Origin"),
+            ]
 
         # Alternative decision branches (Section 4.5)
         self.branch_left_waypoints = [
-            (31.0, 6.0, "Branch Left A"),
-            (35.0, 0.0, "Payload Station Rejoin"),
+            (29.0, 5.8, "Branch Left A Entry"),
+            (37.0, 5.8, "Branch Left A"),
+            (38.0, 0.0, "Rejoin Course"),
         ]
         self.branch_right_waypoints = [
-            (31.0, 2.0, "Branch Right B"),
-            (35.0, 0.0, "Payload Station Rejoin"),
+            (29.0, 2.4, "Branch Right B Entry"),
+            (37.0, 2.4, "Branch Right B"),
+            (38.0, 0.0, "Rejoin Course"),
         ]
 
         self.current_pose = None
@@ -72,6 +112,7 @@ class TaskStateMachineNode(Node):
         self.decode_attempts = 0
         self.max_decode_attempts = 5
         self.decision_made = False
+        self.pending_decision_branch = None
 
         # Grasp state machine sub-counter
         self.grasp_substep = 0
@@ -81,11 +122,22 @@ class TaskStateMachineNode(Node):
         self.traffic_stop = False
         self.traffic_stop_timer = 0
         self.stop_cooldown = 0
+        self.amber_slow_timer = 0
+        self.arrow_cooldown = 0
+        self.active_speed_limit = 0.0
+        self._last_sign_tag = None
+        self._last_sign_time = 0.0
+        self._sign_streak = 0
+        self._wp_repub_tick = 0
 
         # Publishers
         self.wp_pub = self.create_publisher(PoseStamped, '/target_waypoint', 10)
         self.cmd_pub = self.create_publisher(Twist, '/cmd_vel', 10)
         self.arm_pub = self.create_publisher(ArmCommand, '/arm_cmd', 10)
+        # latched: a planner that starts (or finishes discovery) after the sign was read still gets the active cap
+        limit_qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self.speed_limit_pub = self.create_publisher(Float32, '/speed_limit', limit_qos)
+        self._publish_speed_limit(0.0)           # a fresh run starts uncapped (clears a cap latched by an earlier run)
 
         # Subscribers
         self.pose_sub = self.create_subscription(PoseStamped, '/pose', self.pose_cb, 10)
@@ -105,7 +157,7 @@ class TaskStateMachineNode(Node):
         self.current_pose = msg
 
     def dyn_cb(self, msg: ObstacleList):
-        self.dynamic_active = (len(msg.obstacles) > 0)
+        self.dynamic_active = self.enable_dynamic_stop and (len(msg.obstacles) > 0)
 
     def slip_cb(self, msg: SlipRatio):
         if msg.traction_loss and self.state == CompetitionState.NAVIGATE:
@@ -115,42 +167,159 @@ class TaskStateMachineNode(Node):
     def arm_cb(self, msg: ArmFeedback):
         pass
 
+    def _publish_speed_limit(self, limit_mps: float):
+        self.active_speed_limit = float(limit_mps)
+        msg = Float32()
+        msg.data = self.active_speed_limit
+        self.speed_limit_pub.publish(msg)
+
+    def _publish_hold_waypoint(self):
+        if self.current_pose is None:
+            return
+        wp = PoseStamped()
+        wp.header.stamp = self.get_clock().now().to_msg()
+        wp.header.frame_id = 'odom'
+        wp.pose = self.current_pose.pose
+        self.wp_pub.publish(wp)
+
+    def _pose_yaw(self) -> float:
+        if self.current_pose is None:
+            return 0.0
+        q = self.current_pose.pose.orientation
+        return math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+
+    def _confirm_sign_streak(self, tag: str) -> bool:
+        now_s = self.get_clock().now().nanoseconds * 1e-9
+        if tag == self._last_sign_tag and (now_s - self._last_sign_time) <= self.sign_confirm_window_s:
+            self._sign_streak += 1
+        else:
+            self._last_sign_tag = tag
+            self._sign_streak = 1
+        self._last_sign_time = now_s
+        return self._sign_streak >= self.sign_confirm_count
+
+    def _in_action_range(self, dist_m: float, max_dist_m: float) -> bool:
+        if dist_m <= 0.0:
+            return True  # distance unspecified (e.g. direct topic injection)
+        return self.min_sign_dist_m <= dist_m <= max_dist_m
+
     def qr_cb(self, msg: QRDetection):
-        tag = msg.tag_id.upper()
+        tag = msg.tag_id.strip().upper()
+        dist_m = float(msg.x)
+
+        # Handle Decision Zone Route Selection (PoC Task 4 & Finale Task 4)
+        tokens = set(re.split(r'[^A-Z0-9]+', tag))
+        is_arrow = 'ARROW' in tokens             # ARROW_LEFT / ARROW_RIGHT are traffic signs, never decision-zone branch tags
+        is_left = (not is_arrow) and (tag == '1' or 'LEFT' in tokens or 'BRANCH_A' in tag)
+        is_right = (not is_arrow) and (tag == '2' or 'RIGHT' in tokens or 'BRANCH_B' in tag)
+        if not self.decision_made and (is_left != is_right):
+            if self.state == CompetitionState.DECISION_ZONE:
+                self._apply_decision_branch('LEFT' if is_left else 'RIGHT', tag)
+                return
+            self.pending_decision_branch = ('LEFT' if is_left else 'RIGHT', tag)
+            return
+
+        if self.state == CompetitionState.DECISION_ZONE and not self.decision_made:
+            self.get_logger().warn(f'Decision Zone: ignoring unrecognized/ambiguous tag "{tag}"')
+            return
 
         # Handle Traffic Rule Compliance (PoC Task 4 & Finale Task 2)
+        is_sign = any(k in tag for k in ('STOP', 'RED', 'AMBER', 'GREEN', 'SPEED_LIMIT', 'ARROW_LEFT', 'ARROW_RIGHT'))
+        if not is_sign:
+            return
+
+        if not self._confirm_sign_streak(tag):
+            return
+
         if 'STOP' in tag:
+            if not self._in_action_range(dist_m, self.max_stop_dist_m):
+                return
             if not self.traffic_stop and self.stop_cooldown <= 0:
                 self.traffic_stop = True
                 self.traffic_stop_timer = 30  # 3.0 seconds at 10 Hz
+                self._publish_hold_waypoint()
                 self.cmd_pub.publish(Twist())
-                self.get_logger().warn(f'Traffic Compliance: {tag} detected! Halting rover for 3.0s.')
+                self.get_logger().warn(f'Traffic Compliance: {tag} detected at {dist_m:.2f}m! Halting rover for 3.0s.')
             return
-        elif 'RED' in tag:
+
+        if 'RED' in tag:
+            if not self._in_action_range(dist_m, self.max_signal_dist_m):
+                return
+            if not self.traffic_stop:
+                self._publish_hold_waypoint()
             self.traffic_stop = True
-            self.traffic_stop_timer = 50  # 5.0 seconds hold or until GREEN received
+            self.amber_slow_timer = 0
+            self.traffic_stop_timer = 150  # Hold up to 15s (refreshed while RED) or until GREEN
             self.cmd_pub.publish(Twist())
             self.get_logger().warn('Traffic Compliance: RED light detected! Holding position.')
             return
-        elif 'GREEN' in tag:
+
+        if 'AMBER' in tag:
+            if not self._in_action_range(dist_m, self.max_signal_dist_m):
+                return
+            if not self.traffic_stop and self.amber_slow_timer <= 0:
+                self.amber_slow_timer = self.amber_slow_ticks
+                self._publish_speed_limit(self.amber_slow_speed_mps)
+                self.get_logger().warn(
+                    f'Traffic Compliance: AMBER light! Slowing to {self.amber_slow_speed_mps:.2f} m/s before stop.'
+                )
+            return
+
+        if 'GREEN' in tag:
+            was_stopped = self.traffic_stop or self.amber_slow_timer > 0
             self.traffic_stop = False
             self.traffic_stop_timer = 0
+            self.amber_slow_timer = 0
+            if self.active_speed_limit == self.amber_slow_speed_mps:
+                self._publish_speed_limit(0.0)
+            if was_stopped:
+                self.publish_waypoint()
             self.get_logger().info('Traffic Compliance: GREEN light detected! Resuming path.')
             return
 
-        # Handle Decision Zone Route Selection (PoC Task 4 & Finale Task 4)
-        if self.state == CompetitionState.DECISION_ZONE and not self.decision_made:
-            self.get_logger().info(f'Decision Zone Tag Scanned: "{tag}"')
-            if 'LEFT' in tag or 'BRANCH_A' in tag or '1' in tag:
-                self.get_logger().info('Selecting LEFT branch route.')
-                self.inject_branch(self.branch_left_waypoints)
-                self.decision_made = True
-                self.state = CompetitionState.NAVIGATE
-            elif 'RIGHT' in tag or 'BRANCH_B' in tag or '2' in tag:
-                self.get_logger().info('Selecting RIGHT branch route.')
-                self.inject_branch(self.branch_right_waypoints)
-                self.decision_made = True
-                self.state = CompetitionState.NAVIGATE
+        if 'SPEED_LIMIT' in tag:
+            if not self._in_action_range(dist_m, self.max_speed_dist_m):
+                return
+            if '50' in tag:
+                lim = 0.50
+            elif '20' in tag:
+                lim = 0.20
+            else:
+                lim = 0.30
+            if abs(self.active_speed_limit - lim) > 1e-3:
+                self._publish_speed_limit(lim)
+                self.get_logger().info(f'Traffic Compliance: {tag} -> /speed_limit = {lim:.2f} m/s')
+            return
+
+        if 'ARROW_LEFT' in tag or 'ARROW_RIGHT' in tag:
+            if not self._in_action_range(dist_m, self.max_arrow_dist_m):
+                return
+            if self.arrow_cooldown <= 0 and self.current_pose is not None:
+                rx = self.current_pose.pose.position.x
+                ry = self.current_pose.pose.position.y
+                yaw = self._pose_yaw()
+                turn_angle = math.pi / 2.0 if 'ARROW_LEFT' in tag else -math.pi / 2.0
+                turn_dir = yaw + turn_angle
+                tx = rx + 2.0 * math.cos(turn_dir) + 0.5 * math.cos(yaw)
+                ty = ry + 2.0 * math.sin(turn_dir) + 0.5 * math.sin(yaw)
+                label = 'Arrow Left Turn' if 'ARROW_LEFT' in tag else 'Arrow Right Turn'
+                self.waypoints.insert(self.current_waypoint_idx, (tx, ty, label))
+                self.arrow_cooldown = 80  # 8.0s cooldown
+                self.publish_waypoint()
+                self.get_logger().info(f'Traffic Compliance: {tag} -> injected {label} ({tx:.2f}, {ty:.2f})')
+            return
+
+    def _apply_decision_branch(self, side: str, tag: str):
+        self.get_logger().info(f'Decision Zone Tag Scanned: "{tag}" -> Selecting {side} branch route.')
+        if side == 'LEFT':
+            self.inject_branch(self.branch_left_waypoints)
+        else:
+            self.inject_branch(self.branch_right_waypoints)
+        self.decision_made = True
+        self.pending_decision_branch = None
+        self.current_waypoint_idx += 1
+        self.state = CompetitionState.NAVIGATE
+        self.publish_waypoint()
 
     def inject_branch(self, branch_pts):
         # Insert branch waypoints directly after decision waypoint (index 3)
@@ -166,15 +335,29 @@ class TaskStateMachineNode(Node):
         elif self.state == CompetitionState.NAVIGATE:
             if self.stop_cooldown > 0:
                 self.stop_cooldown -= 1
+            if self.arrow_cooldown > 0:
+                self.arrow_cooldown -= 1
 
-            # 0. Check for active traffic stop (STOP sign / RED signal)
+            if self.amber_slow_timer > 0:
+                self.amber_slow_timer -= 1
+                if self.amber_slow_timer == 0 and not self.traffic_stop:
+                    self.traffic_stop = True
+                    self.traffic_stop_timer = 150
+                    self._publish_hold_waypoint()
+                    self.cmd_pub.publish(Twist())
+                    self.get_logger().warn('Traffic Compliance: AMBER slow phase complete -> holding stopped.')
+                    return
+
+            # 0. Check for active traffic stop (STOP sign / RED / AMBER signal)
             if self.traffic_stop:
+                self._publish_hold_waypoint()
                 self.cmd_pub.publish(Twist())
                 if self.traffic_stop_timer > 0:
                     self.traffic_stop_timer -= 1
                     if self.traffic_stop_timer == 0:
                         self.traffic_stop = False
-                        self.stop_cooldown = 80  # 8.0s cooldown to drive past the STOP sign
+                        self.stop_cooldown = 150  # 15.0s cooldown to drive past the STOP sign
+                        self.publish_waypoint()
                         self.get_logger().info('Traffic stop duration completed. Resuming NAVIGATE.')
                 return
 
@@ -189,20 +372,30 @@ class TaskStateMachineNode(Node):
             if not self.current_pose:
                 return
 
+            self._wp_repub_tick += 1
+            if self._wp_repub_tick % 5 == 0:
+                self.publish_waypoint(quiet=True)
+
             tx, ty, desc = self.waypoints[self.current_waypoint_idx]
             rx = self.current_pose.pose.position.x
             ry = self.current_pose.pose.position.y
             dist = math.hypot(tx - rx, ty - ry)
 
             # Check waypoint arrival
-            tolerance = 0.08 if self.state == CompetitionState.PARKING else 0.35
-            if dist < tolerance:
+            tolerance = 0.08 if self.state == CompetitionState.PARKING else (1.0 if 'Branch' in desc else 0.35)
+            passed_x = ('Branch' in desc and rx >= tx)
+            if dist < tolerance or passed_x:
                 self.get_logger().info(f'Reached: {desc}')
 
                 # Check if this waypoint triggers special challenge state
                 if 'Decision Zone Entry' in desc and not self.decision_made:
+                    if self.pending_decision_branch is not None:
+                        side, tag = self.pending_decision_branch
+                        self._apply_decision_branch(side, tag)
+                        return
                     self.state = CompetitionState.DECISION_ZONE
                     self.decode_attempts = 0
+                    self._publish_hold_waypoint()
                     self.cmd_pub.publish(Twist())
                     self.get_logger().info('Entering DECISION_ZONE. Scanning for QR/sign...')
                     return
@@ -245,13 +438,16 @@ class TaskStateMachineNode(Node):
             self.state = CompetitionState.NAVIGATE
 
         elif self.state == CompetitionState.DECISION_ZONE:
+            self._publish_hold_waypoint()
             self.cmd_pub.publish(Twist())
             self.decode_attempts += 1
-            if self.decode_attempts > self.max_decode_attempts * 10:  # ~5 seconds timeout
+            if not self.decision_wait_only and self.decode_attempts > self.max_decode_attempts * 10:  # ~5 seconds timeout
                 self.get_logger().warn('Decision zone decode timed out! Applying fallback route (RIGHT).')
                 self.inject_branch(self.branch_right_waypoints)
                 self.decision_made = True
+                self.current_waypoint_idx += 1
                 self.state = CompetitionState.NAVIGATE
+                self.publish_waypoint()
 
         elif self.state == CompetitionState.PAYLOAD_GRASP:
             self.cmd_pub.publish(Twist())
@@ -297,7 +493,7 @@ class TaskStateMachineNode(Node):
                 self.publish_waypoint()
                 self.state = CompetitionState.NAVIGATE
 
-    def publish_waypoint(self):
+    def publish_waypoint(self, quiet: bool = False):
         if self.current_waypoint_idx < len(self.waypoints):
             x, y, desc = self.waypoints[self.current_waypoint_idx]
             wp = PoseStamped()
@@ -307,7 +503,8 @@ class TaskStateMachineNode(Node):
             wp.pose.position.y = float(y)
             wp.pose.orientation.w = 1.0
             self.wp_pub.publish(wp)
-            self.get_logger().info(f'Navigating to Waypoint [{self.current_waypoint_idx}]: {desc} ({x:.2f}, {y:.2f})')
+            if not quiet:
+                self.get_logger().info(f'Navigating to Waypoint [{self.current_waypoint_idx}]: {desc} ({x:.2f}, {y:.2f})')
 
 
 def main(args=None):

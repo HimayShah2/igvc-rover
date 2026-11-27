@@ -66,6 +66,10 @@ class LocalPlannerNode(Node):
         z = list(self.get_parameter('traversable_zones').value)
         self.zones = [tuple(z[i:i + 4]) for i in range(0, len(z) - 3, 4) if any(abs(v) > 1e-9 for v in z[i:i + 4])]
         self.rev_cycles = 0
+        self.meas_speed, self.prev_pose_t = 0.0, None
+        self.dyn_last_raw = None
+        self.yield_state, self.yield_t0 = 'GO', 0.0
+        self.dyn_pad = 0.20                # m extra radius around a moving obstacle (prediction error)
 
         self.dt = 0.15
         self.steps = int(round(self.T / self.dt))
@@ -105,8 +109,14 @@ class LocalPlannerNode(Node):
         self.create_subscription(ObstacleList, '/obstacle_list', self.obs_cb, 10)
         self.create_subscription(LaserScan, '/scan', self.scan_cb, qos_profile_sensor_data)
         self.create_subscription(Vector3, self.get_parameter('lane_topic').value, self.lane_cb, 10)
+        # moving obstacles: world-frame tracks with a velocity estimate; rollouts are scored against where each one WILL be
+        self.dyn_tracks = []               # dicts x, y, vx, vy, r, t (world frame)
+        self.dyn_pending = None            # latest /dynamic_obstacles message not yet consumed
+        self.create_subscription(ObstacleList, '/dynamic_obstacles', self.dyn_cb, 10)
         self.speed_limit = 0.0             # m/s from /speed_limit (<= 0 means no limit)
-        self.create_subscription(Float32, '/speed_limit', self.speed_limit_cb, 10)
+        from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy
+        self.create_subscription(Float32, '/speed_limit', self.speed_limit_cb,
+                                 QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.cmd_pub = self.create_publisher(Twist, '/cmd_vel', 10)
 
         self.create_timer(0.1, self.plan_step)   # 10 Hz
@@ -130,6 +140,144 @@ class LocalPlannerNode(Node):
 
     def obs_cb(self, msg):
         self.obstacles = msg.obstacles
+
+    def dyn_cb(self, msg):
+        cur = [(float(o.x), float(o.y), float(o.radius)) for o in msg.obstacles]
+        if cur == self.dyn_last_raw:
+            return                       # dynamic_obstacle_node re-sends its last detection (lidar frame) for ~1.5 s: stale, not a sighting
+        self.dyn_last_raw = cur
+        self.dyn_pending = cur
+
+    def _update_dyn(self, rx, ry, yaw, now):
+        """Track /dynamic_obstacles (lidar frame) in the world frame. A 2D LiDAR sees a different arc of a cylinder as the viewpoint
+        changes, so a centroid measured from a MOVING rover drifts like the rover itself. Velocity is therefore learned only while the
+        rover is (nearly) stationary: a new track is 'unmeasured' (vok False) until it has 4 such updates. A track survives 3 s
+        without a detection."""
+        c, s = math.cos(yaw), math.sin(yaw)
+        still = self.meas_speed < 0.08
+        if self.dyn_pending is not None:
+            for ox, oy, orad in self.dyn_pending:
+                bx = ox + self.LIDAR_X
+                wx, wy = rx + c * bx - s * oy, ry + s * bx + c * oy
+                best, bd = None, 0.8
+                for tr in self.dyn_tracks:
+                    d = math.hypot(wx - tr['x'], wy - tr['y'])
+                    if d < bd and tr['t'] != now:
+                        best, bd = tr, d
+                if best is None:
+                    self.dyn_tracks.append(dict(x=wx, y=wy, vx=0.0, vy=0.0, r=max(orad, 0.2), t=now, n=1, ns=0, vok=False, ref=(wx, wy, now)))
+                else:
+                    if still:
+                        rx0, ry0, rt0 = best['ref']
+                        span = now - rt0
+                        if span >= 0.4:                        # velocity from a 0.4 s+ baseline: centroid jitter / span stays small
+                            vx, vy = (wx - rx0) / span, (wy - ry0) / span
+                            sp = math.hypot(vx, vy)
+                            if sp > 2.0:
+                                vx, vy = vx * 2.0 / sp, vy * 2.0 / sp
+                            if best['vok'] and math.hypot(vx - best['vx'], vy - best['vy']) > 0.25:
+                                best['vok'], best['ns'] = False, 1           # it turned round or changed speed: measure again
+                            a = 0.5 if best['ns'] >= 1 else 1.0
+                            best['vx'] += a * (vx - best['vx']); best['vy'] += a * (vy - best['vy'])
+                            best['ns'] += 1
+                            best['ref'] = (wx, wy, now)
+                            if best['ns'] >= 3:
+                                best['vok'] = True
+                    else:
+                        best['ref'] = (wx, wy, now)             # moving rover: restart the baseline, keep the old velocity
+                    best.update(x=wx, y=wy, r=max(orad, 0.2), t=now, n=best['n'] + 1)
+            self.dyn_pending = None
+        self.dyn_tracks = [t for t in self.dyn_tracks if now - t['t'] < 3.0]
+
+    def _track_base(self, tr, rx, ry, yaw):
+        """Track position and velocity in the base frame."""
+        c, s = math.cos(yaw), math.sin(yaw)
+        dx, dy = tr['x'] - rx, tr['y'] - ry
+        return (dx * c + dy * s, -dx * s + dy * c, tr['vx'] * c + tr['vy'] * s, -tr['vx'] * s + tr['vy'] * c)
+
+    def _yield_hold(self, rx, ry, yaw, now):
+        """Stop -> wait -> resume for moving obstacles. True = hold still this tick.
+        GO -> YIELD: a moving obstacle is ahead of the nose, close, and we can still stop before it. A mover already beside the body
+        (blind, past the nose) never triggers a stop: keep going out of its way.
+        YIELD -> GO: nothing seen for 1.5 s, or every mover has a measured velocity (rover standing still) and is outside the
+        corridor and either moving away from it or too far from it to arrive before we have crossed."""
+        half_w = self.HALF_W + 0.15
+        cross_v = max(self.max_v, 0.2)
+        ahead = []
+        for tr in self.dyn_tracks:
+            bx, by, vbx, vby = self._track_base(tr, rx, ry, yaw)
+            ahead.append((tr, bx, by, vbx, vby))
+        if self.yield_state == 'GO':
+            for tr, bx, by, vbx, vby in ahead:
+                if tr['vok'] and math.hypot(tr['vx'], tr['vy']) < 0.10:
+                    continue                                # measured stationary: not a mover
+                gap = bx - tr['r'] - self.HALF_L
+                if tr['n'] >= 6 and now - tr['t'] < 0.6 and 0.0 < gap < 3.5 and abs(by) < 2.5:   # n>=6: wall edges give 1-3 sighting flickers
+                    stop_d = self.meas_speed ** 2 / (2.0 * self.a_dec) + 0.25
+                    if gap > stop_d or abs(by) < self.HALF_W + tr['r']:
+                        self.yield_state, self.yield_t0 = 'YIELD', now
+                        self.get_logger().info(f'yield: moving obstacle {gap:.2f} m ahead, stopping')
+                        break
+            if self.yield_state == 'GO':
+                return False
+        # YIELD
+        if not ahead or all(now - tr['t'] > 1.5 for tr, *_ in ahead):
+            self.yield_state = 'GO'
+            self.get_logger().info('yield: nothing seen for 1.5 s, resuming')
+            return False
+        if self.meas_speed > 0.1:
+            return True                                    # still braking
+        for tr, bx, by, vbx, vby in ahead:
+            if now - tr['t'] > 1.5:
+                continue                                   # a stale track does not hold us
+            if tr['vok'] and math.hypot(tr['vx'], tr['vy']) < 0.10:
+                continue                                   # measured stationary: a static object, nothing to wait for
+            if not tr['vok']:
+                return True                                # not measured yet
+            edge = abs(by) - tr['r'] - half_w              # lateral distance from the corridor edge to the mover
+            if edge <= 0.0:
+                return True                                # inside the corridor: wait
+            toward = -vby if by > 0 else vby               # speed towards the corridor centre line
+            if toward > 0.02:
+                t_enter = edge / toward
+                t_cross = (max(bx, 0.0) + tr['r'] + self.HALF_L + 0.2) / cross_v
+                if t_enter < t_cross + 1.0:
+                    return True                            # it would arrive before we are across: keep waiting
+        self.yield_state = 'GO'
+        self.get_logger().info('yield: mover is clear of the corridor, crossing')
+        return False
+
+    def _dyn_clearance(self, x, y, th, rx, ry, yaw, now):
+        """Clearance between the rollout footprint and the WHOLE stretch of path every moving obstacle will cover in the next
+        DYN_ZONE_T seconds (constant velocity, padded). Time-independent on purpose: the rover must wait OUTSIDE the line the
+        mover is about to sweep, not just avoid its position at each instant. -> (steps,) or None when nothing moves."""
+        if not self.dyn_tracks:
+            return None
+        c, s = math.cos(yaw), math.sin(yaw)
+        out = np.full(x.shape, 9.0)
+        cc, ss = np.cos(th), np.sin(th)
+        for tr in self.dyn_dyn_samples(now):
+            wx, wy, rad = tr
+            bx = (wx - rx) * c + (wy - ry) * s
+            by = -(wx - rx) * s + (wy - ry) * c
+            dx, dy = bx[None, :] - x[:, None], by[None, :] - y[:, None]
+            lx, ly = dx * cc[:, None] + dy * ss[:, None], -dx * ss[:, None] + dy * cc[:, None]
+            d = np.hypot(np.maximum(np.abs(lx) - self.HALF_L, 0.0), np.maximum(np.abs(ly) - self.HALF_W, 0.0)) - (rad + self.dyn_pad)
+            out = np.minimum(out, d.min(axis=1))
+        return out
+
+    DYN_ZONE_T = 4.0
+
+    def dyn_dyn_samples(self, now):
+        """(world x samples, world y samples, radius) of the swept path of each track, from its last seen position."""
+        res = []
+        for tr in self.dyn_tracks:
+            lag = now - tr['t']
+            if not tr['vok'] or math.hypot(tr['vx'], tr['vy']) < 0.10:
+                continue        # unmeasured: the yield stop measures it; measured-stationary: a static object (the LiDAR memory handles it)
+            tt = np.arange(0.0, self.DYN_ZONE_T + 1e-9, 0.2) + min(lag, 3.0)
+            res.append((tr['x'] + tr['vx'] * tt, tr['y'] + tr['vy'] * tt, tr['r']))
+        return res
 
     def lane_cb(self, msg):
         self.lane_lat_err = float(msg.x)
@@ -212,7 +360,7 @@ class LocalPlannerNode(Node):
         d = np.hypot(ex, ey) - obs[None, :, 2]
         return d.min(axis=1)
 
-    def _best_arc(self, goal_b, obs, heading_bias):
+    def _best_arc(self, goal_b, obs, heading_bias, pose=None, now=0.0):
         """Score all arcs. goal_b = goal in base_link frame. Returns (v, w, found)"""
         gdist0 = math.hypot(goal_b[0], goal_b[1])
         v_cap = min(self.max_v, max(0.12, 0.9 * gdist0))
@@ -226,6 +374,13 @@ class LocalPlannerNode(Node):
         for v, w in cands:
             x, y, th = self._rollout(v, w)
             clr = self._clearance(x, y, th, obs)
+            dc = None
+            if pose is not None:
+                dc = self._dyn_clearance(x, y, th, pose[0], pose[1], pose[2], now)
+                if dc is not None:
+                    clr = np.minimum(clr, dc)
+            if pose is not None and dc is not None and v > 0.0 and np.any(dc < self.margin):
+                continue                          # yield: never drive into the predicted path of a moving obstacle
             hit = np.nonzero(clr < self.margin)[0]
             n_ok = len(clr) if hit.size == 0 else int(hit[0])
             if hit.size:
@@ -250,7 +405,13 @@ class LocalPlannerNode(Node):
                 best, best_score = (v, w), score
         if best is not None:
             return best[0], best[1], True
-        # nothing forward is admissible: back out slowly
+        # nothing forward is admissible. If a mover is the reason, stop and WAIT for it to pass (competition rule: stop, wait, resume)
+        if pose is not None and self.dyn_tracks:
+            x, y, th = self._rollout(0.0, 0.0)
+            dcs = self._dyn_clearance(x, y, th, pose[0], pose[1], pose[2], now)
+            if dcs is None or dcs.min() >= self.margin * 0.5:
+                return 0.0, 0.0, True
+        # otherwise back out slowly
         if self.rev_cycles > 10:
             return 0.0, 0.0, False                 # reversed for 1 s already: let the stall escape take over
         for w in (0.0, 0.7, -0.7):
@@ -291,7 +452,12 @@ class LocalPlannerNode(Node):
             self.last_cmd = (0.0, 0.0)
             return
 
+        if self.prev_pose_t is not None and 0.02 < now - self.prev_pose_t[2] < 0.5:
+            inst = math.hypot(rx - self.prev_pose_t[0], ry - self.prev_pose_t[1]) / (now - self.prev_pose_t[2])
+            self.meas_speed += 0.4 * (inst - self.meas_speed)
+        self.prev_pose_t = (rx, ry, now)
         obs = self._update_memory(rx, ry, yaw, now)
+        self._update_dyn(rx, ry, yaw, now)
 
         if self.last_yaw is not None and 0.05 < now - self.last_yaw[1] < 0.3:
             w_meas = math.atan2(math.sin(yaw - self.last_yaw[0]), math.cos(yaw - self.last_yaw[0])) / (now - self.last_yaw[1])
@@ -300,6 +466,8 @@ class LocalPlannerNode(Node):
                 self.yaw_gain += 0.05 * (ratio - self.yaw_gain)
         self.last_yaw = (yaw, now)
 
+        if self.yield_state != 'GO':
+            self.progress_ref = (dist_goal, now, gx, gy)      # waiting for a mover is not a stall
         # stall detector -> escape waypoint (local minima, report 4.4)
         # Progress is measured against the goal that was current when the reference was taken: a goal that keeps
         # moving (a carrot fed every tick in small steps) is a new goal, not a stall, even though no single step
@@ -351,11 +519,20 @@ class LocalPlannerNode(Node):
             h = self.lane_hdg_err
             goal_b = (goal_b[0] + self.lane_shift * math.sin(h), goal_b[1] + self.lane_shift * math.cos(h))   # lane left normal in base_link
 
-        v, w, ok = self._best_arc(goal_b, obs, 0.0)
+        if self._yield_hold(rx, ry, yaw, now):
+            self.rev_cycles = 0
+            self.prev_w = 0.0
+            self.last_cmd = (0.0, 0.0)
+            self.cmd_pub.publish(Twist())
+            return
+        v, w, ok = self._best_arc(goal_b, obs, 0.0, (rx, ry, yaw), now)
         self.rev_cycles = self.rev_cycles + 1 if v < 0.0 else 0
         self.get_logger().info(
-            f'plan: goal_b=({goal_b[0]:.2f},{goal_b[1]:.2f}) n_obs={len(obs)} nearest={self._nearest(obs):.2f} -> v={v:.2f} w={w:.2f} ok={ok} yaw_gain={self.yaw_gain:.2f} lane_shift={self.lane_shift:.2f}',
+            f'plan: goal_b=({goal_b[0]:.2f},{goal_b[1]:.2f}) n_obs={len(obs)} dyn={len(self.dyn_tracks)} nearest={self._nearest(obs):.2f} -> v={v:.2f} w={w:.2f} ok={ok} yaw_gain={self.yaw_gain:.2f} lane_shift={self.lane_shift:.2f}',
             throttle_duration_sec=3.0)
+        if self.dyn_tracks:
+            self.get_logger().info('DYN ' + ' | '.join(f"({t['x']:.2f},{t['y']:.2f}) v=({t['vx']:.2f},{t['vy']:.2f}) n={t['n']} vok={t['vok']} age={now - t['t']:.1f}" for t in self.dyn_tracks)
+                                   + f' rover=({rx:.2f},{ry:.2f}) cmd=({v:.2f},{w:.2f})', throttle_duration_sec=0.5)
         cmd = Twist()
         cmd.linear.x = float(v)
         w_out = w / self.yaw_gain if v >= 0.0 else w

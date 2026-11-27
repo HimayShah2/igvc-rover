@@ -66,7 +66,7 @@ class CameraPerceptionNode(Node):
         self.declare_parameter('enable_consensus_filter', True)
         self.declare_parameter('consensus_window_size', 5)
         self.declare_parameter('enable_homography_warp', True)
-        self.declare_parameter('camera_focal_length_px', 550.0)  # Standard RPi Cam Wide focal length
+        self.declare_parameter('camera_focal_length_px', 350.5)  # 640px @ hfov=1.48 rad
 
         self.enable_sign_detection = self.get_parameter('enable_sign_detection').value
         self.publish_debug_image = self.get_parameter('publish_debug_image').value
@@ -122,10 +122,10 @@ class CameraPerceptionNode(Node):
         detected_any = False
 
         # 2. Multi-Stage QR & AprilTag Decoding with Homography Unwarping
-        tag_str, norm_x, norm_y, bbox_pts = self.decode_qr_multi_tier(
+        qr_hits = self.decode_qr_all_multi_tier(
             proc_gray, width, height, cv_image if self.enable_homography else None
         )
-        if tag_str:
+        for tag_str, norm_x, norm_y, bbox_pts in qr_hits:
             self.publish_detection(msg.header, tag_str, norm_x, norm_y)
             detected_any = True
             if annotated is not None and bbox_pts is not None:
@@ -230,15 +230,21 @@ class CameraPerceptionNode(Node):
         return processed_bgr, gray, illum_status
 
     def decode_qr_multi_tier(self, gray, width: int, height: int, bgr_raw=None):
+        hits = self.decode_qr_all_multi_tier(gray, width, height, bgr_raw=bgr_raw)
+        if not hits:
+            return None, 0.0, 0.0, None
+        return hits[0]
+
+    def decode_qr_all_multi_tier(self, gray, width: int, height: int, bgr_raw=None):
         """
-        Multi-tier QR & AprilTag decoding pipeline:
+        Multi-tier QR & AprilTag decoding pipeline (returns all unique decoded tags):
         Tier 1: Fast raw grayscale pyzbar.
         Tier 2: OpenCV QRCodeDetector fallback.
         Tier 3: LAB-CLAHE enhanced pyzbar.
         Tier 4: Dynamic Otsu binary thresholding.
-        Tier 5: Scale Pyramid (1.5x upscaling for distant tags).
+        Tier 5: Scale Pyramid (2.0x upscaling for distant tags).
         Tier 6: Quadrilateral perspective rectification for tilted/oblique tags (up to 60°).
-        Tie-Break: Largest-bounding-box + central priority (Section 4.5.2).
+        Returns list of (tag, norm_x, norm_y, bbox_pts) sorted by largest-bbox first.
         """
         candidates = []
 
@@ -266,10 +272,32 @@ class CameraPerceptionNode(Node):
         # Tier 1: Fast direct pyzbar
         harvest_pyzbar(gray)
 
+        # Tier 1b: Contour-guided ROI harvesting (handles distant, elevated or small tags)
+        try:
+            edges = cv2.Canny(gray, 50, 150)
+            cnts, _ = cv2.findContours(edges, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            for c in cnts:
+                bx, by, bw, bh = cv2.boundingRect(c)
+                if 25 <= bw <= width * 0.8 and 25 <= bh <= height * 0.8:
+                    pad = 12
+                    x1 = max(0, bx - pad)
+                    y1 = max(0, by - pad)
+                    x2 = min(width, bx + bw + pad)
+                    y2 = min(height, by + bh + pad)
+                    roi = gray[y1:y2, x1:x2]
+                    harvest_pyzbar(roi, scale_factor=1.0, offset_x=x1, offset_y=y1)
+                    if bw < 80 or bh < 80:
+                        roi_2x = cv2.resize(roi, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
+                        harvest_pyzbar(roi_2x, scale_factor=0.5, offset_x=x1, offset_y=y1)
+        except Exception:
+            pass
+
         # Tier 2: OpenCV QRCodeDetector fallback
-        if not candidates and self.qr_detector is not None:
+        if self.qr_detector is not None:
             try:
                 data, bbox, _ = self.qr_detector.detectAndDecode(gray)
+                if not data and height >= 200:
+                    data, bbox, _ = self.qr_detector.detectAndDecode(gray[0:int(0.70 * height), :])
                 if data and bbox is not None:
                     pts = bbox.reshape(-1, 2)
                     x, y, w, h = cv2.boundingRect(pts.astype(np.int32))
@@ -280,23 +308,22 @@ class CameraPerceptionNode(Node):
                 pass
 
         # Tier 3: CLAHE Equalization
-        if not candidates and self.clahe is not None:
+        if self.clahe is not None:
             enhanced = self.clahe.apply(gray)
             harvest_pyzbar(enhanced)
 
         # Tier 4: Otsu dynamic thresholding
-        if not candidates:
-            _, otsu = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-            harvest_pyzbar(otsu)
+        _, otsu = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        harvest_pyzbar(otsu)
 
         # Tier 5: Multi-Scale Upper-Center Pyramid for distant/oblique tags
-        if not candidates and height >= 200 and width >= 200:
+        if height >= 200 and width >= 200:
             roi_y1, roi_y2 = 0, int(0.80 * height)
             roi_x1, roi_x2 = width // 12, 11 * width // 12
             roi = gray[roi_y1:roi_y2, roi_x1:roi_x2]
             upscaled = cv2.resize(roi, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
             harvest_pyzbar(upscaled, scale_factor=0.5, offset_x=roi_x1, offset_y=roi_y1)
-            if not candidates and self.clahe is not None:
+            if self.clahe is not None:
                 harvest_pyzbar(self.clahe.apply(upscaled), scale_factor=0.5, offset_x=roi_x1, offset_y=roi_y1)
 
         # Tier 6: Quadrilateral Perspective Rectification for Oblique Tags
@@ -306,12 +333,17 @@ class CameraPerceptionNode(Node):
                 candidates.append(rectified_tag)
 
         if not candidates:
-            return None, 0.0, 0.0, None
+            return []
 
-        # Section 4.5.2: Largest-bbox tie-break
+        # Deduplicate by tag string, keeping largest bbox per unique tag
         candidates.sort(key=lambda c: c[0], reverse=True)
-        best = candidates[0]
-        return best[1], best[2], best[3], best[4]
+        seen = set()
+        out = []
+        for area, data, cx, cy, pts in candidates:
+            if data not in seen:
+                seen.add(data)
+                out.append((data, cx, cy, pts))
+        return out
 
     def rectify_and_decode_quads(self, gray, width: int, height: int):
         """
@@ -428,7 +460,8 @@ class CameraPerceptionNode(Node):
                             cv2.drawContours(annotated, [approx], -1, (0, 255, 255), 3)
                             cv2.putText(annotated, f'SIGN: {direction}', (x, max(y - 10, 20)),
                                         cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2)
-                        return direction, norm_x, norm_y
+                        dist_m, lat_m = self._estimate_sign_distance(0.35, h, norm_x, width)
+                        return direction, dist_m, lat_m
 
                 # Case B: Solid blue square/board enclosing a horizontal hole-free white arrow symbol (distinct from tall/holed 'P')
                 if 0.68 <= solidity <= 1.0 and 0.60 <= aspect_ratio <= 1.55:
@@ -471,7 +504,8 @@ class CameraPerceptionNode(Node):
                                             cv2.rectangle(annotated, (x, y), (x + w, y + h), (0, 255, 255), 3)
                                             cv2.putText(annotated, f'SIGN: {direction}', (x, max(y - 10, 20)),
                                                         cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2)
-                                        return direction, norm_x, norm_y
+                                        dist_m, lat_m = self._estimate_sign_distance(0.35, h, norm_x, width)
+                                        return direction, dist_m, lat_m
 
             # ---------------------------------------------------------
             # 2. Red Signs BEFORE Red Traffic Lights (so distant STOP/SPEED_LIMIT never trigger TRAFFIC_LIGHT_RED)
@@ -514,11 +548,13 @@ class CameraPerceptionNode(Node):
                         and np.mean(roi_core[:, :, 1]) < 75
                         and np.mean(roi_core[:, :, 2]) > 40
                     ):
+                        speed_tag = self._classify_speed_limit(gray_image[y:y + h, x:x + w])
                         if annotated is not None:
                             cv2.circle(annotated, (cx_box, cy_box), max(w, h) // 2, (0, 165, 255), 3)
-                            cv2.putText(annotated, 'SIGN: SPEED_LIMIT', (x, max(y - 10, 20)),
+                            cv2.putText(annotated, f'SIGN: {speed_tag}', (x, max(y - 10, 20)),
                                         cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 165, 255), 2)
-                        return 'SPEED_LIMIT', norm_x, norm_y
+                        dist_m, lat_m = self._estimate_sign_distance(0.35, h, norm_x, width)
+                        return speed_tag, dist_m, lat_m
 
                 if area < 700:
                     continue
@@ -530,11 +566,13 @@ class CameraPerceptionNode(Node):
                         mean_s = np.mean(roi_core[:, :, 1])
                         mean_v = np.mean(roi_core[:, :, 2])
                         if mean_s < 75 and mean_v > 40:
+                            speed_tag = self._classify_speed_limit(gray_image[y:y + h, x:x + w])
                             if annotated is not None:
                                 cv2.circle(annotated, (cx_box, cy_box), max(w, h) // 2, (0, 165, 255), 3)
-                                cv2.putText(annotated, 'SIGN: SPEED_LIMIT', (x, max(y - 10, 20)),
+                                cv2.putText(annotated, f'SIGN: {speed_tag}', (x, max(y - 10, 20)),
                                             cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 165, 255), 2)
-                            return 'SPEED_LIMIT', norm_x, norm_y
+                            dist_m, lat_m = self._estimate_sign_distance(0.35, h, norm_x, width)
+                            return speed_tag, dist_m, lat_m
 
                     # Require substantial raw red pixel density (rejects morph-bridged noise/clutter)
                     roi_raw_red = mask_red[y:y + h, x:x + w]
@@ -552,7 +590,8 @@ class CameraPerceptionNode(Node):
                             cv2.rectangle(annotated, (x, y), (x + w, y + h), (0, 0, 255), 3)
                             cv2.putText(annotated, 'SIGN: STOP', (x, max(y - 10, 20)),
                                         cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
-                        return 'STOP_SIGN', norm_x, norm_y
+                        dist_m, lat_m = self._estimate_sign_distance(0.35, h, norm_x, width)
+                        return 'STOP_SIGN', dist_m, lat_m
 
             # ---------------------------------------------------------
             # 3. Traffic Signal Lights (Red, Amber, Green in Upper 60%)
@@ -580,7 +619,9 @@ class CameraPerceptionNode(Node):
                                 cv2.circle(annotated, (x + w // 2, y + h // 2), max(w, h) // 2, (0, 0, 255), 3)
                                 cv2.putText(annotated, 'LIGHT: RED', (x, max(y - 10, 20)),
                                             cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
-                            return 'TRAFFIC_LIGHT_RED', 0.0, 0.0
+                            norm_lx = (x + w / 2.0 - width / 2.0) / (width / 2.0)
+                            dist_m, lat_m = self._estimate_sign_distance(0.15, h, norm_lx, width)
+                            return 'TRAFFIC_LIGHT_RED', dist_m, lat_m
 
             # 3.2 Amber / Caution Light [14, 110, 140] to [32, 255, 255]
             lower_amber = np.array([14, 110, 140])
@@ -600,7 +641,9 @@ class CameraPerceptionNode(Node):
                                 cv2.circle(annotated, (x + w // 2, y + h // 2), max(w, h) // 2, (0, 255, 255), 3)
                                 cv2.putText(annotated, 'LIGHT: AMBER', (x, max(y - 10, 20)),
                                             cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2)
-                            return 'TRAFFIC_LIGHT_AMBER', 0.0, 0.0
+                            norm_lx = (x + w / 2.0 - width / 2.0) / (width / 2.0)
+                            dist_m, lat_m = self._estimate_sign_distance(0.15, h, norm_lx, width)
+                            return 'TRAFFIC_LIGHT_AMBER', dist_m, lat_m
 
             # 3.3 Green Light [35, 110, 60] to [88, 255, 255]
             lower_green = np.array([35, 110, 60])
@@ -620,7 +663,9 @@ class CameraPerceptionNode(Node):
                                 cv2.circle(annotated, (x + w // 2, y + h // 2), max(w, h) // 2, (0, 255, 0), 3)
                                 cv2.putText(annotated, 'LIGHT: GREEN', (x, max(y - 10, 20)),
                                             cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
-                            return 'TRAFFIC_LIGHT_GREEN', 0.0, 0.0
+                            norm_lx = (x + w / 2.0 - width / 2.0) / (width / 2.0)
+                            dist_m, lat_m = self._estimate_sign_distance(0.15, h, norm_lx, width)
+                            return 'TRAFFIC_LIGHT_GREEN', dist_m, lat_m
 
             # ---------------------------------------------------------
             # 4. Parking Zone Sign ('P' Blue Square or Bay Lines)
@@ -713,13 +758,52 @@ class CameraPerceptionNode(Node):
             pass
         return None, 0.0, 0.0
 
+    def _estimate_sign_distance(self, phys_height_m: float, px_h: int, norm_x: float, img_w: int):
+        """Estimate forward distance (m) and lateral offset (m) using pinhole camera geometry."""
+        fx = float(self.focal_length) if self.focal_length > 1.0 else (img_w / 2.0) / math.tan(1.48 / 2.0)
+        dist_m = (phys_height_m * fx) / max(float(px_h), 1.0)
+        lat_m = -float(norm_x) * dist_m * (img_w / (2.0 * fx))
+        return round(dist_m, 3), round(lat_m, 3)
+
+    def _classify_speed_limit(self, gray_roi) -> str:
+        """Distinguish SPEED_LIMIT_20, SPEED_LIMIT_30, SPEED_LIMIT_50 from inner digit quadrant density."""
+        if gray_roi is None or gray_roi.size == 0:
+            return 'SPEED_LIMIT'
+        rh, rw = gray_roi.shape[:2]
+        if rh < 16 or rw < 16:
+            return 'SPEED_LIMIT'
+        inner = gray_roi[int(rh * 0.25):int(rh * 0.75), int(rw * 0.22):int(rw * 0.78)]
+        if inner.size == 0:
+            return 'SPEED_LIMIT'
+        dark = (inner < 115).astype(np.uint8)
+        ys, xs = np.nonzero(dark)
+        if len(xs) < 12:
+            return 'SPEED_LIMIT'
+        dbox = dark[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+        lh, lw = dbox.shape
+        if lh < 6 or lw < 8:
+            return 'SPEED_LIMIT'
+        d1 = dbox[:, :lw // 2]
+        dh, dw = d1.shape
+        tl = float(np.mean(d1[:dh // 2, :dw // 2]))
+        tr = float(np.mean(d1[:dh // 2, dw // 2:]))
+        bl = float(np.mean(d1[dh // 2:, :dw // 2]))
+        br = float(np.mean(d1[dh // 2:, dw // 2:]))
+        if tl > tr + 0.04:
+            return 'SPEED_LIMIT_50'
+        if bl > br + 0.03:
+            return 'SPEED_LIMIT_20'
+        if tr > tl + 0.04 and br > bl + 0.04:
+            return 'SPEED_LIMIT_30'
+        return 'SPEED_LIMIT'
+
     def filter_sign_consensus(self, candidate_tag: str):
         """
-        Rolling consensus buffer per Section 4.6.1 & 4.6.2:
-        - Critical Safety Cues (STOP_SIGN, TRAFFIC_LIGHT_RED): requires 2 confirmations (fast response).
-        - Dynamic Resume (TRAFFIC_LIGHT_GREEN): requires 2 confirmations.
-        - Route Steering Cues (ARROW_LEFT, ARROW_RIGHT): requires 3 confirmations (prevents wrong turns).
-        - Informational Cues (SPEED_LIMIT, SIGN_PARKING, ZEBRA_CROSSING, PAYLOAD_OBJECT): requires 2 confirmations.
+        Rolling consensus buffer per Section 4.6.1 & 4.6.2 (consecutive frames to reject flicker):
+        - Critical Safety Cues (STOP_SIGN, TRAFFIC_LIGHT_RED): requires 2 consecutive frames.
+        - Dynamic Resume (TRAFFIC_LIGHT_GREEN, TRAFFIC_LIGHT_AMBER): requires 2 consecutive frames.
+        - Route Steering Cues (ARROW_LEFT, ARROW_RIGHT): requires 3 consecutive frames.
+        - Informational Cues (SPEED_LIMIT*, SIGN_PARKING, ZEBRA_CROSSING, PAYLOAD_OBJECT): requires 2 consecutive frames.
         """
         if not self.enable_consensus:
             return candidate_tag
@@ -727,9 +811,6 @@ class CameraPerceptionNode(Node):
         self.consensus_buffer.append(candidate_tag)
         if candidate_tag is None:
             return None
-
-        counts = collections.Counter(self.consensus_buffer)
-        count = counts[candidate_tag]
 
         if 'STOP' in candidate_tag or 'RED' in candidate_tag:
             required = 2
@@ -744,7 +825,9 @@ class CameraPerceptionNode(Node):
         else:
             required = 2
 
-        if count >= required:
+        if len(self.consensus_buffer) >= required and all(
+            t == candidate_tag for t in list(self.consensus_buffer)[-required:]
+        ):
             return candidate_tag
         return None
 
