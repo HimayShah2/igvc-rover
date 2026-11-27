@@ -113,7 +113,7 @@ def main() -> int:
 
             n.teleport(sx, sy, syaw)
             n.wait_sim(1.0)
-            m = n.drive_to(BAY_CENTER[0], BAY_CENTER[1], timeout_s=90.0, tol=POS_LIMIT_M, line_from=(sx, sy))
+            m = n.drive_to(BAY_CENTER[0], BAY_CENTER[1], timeout_s=90.0, tol=POS_LIMIT_M, line_from=(sx, sy), yaw=0.0)
             n.wait_sim(1.0)
 
             rx, ry, ryaw = n.rover_xyyaw()

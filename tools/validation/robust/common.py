@@ -179,10 +179,16 @@ class Rc(Node):
         self.spin_for(0.6)
         return ok
 
-    def drive_to(self, gx, gy, timeout_s=60.0, tol=0.30, line_from=None, stop_s=1.0, publish_as=None):
+    def drive_to(self, gx, gy, timeout_s=60.0, tol=0.30, line_from=None, stop_s=1.0, publish_as=None, yaw=None, yaw_tol_deg=8.0, yaw_wait_s=30.0):
         """Send waypoint, stop when GROUND-TRUTH distance < tol. Returns trace + metrics."""
         wp = PoseStamped(); wp.header.frame_id = 'odom'; wp.pose.position.x = float((publish_as or (gx, gy))[0]); wp.pose.position.y = float((publish_as or (gx, gy))[1])  # publish_as: deliberately wrong waypoint
-        trace = []; t0 = self.sim_now(); w0 = time.time(); reached = False
+        trace = []; t0 = self.sim_now(); w0 = time.time(); reached = False; t_reach = None
+        if yaw is not None:                          # same latched topic the state machine uses for parking
+            from geometry_msgs.msg import Vector3
+            from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy
+            if not hasattr(self, 'hd_pub'):
+                self.hd_pub = self.create_publisher(Vector3, '/target_heading', QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+            hd = Vector3(); hd.x, hd.y, hd.z = float(gx), float(gy), float(yaw); self.hd_pub.publish(hd)
         sx, sy, _ = self.rover_xyyaw(); line_from = line_from or (sx, sy)
         while self.sim_now() - t0 < timeout_s and time.time() - w0 < timeout_s * 6 + 10:
             wp.header.stamp = self.get_clock().now().to_msg(); self.wp_pub.publish(wp)
@@ -193,7 +199,12 @@ class Rc(Node):
             roll, pitch = rpy_of(p[4])
             cl, who = clearance((x, y, yaw), self.obstacles, self.dyn_circle())
             trace.append(dict(t=self.sim_now() - t0, x=x, y=y, yaw=yaw, z=p[2], roll=roll, pitch=pitch, clr=cl, who=who))
-            if math.hypot(gx - x, gy - y) < tol: reached = True; break
+            if math.hypot(gx - x, gy - y) < tol:
+                reached = True
+                if yaw is None: break
+                if t_reach is None: t_reach = self.sim_now()
+                err = abs(math.degrees(math.atan2(math.sin(yaw - p[3]), math.cos(yaw - p[3]))))
+                if err < yaw_tol_deg or self.sim_now() - t_reach > yaw_wait_s: break
         # come to rest and measure residual motion
         hold = PoseStamped(); hold.header.frame_id = 'odom'
         self.cmd_pub.publish(Twist())
