@@ -19,6 +19,7 @@ setup(
     tests_require=['pytest'],
     entry_points={
         'console_scripts': [
+            'visual_odometry_node = igvc_perception.visual_odometry_node:main',
             'lidar_obstacle_node = igvc_perception.lidar_obstacle_node:main',
             'camera_node = igvc_perception.camera_node:main',
             'dynamic_obstacle_node = igvc_perception.dynamic_obstacle_node:main',

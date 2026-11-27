@@ -2,6 +2,7 @@ import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
@@ -29,6 +30,27 @@ def generate_launch_description():
         'imu_source',
         default_value='serial',
         description='Single IMU source for /imu/data: serial, bno08x_driver, or i2c'
+    )
+
+    # Forward-speed source of pose_estimator_node. The real rover has NO wheel encoders: 'fused' = motor model + camera ground
+    # speed (/vo_speed) + IMU stand-still; 'encoders' integrates /encoder_state (only if encoders are fitted).
+    speed_source_arg = DeclareLaunchArgument(
+        'speed_source',
+        default_value='encoders',
+        description='pose_estimator_node speed source: fused (no encoders) or encoders'
+    )
+
+    battery_arg = DeclareLaunchArgument(
+        'use_battery_voltage',
+        default_value='false',
+        description='Motor model uses /battery_voltage (Mega 0x03 frame; its divider ratio is a placeholder until measured)'
+    )
+
+    camera_speed_arg = DeclareLaunchArgument(
+        'use_camera_speed',
+        default_value='false',
+        description='Run visual_odometry_node (/vo_speed camera ground speed for the fused speed source). Off by default: '
+                    'in the simulator it was not better than the motor model on flat texture (docs/PLAN_NEXT_PHASE.md rule b)'
     )
 
     # 1. Robot Model & URDF State Publisher
@@ -79,7 +101,8 @@ def generate_launch_description():
         executable='pose_estimator_node',
         name='pose_estimator_node',
         output='screen',
-        parameters=[LaunchConfiguration('params_file')]
+        parameters=[LaunchConfiguration('params_file'), {'speed_source': LaunchConfiguration('speed_source'),
+                                                     'use_battery_voltage': PythonExpression(["'", LaunchConfiguration('use_battery_voltage'), "' == 'true'"])}]
     )
 
     checkpoint_correction_node = Node(
@@ -119,6 +142,15 @@ def generate_launch_description():
         parameters=[LaunchConfiguration('params_file')]
     )
 
+    # Encoder-less speed: camera ground speed (/vo_speed) corrects the motor model inside pose_estimator_node (speed_source=fused)
+    visual_odometry_node = Node(
+        package='igvc_perception',
+        executable='visual_odometry_node',
+        name='visual_odometry_node',
+        output='screen',
+        condition=IfCondition(LaunchConfiguration('use_camera_speed')),
+    )
+
     task_state_machine_node = Node(
         package='igvc_planning',
         executable='task_state_machine_node',
@@ -140,6 +172,9 @@ def generate_launch_description():
 
     return LaunchDescription([
         params_arg,
+        speed_source_arg,
+        battery_arg,
+        camera_speed_arg,
         checkpoint_arg,
         imu_source_arg,
         robot_description_launch,
@@ -151,6 +186,7 @@ def generate_launch_description():
         slip_detector_node,
         occupancy_mapping_node,
         lane_estimator_node,
+        visual_odometry_node,
         local_planner_node,
         task_state_machine_node
     ])

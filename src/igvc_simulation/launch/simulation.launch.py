@@ -82,6 +82,23 @@ def generate_launch_description():
     )
 
     # 4. ROS-Gazebo Parameter Bridge
+    # Opt-in motor plant relay for the odometry tests (IGVC_SIM_PLANT_RELAY=1): the Gazebo drive then takes /cmd_vel_plant,
+    # which simulated_esp32_bridge fills from /cmd_vel scaled by battery voltage and wheel slip. Default: unchanged.
+    if os.environ.get('IGVC_SIM_PLANT_RELAY', '0') == '1':
+        import tempfile
+        import yaml
+        with open(bridge_config) as f:
+            entries = yaml.safe_load(f)
+        for e in entries:
+            if e.get('ros_topic_name') == '/cmd_vel' and e.get('direction') == 'ROS_TO_GZ':
+                e['ros_topic_name'] = '/cmd_vel_plant'
+        # one fixed file per user (same content every time), written atomically, so nothing piles up in /tmp
+        relay_config = os.path.join(tempfile.gettempdir(), 'igvc_bridge_relay_%d.yaml' % os.getuid())
+        fd, tmp = tempfile.mkstemp(prefix='igvc_bridge_relay_', suffix='.yaml.part')
+        with os.fdopen(fd, 'w') as f:
+            yaml.safe_dump(entries, f)
+        os.replace(tmp, relay_config)
+        bridge_config = relay_config
     bridge = Node(
         package='ros_gz_bridge',
         executable='parameter_bridge',
@@ -181,6 +198,15 @@ def generate_launch_description():
         condition=IfCondition(start_stack),
     )
 
+    visual_odometry = Node(
+        package='igvc_perception',
+        executable='visual_odometry_node',
+        name='visual_odometry_node',
+        output='screen',
+        parameters=[{'use_sim_time': True}],
+        condition=IfCondition(start_stack),
+    )
+
     checkpoint_correction = Node(
         package='igvc_localization',
         executable='checkpoint_correction_node',
@@ -225,6 +251,7 @@ def generate_launch_description():
         slip_detector,
         camera_node,
         lane_estimator,
+        visual_odometry,
         lidar_obstacle,
         dynamic_obstacle,
         local_planner,

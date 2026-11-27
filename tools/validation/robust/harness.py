@@ -57,8 +57,9 @@ class GroundTruth:
 
 
 class Sim:
-    def __init__(self, stack=True, log_dir=None, extra_env=None, world_file=None, node_params=None, extra_nodes=()):
+    def __init__(self, stack=True, log_dir=None, extra_env=None, world_file=None, node_params=None, extra_nodes=(), skip=()):
         self.extra_nodes = list(extra_nodes)
+        self.skip = set(skip)               # executables of STACK that must not start (a test that drives /cmd_vel itself skips local_planner_node)
         self.node_params = {k: list(v) for k, v in (node_params or {}).items()}
         # the harness reseeds the estimator after every teleport (checkpoint_id 99), which the estimator only accepts in test_mode
         self.node_params.setdefault('pose_estimator_node', []).append('test_mode:=true')
@@ -85,7 +86,7 @@ class Sim:
         self._spawn(['ros2', 'launch', 'igvc_simulation', 'simulation.launch.py', 'gui:=false', 'start_stack:=false']
                     + ([f'world_file:={self.world_file}'] if self.world_file else []), 'sim')
         if self.stack:
-            for pkg, exe in STACK + self.extra_nodes:
+            for pkg, exe in [q for q in STACK if q[1] not in self.skip] + self.extra_nodes:
                 self._spawn(['ros2', 'run', pkg, exe, '--ros-args', '-p', 'use_sim_time:=true'] + sum([['-p', q] for q in self.node_params.get(exe, [])], []), exe)
         self.gt = GroundTruth()
         t0 = time.time()

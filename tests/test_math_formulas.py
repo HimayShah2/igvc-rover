@@ -189,11 +189,15 @@ def test_pose_estimator_node_matches_dead_reckoning_and_checkpoint_law():
 
 
 def test_slip_detector_node_matches_slip_ratio_formula():
+    """Encoder-less design: slip = |v_wheel - v_camera| / (|v_wheel| + eps), low-pass filtered, from /vo_speed samples.
+    Here the wheel speed comes from encoder ticks (wheel_source 'encoders', the optional path) so the formula can be checked exactly."""
     _ensure_rclpy_initialized()
     from igvc_localization.slip_detector_node import SlipDetectorNode
     from igvc_msgs.msg import EncoderState
+    from geometry_msgs.msg import Vector3Stamped
 
     node = SlipDetectorNode()
+    node.wheel_source = 'encoders'
     published = []
     node.slip_pub.publish = lambda m: published.append(m)
     try:
@@ -202,12 +206,16 @@ def test_slip_detector_node_matches_slip_ratio_formula():
         target_ticks = int(round(0.60 * 0.02 * DEFAULT_ENCODER_CPR / (2.0 * math.pi * DEFAULT_WHEEL_RADIUS)))
         enc.ticks = [target_ticks] * 6
         node.enc_cb(enc)
-        node.v_imu = 0.10
+        vo = Vector3Stamped()
+        vo.vector.x = 0.10                 # the camera sees only 0.10 m/s while the wheels turn at ~0.60 m/s
+        vo.vector.z = 1.0                  # full quality; stamp 0 = "use now"
+        for _ in range(80):                # the filter needs a few time constants to settle
+            node.vo_cb(vo)
         node.publish_slip()
 
         assert len(published) == 1
-        expected = min(1.0, ref_slip_ratio(node.v_enc, node.v_imu, eps=0.1))
-        assert published[0].ratio == pytest.approx(expected, abs=1e-6)
+        expected = min(1.0, ref_slip_ratio(node.v_enc, 0.10, eps=0.1))
+        assert published[0].ratio == pytest.approx(expected, abs=1e-3)
         assert bool(published[0].traction_loss) == bool(expected > 0.35)
     finally:
         node.destroy_node()

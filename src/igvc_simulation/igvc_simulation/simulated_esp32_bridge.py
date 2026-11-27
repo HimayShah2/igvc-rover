@@ -11,7 +11,7 @@ from rcl_interfaces.msg import SetParametersResult
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Imu
-from std_msgs.msg import Bool, Empty, Float64
+from std_msgs.msg import Bool, Empty, Float32, Float64
 
 BNO085_Q14_LSB = 1.0 / 16384.0
 
@@ -225,6 +225,20 @@ class SimulatedESP32BridgeNode(Node):
 
         # 50 Hz Encoder + Watchdog Loop
         self.enc_timer = self.create_timer(0.02, self.publish_encoder_state)
+        # BMS voltage stand-in (the real value comes from the BMS / ESP32 ADC): constant, with an optional sag for tests
+        # (tests change the `battery_voltage` parameter at run time)
+        self.declare_parameter('battery_voltage', 12.0)
+        self.batt_pub = self.create_publisher(Float32, '/battery_voltage', 10)
+        self.create_timer(0.2, lambda: self.batt_pub.publish(Float32(data=float(self.get_parameter('battery_voltage').value))))
+        # Opt-in motor plant relay (IGVC_SIM_PLANT_RELAY=1, set by the odometry tests): simulation.launch.py then bridges
+        # /cmd_vel_plant (not /cmd_vel) to the Gazebo drive, and this node forwards every /cmd_vel scaled like a real DC
+        # drive: wheel speed x battery_voltage / nominal_voltage, and forward speed x (1 - plant_slip) (wheel slip on a
+        # slick floor; tests set plant_slip at run time). Off by default: the drive then follows /cmd_vel exactly.
+        self.declare_parameter('plant_relay', os.environ.get('IGVC_SIM_PLANT_RELAY', '0') == '1')
+        self.declare_parameter('nominal_voltage', 12.0)
+        self.declare_parameter('plant_slip', 0.0)
+        self.plant_relay = bool(self.get_parameter('plant_relay').value)
+        self.plant_pub = self.create_publisher(Twist, '/cmd_vel_plant', 10) if self.plant_relay else None
         # 10 Hz Arm Loop
         self.arm_timer = self.create_timer(0.10, self.publish_arm_feedback)
         # Optional 100 Hz Derived IMU Loop
@@ -289,8 +303,20 @@ class SimulatedESP32BridgeNode(Node):
             self.get_logger().info('E-STOP RELEASED via /estop')
         self.estop = new_state
 
+    def _relay_to_plant(self, msg: Twist):
+        if self.plant_pub is None:
+            return
+        out = Twist()
+        if not self.estop:
+            volt = float(self.get_parameter('battery_voltage').value) / max(1e-3, float(self.get_parameter('nominal_voltage').value))
+            slip = max(0.0, min(1.0, float(self.get_parameter('plant_slip').value)))
+            out.linear.x = float(msg.linear.x) * volt * (1.0 - slip)
+            out.angular.z = float(msg.angular.z) * volt
+        self.plant_pub.publish(out)
+
     def cmd_vel_callback(self, msg: Twist):
         is_nonzero = (abs(msg.linear.x) > 1e-4) or (abs(msg.angular.z) > 1e-4)
+        self._relay_to_plant(msg)
         if self.estop and is_nonzero:
             # Hardware E-Stop overrides any non-zero motion command
             self.cmd_brake_pub.publish(Twist())
