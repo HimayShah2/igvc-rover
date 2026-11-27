@@ -67,6 +67,7 @@ class LocalPlannerNode(Node):
         self.zones = [tuple(z[i:i + 4]) for i in range(0, len(z) - 3, 4) if any(abs(v) > 1e-9 for v in z[i:i + 4])]
         self.rev_cycles = 0
         self.meas_speed, self.prev_pose_t = 0.0, None
+        self.heading = None                # (x, y, yaw): final heading wanted at the waypoint (x, y), from /target_heading
         self.dyn_last_raw = None
         self.yield_state, self.yield_t0 = 'GO', 0.0
         self.dyn_pad = 0.20                # m extra radius around a moving obstacle (prediction error)
@@ -115,6 +116,8 @@ class LocalPlannerNode(Node):
         self.create_subscription(ObstacleList, '/dynamic_obstacles', self.dyn_cb, 10)
         self.speed_limit = 0.0             # m/s from /speed_limit (<= 0 means no limit)
         from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy
+        self.create_subscription(Vector3, '/target_heading', self.heading_cb,
+                                 QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.create_subscription(Float32, '/speed_limit', self.speed_limit_cb,
                                  QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.cmd_pub = self.create_publisher(Twist, '/cmd_vel', 10)
@@ -137,6 +140,9 @@ class LocalPlannerNode(Node):
             self.progress_ref = None
             self.escape_goal = None
         self.target_waypoint = msg
+
+    def heading_cb(self, msg):
+        self.heading = (float(msg.x), float(msg.y), float(msg.z))
 
     def obs_cb(self, msg):
         self.obstacles = msg.obstacles
@@ -446,16 +452,25 @@ class LocalPlannerNode(Node):
         gx = self.target_waypoint.pose.position.x
         gy = self.target_waypoint.pose.position.y
         dist_goal = math.hypot(gx - rx, gy - ry)
+        hd_active = self.heading is not None and math.hypot(gx - self.heading[0], gy - self.heading[1]) < 0.3
+        if hd_active and dist_goal < self.goal_tol:
+            err = math.atan2(math.sin(self.heading[2] - yaw), math.cos(self.heading[2] - yaw))
+            if abs(err) > math.radians(6.0):                  # close to the waypoint: turn on the spot to the requested heading
+                w = math.copysign(max(0.25, min(0.8, 1.5 * abs(err))), err)
+                x, y, th = self._rollout(0.0, w)
+                if self._clearance(x, y, th, self._update_memory(rx, ry, yaw, now)).min() >= self.margin * 0.5:
+                    cmd = Twist()
+                    cmd.angular.z = float(w / self.yaw_gain)
+                    self.cmd_pub.publish(cmd)
+                    self.prev_w = 0.0
+                    self.last_cmd = (0.0, cmd.angular.z)
+                    return
         if dist_goal < self.goal_tol:
             self.cmd_pub.publish(Twist())
             self.prev_w = 0.0
             self.last_cmd = (0.0, 0.0)
             return
 
-        if self.prev_pose_t is not None and 0.02 < now - self.prev_pose_t[2] < 0.5:
-            inst = math.hypot(rx - self.prev_pose_t[0], ry - self.prev_pose_t[1]) / (now - self.prev_pose_t[2])
-            self.meas_speed += 0.4 * (inst - self.meas_speed)
-        self.prev_pose_t = (rx, ry, now)
         obs = self._update_memory(rx, ry, yaw, now)
         self._update_dyn(rx, ry, yaw, now)
 

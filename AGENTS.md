@@ -87,6 +87,7 @@ All nodes must communicate using these precise topic names and types. No unautho
 | `/estop` | `std_msgs/msg/Bool` | safety / test harness | `simulated_esp32_bridge` / `serial_bridge_node` | Event | Software/hardware E-stop latch (`True` = latched brake, `False` = clear) |
 | `/odometry/filtered_own` | `nav_msgs/msg/Odometry` | `pose_estimator_node` | downstream EKF / diagnostics | 50 Hz | Fused 2D pose + twist with covariances |
 | `/speed_limit` | `std_msgs/msg/Float32` | `task_state_machine_node` | `local_planner_node` | Event | Active speed cap in m/s (`<= 0` means no limit) |
+| `/target_heading` | `geometry_msgs/msg/Vector3` | `task_state_machine_node` (parking) / test harness | `local_planner_node` | Event, latched | Final heading wanted at a waypoint: `x`,`y` = the waypoint it applies to, `z` = yaw (rad, odom frame). The planner turns on the spot to it once inside the goal tolerance. Absent/other waypoints = no heading requirement |
 
 ---
 

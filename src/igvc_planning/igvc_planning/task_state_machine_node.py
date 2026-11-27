@@ -132,6 +132,9 @@ class TaskStateMachineNode(Node):
 
         # Publishers
         self.wp_pub = self.create_publisher(PoseStamped, '/target_waypoint', 10)
+        from geometry_msgs.msg import Vector3
+        self.heading_pub = self.create_publisher(Vector3, '/target_heading', QoSProfile(
+            depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.cmd_pub = self.create_publisher(Twist, '/cmd_vel', 10)
         self.arm_pub = self.create_publisher(ArmCommand, '/arm_cmd', 10)
         # latched: a planner that starts (or finishes discovery) after the sign was read still gets the active cap
@@ -502,6 +505,10 @@ class TaskStateMachineNode(Node):
             wp.pose.position.x = float(x)
             wp.pose.position.y = float(y)
             wp.pose.orientation.w = 1.0
+            if 'Parking Bay' in desc:                          # park aligned with the bay axis (+x): the planner turns on the spot at the goal
+                from geometry_msgs.msg import Vector3
+                hd = Vector3(); hd.x, hd.y, hd.z = float(x), float(y), 0.0
+                self.heading_pub.publish(hd)
             self.wp_pub.publish(wp)
             if not quiet:
                 self.get_logger().info(f'Navigating to Waypoint [{self.current_waypoint_idx}]: {desc} ({x:.2f}, {y:.2f})')
