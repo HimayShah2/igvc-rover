@@ -70,6 +70,8 @@ class LocalPlannerNode(Node):
         self.heading = None                # (x, y, yaw): final heading wanted at the waypoint (x, y), from /target_heading
         self.dyn_last_raw = None
         self.yield_state, self.yield_t0 = 'GO', 0.0
+        self.evading = False
+        self.cl_hist = []                  # (t, wx, wy) of the nearest scan point straight ahead
         self.dyn_pad = 0.20                # m extra radius around a moving obstacle (prediction error)
 
         self.dt = 0.15
@@ -201,12 +203,72 @@ class LocalPlannerNode(Node):
         dx, dy = tr['x'] - rx, tr['y'] - ry
         return (dx * c + dy * s, -dx * s + dy * c, tr['vx'] * c + tr['vy'] * s, -tr['vx'] * s + tr['vy'] * c)
 
+    EVADE_T = 6.0
+
+    def _closing_probe(self, rx, ry, yaw, now):
+        """Direct check for something coming at us along our heading, independent of the cluster tracker (a head-on mover is split
+        into fragments that never become a measured track). Follows the nearest scan point inside a narrow cone ahead in the WORLD
+        frame: a wall or parked object stays put (speed ~0), a mover coming at the rover moves towards it. A consistent track of that
+        point at 0.12-1.0 m/s towards the rover becomes a synthetic measured track, so the evade rule sees it."""
+        P = self.scan_pts
+        self.dyn_tracks = [t for t in self.dyn_tracks if not t.get('syn')]
+        if P.shape[0]:
+            sel = P[(P[:, 0] > 0.5) & (np.abs(P[:, 1]) < 0.6)]
+        else:
+            sel = P
+        if sel.shape[0] == 0:
+            self.cl_hist = []
+            return
+        k = int(np.argmin(sel[:, 0] ** 2 + sel[:, 1] ** 2))
+        c, s_ = math.cos(yaw), math.sin(yaw)
+        wx = rx + c * sel[k, 0] - s_ * sel[k, 1]
+        wy = ry + s_ * sel[k, 0] + c * sel[k, 1]
+        if self.cl_hist and math.hypot(wx - self.cl_hist[-1][1], wy - self.cl_hist[-1][2]) > 0.35:
+            self.cl_hist = []                                       # a different object: start again
+        self.cl_hist = [h for h in self.cl_hist if now - h[0] <= 1.5] + [(now, wx, wy)]
+        t0, x0, y0 = self.cl_hist[0]
+        span = now - t0
+        if span < 1.0 or len(self.cl_hist) < 6:
+            return
+        vx, vy = (wx - x0) / span, (wy - y0) / span
+        sp = math.hypot(vx, vy)
+        if not 0.12 <= sp <= 1.0:
+            return
+        ux, uy = rx - wx, ry - wy
+        un = math.hypot(ux, uy)
+        if un < 0.3 or (vx * ux + vy * uy) / (sp * un) < 0.8:
+            return                                                  # not coming at us
+        ex, ey = (wx - rx) / un, (wy - ry) / un
+        self.dyn_tracks.append(dict(x=wx + 0.25 * ex, y=wy + 0.25 * ey, vx=vx, vy=vy, r=0.25, t=now, n=10, ns=3, vok=True,
+                                    ref=(wx, wy, now), syn=True))
+
+    def _intruder(self, rx, ry, now):
+        """True when a measured mover, at constant velocity, will pass within reach of the rover's CURRENT spot inside EVADE_T seconds
+        (head-on along the lane, or a patrol sweeping over us). Waiting is wrong then: the rover must get out of the way."""
+        reach = max(self.HALF_L, self.HALF_W) + self.dyn_pad + 0.25
+        for tr in self.dyn_tracks:
+            if not tr['vok'] or now - tr['t'] > 1.0:
+                continue
+            sp2 = tr['vx'] ** 2 + tr['vy'] ** 2
+            if sp2 < 0.10 ** 2:
+                continue
+            px, py = rx - tr['x'], ry - tr['y']                  # mover -> rover
+            t = max(0.0, min(self.EVADE_T, (px * tr['vx'] + py * tr['vy']) / sp2))
+            if t > 0.0 and math.hypot(px - tr['vx'] * t, py - tr['vy'] * t) < reach + tr['r']:
+                return True
+        return False
+
     def _yield_hold(self, rx, ry, yaw, now):
         """Stop -> wait -> resume for moving obstacles. True = hold still this tick.
         GO -> YIELD: a moving obstacle is ahead of the nose, close, and we can still stop before it. A mover already beside the body
         (blind, past the nose) never triggers a stop: keep going out of its way.
         YIELD -> GO: nothing seen for 1.5 s, or every mover has a measured velocity (rover standing still) and is outside the
         corridor and either moving away from it or too far from it to arrive before we have crossed."""
+        self.evading = self._intruder(rx, ry, now)
+        if self.evading:
+            if self.yield_state != 'GO':
+                self.yield_state = 'GO'
+            return False                                   # a mover is coming for the spot we stand on: waiting is the collision
         half_w = self.HALF_W + 0.15
         cross_v = max(self.max_v, 0.2)
         ahead = []
@@ -273,6 +335,26 @@ class LocalPlannerNode(Node):
         return out
 
     DYN_ZONE_T = 4.0
+
+    def _dyn_clearance_timed(self, x, y, th, rx, ry, yaw, now):
+        """Like _dyn_clearance but TIME-INDEXED: rollout step i is compared with the mover where it will be at step i (constant
+        velocity). Used only while evading: an arc that leaves the mover's path in time is admissible. -> (steps,) or None."""
+        c, s = math.cos(yaw), math.sin(yaw)
+        out = np.full(x.shape, 9.0)
+        cc, ss = np.cos(th), np.sin(th)
+        tt = self.dt * np.arange(1, self.steps + 1)
+        for tr in self.dyn_tracks:
+            if not tr['vok'] or math.hypot(tr['vx'], tr['vy']) < 0.10:
+                continue
+            t = tt + min(now - tr['t'], 3.0)
+            wx, wy = tr['x'] + tr['vx'] * t, tr['y'] + tr['vy'] * t
+            bx = (wx - rx) * c + (wy - ry) * s
+            by = -(wx - rx) * s + (wy - ry) * c
+            dx, dy = bx - x, by - y
+            lx, ly = dx * cc + dy * ss, -dx * ss + dy * cc
+            d = np.hypot(np.maximum(np.abs(lx) - self.HALF_L, 0.0), np.maximum(np.abs(ly) - self.HALF_W, 0.0)) - (tr['r'] + self.dyn_pad)
+            out = np.minimum(out, d)
+        return out
 
     def dyn_dyn_samples(self, now):
         """(world x samples, world y samples, radius) of the swept path of each track, from its last seen position."""
@@ -375,17 +457,25 @@ class LocalPlannerNode(Node):
         cands = [(float(v), float(w)) for v in self.v_samples if v <= v_cap + 1e-6 for w in self.w_samples]
         if v_cap < self.v_samples[-1]:
             cands += [(float(v_cap), float(w)) for w in self.w_samples]
+        evading = self.evading and pose is not None
+        if evading:
+            cands += [(self.rev_v, float(w)) for w in self.w_samples]
         best, best_score = None, -1e9
         horizon_len = max(self.max_v * self.T, 0.3)
         for v, w in cands:
             x, y, th = self._rollout(v, w)
             clr = self._clearance(x, y, th, obs)
             dc = None
-            if pose is not None:
+            if evading:
+                dc = self._dyn_clearance_timed(x, y, th, pose[0], pose[1], pose[2], now)
+                if np.any(dc < self.margin + 0.30):
+                    continue                      # evade: this arc still meets the mover
+                clr = np.minimum(clr, dc)
+            elif pose is not None:
                 dc = self._dyn_clearance(x, y, th, pose[0], pose[1], pose[2], now)
                 if dc is not None:
                     clr = np.minimum(clr, dc)
-            if pose is not None and dc is not None and v > 0.0 and np.any(dc < self.margin):
+            if not evading and pose is not None and dc is not None and v > 0.0 and np.any(dc < self.margin):
                 continue                          # yield: never drive into the predicted path of a moving obstacle
             hit = np.nonzero(clr < self.margin)[0]
             n_ok = len(clr) if hit.size == 0 else int(hit[0])
@@ -473,6 +563,7 @@ class LocalPlannerNode(Node):
 
         obs = self._update_memory(rx, ry, yaw, now)
         self._update_dyn(rx, ry, yaw, now)
+        self._closing_probe(rx, ry, yaw, now)
 
         if self.last_yaw is not None and 0.05 < now - self.last_yaw[1] < 0.3:
             w_meas = math.atan2(math.sin(yaw - self.last_yaw[0]), math.cos(yaw - self.last_yaw[0])) / (now - self.last_yaw[1])
