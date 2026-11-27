@@ -71,6 +71,7 @@ class LocalPlannerNode(Node):
         self.dyn_last_raw = None
         self.yield_state, self.yield_t0 = 'GO', 0.0
         self.evading = False
+        self.unmeasured_ok_after = 0.0     # until this time an UNMEASURED track cannot start a stop (it already timed out once: a wall edge)
         self.cl_hist = []                  # (t, wx, wy) of the nearest scan point straight ahead
         self.dyn_pad = 0.20                # m extra radius around a moving obstacle (prediction error)
 
@@ -287,6 +288,8 @@ class LocalPlannerNode(Node):
                 if tr['vok'] and math.hypot(tr['vx'], tr['vy']) < 0.10:
                     continue                                # measured stationary: not a mover
                 gap = bx - tr['r'] - self.HALF_L
+                if not tr['vok'] and now < self.unmeasured_ok_after:
+                    continue                                # an unmeasured track already failed to show any motion: wall edge, not a mover
                 if tr['n'] >= 6 and now - tr['t'] < 0.6 and 0.0 < gap < 3.5 and abs(by) < 2.5:   # n>=6: wall edges give 1-3 sighting flickers
                     stop_d = self.meas_speed ** 2 / (2.0 * self.a_dec) + 0.25
                     if gap > stop_d or abs(by) < self.HALF_W + tr['r']:
@@ -308,7 +311,11 @@ class LocalPlannerNode(Node):
             if tr['vok'] and math.hypot(tr['vx'], tr['vy']) < 0.10:
                 continue                                   # measured stationary: a static object, nothing to wait for
             if not tr['vok']:
-                return True                                # not measured yet
+                if now - self.yield_t0 < 5.0:
+                    return True                            # not measured yet: give the stop 5 s to learn its velocity
+                self.unmeasured_ok_after = now + 15.0      # still no velocity: it is not behaving like a mover, stop stopping for it
+                self.get_logger().info('yield: no velocity after 5 s, treating it as static')
+                continue
             edge = abs(by) - tr['r'] - half_w              # lateral distance from the corridor edge to the mover
             if edge <= 0.0:
                 return True                                # inside the corridor: wait
