@@ -31,9 +31,9 @@ The harness tears the simulator down on SIGINT. See [tools/validation/robust/REA
 
 | Stage | Suite | Result | Notes |
 | :--- | :--- | :--- | :--- |
-| S1 navigation | `s1_navigation.py` | **11/12** | Tunnel fails. It passed earlier in the project; cause not found (section 6). |
+| S1 navigation | `s1_navigation.py` | **9/12 full run; every case passes alone** | Narrow bridge, ramp up/down and tunnel fail in sequence after the first teleport: planner memory carried across the test teleport (section 6). |
 | S2b signs | `s2b_sign_actions.py` | 9/9 | Earlier in the session; not re-run after the latest planner changes. |
-| S3 moving obstacle | `s3_dynamic.py` (10 cases) | **8-10/10, flaky** | 10/10 on one full run, 8/10 on the next. "Two movers in sequence" passes alone. |
+| S3 moving obstacle | `s3_dynamic.py` (10 cases) | **8/10 on the last full run (10/10 once, 8/10 twice)** | Head-on and the 0.4 m/s patrol fail late in a full run and pass alone, same carried-over-memory pattern. |
 | S4 grasp (arm only) | `s4_grasp.py` | 5/7 | Both failures are the stow-height spec conflict (0.615 m vs 0.527 m); deferred. |
 | S4b vision grasp | `s4b_vision_grasp.py` | **3/4** | "Starts 0.4 m from the payload" fails (section 6). |
 | S5 parking | `s5_parking.py` | 4/6 | Reversed start and cone-in-way (60-66 deg off the bay axis). Not touched this session. |
@@ -79,10 +79,12 @@ The harness tears the simulator down on SIGINT. See [tools/validation/robust/REA
 
 ## 6. Known problems (open)
 
-1. **S1 tunnel fails** (stops 5-6 m short). Walls of the tunnel create short-lived "mover" tracks; the planner stops for each one. The 5 s timeout
-   helped the ramp case (now passes) but new tracks keep arriving. Next step: bisect. Run the tunnel case with the pre-session planner and the old
-   pose estimator and bridge (`git show 11c2581:<file>`); that tells whether the planner or the encoder-less changes caused it.
-2. **S3 is flaky** (10/10 then 8/10). Suspect the 5 s unmeasured-track timeout; compare timing with and without it, one case at a time, idle machine.
+1. **Planner memory is carried across a teleport.** In a full S1 run the narrow bridge, ramp and tunnel fail in sequence; each passes alone. Fix not done yet:
+   when the pose jumps more than about 1.5 m, clear the LiDAR memory, dynamic tracks, closing-probe history, escape goal, progress reference and yield state.
+   Bisect result (tunnel alone): the pre-session planner passes (47 s); the cause of the earlier tunnel failure was OUR planner additions, not the encoder-less
+   changes: the closing-object probe and the evade mode reacted to tunnel wall fragments (measured speed about 0.1 m/s, short-lived tracks). Fixed by requiring a
+   sustained track (n >= 10) and speed >= 0.2 m/s for evade, and an emptiness check on the probe's earlier position. Tunnel alone now passes (53 s).
+2. **S3 full run 8/10** (see problem 1: re-check after the memory reset). "Two movers in sequence" is slow in a full run (waited 104.8 s, passed).
 3. **S4b close start**: the payload is already off its pedestal before alignment begins. The real course starts the grasp from 1 m or more.
 4. **Slip detector** threshold 0.35 never fires at 30 % slip (ratio is about 0.24 at 0.4 m/s). `dashboard_node.py` reads `msg.slip_ratio`; the field is `ratio`.
 5. **`igvc_simulation` does not build**: a dangling symlink `build/igvc_simulation/worlds/_variant_s2c_branch_a_camera.sdf`. Remove the stale file and rebuild.
@@ -91,7 +93,7 @@ The harness tears the simulator down on SIGINT. See [tools/validation/robust/REA
 
 ## 7. Next steps, in the order the plan gives
 
-1. Resolve problem 1 (bisect), then problem 2.
+1. Resolve problem 1 (memory reset on a pose jump), then problem 2.
 2. S5 parking (pre-align outside the pylons, creep on the bay axis at 0.15 m/s or less, stop at 0.08 m).
 3. Arena boundary, 3-minute endurance, return-to-line and cone-in-lane, underpass (needs the clearance spec), grasp while driving, full mission.
 4. One `robot_geometry.yaml` read by the URDF, estimator, planner and Mega config. Fix the `rover_params.yaml` key mismatch (`motor_serial_port` vs the node's `motor_port`).
