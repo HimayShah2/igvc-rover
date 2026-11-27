@@ -9,7 +9,8 @@ import json, math, os, signal, subprocess, threading, time
 import psutil
 
 WORLD = 'igvc_arena'
-DOMAIN = '43'
+DOMAIN = os.environ.get('IGVC_TEST_DOMAIN', '43')          # override to run beside another test session
+PARTITION = os.environ.get('IGVC_GZ_PARTITION', 'robust_tests')
 TAG = 'igvc_robust_%d' % os.getpid()   # unique per harness run; used to find processes this harness started
 STACK = [
     ('igvc_localization', 'pose_estimator_node'), ('igvc_localization', 'checkpoint_correction_node'),
@@ -63,11 +64,11 @@ class Sim:
         self.node_params.setdefault('pose_estimator_node', []).append('test_mode:=true')
         self.stack, self.procs, self.log_dir, self.world_file = stack, [], log_dir, world_file
         self.env = os.environ.copy()
-        self.env.update({'ROS_DOMAIN_ID': DOMAIN, 'GZ_PARTITION': 'robust_tests', 'LIBGL_ALWAYS_SOFTWARE': '1',
+        self.env.update({'ROS_DOMAIN_ID': DOMAIN, 'GZ_PARTITION': PARTITION, 'LIBGL_ALWAYS_SOFTWARE': '1',
                          'GALLIUM_DRIVER': 'llvmpipe', 'MESA_GL_VERSION_OVERRIDE': '3.3'})
         self.env['IGVC_ROBUST_TAG'] = TAG
         self.env.update(extra_env or {})
-        os.environ['GZ_PARTITION'] = 'robust_tests'
+        os.environ['GZ_PARTITION'] = PARTITION
         os.environ['ROS_DOMAIN_ID'] = DOMAIN
         self.gt = None
 
