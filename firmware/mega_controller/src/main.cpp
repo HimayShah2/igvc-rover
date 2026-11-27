@@ -1,0 +1,275 @@
+// Arduino Mega 2560 low-level controller for the IGVC rover.
+// One USB-Serial link (115200 8N1) carries every frame; see docs/esp32_protocol.md section 4.
+//
+// STATUS: compiles; NOT bench-tested. Unverified until a board is wired: pin map, 20 kHz PWM output,
+// watchdog and E-stop behaviour, servo motion, BNO085 on 5 V I2C, battery divider and grip-current scaling.
+//
+// Rules from CLAUDE.md for the Mega: 8 KB SRAM (no dynamic allocation, small buffers), 5 V logic,
+// Timer5 belongs to the Servo library, Timer0 to millis().
+#include <Arduino.h>
+#include <Wire.h>
+#include <Servo.h>
+#include <avr/wdt.h>
+#include <math.h>
+#include "SparkFun_BNO080_Arduino_Library.h"
+#include "config.h"
+#include "protocol.h"
+
+// Optional AVR hardware watchdog (recovers from a firmware lock-up). OFF by default: some Mega
+// bootloaders do not clear the watchdog after a reset and then boot-loop. Enable only after checking yours.
+#ifndef USE_HW_WDT
+#define USE_HW_WDT 0
+#endif
+
+// ================= STATE =================
+static float target_v = 0.0f;           // m/s, from 0x10
+static float target_w = 0.0f;           // rad/s, from 0x10
+static uint32_t last_cmd_ms = 0;        // time of the last valid 0x10 frame
+static bool have_cmd = false;           // false until the first valid 0x10 arrives (motors stay at 0)
+static bool estop_active = false;
+static uint32_t seq_counter = 0;
+
+static Servo servo_joint[4];
+static Servo servo_gripper;
+static float arm_target[4]  = {0.0f, 1.20f, -1.30f, 0.10f};   // home / stowed (same as the ESP32 arm code)
+static float arm_current[4] = {0.0f, 1.20f, -1.30f, 0.10f};
+static bool grip_target = false;
+static bool grip_current_closed = false;
+static uint32_t last_arm_cmd_ms = 0;
+
+static BNO080 imu;
+static bool imu_ok = false;
+
+// ================= FRAME TX =================
+// Sends one frame only if the whole frame fits in the 64-byte TX ring, so the main loop (and with it the
+// watchdog and E-stop checks) never blocks on the serial port. Returns false when skipped.
+static bool sendFrame(uint8_t id, const void* payload, uint8_t len) {
+    uint8_t buf[48];
+    if (len > sizeof(buf) - 4) return false;
+    if (Serial.availableForWrite() < len + 4) return false;
+    uint8_t n = proto::build(buf, id, payload, len);
+    Serial.write(buf, n);
+    return true;
+}
+
+struct __attribute__((packed)) EncoderStatePacket { int32_t tick_delta[6]; uint32_t sequence; uint8_t estop_active; };
+struct __attribute__((packed)) ArmFeedbackPacket  { float joint_angles[4]; uint8_t gripper_state; float current_amps; };
+struct __attribute__((packed)) ImuPacket          { float q_w, q_x, q_y, q_z, gx, gy, gz, ax, ay, az; };
+static_assert(sizeof(EncoderStatePacket) == 29, "0x01 payload must be 29 bytes");
+static_assert(sizeof(ArmFeedbackPacket) == 21, "0x02 payload must be 21 bytes");
+static_assert(sizeof(ImuPacket) == 40, "0x20 payload must be 40 bytes");
+
+// ================= MOTORS (20 kHz hardware PWM, Timer3 + Timer4) =================
+static void motorsInit() {
+    // Pins low first so the drivers are off while the timers are configured.
+    const uint8_t pins[4] = {PIN_LEFT_PWM_R, PIN_LEFT_PWM_L, PIN_RIGHT_PWM_R, PIN_RIGHT_PWM_L};
+    for (uint8_t i = 0; i < 4; i++) { pinMode(pins[i], OUTPUT); digitalWrite(pins[i], LOW); }
+    // Mode 10: phase-correct PWM, TOP = ICRn; non-inverting on OCnA and OCnB; clock = F_CPU (no prescaler).
+    TCCR3A = _BV(COM3A1) | _BV(COM3B1) | _BV(WGM31);
+    TCCR3B = _BV(WGM33) | _BV(CS30);
+    ICR3 = PWM_TOP; OCR3A = 0; OCR3B = 0;
+    TCCR4A = _BV(COM4A1) | _BV(COM4B1) | _BV(WGM41);
+    TCCR4B = _BV(WGM43) | _BV(CS40);
+    ICR4 = PWM_TOP; OCR4A = 0; OCR4B = 0;
+}
+
+// duty in [-1, 1]; positive = forward (R input). Opposite input is cleared first: R and L are never both on.
+static void setSide(volatile uint16_t* ocr_r, volatile uint16_t* ocr_l, float duty) {
+    uint16_t counts = (uint16_t)(fabsf(duty) * PWM_TOP + 0.5f);
+    if (counts > PWM_TOP) counts = PWM_TOP;
+    noInterrupts();
+    if (duty > 0.0f)      { *ocr_l = 0; *ocr_r = counts; }
+    else if (duty < 0.0f) { *ocr_r = 0; *ocr_l = counts; }
+    else                  { *ocr_r = 0; *ocr_l = 0; }
+    interrupts();
+}
+
+static void setMotors(float duty_left, float duty_right) {
+    setSide(&OCR3A, &OCR3B, duty_left);
+    setSide(&OCR4A, &OCR4B, duty_right);
+}
+
+static void stopMotors() { setMotors(0.0f, 0.0f); }
+
+static float clampDuty(float v_wheel) {
+    float d = v_wheel / V_FULL_DUTY_M_S;   // open loop, nominal 12 V, no battery compensation (see config.h)
+    if (d > 1.0f) d = 1.0f;
+    if (d < -1.0f) d = -1.0f;
+    return d;
+}
+
+// ================= ARM =================
+static int angleToMicroseconds(float angle, float lo, float hi) {
+    float norm = (angle - lo) / (hi - lo);
+    if (norm < 0.0f) norm = 0.0f;
+    if (norm > 1.0f) norm = 1.0f;
+    return SERVO_MIN_US + (int)(norm * (SERVO_MAX_US - SERVO_MIN_US));
+}
+
+static void armWriteServos() {
+    servo_joint[0].writeMicroseconds(angleToMicroseconds(arm_current[0], -PI / 2, PI / 2));
+    servo_joint[1].writeMicroseconds(angleToMicroseconds(arm_current[1], -PI / 2, PI / 2));
+    servo_joint[2].writeMicroseconds(angleToMicroseconds(arm_current[2], -2.0f, 2.0f));
+    servo_joint[3].writeMicroseconds(angleToMicroseconds(arm_current[3], -PI / 2, PI / 2));
+    servo_gripper.writeMicroseconds(grip_current_closed ? 2200 : 1000);
+}
+
+static void armStep() {   // called every 20 ms: slew-limited motion (prevents gear stripping)
+    const float max_step = 0.04f;
+    for (uint8_t i = 0; i < 4; i++) {
+        float diff = arm_target[i] - arm_current[i];
+        if (fabsf(diff) > max_step) arm_current[i] += (diff > 0.0f) ? max_step : -max_step;
+        else arm_current[i] = arm_target[i];
+    }
+    grip_current_closed = grip_target;
+    armWriteServos();
+}
+
+// ================= FRAME RX =================
+static bool finite(float x) { return !isnan(x) && !isinf(x); }
+
+static void handleFrame(uint8_t id, uint8_t len, const uint8_t* p) {
+    if (id == MSG_CMD_VEL && len == 8) {
+        float v, w;
+        memcpy(&v, p, 4);
+        memcpy(&w, p + 4, 4);
+        if (!finite(v) || !finite(w)) return;       // a corrupt-but-checksum-valid frame must not drive the motors
+        target_v = v; target_w = w;
+        last_cmd_ms = millis();
+        have_cmd = true;
+    } else if (id == MSG_ARM_CMD && len == 17) {
+        float a[4];
+        memcpy(a, p, 16);
+        for (uint8_t i = 0; i < 4; i++) if (!finite(a[i])) return;
+        for (uint8_t i = 0; i < 4; i++) arm_target[i] = a[i];
+        grip_target = (p[16] != 0);
+        last_arm_cmd_ms = millis();
+    }
+    // Any other id or length is dropped silently; the parser has already resynchronised.
+}
+
+// proto::Parser resynchronises on noise (drops one byte and rescans), so a good frame behind garbage or a stray 0xAA is never lost.
+static void parseSerial() {
+    static proto::Parser<24> parser;                // largest inbound payload is 17 bytes (0x11)
+    while (Serial.available() > 0) {
+        if (parser.feed((uint8_t)Serial.read())) handleFrame(parser.id(), parser.len(), parser.payload());
+    }
+}
+
+// ================= SENSORS / TELEMETRY =================
+static float readBatteryVolts() {
+    uint16_t sum = 0;
+    for (uint8_t i = 0; i < 8; i++) sum += analogRead(PIN_BATTERY_ADC);   // average out ADC noise from the motor PWM
+    return (sum / 8.0f / 1023.0f) * 5.0f * BATTERY_DIVIDER_RATIO;
+}
+
+static float readGripAmps() {
+    return (analogRead(PIN_GRIP_CURRENT_ADC) / 1023.0f) * 5.0f * GRIP_AMPS_PER_VOLT;
+}
+
+static bool imuStart() {
+#ifdef WIRE_HAS_TIMEOUT
+    Wire.setWireTimeout(3000, true);                // never let a stuck I2C bus freeze the control loop
+#endif
+    Wire.begin();
+    const uint8_t addrs[2] = {BNO_ADDR_PRIMARY, BNO_ADDR_ALTERNATE};
+    for (uint8_t i = 0; i < 2; i++) {
+        if (imu.begin(addrs[i], Wire)) {
+            Wire.setClock(400000);
+#if IMU_USE_GAME_ROTATION_VECTOR
+            imu.enableGameRotationVector(10);       // 100 Hz, no magnetometer
+#else
+            imu.enableRotationVector(10);
+#endif
+            imu.enableGyro(10);
+            imu.enableAccelerometer(10);
+            return true;
+        }
+    }
+    return false;
+}
+
+void setup() {
+    motorsInit();                                    // motors off before anything else
+    pinMode(PIN_ESTOP, INPUT_PULLUP);
+    Serial.begin(115200);
+
+    for (uint8_t i = 0; i < 4; i++) servo_joint[i].attach(i == 0 ? PIN_SERVO_WAIST : i == 1 ? PIN_SERVO_SHOULDER :
+                                                           i == 2 ? PIN_SERVO_ELBOW : PIN_SERVO_WRIST, SERVO_MIN_US, SERVO_MAX_US);
+    servo_gripper.attach(PIN_SERVO_GRIPPER, SERVO_MIN_US, SERVO_MAX_US);
+    armWriteServos();
+
+    imu_ok = imuStart();                             // if false: no 0x20 frames are sent, the Pi sees the IMU missing
+
+    uint32_t now = millis();
+    last_cmd_ms = now;
+    last_arm_cmd_ms = now;
+#if USE_HW_WDT
+    wdt_enable(WDTO_250MS);
+#endif
+}
+
+void loop() {
+    static uint32_t t_arm = 0, t_enc = 0, t_imu = 0, t_fb = 0, t_batt = 0;
+    uint32_t now = millis();
+#if USE_HW_WDT
+    wdt_reset();
+#endif
+
+    parseSerial();
+
+    // 1. E-stop (active LOW): every output off, command forgotten so motion does not resume on release.
+    estop_active = (digitalRead(PIN_ESTOP) == LOW);
+
+    // 2. 500 ms command watchdog on 0x10, and no motion before the first valid command.
+    bool cmd_fresh = have_cmd && (uint32_t)(now - last_cmd_ms) <= WATCHDOG_TIMEOUT_MS;
+    if (estop_active) { target_v = 0.0f; target_w = 0.0f; have_cmd = false; }
+
+    if (estop_active || !cmd_fresh) {
+        stopMotors();
+    } else {
+        float v_left  = target_v - target_w * TRACK_WIDTH * 0.5f;
+        float v_right = target_v + target_w * TRACK_WIDTH * 0.5f;
+        setMotors(clampDuty(v_left), clampDuty(v_right));
+    }
+
+    // 3. Arm: freeze in place if the 0x11 stream stops for 500 ms; slew-limit at 50 Hz.
+    if ((uint32_t)(now - last_arm_cmd_ms) > WATCHDOG_TIMEOUT_MS) {
+        for (uint8_t i = 0; i < 4; i++) arm_target[i] = arm_current[i];
+    }
+    if ((uint32_t)(now - t_arm) >= 20) { t_arm = now; armStep(); }
+
+    // 4. IMU: poll the sensor hub every pass, send the latest sample at 100 Hz.
+    static bool imu_have_data = false;
+    if (imu_ok && imu.dataAvailable()) imu_have_data = true;
+    if (imu_ok && imu_have_data && (uint32_t)(now - t_imu) >= 10) {
+        ImuPacket p = { imu.getQuatReal(), imu.getQuatI(), imu.getQuatJ(), imu.getQuatK(),
+                        imu.getGyroX(), imu.getGyroY(), imu.getGyroZ(),
+                        imu.getAccelX(), imu.getAccelY(), imu.getAccelZ() };
+        if (sendFrame(MSG_IMU_DATA, &p, sizeof(p))) t_imu = now;
+    }
+
+    // 5. EncoderState at 50 Hz. No encoders on the Mega: ticks are 0; sequence and E-stop are the content.
+    if ((uint32_t)(now - t_enc) >= 20) {
+        EncoderStatePacket p;
+        memset(&p, 0, sizeof(p));
+        p.sequence = seq_counter;
+        p.estop_active = estop_active ? 1 : 0;
+        if (sendFrame(MSG_ENCODER_STATE, &p, sizeof(p))) { t_enc = now; seq_counter++; }
+    }
+
+    // 6. ArmFeedback at 10 Hz.
+    if ((uint32_t)(now - t_fb) >= 100) {
+        ArmFeedbackPacket p;
+        for (uint8_t i = 0; i < 4; i++) p.joint_angles[i] = arm_current[i];
+        p.gripper_state = grip_current_closed ? 1 : 0;
+        p.current_amps = readGripAmps();
+        if (sendFrame(MSG_ARM_FEEDBACK, &p, sizeof(p))) t_fb = now;
+    }
+
+    // 7. BatteryVoltage at 5 Hz.
+    if ((uint32_t)(now - t_batt) >= 200) {
+        float volts = readBatteryVolts();
+        if (sendFrame(MSG_BATTERY, &volts, sizeof(volts))) t_batt = now;
+    }
+}
