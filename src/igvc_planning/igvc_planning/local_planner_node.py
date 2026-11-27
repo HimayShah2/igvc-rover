@@ -238,6 +238,12 @@ class LocalPlannerNode(Node):
         span = now - t0
         if span < 1.0 or len(self.cl_hist) < 6:
             return
+        # a real mover has LEFT its earlier position: the scan must show nothing there now. A wall (or tunnel edge) the nearest point
+        # merely slid along is still there.
+        awx = rx + c * P[:, 0] - s_ * P[:, 1]
+        awy = ry + s_ * P[:, 0] + c * P[:, 1]
+        if int(np.count_nonzero((awx - x0) ** 2 + (awy - y0) ** 2 < 0.15 ** 2)) >= 2:
+            return
         vx, vy = (wx - x0) / span, (wy - y0) / span
         sp = math.hypot(vx, vy)
         if not 0.12 <= sp <= 1.0:
@@ -257,9 +263,11 @@ class LocalPlannerNode(Node):
         for tr in self.dyn_tracks:
             if not tr['vok'] or now - tr['t'] > 1.0:
                 continue
+            if tr['n'] < 10 and not tr.get('syn'):
+                continue                         # a short-lived fragment (wall edge) is not a mover
             sp2 = tr['vx'] ** 2 + tr['vy'] ** 2
-            if sp2 < 0.10 ** 2:
-                continue
+            if sp2 < 0.20 ** 2:
+                continue                         # slower than a walking-pace mover: measurement noise on a wall fragment (~0.1 m/s)
             px, py = rx - tr['x'], ry - tr['y']                  # mover -> rover
             t = max(0.0, min(self.EVADE_T, (px * tr['vx'] + py * tr['vy']) / sp2))
             if t > 0.0 and math.hypot(px - tr['vx'] * t, py - tr['vy'] * t) < reach + tr['r']:
