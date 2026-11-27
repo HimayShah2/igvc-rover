@@ -1,5 +1,7 @@
 # GUJCOST Robofest 6.0: IGVC Autonomous Rover Engineering Architecture
 
+> **Picking this up? Start with [docs/HANDOVER.md](docs/HANDOVER.md)**: current status of every stage, how to run the tests, known problems and next steps.
+
 ## 1. Executive Summary & Hardware Realities
 
 This repository contains the complete autonomous robotics stack, embedded firmwares, simulation environments, and validation test suites for the GUJCOST Robofest 6.0 Intelligent Ground Vehicle Competition (IGVC). The platform is an autonomous 6-wheel-drive (6WD) rocker-bogie mobile robot designed for GPS-denied environments, high-friction terrain, steep grade crossings, visual lane following, obstacle negotiation, and multi-stage payload manipulation.
