@@ -110,6 +110,15 @@ def generate_launch_description():
         parameters=[LaunchConfiguration('params_file')]
     )
 
+    # Camera lane cue (needs /camera/image_raw; harmless and idle until a camera driver runs)
+    lane_estimator_node = Node(
+        package='igvc_perception',
+        executable='lane_estimator_node',
+        name='lane_estimator_node',
+        output='screen',
+        parameters=[LaunchConfiguration('params_file')]
+    )
+
     task_state_machine_node = Node(
         package='igvc_planning',
         executable='task_state_machine_node',
@@ -141,6 +150,7 @@ def generate_launch_description():
         checkpoint_correction_node,
         slip_detector_node,
         occupancy_mapping_node,
+        lane_estimator_node,
         local_planner_node,
         task_state_machine_node
     ])

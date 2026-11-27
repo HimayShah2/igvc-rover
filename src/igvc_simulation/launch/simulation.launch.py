@@ -172,6 +172,15 @@ def generate_launch_description():
         condition=IfCondition(start_stack),
     )
 
+    lane_estimator = Node(
+        package='igvc_perception',
+        executable='lane_estimator_node',
+        name='lane_estimator_node',
+        output='screen',
+        parameters=[{'use_sim_time': True}],
+        condition=IfCondition(start_stack),
+    )
+
     checkpoint_correction = Node(
         package='igvc_localization',
         executable='checkpoint_correction_node',
@@ -215,6 +224,7 @@ def generate_launch_description():
         checkpoint_correction,
         slip_detector,
         camera_node,
+        lane_estimator,
         lidar_obstacle,
         dynamic_obstacle,
         local_planner,
