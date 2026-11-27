@@ -38,7 +38,21 @@ DEFAULTS = dict(
     obstacle_half=0.30,      # m: half width of the image strip hidden behind each LiDAR hit (3D objects smear radially in the BEV)
     width_tol=0.20,          # reject pairs whose width disagrees with the learned width by more than this fraction
     learn_conf=0.7,          # only confident, uniform pairs teach the lane width
+    width_n=25, width_min_n=3,   # lane width = median of the last width_n confident pairs, needs width_min_n of them
     single_min_len=0.9,      # m: boundary length needed to trust a single visible boundary
+    curved=1,                # stage 5: re-read the boundaries as parabolas through current + remembered pixels
+    fit_bands=(0.20, 0.10, 0.06),   # m: pixel-selection bands around the current boundary model, one per refit
+    fit_min_px=40,           # pixels needed for a boundary fit
+    fit_x_lo=-1.2,           # m: remembered pixels further behind than this are not used
+    fit_sigma=1.4,           # m: weight exp(-(x/sigma)^2) -- the read-out is about the rover's own position
+    fit_ridge=0.02,          # ridge weight on the curvature term
+    fit_rms_max=0.10,        # m: a boundary fit worse than this is not a boundary (a tape's two edges alone give ~0.04)
+    interp_x=0.6,            # m: the fit counts as interpolated at the rover only with pixels behind this x
+    prior_min=30,            # remembered pixels needed to use the memory
+    cur_max=300, store_max=80,   # pixel budgets per boundary per frame (fit / kept for the memory)
+    kappa_max=0.8,           # 1/m: tightest plausible boundary curvature
+    bent_c=0.06,             # 1/m: visible boundary piece with |c| above this (R < ~8 m) is curved
+    prior_tol=0.08,          # m: remembered pixels further than this (median) from the current fit are stale: dropped
 )
 
 
@@ -57,6 +71,7 @@ class LaneEstimator:
         if not hasattr(projector, 'bev'):
             projector.make_bev(x_max=self.p['x_max'])
         self.width, self.width_age = float(self.p['assumed_width']), 10 ** 9
+        self.width_obs = []            # recent confident pair widths; the lane width is their MEDIAN (one bad pair must not set it)
         k = np.ones((7, 7), np.uint8)
         self._valid = cv2.erode(projector.bev['valid'].astype(np.uint8), k).astype(bool)
 
@@ -170,33 +185,216 @@ class LaneEstimator:
                     best, best_s = (l, r, th, rl, rr, uni), sc
         return best, left, right
 
-    def estimate(self, bgr, obstacles=None):
-        """obstacles: optional LiDAR hits [(x, y), ...] in the base frame; the image behind them is ignored."""
+    # ---- stage 5: curved read-out with a boundary memory -----------------------------------------------------------------
+    # The camera sees the ground only from ~0.85 m to x_max ahead, through a narrow near field. Offset and heading AT THE ROVER
+    # read from straight Hough lines are biased on curves (~x_mid^2 * kappa / 2 and ~x_mid * kappa: 0.2 m / 0.5 rad at R = 3 m),
+    # and a parabola fitted to the visible pixels only must be extrapolated back to x = 0, which is ill-conditioned. With a
+    # `prior` -- boundary pixels from earlier frames, moved into the current base frame by the caller using odometry -- the
+    # boundary is known beside and just behind the rover too, so a parabola through prior + current pixels is INTERPOLATED at x = 0.
+    def _edge_points(self, edge):
+        r, c = np.nonzero(edge)
+        b = self.proj.bev
+        return b['xs'][0] - r * b['res'], b['ys'][0] - c * b['res']
+
+    def _wfit(self, x, y, ridge, flat=False):
+        """Weighted parabola y = a + b x + c x^2, weights favouring the rover's neighbourhood (flat: uniform); ridge on c.
+        -> (a, b, c, rms)"""
+        w = np.ones_like(x) if flat else np.exp(-(x / self.p['fit_sigma']) ** 2)
+        A = np.stack([np.ones_like(x), x, x * x], axis=1) * w[:, None]
+        lam = ridge * float(w.sum())
+        sol = np.linalg.solve(A.T @ A + np.diag([1e-9, 1e-9, lam]), A.T @ (y * w))
+        a, b, c = (float(v) for v in sol)
+        kmax = self.p['kappa_max'] / 2.0
+        if abs(c) > kmax:
+            c = math.copysign(kmax, c)
+            A2 = A[:, :2]; a, b = (float(v) for v in np.linalg.lstsq(A2, (y - c * x * x) * w, rcond=None)[0])
+        res = y - (a + b * x + c * x * x)
+        return a, b, c, float(np.sqrt(np.average(res * res, weights=w)))
+
+    def _fit_current(self, ex, ey, a, b, c):
+        """Boundary pixels of THIS frame near the model y = a + b x + c x^2, refitted band by band (visible range only, where a
+        parabola is well conditioned). -> (a, b, c, rms, sel mask) or None."""
+        sel = None
+        for band in self.p['fit_bands']:
+            sel = np.abs(ey - (a + b * ex + c * ex * ex)) < band
+            if sel.sum() < self.p['fit_min_px']:
+                return None
+            x, y = ex[sel], ey[sel]
+            if float(x.max() - x.min()) > 0.8:
+                a, b, c, rms = self._wfit(x, y, self.p['fit_ridge'], flat=True)
+            else:
+                sol = np.linalg.lstsq(np.stack([np.ones_like(x), x], axis=1), y, rcond=None)[0]
+                a, b, c = float(sol[0]), float(sol[1]), 0.0
+                rms = float(np.sqrt(np.mean((y - a - b * x) ** 2)))
+        return a, b, c, rms, sel
+
+    def fit_side(self, cur, prior, line):
+        """One boundary. cur: (ex, ey) current edge pixels; prior: (N, 2) remembered base-frame points or None; line: (th, rho)
+        from Hough or None. Returns dict(a, b, c, rms, interp, bent, n_cur, sel, prior_bad) or None.
+
+        1. the boundary is fitted on the CURRENT pixels alone (model seed: the Hough line, else the memory);
+        2. the memory is used only if it agrees with that fit where they overlap (a polluted memory is dropped, prior_bad);
+        3. current + remembered pixels are fitted together; with remembered pixels beside the rover the read-out at x = 0 is
+           an interpolation (interp=True), otherwise only a straight read-out of the visible piece is honest."""
+        ex, ey = cur
+        P = None
+        if prior is not None and len(prior):
+            P = prior[(prior[:, 0] > self.p['fit_x_lo']) & (prior[:, 0] < self.p['x_max'])]
+            if len(P) < self.p['prior_min']:
+                P = None
+        if line is not None:
+            seed = (line[1] / math.cos(line[0]), math.tan(line[0]), 0.0)
+        elif P is not None:
+            seed = self._wfit(P[:, 0], P[:, 1], self.p['fit_ridge'])[:3]
+        else:
+            return None
+        fc = self._fit_current(ex, ey, *seed)
+        if fc is None:
+            return None
+        a, b, c, rms, sel = fc
+        xs_c, ys_c = ex[sel], ey[sel]
+        bent = abs(c) > self.p['bent_c'] and float(xs_c.max() - xs_c.min()) > 0.8
+        prior_bad = False
+        if P is not None:
+            # agreement where memory and view overlap, judged on the NEAR end of the view against a local line through the
+            # current pixels there (a parabola over the whole view cannot follow an S-bend, a local line can)
+            x0 = float(xs_c.min()); win = (xs_c < x0 + 0.6)
+            ov = P[(P[:, 0] > x0) & (P[:, 0] < x0 + 0.6)]
+            if win.sum() >= 15 and len(ov) >= 10:
+                la, lb = np.polyfit(xs_c[win], ys_c[win], 1)[::-1]
+                if float(np.median(np.abs(ov[:, 1] - (la + lb * ov[:, 0])))) > self.p['prior_tol']:
+                    P, prior_bad = None, True
+        interp = P is not None and int((P[:, 0] < self.p['interp_x']).sum()) >= self.p['prior_min'] // 2
+        if interp:
+            k = np.linspace(0, len(xs_c) - 1, min(len(xs_c), self.p['cur_max'])).astype(int)
+            a, b, c, rms = self._wfit(np.concatenate([xs_c[k], P[:, 0]]), np.concatenate([ys_c[k], P[:, 1]]), self.p['fit_ridge'])
+        else:
+            sol = np.linalg.lstsq(np.stack([np.ones_like(xs_c), xs_c], axis=1), ys_c, rcond=None)[0]
+            a, b, c = float(sol[0]), float(sol[1]), 0.0
+        store = np.stack([xs_c, ys_c], axis=1)
+        return dict(a=a, b=b, c=c, rms=rms, interp=interp, bent=bent, n_cur=int(sel.sum()), prior_bad=prior_bad,
+                    sel=store[::max(1, len(store) // self.p['store_max'] + 1)])
+
+    def estimate(self, bgr, obstacles=None, prior=None):
+        """obstacles: optional LiDAR hits [(x, y), ...] in the base frame; the image behind them is ignored.
+        prior: optional {'L': (N, 2), 'R': (N, 2)} boundary points from earlier frames in the CURRENT base frame (see stage 5).
+        The result carries 'sel' = {'L': pts, 'R': pts}: current-frame boundary pixels the caller may keep as the next prior."""
         self.width_age += 1
         bev, edge, thr = self.edges(bgr, obstacles)
         cl = self.cluster(self.segments(edge))
         pr, left, right = self.pair(cl)
-        out = dict(lat=0.0, hdg=0.0, conf=0.0, width=0.0, n_clusters=len(cl), edge_thr=thr, left=None, right=None, bev=bev, edge=edge)
+        out = dict(lat=0.0, hdg=0.0, conf=0.0, width=0.0, kappa=0.0, n_clusters=len(cl), edge_thr=thr, left=None, right=None,
+                   bev=bev, edge=edge, sel={}, pair=False)
+        w = self.width if (self.p['assumed_width'] > 0 or self.width_age <= self.p['width_ttl']) else 0.0
+        lines = {'L': None, 'R': None}
         if pr is not None:
             l, r, th, rl, rr, uni = pr
             rho_c = (rl + rr) / 2.0
             cov = math.sqrt(min(1.0, l[2] / self.p['full_len']) * min(1.0, r[2] / self.p['full_len']))
             par = math.exp(-(abs(l[0] - r[0]) / 0.12) ** 2)
-            out.update(lat=-rho_c, hdg=-th, width=rl - rr, conf=float(min(1.0, (0.15 + 0.85 * cov * par) * uni)), left=l, right=r, uni=uni)
+            out.update(lat=-rho_c, hdg=-th, width=rl - rr, conf=float(min(1.0, (0.15 + 0.85 * cov * par) * uni)), left=l, right=r, uni=uni,
+                       pair=True)
+            lines = {'L': (th, rl), 'R': (th, rr)}
             if self.p['assumed_width'] <= 0 and out['conf'] >= self.p['learn_conf'] and uni >= 0.8:
-                self.width, self.width_age = (out['width'] if self.width_age > self.p['width_ttl'] else 0.9 * self.width + 0.1 * out['width']), 0
-            return out
-        w = self.width if (self.p['assumed_width'] > 0 or self.width_age <= self.p['width_ttl']) else 0.0
-        # a single boundary must sit where a boundary of THIS lane can be (within one lane width, roughly aligned with the rover)
-        plausible = [c for c in left + right if abs(c[0]) <= 0.5 and 0.1 < abs(c[1]) < max(w - 0.1, 0.1)]
-        single = max(plausible, key=lambda c: c[2], default=None)
-        if single is not None and single[2] >= self.p['single_min_len'] and w > 0:
-            # one boundary visible (the other is occluded or outside the view): place the centre half a lane width away
-            # confidence stays below the 0.5 use gate: a temporal check in the node may promote it
-            side = 1.0 if single[1] > 0 else -1.0
-            rho_c = single[1] - side * w / 2.0
-            out.update(lat=-rho_c, hdg=-single[0], width=w, conf=float(0.35 + 0.1 * min(1.0, single[2] / 2.0)),
-                       left=single if side > 0 else None, right=single if side < 0 else None)
-        elif single is not None:
-            out['conf'] = 0.3
+                if self.width_age > self.p['width_ttl']:
+                    self.width_obs = []
+                self.width_obs = (self.width_obs + [out['width']])[-self.p['width_n']:]
+                self.width_age = 0
+                # a width is only claimed after a few agreeing pairs; until then no single-boundary read-out is made
+                self.width = float(np.median(self.width_obs)) if len(self.width_obs) >= self.p['width_min_n'] else 0.0
+                w = self.width
+        else:
+            # a single boundary must sit where a boundary of THIS lane can be (within one lane width, roughly aligned with the rover)
+            plausible = [c for c in left + right if abs(c[0]) <= 0.5 and 0.1 < abs(c[1]) < max(w - 0.1, 0.1)]
+            single = max(plausible, key=lambda c: c[2], default=None)
+            if single is not None and single[2] >= self.p['single_min_len'] and w > 0:
+                # one boundary visible (the other is occluded or outside the view): place the centre half a lane width away
+                # confidence stays below the 0.5 use gate: a temporal check in the node may promote it
+                side = 1.0 if single[1] > 0 else -1.0
+                out.update(lat=-(single[1] - side * w / 2.0), hdg=-single[0], width=w, conf=float(0.35 + 0.1 * min(1.0, single[2] / 2.0)),
+                           left=single if side > 0 else None, right=single if side < 0 else None)
+                lines['L' if side > 0 else 'R'] = (single[0], single[1])
+            elif single is not None:
+                out['conf'] = 0.3
+        if self.p['curved']:
+            self._curved(out, edge, lines, prior or {}, w)
         return out
+
+    def _curved(self, out, edge, lines, prior, w):
+        cur = self._edge_points(edge)
+        good = {sd: self.fit_side(cur, prior.get(sd), lines[sd]) for sd in ('L', 'R')}
+        out['stale'] = [sd for sd, f in good.items() if f is not None and f['prior_bad']]
+        good = {sd: f for sd, f in good.items() if f is not None and f['rms'] < self.p['fit_rms_max']}
+        if out['conf'] >= 0.35:
+            out['sel'] = {sd: f['sel'] for sd, f in good.items()}   # seeds the memory even before a read-out at the rover is possible
+        fits = {sd: f for sd, f in good.items() if f['interp']}
+        if not fits and any(f['bent'] for f in good.values()):
+            out['conf'] = min(out['conf'], 0.45)          # visibly curved lane but nothing near the rover: the straight read-out is biased
+        width = out['width'] if out['pair'] else w
+        if 'L' in fits and 'R' in fits:
+            fl, fr = fits['L'], fits['R']
+            t = math.atan((fl['b'] + fr['b']) / 2.0); ct = math.cos(t)
+            w2 = (fl['a'] - fr['a']) * ct
+            ok_w = (abs(w2 - width) <= self.p['width_tol'] * width) if width > 0 else (self.p['min_width'] <= w2 <= self.p['max_width'])
+            if ok_w:
+                out.update(lat=-(fl['a'] + fr['a']) / 2.0 * ct, hdg=-t, kappa=(fl['c'] + fr['c']) * ct ** 3, curved=True)
+                if not out['pair'] and (fl['n_cur'] + fr['n_cur']) >= self.p['fit_min_px'] and width > 0:
+                    out.update(conf=max(out['conf'], 0.6), pair=True)      # both boundaries, current + remembered, at the known width
+                out['sel'] = {'L': fl['sel'], 'R': fr['sel']}
+                return
+            out['sel'] = {}
+            fits = {}
+        if len(fits) == 1 and width > 0:
+            sd, f = next(iter(fits.items())); side = 1.0 if sd == 'L' else -1.0
+            if lines[sd] is None and lines['L' if sd == 'R' else 'R'] is not None:
+                return                                     # the frame saw the OTHER boundary: do not contradict it
+            t = math.atan(f['b']); ct = math.cos(t)
+            k = 2.0 * f['c'] * ct ** 3
+            den = 1.0 + side * k * width / 2.0                # centre line is w/2 inside/outside the boundary: kappa_c = k / (1 + side k w/2)
+            out.update(lat=-(f['a'] * ct - side * width / 2.0), hdg=-t, kappa=k / den if den > 0.3 else k, curved=True)
+            if out['conf'] < 0.35 and f['n_cur'] >= self.p['fit_min_px']:
+                out['conf'] = 0.4                           # seen through the memory only: below the use gate, the tracker may promote it
+            out['sel'] = {sd: f['sel']}
+
+
+class BoundaryMemory:
+    """Boundary pixels of recent frames kept in the WORLD frame (moved with odometry), handed back to LaneEstimator.estimate
+    as `prior` in the current base frame. Only the stretch from `keep_behind` m behind the rover to the view ahead is kept,
+    so pose drift over that short distance is all that matters."""
+
+    def __init__(self, keep_behind=1.5, max_pts=1500, jump=1.0):
+        self.keep_behind, self.max_pts, self.jump = keep_behind, max_pts, jump
+        self.pts = {'L': np.zeros((0, 2)), 'R': np.zeros((0, 2))}
+        self.last = None
+
+    @staticmethod
+    def _to_base(P, pose):
+        c, s = math.cos(pose[2]), math.sin(pose[2]); dx, dy = P[:, 0] - pose[0], P[:, 1] - pose[1]
+        return np.stack([dx * c + dy * s, -dx * s + dy * c], axis=1)
+
+    def clear(self, sides=('L', 'R')):
+        for k in sides:
+            self.pts[k] = np.zeros((0, 2))
+
+    def prior(self, pose):
+        if pose is None:
+            return {}
+        if self.last is not None and math.hypot(pose[0] - self.last[0], pose[1] - self.last[1]) > self.jump:
+            self.clear()                                  # teleport / re-localisation: the remembered pixels are meaningless now
+        return {k: self._to_base(v, pose) for k, v in self.pts.items() if len(v)}
+
+    def add(self, sel, pose):
+        if pose is None:
+            return
+        self.last = pose
+        c, s = math.cos(pose[2]), math.sin(pose[2])
+        for k in ('L', 'R'):
+            P = self.pts[k]
+            if k in sel and len(sel[k]):
+                B = np.asarray(sel[k], dtype=float)
+                W = np.stack([pose[0] + B[:, 0] * c - B[:, 1] * s, pose[1] + B[:, 0] * s + B[:, 1] * c], axis=1)
+                P = np.concatenate([P, W])
+            if len(P):
+                Bp = self._to_base(P, pose)
+                P = P[(Bp[:, 0] > -self.keep_behind) & (Bp[:, 0] < 4.0) & (np.abs(Bp[:, 1]) < 3.5)][-self.max_pts:]
+            self.pts[k] = P
