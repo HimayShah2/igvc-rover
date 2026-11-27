@@ -118,11 +118,11 @@ def rpy_of(q):
 
 
 class Rc(Node):
-    def __init__(self, gt):
+    def __init__(self, gt, world=None):
         super().__init__('robust_test_client', parameter_overrides=[
             rclpy.parameter.Parameter('use_sim_time', rclpy.Parameter.Type.BOOL, True)])
         self.gt = gt
-        self.obstacles = load_obstacles()
+        self.obstacles = load_obstacles(world or SDF)      # `world`: a variant file whose obstacles differ from the stock arena
         self.est = None; self.imu = None; self.scan = None; self.joints = None
         self.dyn = None; self.qr_log = []; self.cp_log = []; self.obs = None
         self.create_subscription(PoseStamped, '/pose', lambda m: setattr(self, 'est', m), 10)
