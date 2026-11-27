@@ -4,6 +4,7 @@ import numpy as np
 import rclpy
 from rclpy.node import Node
 from geometry_msgs.msg import Twist, PoseStamped, Vector3
+from std_msgs.msg import Float32
 from igvc_msgs.msg import ObstacleList
 from sensor_msgs.msg import LaserScan
 from rclpy.qos import qos_profile_sensor_data
@@ -43,8 +44,17 @@ class LocalPlannerNode(Node):
         # where LiDAR returns are NOT treated as obstacles. Empty by default: nothing about the field layout is assumed.
         # The mission/state-machine layer (or a test) declares a climbable structure here; all-zero = no zone.
         self.declare_parameter('traversable_zones', [0.0, 0.0, 0.0, 0.0])
-        self.declare_parameter('lane_topic', '/lane_offset')  # camera lane cue; the colour-agnostic estimator publishes /lane_offset_v2
-        self.declare_parameter('lane_enabled', False)      # camera lane bias is OFF until the lane estimator passes s1b (see docs/UPDATES.md)
+        self.declare_parameter('lane_topic', '/lane_offset_v2')  # camera lane cue from the colour-agnostic lane_estimator_node
+        self.declare_parameter('lane_enabled', True)       # camera lane cue ON: passes s1c 160/160 (docs/UPDATES.md); LiDAR rollouts still veto unsafe arcs
+        # Camera lane cue = soft path guidance: the goal is moved sideways (along the lane normal) by
+        #   -(lane_gain * lat + lane_ki * integral(lat dt)), clamped to lane_max_shift,
+        # so a waypoint that is off by localisation drift (a slowly varying bias: hence the integral) is pulled back to the lane
+        # centre. The LiDAR rollouts still decide what is admissible, so the camera can never steer into an obstacle.
+        self.declare_parameter('lane_gain', 1.5)
+        self.declare_parameter('lane_ki', 0.4)             # 1/s
+        self.declare_parameter('lane_max_shift', 0.8)      # m
+        self.declare_parameter('lane_goal_cone', 1.05)     # rad: only when the goal lies roughly along the lane (not a turn-off)
+        self.declare_parameter('lane_max_abs_lat', 0.9)    # m: a reported offset beyond this would put the rover outside the lane: ignore
 
         self.max_v = self.get_parameter('max_v').value
         self.max_w = self.get_parameter('max_w').value
@@ -77,7 +87,16 @@ class LocalPlannerNode(Node):
         self.lane_conf = 0.0
         self.lane_hist = []               # recent (lat, hdg) samples: the camera is only trusted while it is self-consistent
 
+        self.lane_shift = 0.0              # m, low-passed lateral goal correction from the camera
+        self.lane_int = 0.0                # m*s, integral of the camera lateral offset (leaks away while the camera is not usable)
+        self.last_plan_t = None
         self.prev_w = 0.0
+        # Skid-steer scrub: the rover turns slower than commanded (measured ~0.65x in sim; real 6WD skid-steers vary with
+        # ground). The rollouts assume the commanded w is achieved, so the achieved/commanded yaw-rate ratio is learned
+        # from the IMU heading and the command is scaled by its inverse (feed-forward, slow low-pass, clamped).
+        self.yaw_gain = 1.0
+        self.last_cmd = (0.0, 0.0)         # (v, w) actually sent last cycle
+        self.last_yaw = None               # (yaw, t)
         self.progress_ref = None           # (distance, time)
         self.escape_goal = None            # (x, y, expiry_time)
 
@@ -86,12 +105,17 @@ class LocalPlannerNode(Node):
         self.create_subscription(ObstacleList, '/obstacle_list', self.obs_cb, 10)
         self.create_subscription(LaserScan, '/scan', self.scan_cb, qos_profile_sensor_data)
         self.create_subscription(Vector3, self.get_parameter('lane_topic').value, self.lane_cb, 10)
+        self.speed_limit = 0.0             # m/s from /speed_limit (<= 0 means no limit)
+        self.create_subscription(Float32, '/speed_limit', self.speed_limit_cb, 10)
         self.cmd_pub = self.create_publisher(Twist, '/cmd_vel', 10)
 
         self.create_timer(0.1, self.plan_step)   # 10 Hz
         self.get_logger().info('LocalPlannerNode (rollout planner with obstacle memory) running at 10 Hz.')
 
     # ---------------------------------------------------------------- callbacks
+    def speed_limit_cb(self, msg):
+        self.speed_limit = float(msg.data)
+
     def pose_cb(self, msg):
         self.current_pose = msg
 
@@ -192,6 +216,8 @@ class LocalPlannerNode(Node):
         """Score all arcs. goal_b = goal in base_link frame. Returns (v, w, found)"""
         gdist0 = math.hypot(goal_b[0], goal_b[1])
         v_cap = min(self.max_v, max(0.12, 0.9 * gdist0))
+        if self.speed_limit > 0.0:
+            v_cap = min(v_cap, self.speed_limit)
         cands = [(float(v), float(w)) for v in self.v_samples if v <= v_cap + 1e-6 for w in self.w_samples]
         if v_cap < self.v_samples[-1]:
             cands += [(float(v_cap), float(w)) for w in self.w_samples]
@@ -262,18 +288,30 @@ class LocalPlannerNode(Node):
         if dist_goal < self.goal_tol:
             self.cmd_pub.publish(Twist())
             self.prev_w = 0.0
+            self.last_cmd = (0.0, 0.0)
             return
 
         obs = self._update_memory(rx, ry, yaw, now)
 
+        if self.last_yaw is not None and 0.05 < now - self.last_yaw[1] < 0.3:
+            w_meas = math.atan2(math.sin(yaw - self.last_yaw[0]), math.cos(yaw - self.last_yaw[0])) / (now - self.last_yaw[1])
+            if abs(self.last_cmd[1]) > 0.15 and self.last_cmd[0] > 0.05:
+                ratio = max(0.3, min(1.5, w_meas / self.last_cmd[1]))
+                self.yaw_gain += 0.05 * (ratio - self.yaw_gain)
+        self.last_yaw = (yaw, now)
+
         # stall detector -> escape waypoint (local minima, report 4.4)
-        if self.progress_ref is None or dist_goal < self.progress_ref[0] - 0.15:
-            self.progress_ref = (dist_goal, now)
+        # Progress is measured against the goal that was current when the reference was taken: a goal that keeps
+        # moving (a carrot fed every tick in small steps) is a new goal, not a stall, even though no single step
+        # exceeds the 0.20 m jump that wp_cb checks for.
+        if (self.progress_ref is None or dist_goal < self.progress_ref[0] - 0.15
+                or math.hypot(gx - self.progress_ref[2], gy - self.progress_ref[3]) > 0.20):
+            self.progress_ref = (dist_goal, now, gx, gy)
         elif now - self.progress_ref[1] > 6.0:
             sign = random.choice((-1.0, 1.0))
             ang = math.atan2(gy - ry, gx - rx) + sign * math.radians(random.uniform(60.0, 100.0))
             self.escape_goal = (rx + 1.5 * math.cos(ang), ry + 1.5 * math.sin(ang), now + 3.5)
-            self.progress_ref = (dist_goal, now)
+            self.progress_ref = (dist_goal, now, gx, gy)
             self.get_logger().info(f'No progress for 6 s: escape waypoint at {math.degrees(ang):.0f} deg.')
         tx, ty = gx, gy
         if self.escape_goal is not None:
@@ -285,21 +323,45 @@ class LocalPlannerNode(Node):
         c, s = math.cos(yaw), math.sin(yaw)
         goal_b = (( tx - rx) * c + (ty - ry) * s, -(tx - rx) * s + (ty - ry) * c)
 
-        # gentle camera lane-keeping as a heading bias, only when the way is open
-        bias = 0.0
-        if self.get_parameter('lane_enabled').value and self.lane_conf >= 0.5 and self.escape_goal is None and self._lane_consistent():
-            gain = 1.0 if self.lane_conf >= 0.9 else 0.65
-            bias = gain * max(-0.35, min(0.35, -0.5 * self.lane_lat_err - 0.3 * self.lane_hdg_err))
+        # camera lane-keeping: shift the goal towards the lane centre (soft; obstacles still veto arcs)
+        shift = 0.0
+        dt = 0.1 if self.last_plan_t is None else max(0.0, min(0.5, now - self.last_plan_t))
+        self.last_plan_t = now
+        use = False
+        if (self.get_parameter('lane_enabled').value and self.lane_conf >= 0.5 and self.escape_goal is None and self._lane_consistent()
+                and abs(self.lane_lat_err) <= self.get_parameter('lane_max_abs_lat').value):
+            h = self.lane_hdg_err
+            gbear = math.atan2(goal_b[1], goal_b[0])
+            use = abs(math.atan2(math.sin(gbear + h), math.cos(gbear + h))) < self.get_parameter('lane_goal_cone').value
+        lim = self.get_parameter('lane_max_shift').value
+        ki = self.get_parameter('lane_ki').value
+        if use:
+            wgt = max(0.0, min(1.0, (self.lane_conf - 0.45) / 0.15))
+            self.lane_int += wgt * self.lane_lat_err * dt
+            if ki > 0.0:
+                self.lane_int = max(-lim / ki, min(lim / ki, self.lane_int))      # anti-windup
+            shift = wgt * max(-lim, min(lim, -self.get_parameter('lane_gain').value * self.lane_lat_err - ki * self.lane_int))
+        else:
+            self.lane_int *= math.exp(-dt / 15.0)          # drift is slow: the learned bias outlives a short camera outage
+            shift = max(-lim, min(lim, -ki * self.lane_int))                     # the learned bias fades out, it is not dropped
+        # a sideways correction only makes sense for a goal well AHEAD: next to a near goal it would just turn the rover on the spot
+        shift *= max(0.0, min(1.0, (goal_b[0] - 0.5) / 1.0))
+        self.lane_shift += 0.3 * (shift - self.lane_shift)
+        if abs(self.lane_shift) > 1e-3:
+            h = self.lane_hdg_err
+            goal_b = (goal_b[0] + self.lane_shift * math.sin(h), goal_b[1] + self.lane_shift * math.cos(h))   # lane left normal in base_link
 
-        v, w, ok = self._best_arc(goal_b, obs, bias)
+        v, w, ok = self._best_arc(goal_b, obs, 0.0)
         self.rev_cycles = self.rev_cycles + 1 if v < 0.0 else 0
         self.get_logger().info(
-            f'plan: goal_b=({goal_b[0]:.2f},{goal_b[1]:.2f}) n_obs={len(obs)} nearest={self._nearest(obs):.2f} -> v={v:.2f} w={w:.2f} ok={ok}',
+            f'plan: goal_b=({goal_b[0]:.2f},{goal_b[1]:.2f}) n_obs={len(obs)} nearest={self._nearest(obs):.2f} -> v={v:.2f} w={w:.2f} ok={ok} yaw_gain={self.yaw_gain:.2f} lane_shift={self.lane_shift:.2f}',
             throttle_duration_sec=3.0)
         cmd = Twist()
         cmd.linear.x = float(v)
-        cmd.angular.z = float(max(-self.max_w, min(self.max_w, w)))
-        self.prev_w = cmd.angular.z
+        w_out = w / self.yaw_gain if v >= 0.0 else w
+        cmd.angular.z = float(max(-self.max_w, min(self.max_w, w_out)))
+        self.prev_w = float(max(-self.max_w, min(self.max_w, w)))
+        self.last_cmd = (cmd.linear.x, cmd.angular.z)
         self.cmd_pub.publish(cmd)
 
 
