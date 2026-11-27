@@ -88,7 +88,10 @@ All nodes must communicate using these precise topic names and types. No unautho
 | `/odometry/filtered_own` | `nav_msgs/msg/Odometry` | `pose_estimator_node` | downstream EKF / diagnostics | 50 Hz | Fused 2D pose + twist with covariances |
 | `/speed_limit` | `std_msgs/msg/Float32` | `task_state_machine_node` | `local_planner_node` | Event | Active speed cap in m/s (`<= 0` means no limit) |
 | `/target_heading` | `geometry_msgs/msg/Vector3` | `task_state_machine_node` (parking) / test harness | `local_planner_node` | Event, latched | Final heading wanted at a waypoint: `x`,`y` = the waypoint it applies to, `z` = yaw (rad, odom frame). The planner turns on the spot to it once inside the goal tolerance. Absent/other waypoints = no heading requirement |
+| `/vo_speed` | `geometry_msgs/msg/Vector3Stamped` | `visual_odometry_node` | `pose_estimator_node` | Per camera frame | Camera ground speed in m/s: `x` forward, `y` lateral (+ = left), `z` quality in `[0, 1]` (0 = ignore sample). Used when `speed_source` is `fused`; the default `speed_source` is still `encoders` |
 | `/battery_voltage` | `std_msgs/msg/Float32` | `serial_bridge_node` (Mega frame `0x03`) / `simulated_esp32_bridge` | `pose_estimator_node` | 5 Hz | Battery voltage in V for the motor-model speed estimate (resistor divider into a Mega analog pin on the real rover). Subscribed only when `speed_source` is not `encoders` |
+| `/payload_target` | `geometry_msgs/msg/PointStamped` | `camera_node` | `task_state_machine_node` | Per camera frame with the payload in view | Payload position in the `arm_base_link` frame (x forward, y left, z up), from the bottom edge of the colour blob (ground-plane ranging). Sim assumes a red 7 cm x 12 cm cylinder on a 0.33 m pedestal: see the `payload_*` camera_node parameters |
+| `/planner_pause` | `std_msgs/msg/Bool` | `task_state_machine_node` | `local_planner_node` | Event, latched | `True` = the vision grasp drives `/cmd_vel`; the planner publishes nothing |
 
 ---
 
