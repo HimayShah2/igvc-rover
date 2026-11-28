@@ -12,6 +12,11 @@ from std_msgs.msg import Float32
 from igvc_localization.speed_fusion import SpeedFusion
 from igvc_msgs.msg import EncoderState, CheckpointCorrection
 import tf2_ros
+try:
+    from igvc_description.geometry import geo
+except ImportError:  # geometry yaml package not installed: keep the built-in defaults
+    def geo(name, default, logger=None):
+        return default
 
 
 def quaternion_to_yaw(q: Quaternion) -> float:
@@ -47,7 +52,7 @@ class PoseEstimatorNode(Node):
     def __init__(self):
         super().__init__('pose_estimator_node')
 
-        self.declare_parameter('wheel_radius', 0.10)       # meters
+        self.declare_parameter('wheel_radius', geo('wheel_radius', 0.10, self.get_logger()))       # meters
         self.declare_parameter('encoder_cpr', 39524)        # ticks per rev
         self.declare_parameter('publish_rate', 50.0)        # Hz
         self.declare_parameter('odom_frame', 'odom')

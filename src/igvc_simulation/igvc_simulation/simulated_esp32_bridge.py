@@ -11,6 +11,11 @@ from rcl_interfaces.msg import SetParametersResult
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Imu
+try:
+    from igvc_description.geometry import geo
+except ImportError:  # geometry yaml package not installed: keep the built-in defaults
+    def geo(name, default, logger=None):
+        return default
 from std_msgs.msg import Bool, Empty, Float32, Float64
 
 BNO085_Q14_LSB = 1.0 / 16384.0
@@ -117,8 +122,8 @@ class SimulatedESP32BridgeNode(Node):
     def __init__(self):
         super().__init__('simulated_esp32_bridge_node')
 
-        self.declare_parameter('wheel_radius', 0.10)          # 200 mm diameter
-        self.declare_parameter('track_width', 0.653)          # 653 mm
+        self.declare_parameter('wheel_radius', geo('wheel_radius', 0.10, self.get_logger()))          # 200 mm diameter
+        self.declare_parameter('track_width', geo('track_width', 0.653, self.get_logger()))          # 653 mm
         self.declare_parameter('encoder_cpr', 39524)          # RMCS-5030 CPR
         self.declare_parameter('encoder_noise_std_ticks', 1.2)
         self.declare_parameter('publish_derived_imu', False)

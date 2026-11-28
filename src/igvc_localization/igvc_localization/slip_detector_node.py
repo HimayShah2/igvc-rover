@@ -9,6 +9,11 @@ from std_msgs.msg import Float32
 from igvc_msgs.msg import EncoderState, SlipRatio
 
 from igvc_localization.speed_fusion import SpeedFusion
+try:
+    from igvc_description.geometry import geo
+except ImportError:  # geometry yaml package not installed: keep the built-in defaults
+    def geo(name, default, logger=None):
+        return default
 
 
 class SlipDetectorNode(Node):
@@ -27,7 +32,9 @@ class SlipDetectorNode(Node):
     def __init__(self):
         super().__init__('slip_detector_node')
 
-        self.declare_parameter('slip_threshold', 0.35)
+        # 0.25 (was 0.35): the ratio is low-pass filtered and normalised by |v_wheel| + 0.1, so 30 % slip settles below 0.30
+        # and never crossed 0.35; 0.25 flags it while camera noise on a good floor stays well below.
+        self.declare_parameter('slip_threshold', 0.25)
         self.declare_parameter('wheel_source', 'model')       # 'model' (no encoders) | 'encoders'
         self.declare_parameter('motor_gain', 1.0)
         self.declare_parameter('motor_tau', 0.25)
@@ -35,7 +42,7 @@ class SlipDetectorNode(Node):
         self.declare_parameter('q_min', 0.3)
         self.declare_parameter('vo_timeout', 0.5)
         self.declare_parameter('tau_s', 0.5)
-        self.declare_parameter('wheel_radius', 0.10)
+        self.declare_parameter('wheel_radius', geo('wheel_radius', 0.10, self.get_logger()))
         self.declare_parameter('encoder_cpr', 39524)
         self.threshold = float(self.get_parameter('slip_threshold').value)
         self.q_min = float(self.get_parameter('q_min').value)

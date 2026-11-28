@@ -1,0 +1,19 @@
+# Single source of the rover's geometry numbers (metres / radians). Edit HERE only.
+# Read by: urdf/rover.urdf.xacro (xacro.load_yaml), pose_estimator_node, slip_detector_node,
+# local_planner_node, simulated_esp32_bridge (as the DEFAULT of a ROS parameter; a parameter set
+# explicitly still wins) and the Mega firmware (run tools/geometry/gen_firmware_geometry.py to
+# regenerate firmware/mega_controller/include/geometry_gen.h). tests/test_geometry_consistency.py
+# checks every consumer against this file.
+robot_geometry:
+  wheel_radius: 0.10        # 200 mm wheel diameter
+  wheel_width: 0.08
+  track_width: 0.653        # left-to-right wheel centre distance (PDF p.3)
+  wheelbase: 0.754          # front-to-rear axle distance; 0.754 + 2*0.10 = 0.954 m overall length
+  chassis_length: 0.75
+  chassis_width: 0.45
+  chassis_height: 0.25
+  footprint_length: 0.954   # overall length (wheelbase + 2*wheel_radius), planner footprint
+  footprint_width: 0.733    # overall width (track_width + wheel_width), planner footprint
+  lidar_x: 0.425            # lidar_link ahead of base_link (= chassis_length/2 + 0.05)
+  camera_x: 0.325           # camera_link ahead of base_link (= chassis_length/2 - 0.05)
+  camera_pitch: 0.08        # rad
