@@ -10,6 +10,8 @@ from sensor_msgs.msg import Image
 from geometry_msgs.msg import PointStamped, Vector3
 from igvc_msgs.msg import QRDetection, ArmFeedback
 from cv_bridge import CvBridge
+from igvc_perception.arm_view import (arm_points_base, project_base_point, arm_mask_polygon, point_in_polygon,  # noqa: F401
+                                       rect_touches_polys, payload_visibility)
 
 try:
     import cv2
@@ -92,65 +94,6 @@ def arm_is_stowed(joint_positions, rest_positions, tol_rad=0.10):
     if rest_positions is None:
         return True
     return all(abs(float(q) - float(r)) <= tol_rad for q, r in zip(joint_positions, rest_positions))
-
-
-def arm_points_base(joint_positions, arm_base=(0.275, 0.0, 0.35), links=(0.15, 0.14, 0.08), h0=0.12):
-    """Forward kinematics of the 4-DOF arm, points in base_link: arm base, shoulder, elbow, wrist, grasp centre.
-    Same convention as arm_ik_solver_node: q2 = upper-arm elevation, q2+q3 = forearm elevation, q2+q3+q4 = gripper elevation; q1 = yaw."""
-    q1, q2, q3, q4 = [float(q) for q in joint_positions]
-    l1, l2, l3 = links
-    planar = [(0.0, 0.0)]                                    # (radius from the waist axis, height above arm_base_link)
-    planar.append((0.0, h0))
-    planar.append((planar[-1][0] + l1 * math.cos(q2), planar[-1][1] + l1 * math.sin(q2)))
-    planar.append((planar[-1][0] + l2 * math.cos(q2 + q3), planar[-1][1] + l2 * math.sin(q2 + q3)))
-    planar.append((planar[-1][0] + l3 * math.cos(q2 + q3 + q4), planar[-1][1] + l3 * math.sin(q2 + q3 + q4)))
-    return [(arm_base[0] + r * math.cos(q1), arm_base[1] + r * math.sin(q1), arm_base[2] + z) for r, z in planar]
-
-
-def project_base_point(pt, cam):
-    """Pinhole projection of a base_link point. cam: fx, cx, cy, cam_pos (x, y, z), pitch (nose-down, rad). Returns (u, v, depth)."""
-    cp, sp = math.cos(cam['pitch']), math.sin(cam['pitch'])
-    rx, ry, rz = [pt[i] - cam['cam_pos'][i] for i in range(3)]
-    depth = rx * cp - rz * sp
-    left = ry
-    up = rx * sp + rz * cp
-    if depth < 0.02:
-        return None
-    return cam['cx'] - cam['fx'] * left / depth, cam['cy'] - cam['fx'] * up / depth, depth
-
-
-def arm_mask_polygon(joint_positions, cam_params):
-    """Image-plane polygons (lists of (x, y)) covering the arm links, each link a segment grown by cam_params['pad_px'] on every side.
-    cam_params: fx, cx, cy, cam_pos, pitch, pad_px; optional arm_base, links, h0. Links with an end behind the camera are skipped."""
-    pts = arm_points_base(joint_positions, cam_params.get('arm_base', (0.275, 0.0, 0.35)),
-                          cam_params.get('links', (0.15, 0.14, 0.08)), cam_params.get('h0', 0.12))
-    proj = [project_base_point(p, cam_params) for p in pts]
-    pad = float(cam_params.get('pad_px', 15))
-    polys = []
-    for a, b in zip(proj[:-1], proj[1:]):
-        if a is None or b is None:
-            continue
-        (x0, y0), (x1, y1) = a[:2], b[:2]
-        dx, dy = x1 - x0, y1 - y0
-        n = math.hypot(dx, dy)
-        ux, uy = (dx / n, dy / n) if n > 1e-6 else (1.0, 0.0)
-        ex, ey = ux * pad, uy * pad                          # extend past both ends
-        nx, ny = -uy * pad, ux * pad                         # sideways
-        polys.append([(x0 - ex + nx, y0 - ey + ny), (x1 + ex + nx, y1 + ey + ny),
-                      (x1 + ex - nx, y1 + ey - ny), (x0 - ex - nx, y0 - ey - ny)])
-    return polys
-
-
-def point_in_polygon(x, y, poly):
-    inside = False
-    j = len(poly) - 1
-    for i in range(len(poly)):
-        xi, yi = poly[i]
-        xj, yj = poly[j]
-        if (yi > y) != (yj > y) and x < (xj - xi) * (y - yi) / (yj - yi) + xi:
-            inside = not inside
-        j = i
-    return inside
 
 
 class CameraPerceptionNode(Node):
@@ -990,8 +933,9 @@ class CameraPerceptionNode(Node):
         mask_c = np.zeros(hsv_c.shape[:2], dtype=np.uint8)
         for i in range(0, len(hr) - 1, 2):
             mask_c |= cv2.inRange(hsv_c, np.array([hr[i], smin, vmin]), np.array([hr[i + 1], 255, 255]))
+        arm_polys = []
         if armed and self.arm_joints is not None:
-            polys = arm_mask_polygon(self.arm_joints, self._cam_params(width, height))
+            polys = arm_polys = arm_mask_polygon(self.arm_joints, self._cam_params(width, height))
             if polys:
                 arm_img = np.zeros(mask_c.shape, dtype=np.uint8)
                 cv2.fillPoly(arm_img, [np.round(np.asarray(pl)).astype(np.int32) for pl in polys], 255, offset=(-x0, -y0))
@@ -1037,9 +981,10 @@ class CameraPerceptionNode(Node):
                 self.grasp_lock = (cand['pos'], now_s)
                 self._publish_payload_target(cand)
                 return 'PAYLOAD_OBJECT', norm_x, norm_y
-            # A new lock forms only while the arm is stowed: a raised arm merges with the blob and spoils its size.
-            if self.arm_joints is not None and not arm_is_stowed(self.arm_joints, self._arm_rest):
-                self.get_logger().info('Payload lock refused: arm not stowed.', throttle_duration_sec=2.0)
+            # A new lock forms only while the predicted arm mask stays clear of the blob (from the measured joint angles, camera mount and
+            # pinhole projection): arm pixels next to the blob merge with it and spoil its size. Any arm pose is allowed otherwise.
+            if arm_polys and rect_touches_polys((x, y, w, h), arm_polys, margin_px=6.0):
+                self.get_logger().info('Payload lock refused: the arm is next to the blob in the image.', throttle_duration_sec=2.0)
                 continue
             ok, why = size_gate(cand['w_m'], cand['h_m'],
                                 float(self.get_parameter('grasp_object_width_m').value),

@@ -1,0 +1,344 @@
+"""One-shot payload pick-and-place planning (pure functions and small classes, no ROS).
+
+Used by task_state_machine_node (PAYLOAD_GRASP). Parts:
+  * payload track: the payload position kept in the odom frame from /payload_target samples, each weighted by its range accuracy,
+    so a later occlusion by the arm (or the payload leaving the image) does not lose it;
+  * approach controller: one continuous move that puts the payload at the wanted distance ahead of the arm base;
+  * IK mirror and gravity torque of the 4-DOF arm (the closed form of arm_ik_solver_node, used for planning checks and tests);
+  * the HOLDING AREA on the deck and the pose list pre-grasp -> grasp -> lift -> hold -> release -> reset;
+  * ReachRunner: steps through the pose list on /arm_feedback and reports a real failure (grip current, stalled arm).
+
+ASSUMED (no holding area exists in rover.urdf.xacro): HOLDING_AREA below. Every number marked ASSUMED must be confirmed on the
+real rover. The arm waist is limited to +-1.57 rad, so the arm can only reach points with x >= 0 in arm_base_link: a place
+literally BEHIND the arm base is not reachable. The holding area is therefore beside the arm base, on the left deck edge.
+"""
+import collections
+import math
+
+ARM_BASE_X = 0.275            # arm_base_link in base_link (rover.urdf.xacro: chassis_length / 2 - 0.10)
+ARM_BASE_Z = 0.35             # = deck top (chassis_height + wheel_radius)
+LINKS = (0.15, 0.14, 0.08)    # upper arm, forearm, wrist to grasp centre (arm_ik_solver_node)
+H0 = 0.12                     # shoulder above arm_base_link
+JOINT_MIN = (-1.57, -0.78, -2.09, -1.57)
+JOINT_MAX = (1.57, 1.57, 0.52, 1.57)
+SERVO_LIMIT_NM = 1.10         # MG996R, same number as the URDF joint effort
+G = 9.81
+DECK_HALF_WIDTH = 0.225       # chassis_width / 2
+DECK_FRONT_X = 0.375          # chassis_length / 2
+STOW = (0.0, math.radians(75.0), math.radians(-110.0), math.radians(35.0))     # arm_manipulator_node POSTURE_HOME
+
+# ASSUMED holding area, arm_base_link frame (x forward, y left, z up; z = 0 is the deck top). The payload centre goes here.
+# x >= 0 is forced by the waist limit. y = 0.16 is the largest r the elbow limit allows at this pitch, with a few cm to the deck edge
+# (the closing fingers push the payload about 3 cm outward along the arm, measured in simulation).
+HOLDING_AREA = {'x': 0.03, 'y': 0.16, 'phi': -1.4, 'clear_m': 0.008, 'radius_m': 0.035, 'height_m': 0.12}
+
+
+# ------------------------------------------------------------------------------------------------- frames
+def rover_to_world(rover, p):
+    """rover = (x, y, yaw) of base_link in odom; p = (x, y) in base_link."""
+    c, s = math.cos(rover[2]), math.sin(rover[2])
+    return rover[0] + c * p[0] - s * p[1], rover[1] + s * p[0] + c * p[1]
+
+
+def world_to_rover(rover, w):
+    c, s = math.cos(rover[2]), math.sin(rover[2])
+    dx, dy = w[0] - rover[0], w[1] - rover[1]
+    return c * dx + s * dy, -s * dx + c * dy
+
+
+def arm_to_world(rover, p, arm_base_x=ARM_BASE_X):
+    return rover_to_world(rover, (p[0] + arm_base_x, p[1]))
+
+
+def world_to_arm(rover, w, arm_base_x=ARM_BASE_X):
+    x, y = world_to_rover(rover, w)
+    return x - arm_base_x, y
+
+
+# ------------------------------------------------------------------------------------------------- payload track
+def range_sigma_m(depth_m, fx, dz_m, px=1.0):
+    """1-sigma range error of the camera's ground-plane ranging: one image row of the payload's bottom edge. dz_m = camera height
+    above the surface the payload stands on (sim: 0.07 m, so the error grows as depth^2: 0.25 m at 2.5 m, 0.02 m at 0.7 m)."""
+    return min(1.0, max(0.01, px * depth_m * depth_m / max(dz_m * fx, 1e-6)))
+
+
+class PayloadTrack:
+    """Payload position in the odom frame. Each sample is an information matrix aligned with its line of sight (large error along
+    the line of sight, small across it), so far samples fix the bearing and close samples fix the range. Samples further than
+    `gate` sigmas from the running estimate are ignored; `reset_after` such samples in a row start a new estimate (payload moved)."""
+
+    def __init__(self, window=60, gate=4.0, reset_after=6):
+        self.samples = collections.deque(maxlen=window)
+        self.gate, self.reset_after, self.outliers = float(gate), int(reset_after), 0
+        self.last_t = None
+
+    def clear(self):
+        self.samples.clear()
+        self.outliers, self.last_t = 0, None
+
+    @staticmethod
+    def _info(los, s_r, s_l):
+        ux, uy = los
+        ir, il = 1.0 / (s_r * s_r), 1.0 / (s_l * s_l)
+        # u u^T / s_r^2 + v v^T / s_l^2 with v = (-uy, ux)
+        return (ux * ux * ir + uy * uy * il, ux * uy * (ir - il), uy * uy * ir + ux * ux * il)
+
+    def add(self, t, world_xy, cam_world_xy, s_r, s_l):
+        """Returns True when the sample was used."""
+        dx, dy = world_xy[0] - cam_world_xy[0], world_xy[1] - cam_world_xy[1]
+        n = math.hypot(dx, dy)
+        los = (dx / n, dy / n) if n > 1e-6 else (1.0, 0.0)
+        est = self.estimate()
+        if est is not None and len(self.samples) >= 3:
+            ex, ey = world_xy[0] - est[0], world_xy[1] - est[1]
+            along = ex * los[0] + ey * los[1]
+            across = -ex * los[1] + ey * los[0]
+            if abs(along) > self.gate * math.hypot(s_r, self.sigma()) or abs(across) > self.gate * math.hypot(s_l, self.sigma()) + 0.03:
+                self.outliers += 1
+                if self.outliers >= self.reset_after:
+                    self.clear()
+                else:
+                    return False
+        self.outliers = 0
+        self.samples.append((self._info(los, s_r, s_l), (float(world_xy[0]), float(world_xy[1]))))
+        self.last_t = t
+        return True
+
+    def _solve(self):
+        a = b = c = bx = by = 0.0
+        for (ia, ib, ic), (px, py) in self.samples:
+            a, b, c = a + ia, b + ib, c + ic
+            bx += ia * px + ib * py
+            by += ib * px + ic * py
+        det = a * c - b * b
+        return a, b, c, bx, by, det
+
+    def estimate(self):
+        if not self.samples:
+            return None
+        a, b, c, bx, by, det = self._solve()
+        if det < 1e-12:
+            return None
+        return (c * bx - b * by) / det, (a * by - b * bx) / det
+
+    def sigma(self):
+        """Rough 1-sigma of the estimate (m): the larger axis of the covariance."""
+        if not self.samples:
+            return 9.9
+        a, b, c, _, _, det = self._solve()
+        if det < 1e-12:
+            return 9.9
+        tr = (a + c) / det                      # trace of the inverse = sum of the variances
+        d2 = math.sqrt(max(0.0, (a - c) ** 2 + 4 * b * b)) / det
+        return math.sqrt(max(0.0, 0.5 * (tr + d2)))
+
+    @property
+    def count(self):
+        return len(self.samples)
+
+
+# ------------------------------------------------------------------------------------------------- approach
+def approach_command(target_arm_xy, want_x, v_max=0.12, v_min=0.03, w_max=0.25, k_w=1.5, turn_gate=0.20,
+                     x_lo=-0.012, x_hi=0.012, y_tol=0.03, arm_base_x=ARM_BASE_X):
+    """One continuous move toward the payload. target_arm_xy: payload (x, y) in arm_base_link. want_x: wanted payload distance ahead of
+    the arm base. Returns (v, w, done). Turns on the spot while the bearing from the rover centre is > turn_gate, then drives with
+    heading correction and slows down for the last centimetres. done when the distance error (x - want_x) is within [x_lo, x_hi]
+    and |y| <= y_tol. Too close (error below x_lo - 0.02) backs up slowly."""
+    tx, ty = target_arm_xy
+    ex = tx - want_x
+    bearing = math.atan2(ty, tx + arm_base_x)
+    if x_lo <= ex <= x_hi and abs(ty) <= y_tol:
+        return 0.0, 0.0, True
+    w = max(-w_max, min(w_max, k_w * bearing))
+    if abs(bearing) > turn_gate:
+        if abs(w) < 0.08:
+            w = math.copysign(0.08, bearing)
+        return 0.0, w, False
+    if ex < x_lo:
+        return (-0.04 if ex < x_lo - 0.02 else 0.0), w, False
+    if ex <= x_hi:                                   # in the distance window, still off sideways: turn only
+        return 0.0, w, False
+    v = max(v_min, min(v_max, 0.8 * ex)) * (1.0 - min(1.0, abs(bearing) / turn_gate) * 0.7)
+    return v, w, False
+
+
+# ------------------------------------------------------------------------------------------------- arm model
+def ik_solve(x, y, z, phi, links=LINKS, h0=H0, jmin=JOINT_MIN, jmax=JOINT_MAX):
+    """Closed form of arm_ik_solver_node (same equations). Returns [q1..q4] or None (unreachable / outside the joint limits)."""
+    l1, l2, l3 = links
+    q1 = math.atan2(y, x)
+    rw = math.hypot(x, y) - l3 * math.cos(phi)
+    zw = (z - h0) - l3 * math.sin(phi)
+    d = (rw * rw + zw * zw - l1 * l1 - l2 * l2) / (2.0 * l1 * l2)
+    if abs(d) > 1.0:
+        return None
+    s3 = -math.sqrt(max(0.0, 1.0 - d * d))
+    q3 = math.atan2(s3, d)
+    q2 = math.atan2(zw, rw) - math.atan2(l2 * s3, l1 + l2 * d)
+    q4 = phi - q2 - q3
+    q = [math.atan2(math.sin(v), math.cos(v)) for v in (q1, q2, q3, q4)]
+    if any(not (jmin[i] - 1e-3 <= q[i] <= jmax[i] + 1e-3) for i in range(4)):
+        return None
+    return q
+
+
+def arm_planar(q, links=LINKS, h0=H0):
+    """Joint positions in the arm plane as (radius, height above arm_base_link): shoulder, elbow, wrist, grasp centre."""
+    _, q2, q3, q4 = q
+    pts = [(0.0, h0)]
+    for length, ang in zip(links, (q2, q2 + q3, q2 + q3 + q4)):
+        pts.append((pts[-1][0] + length * math.cos(ang), pts[-1][1] + length * math.sin(ang)))
+    return pts
+
+
+def gravity_torques(q, payload_kg=0.0, links=LINKS, h0=H0):
+    """Static gravity torque (N m) at the shoulder, elbow and wrist joints. Link masses and centres from rover.urdf.xacro:
+    upper arm 0.12 kg at 0.075 m, forearm 0.10 kg at 0.07 m, gripper body 0.12 kg at 0.025 m, 3 fingers 0.045 kg at 0.08 m
+    (all measured along the link from its joint), payload at the grasp centre."""
+    sh, el, wr, tip = arm_planar(q, links, h0)
+    _, q2, q3, q4 = q
+    e1, e2, e3 = q2, q2 + q3, q2 + q3 + q4
+    com_up = (sh[0] + 0.075 * math.cos(e1), 0.0)
+    com_fo = (el[0] + 0.07 * math.cos(e2), 0.0)
+    com_gr = (wr[0] + 0.025 * math.cos(e3), 0.0)
+    com_fi = (wr[0] + 0.08 * math.cos(e3), 0.0)
+    pay = (tip[0], 0.0)
+    # (mass, horizontal position) of everything beyond each joint
+    beyond_sh = [(0.12, com_up[0]), (0.10, com_fo[0]), (0.12, com_gr[0]), (0.045, com_fi[0]), (payload_kg, pay[0])]
+    beyond_el = beyond_sh[1:]
+    beyond_wr = beyond_sh[2:]
+    return tuple(abs(G * sum(m * (x - j[0]) for m, x in b))
+                 for b, j in ((beyond_sh, sh), (beyond_el, el), (beyond_wr, wr)))
+
+
+# ------------------------------------------------------------------------------------------------- holding area
+def holding_pose(grasp_dz, holding=None):
+    """Gripper target (x, y, z, phi) in arm_base_link that puts the held payload on the holding area. The payload hangs grasp_dz
+    below the grasp centre (it was gripped grasp_dz above its centre), so the gripper goes grasp_dz above the payload centre."""
+    a = dict(HOLDING_AREA if holding is None else holding)
+    cz = a['clear_m'] + 0.5 * a['height_m']
+    return a['x'], a['y'], cz + grasp_dz, a['phi']
+
+
+def holding_on_deck(x, y, radius=HOLDING_AREA['radius_m'], arm_base_x=ARM_BASE_X):
+    """True when a payload of this radius centred at (x, y) in arm_base_link lies wholly on the deck (chassis top)."""
+    return (x + arm_base_x + radius <= DECK_FRONT_X and abs(y) + radius <= DECK_HALF_WIDTH
+            and math.hypot(x, y) - radius >= 0.06)         # clear of the arm base cylinder (0.05 m)
+
+
+def reach_poses(target, grasp_dz=0.04, pre_dz=0.14, pre_dx=0.0, lift_dz=0.15, phi=-1.1, hold_up_dz=0.06, retreat_dz=0.08, holding=None):
+    """Gripper poses (x, y, z, phi) in arm_base_link for the whole pick, carry and place, from the payload target (x, y, z)."""
+    tx, ty, tz = target
+    hx, hy, hz, hphi = holding_pose(grasp_dz, holding)
+    return collections.OrderedDict([
+        ('pre_back', (tx - 0.04, ty, tz + 0.18, phi)),     # above and behind: the wrist swings down here, clear of the payload
+        ('pre', (tx + pre_dx, ty, tz + pre_dz, phi)),
+        ('grasp', (tx, ty, tz + grasp_dz, phi)),
+        ('lift', (tx, ty, tz + lift_dz, phi)),
+        ('hold_pre', (hx, hy, hz + hold_up_dz, hphi)),
+        ('place', (hx, hy, hz, hphi)),
+        ('retreat', (hx, hy, hz + retreat_dz, hphi)),
+    ])
+
+
+class Stage:
+    def __init__(self, name, q, close, dwell=5, timeout=150, check=None):
+        self.name, self.q, self.close, self.dwell, self.timeout, self.check = name, list(q), bool(close), int(dwell), int(timeout), check
+
+
+def build_stages(q):
+    """q: dict name -> [q1..q4] for 'pre_back', 'pre', 'grasp', 'lift', 'hold_pre', 'place', 'retreat'. Order: above-and-behind, pre-grasp, reach, close, lift, carry to the holding
+    area (waist first, at lift height), lower, release, straight up (open gripper, clear of the payload), swing the waist back to 0
+    with the arm still up (it moves away from the payload, never over it), then fold to the reset (stow) pose in front."""
+    h1 = q['hold_pre'][0]
+    transit = [h1] + list(q['lift'][1:])
+    swing = [0.0] + list(q['retreat'][1:])
+    return [
+        Stage('APPROACH', q['pre_back'], False), Stage('PRE', q['pre'], False), Stage('REACH', q['grasp'], False, dwell=10),
+        Stage('CLOSE', q['grasp'], True, dwell=25, check='grip'), Stage('LIFT', q['lift'], True, dwell=8),
+        Stage('TRANSIT', transit, True, dwell=5), Stage('HOLD_PRE', q['hold_pre'], True, dwell=5),
+        Stage('PLACE', q['place'], True, dwell=10), Stage('RELEASE', q['place'], False, dwell=15),
+        Stage('RETREAT', q['retreat'], False, dwell=5), Stage('SWING', swing, False, dwell=5),
+        Stage('STOW', STOW, True, dwell=10),
+    ]
+
+
+class ReachRunner:
+    """Steps the stage list at the node tick (10 Hz). step(fb_q, grip_closed, grip_a) returns (cmd_q, cmd_close, status, stage_name).
+    A stage ends when every joint is within tol_rad of its target for `dwell` ticks. status: 'RUNNING', 'DONE', or
+    'FAILED: <reason>' (stalled arm = a stage not converged within its timeout; grip = no grip current after the close dwell).
+    A real failure is the only reason to stop the sequence."""
+
+    def __init__(self, stages, grip_min_a=0.3, tol_rad=0.06):
+        self.stages, self.grip_min_a, self.tol = list(stages), float(grip_min_a), float(tol_rad)
+        self.i, self.ticks, self.ok_ticks, self.status = 0, 0, 0, 'RUNNING'
+
+    @property
+    def stage(self):
+        return self.stages[min(self.i, len(self.stages) - 1)]
+
+    def step(self, fb_q, grip_closed, grip_a):
+        st = self.stage
+        if self.status != 'RUNNING':
+            return st.q, st.close, self.status, st.name
+        self.ticks += 1
+        err = max(abs(float(a) - float(b)) for a, b in zip(fb_q, st.q))
+        self.ok_ticks = self.ok_ticks + 1 if err <= self.tol else 0
+        if self.ok_ticks >= st.dwell:
+            if st.check == 'grip' and not (grip_closed and grip_a >= self.grip_min_a):
+                self.status = f'FAILED: grip current {grip_a:.2f} A below {self.grip_min_a:.2f} A after closing'
+            else:
+                self.i += 1
+                self.ticks = self.ok_ticks = 0
+                if self.i >= len(self.stages):
+                    self.i = len(self.stages) - 1
+                    self.status = 'DONE'
+        elif self.ticks >= st.timeout:
+            self.status = f'FAILED: arm stalled in {st.name} (joint error {err:.2f} rad)'
+        return self.stage.q, self.stage.close, self.status, self.stage.name
+
+
+def payload_gone(vis_state, t_since_seen_s, limit_s):
+    """Occluded versus gone. With the payload unseen for limit_s: 'occluded' and 'out_of_view' (predicted from the arm mask and the
+    image bounds) keep the world-fixed target; only a predicted-visible payload that is not detected means it is gone."""
+    return vis_state == 'visible' and t_since_seen_s > limit_s
+
+
+# ------------------------------------------------------------------------------------------------- collision check on the slewed path
+def gripper_segments(q, links=LINKS, h0=H0):
+    """Arm in arm_base_link as (p0, p1, radius) capsules: upper arm, forearm, gripper (wrist to 0.115 m = fingertips, ring radius 0.045)."""
+    pts = arm_planar(q, links, h0)
+    ang = q[1] + q[2] + q[3]
+    tip_r = pts[2][0] + 0.115 * math.cos(ang)
+    tip_z = pts[2][1] + 0.115 * math.sin(ang)
+    c, s = math.cos(q[0]), math.sin(q[0])
+
+    def w(rz):
+        return (rz[0] * c, rz[0] * s, rz[1])
+    return [(w(pts[0]), w(pts[1]), 0.02), (w(pts[1]), w(pts[2]), 0.02), (w(pts[2]), w((tip_r, tip_z)), 0.045)]
+
+
+def clearance_to_cylinder(q, axis_xy, z_lo, z_hi, radius, steps=12):
+    """Smallest gap (m) between the arm capsules and a vertical cylinder (a payload standing on a surface). Negative = overlap."""
+    best = 9.0
+    for p0, p1, rad in gripper_segments(q):
+        for k in range(steps + 1):
+            t = k / steps
+            x, y, z = (p0[0] + t * (p1[0] - p0[0]), p0[1] + t * (p1[1] - p0[1]), p0[2] + t * (p1[2] - p0[2]))
+            radial = math.hypot(x - axis_xy[0], y - axis_xy[1]) - radius
+            dz = max(z_lo - z, z - z_hi, 0.0)
+            d = math.hypot(max(radial, 0.0), dz) if radial > 0.0 or dz > 0.0 else max(radial, -min(z - z_lo, z_hi - z))
+            best = min(best, d - rad)
+    return best
+
+
+def slew_path(q_from, q_to, step=0.15):
+    """Joint angles every 0.1 s when each joint moves at up to `step` rad per tick toward its target (the simulated bridge)."""
+    q = list(q_from)
+    out = [list(q)]
+    for _ in range(400):
+        if max(abs(a - b) for a, b in zip(q, q_to)) < 1e-6:
+            break
+        q = [b if abs(b - a) <= step else a + math.copysign(step, b - a) for a, b in zip(q, q_to)]
+        out.append(list(q))
+    return out
