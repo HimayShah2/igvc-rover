@@ -59,7 +59,7 @@ class TaskStateMachineNode(Node):
         self.declare_parameter('amber_slow_ticks', 10)
         self.declare_parameter('amber_slow_speed_mps', 0.20)
         self.declare_parameter('decision_wait_only', True)
-        self.declare_parameter('enable_dynamic_stop', True)
+        self.declare_parameter('enable_dynamic_stop', False)
         self.declare_parameter('decision_timeout_s', 20.0)      # DECISION_ZONE: no readable QR after this long -> default (RIGHT) branch
         self.declare_parameter('grasp_align_timeout_s', 30.0)   # vision ALIGN stage overall limit -> fixed-pose fallback
         self.declare_parameter('ik_pending_timeout_s', 10.0)    # pre-grasp IK call without an answer -> carry on without the pre-pose
