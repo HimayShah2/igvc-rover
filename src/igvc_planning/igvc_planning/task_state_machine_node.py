@@ -1,4 +1,5 @@
 import base64
+import collections
 import json
 import math
 import re
@@ -11,6 +12,29 @@ from std_msgs.msg import Bool, Float32, String
 from std_srvs.srv import Trigger
 from igvc_msgs.msg import ObstacleList, SlipRatio, ArmCommand, ArmFeedback, QRDetection
 from igvc_msgs.srv import SolveIK
+
+
+def grasp_location_ok(rover_xy, station_xy, station_radius_m, z_arm, base_z, height_m, arm_base_z, z_tol_m):
+    """Gate 4: the target must sit where the payload is expected. The rover must be within station_radius_m of the payload
+    station waypoint, and the target z (arm_base_link frame) within z_tol_m of the expected centre height
+    (base_z + height_m / 2 - arm_base_z). Returns (ok, reason)."""
+    dist = math.hypot(rover_xy[0] - station_xy[0], rover_xy[1] - station_xy[1])
+    if dist > station_radius_m:
+        return False, f'rover {dist:.2f} m from the payload station (limit {station_radius_m:.2f} m)'
+    want_z = base_z + 0.5 * height_m - arm_base_z
+    if abs(z_arm - want_z) > z_tol_m:
+        return False, f'target z {z_arm:.3f} m in arm frame, expected {want_z:.3f} m +-{z_tol_m:.2f} m'
+    return True, ''
+
+
+def payload_trigger(hits, now, window_s, min_hits, rng, trigger_range_m, rover_station_dist, station_radius_m):
+    """Early grasp trigger. hits = receive times (s) of recent /payload_target messages; rng = range sqrt(x^2 + y^2) of the latest one
+    (None = no target yet). True when at least min_hits targets arrived in the last window_s seconds, the latest one is within
+    trigger_range_m, and the rover is within station_radius_m of the 'Payload Station' waypoint."""
+    if rng is None or rover_station_dist is None:
+        return False
+    recent = sum(1 for t in hits if 0.0 <= now - t <= window_s)
+    return recent >= int(min_hits) and rng <= trigger_range_m and rover_station_dist <= station_radius_m
 
 
 class CompetitionState(Enum):
@@ -153,6 +177,18 @@ class TaskStateMachineNode(Node):
         self.payload_target = None            # (x, y, z in arm_base_link, receive time)
         self.arm_status = ''
         self.declare_parameter('grasp_use_vision', True)
+        # Grasp gate 4 (size and stability gates 1-3 run in camera_node). Defaults = the SIM payload on its pedestal.
+        self.declare_parameter('payload_base_z_m', 0.33)        # pedestal top height (same meaning as the camera_node parameter)
+        self.declare_parameter('grasp_object_height_m', 0.12)
+        self.declare_parameter('arm_base_z_m', 0.35)            # arm_base_link height in base_link (same as camera_node)
+        self.declare_parameter('grasp_z_tol_m', 0.08)
+        self.declare_parameter('grasp_station_radius_m', 2.0)
+        # Early trigger: halt at a standoff when the camera has confirmed the payload, then arm the full pipeline
+        self.declare_parameter('payload_trigger_min_hits', 3)
+        self.declare_parameter('payload_trigger_window_s', 1.5)
+        self.declare_parameter('payload_trigger_range_m', 2.5)
+        self.declare_parameter('payload_arm_settle_s', 0.6)     # still time at the start of FIND: camera ARMED and locked before the arm moves
+        self.payload_hits = collections.deque(maxlen=64)       # receive times of /payload_target
         self.declare_parameter('grasp_find_timeout_s', 20.0)
         self.declare_parameter('grasp_arm_x_m', 0.25)       # wanted payload distance from the arm base (middle of the reachable band)
         self.declare_parameter('grasp_prepose_x_m', 0.55)   # raise the arm to pre-grasp once the payload is this close (stowed gripper reaches ~0.30 m)
@@ -230,7 +266,9 @@ class TaskStateMachineNode(Node):
         pass
 
     def payload_cb(self, msg: PointStamped):
-        self.payload_target = (msg.point.x, msg.point.y, msg.point.z, self.get_clock().now().nanoseconds * 1e-9)
+        now = self.get_clock().now().nanoseconds * 1e-9
+        self.payload_target = (msg.point.x, msg.point.y, msg.point.z, now)
+        self.payload_hits.append(now)
 
     def arm_status_cb(self, msg: String):
         self.arm_status = msg.data
@@ -485,6 +523,17 @@ class TaskStateMachineNode(Node):
             tx, ty, desc = self.waypoints[self.current_waypoint_idx]
             rx = self.current_pose.pose.position.x
             ry = self.current_pose.pose.position.y
+
+            # Early payload trigger: driving to the station, camera has seen the payload for long enough -> halt at the standoff
+            if 'Payload Station' in desc and self.payload_target is not None:
+                gp = self.get_parameter
+                rng = math.hypot(self.payload_target[0], self.payload_target[1])
+                if payload_trigger(self.payload_hits, now_s, float(gp('payload_trigger_window_s').value),
+                                   int(gp('payload_trigger_min_hits').value), rng, float(gp('payload_trigger_range_m').value),
+                                   math.hypot(tx - rx, ty - ry), float(gp('grasp_station_radius_m').value)):
+                    self.get_logger().info(f'payload trigger: halted at range {rng:.2f} m')
+                    self._enter_payload_grasp()
+                    return
             dist = math.hypot(tx - rx, ty - ry)
 
             # Check waypoint arrival
@@ -507,16 +556,7 @@ class TaskStateMachineNode(Node):
                     return
 
                 if 'Payload Station' in desc:
-                    self.state = CompetitionState.PAYLOAD_GRASP
-                    self.grasp_substep = 0
-                    self.grasp_timer = 0
-                    self.vg_stage, self.vg_ticks, self.vg_lost, self.vg_hist, self.vg_start = 'FIND', 0, 0, [], None
-                    self.vg_prepose, self.vg_prepose_future = None, None
-                    self.vg_pickup_future = None
-                    self.arm_status = ''
-                    self._set_planner_pause(True)          # the grasp controller owns /cmd_vel until the payload is secured
-                    self.cmd_pub.publish(Twist())
-                    self.get_logger().info('Entering PAYLOAD_GRASP sequence.')
+                    self._enter_payload_grasp()
                     return
 
                 if 'Parking Bay' in desc:
@@ -606,10 +646,38 @@ class TaskStateMachineNode(Node):
         elif self.park_settled > 0:
             self.cmd_pub.publish(Twist())
 
+    def _enter_payload_grasp(self):
+        """Common entry into PAYLOAD_GRASP: from the waypoint-reached branch and from the early payload trigger."""
+        self.state = CompetitionState.PAYLOAD_GRASP
+        self.grasp_substep = 0
+        self.grasp_timer = 0
+        self.vg_stage, self.vg_ticks, self.vg_lost, self.vg_hist, self.vg_start = 'FIND', 0, 0, [], None
+        self.vg_prepose, self.vg_prepose_future = None, None
+        self.vg_pickup_future = None
+        self.arm_status = ''
+        self.payload_hits.clear()
+        self._set_planner_pause(True)          # the grasp controller owns /cmd_vel until the payload is secured
+        self.cmd_pub.publish(Twist())
+        self.get_logger().info('Entering PAYLOAD_GRASP sequence.')
+
     def _finish_grasp(self):
         self._set_planner_pause(False)
         self.get_logger().info('Payload secured! Resuming navigation.')
         self._advance()
+
+    def _grasp_location_gate(self):
+        """Gate 4 for the current /payload_target. Station = the 'Payload Station' waypoint."""
+        if self.current_pose is None:
+            return False, 'no pose'
+        st = next(((w[0], w[1]) for w in self.waypoints if 'Payload Station' in str(w[2])), None)
+        if st is None:
+            return False, 'no payload station waypoint'
+        gp = self.get_parameter
+        return grasp_location_ok(
+            (self.current_pose.pose.position.x, self.current_pose.pose.position.y), st,
+            float(gp('grasp_station_radius_m').value), float(self.payload_target[2]),
+            float(gp('payload_base_z_m').value), float(gp('grasp_object_height_m').value),
+            float(gp('arm_base_z_m').value), float(gp('grasp_z_tol_m').value))
 
     def execute_vision_grasp(self):
         """Closed-loop grasp. FIND (stand still, wait for the camera to see the payload) -> ALIGN (creep / turn until the payload sits
@@ -618,6 +686,11 @@ class TaskStateMachineNode(Node):
         now = self.get_clock().now().nanoseconds * 1e-9
         self.vg_ticks += 1
         fresh = self.payload_target is not None and now - self.payload_target[3] < 0.6
+        if fresh:
+            gate_ok, gate_why = self._grasp_location_gate()
+            if not gate_ok:
+                self.get_logger().info(f'Vision grasp: target skipped ({gate_why}).', throttle_duration_sec=2.0)
+                fresh = False
         want_x = float(self.get_parameter('grasp_arm_x_m').value)
         tol_x = float(self.get_parameter('grasp_x_tol_m').value)
         tol_y = float(self.get_parameter('grasp_y_tol_m').value)
@@ -633,6 +706,9 @@ class TaskStateMachineNode(Node):
             # stand still for 2 s, then creep forward (<= 0.08 m/s, <= grasp_search_m) until the camera sees the payload
             if self.vg_start is None and self.current_pose is not None:
                 self.vg_start = (self.current_pose.pose.position.x, self.current_pose.pose.position.y)
+            if self.vg_ticks <= 10.0 * float(self.get_parameter('payload_arm_settle_s').value):
+                self.cmd_pub.publish(Twist())      # settle dwell: the camera goes ARMED and locks the payload before anything moves
+                return
             if fresh:
                 self.cmd_pub.publish(Twist())
                 self.vg_stage, self.vg_ticks, self.vg_lost, self.vg_hist = 'ALIGN', 0, 0, []

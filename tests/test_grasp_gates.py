@@ -1,0 +1,76 @@
+"""Grasp gates (pure functions): size, stability, expected location. No ROS spin."""
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src', 'igvc_perception'))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src', 'igvc_planning'))
+from igvc_perception.camera_node import blob_size_m, size_gate, StabilityTracker
+from igvc_planning.task_state_machine_node import grasp_location_ok
+
+FX = 350.5
+W, H, TOL = 0.07, 0.12, 0.30
+BASE_Z, ARM_Z = 0.33, 0.35
+STATION = (34.0, 0.0)
+GOOD_Z = BASE_Z + 0.5 * H - ARM_Z          # expected centre z in the arm frame
+
+
+def size_ok(w_px, h_px, depth, opening=0.0):
+    w_m, h_m = blob_size_m(w_px, h_px, depth, FX)
+    return size_gate(w_m, h_m, W, H, TOL, opening)
+
+
+def px_for(size_m, depth):
+    return size_m * FX / depth
+
+
+def test_wrong_sized_red_blob_rejected():
+    # a 15 cm x 30 cm red object at 1.0 m
+    ok, why = size_ok(px_for(0.15, 1.0), px_for(0.30, 1.0), 1.0)
+    assert not ok and 'width' in why
+
+
+def test_right_sized_green_blob_at_right_place_accepted():
+    # colour is not part of the gates: a green 7 x 12 cm object at the station, centre at the pedestal height
+    ok, why = size_ok(px_for(0.07, 1.0), px_for(0.12, 1.0), 1.0)
+    assert ok, why
+    ok, why = grasp_location_ok((33.2, 0.3), STATION, 2.0, GOOD_Z, BASE_Z, H, ARM_Z, 0.08)
+    assert ok, why
+
+
+def test_right_sized_blob_at_wrong_height_rejected():
+    ok, why = grasp_location_ok((33.2, 0.0), STATION, 2.0, GOOD_Z - 0.30, BASE_Z, H, ARM_Z, 0.08)
+    assert not ok and 'z' in why
+
+
+def test_right_sized_blob_far_from_station_rejected():
+    ok, why = grasp_location_ok((20.0, 0.0), STATION, 2.0, GOOD_Z, BASE_Z, H, ARM_Z, 0.08)
+    assert not ok and 'station' in why
+
+
+def test_unstable_blob_rejected():
+    t = StabilityTracker(5, 0.05)
+    res = [t.update((0.3 + 0.10 * i, 0.0, GOOD_Z)) for i in range(8)]     # jumps 10 cm per frame
+    assert not any(res)
+
+
+def test_stable_blob_accepted_after_five_frames():
+    t = StabilityTracker(5, 0.05)
+    res = [t.update((0.30 + 0.002 * i, 0.01, GOOD_Z)) for i in range(5)]
+    assert res == [False, False, False, False, True]
+    assert t.update(None) is False and t.count == 0                          # a lost frame resets the count
+
+
+def test_gripper_opening_gate():
+    w_px, h_px = px_for(0.07, 1.0), px_for(0.12, 1.0)
+    assert size_ok(w_px, h_px, 1.0, opening=0.0)[0]                          # not set: skipped
+    assert size_ok(w_px, h_px, 1.0, opening=0.10)[0]
+    ok, why = size_ok(w_px, h_px, 1.0, opening=0.05)
+    assert not ok and 'opening' in why
+
+
+def test_one_row_range_jitter_is_tolerated_but_a_jump_is_not():
+    t = StabilityTracker(5, 0.05)
+    res = [t.update((0.30 + (0.04 if i % 2 else 0.0), 0.0, GOOD_Z), slack_m=0.03) for i in range(5)]
+    assert res[-1]
+    t = StabilityTracker(5, 0.05)
+    assert not any(t.update((0.30 + 0.15 * i, 0.0, GOOD_Z), slack_m=0.03) for i in range(8))
