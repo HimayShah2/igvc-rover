@@ -60,6 +60,18 @@ class TaskStateMachineNode(Node):
         self.declare_parameter('amber_slow_speed_mps', 0.20)
         self.declare_parameter('decision_wait_only', True)
         self.declare_parameter('enable_dynamic_stop', True)
+        self.declare_parameter('decision_timeout_s', 20.0)      # DECISION_ZONE: no readable QR after this long -> default (RIGHT) branch
+        self.declare_parameter('grasp_align_timeout_s', 30.0)   # vision ALIGN stage overall limit -> fixed-pose fallback
+        self.declare_parameter('ik_pending_timeout_s', 10.0)    # pre-grasp IK call without an answer -> carry on without the pre-pose
+        self.declare_parameter('terrain_speed_mps', 0.3)        # speed cap while TERRAIN_CROSSING
+        self.declare_parameter('checkpoint_file', '')           # passed by rover_bringup.launch.py; consumed by checkpoint_correction_node, not here
+        self.declare_parameter('park_tol_m', 0.08)
+        self.declare_parameter('park_yaw_tol_rad', 0.10)
+        self.declare_parameter('park_timeout_s', 40.0)
+        self.park_tol_m = float(self.get_parameter('park_tol_m').value)
+        self.park_yaw_tol = float(self.get_parameter('park_yaw_tol_rad').value)
+        self.park_timeout_s = float(self.get_parameter('park_timeout_s').value)
+        self.park_ticks, self.park_settled = 0, 0
 
         self.max_stop_dist_m = float(self.get_parameter('max_stop_dist_m').value)
         self.max_signal_dist_m = float(self.get_parameter('max_signal_dist_m').value)
@@ -72,6 +84,14 @@ class TaskStateMachineNode(Node):
         self.amber_slow_speed_mps = float(self.get_parameter('amber_slow_speed_mps').value)
         self.decision_wait_only = bool(self.get_parameter('decision_wait_only').value)
         self.enable_dynamic_stop = bool(self.get_parameter('enable_dynamic_stop').value)
+        self.decision_timeout_s = float(self.get_parameter('decision_timeout_s').value)
+        self.grasp_align_timeout_s = float(self.get_parameter('grasp_align_timeout_s').value)
+        self.ik_pending_timeout_s = float(self.get_parameter('ik_pending_timeout_s').value)
+        self.terrain_speed_mps = float(self.get_parameter('terrain_speed_mps').value)
+        cp_file = str(self.get_parameter('checkpoint_file').value)
+        if cp_file:
+            self.get_logger().warn(f'checkpoint_file "{cp_file}" is set but not used by task_state_machine_node '
+                                   '(waypoints come from waypoints_json); checkpoint_correction_node reads it.')
 
         # Base nominal course waypoints aligned with 3D Carpet & Two-Tape Boundary Path
         wp_json = str(self.get_parameter('waypoints_json').value).strip()
@@ -128,6 +148,7 @@ class TaskStateMachineNode(Node):
         self.vg_prepose = None            # None = not asked yet, 'pending' = IK call in flight, 'done'
         self.vg_prepose_future = None
         self.vg_prepose_t = 0
+        self.vg_pending_t = 0
         self.payload_target = None            # (x, y, z in arm_base_link, receive time)
         self.arm_status = ''
         self.declare_parameter('grasp_use_vision', True)
@@ -148,6 +169,9 @@ class TaskStateMachineNode(Node):
         self.amber_slow_timer = 0
         self.arrow_cooldown = 0
         self.active_speed_limit = 0.0
+        self._caps = {'amber': 0.0, 'sign': 0.0, 'terrain': 0.0}   # independent speed caps; the published limit is the smallest active one
+        self._terrain_last_t = 0.0
+        self._dyn_last_t = 0.0
         self._last_sign_tag = None
         self._last_sign_time = 0.0
         self._sign_streak = 0
@@ -190,11 +214,16 @@ class TaskStateMachineNode(Node):
 
     def dyn_cb(self, msg: ObstacleList):
         self.dynamic_active = self.enable_dynamic_stop and (len(msg.obstacles) > 0)
+        self._dyn_last_t = self.get_clock().now().nanoseconds * 1e-9
 
     def slip_cb(self, msg: SlipRatio):
-        if msg.traction_loss and self.state == CompetitionState.NAVIGATE:
-            self.state = CompetitionState.TERRAIN_CROSSING
-            self.get_logger().warn('Traction loss on ramp! Entering TERRAIN_CROSSING mode.')
+        if msg.traction_loss and self.state in (CompetitionState.NAVIGATE, CompetitionState.TERRAIN_CROSSING):
+            self._terrain_last_t = self.get_clock().now().nanoseconds * 1e-9
+            if self.terrain_speed_mps > 0.0:
+                self._set_cap('terrain', self.terrain_speed_mps)
+            if self.state == CompetitionState.NAVIGATE:
+                self.state = CompetitionState.TERRAIN_CROSSING
+                self.get_logger().warn(f'Traction loss on ramp! Entering TERRAIN_CROSSING mode (cap {self.terrain_speed_mps:.2f} m/s).')
 
     def arm_cb(self, msg: ArmFeedback):
         pass
@@ -214,6 +243,14 @@ class TaskStateMachineNode(Node):
         msg = Float32()
         msg.data = self.active_speed_limit
         self.speed_limit_pub.publish(msg)
+
+    def _set_cap(self, name: str, value: float):
+        """Set one of the independent speed caps (0 = none) and publish the smallest active one."""
+        self._caps[name] = max(0.0, float(value))
+        active = [c for c in self._caps.values() if c > 0.0]
+        lim = min(active) if active else 0.0
+        if abs(lim - self.active_speed_limit) > 1e-6:
+            self._publish_speed_limit(lim)
 
     def _publish_hold_waypoint(self):
         if self.current_pose is None:
@@ -266,14 +303,20 @@ class TaskStateMachineNode(Node):
             return
 
         # Handle Traffic Rule Compliance (PoC Task 4 & Finale Task 2)
-        is_sign = any(k in tag for k in ('STOP', 'RED', 'AMBER', 'GREEN', 'SPEED_LIMIT', 'ARROW_LEFT', 'ARROW_RIGHT'))
+        # whole-token matching: "SHARED" or "CENTERED" must not read as RED; "STOP_SIGN" / "TRAFFIC_LIGHT_RED" still do
+        t_stop = 'STOP' in tokens
+        t_red, t_amber, t_green = 'RED' in tokens, 'AMBER' in tokens, 'GREEN' in tokens
+        t_limit = 'SPEED' in tokens and 'LIMIT' in tokens
+        t_arrow_l = is_arrow and 'LEFT' in tokens
+        t_arrow_r = is_arrow and 'RIGHT' in tokens
+        is_sign = t_stop or t_red or t_amber or t_green or t_limit or t_arrow_l or t_arrow_r
         if not is_sign:
             return
 
         if not self._confirm_sign_streak(tag):
             return
 
-        if 'STOP' in tag:
+        if t_stop:
             if not self._in_action_range(dist_m, self.max_stop_dist_m):
                 return
             if not self.traffic_stop and self.stop_cooldown <= 0:
@@ -284,67 +327,69 @@ class TaskStateMachineNode(Node):
                 self.get_logger().warn(f'Traffic Compliance: {tag} detected at {dist_m:.2f}m! Halting rover for 3.0s.')
             return
 
-        if 'RED' in tag:
+        if t_red:
             if not self._in_action_range(dist_m, self.max_signal_dist_m):
                 return
             if not self.traffic_stop:
                 self._publish_hold_waypoint()
             self.traffic_stop = True
             self.amber_slow_timer = 0
+            self._set_cap('amber', 0.0)
             self.traffic_stop_timer = 150  # Hold up to 15s (refreshed while RED) or until GREEN
             self.cmd_pub.publish(Twist())
             self.get_logger().warn('Traffic Compliance: RED light detected! Holding position.')
             return
 
-        if 'AMBER' in tag:
+        if t_amber:
             if not self._in_action_range(dist_m, self.max_signal_dist_m):
                 return
             if not self.traffic_stop and self.amber_slow_timer <= 0:
                 self.amber_slow_timer = self.amber_slow_ticks
-                self._publish_speed_limit(self.amber_slow_speed_mps)
+                self._set_cap('amber', self.amber_slow_speed_mps)
                 self.get_logger().warn(
                     f'Traffic Compliance: AMBER light! Slowing to {self.amber_slow_speed_mps:.2f} m/s before stop.'
                 )
             return
 
-        if 'GREEN' in tag:
+        if t_green:
             was_stopped = self.traffic_stop or self.amber_slow_timer > 0
             self.traffic_stop = False
             self.traffic_stop_timer = 0
             self.amber_slow_timer = 0
-            if self.active_speed_limit == self.amber_slow_speed_mps:
-                self._publish_speed_limit(0.0)
+            self._set_cap('amber', 0.0)       # only the traffic-light cap; a SPEED_LIMIT sign cap stays
             if was_stopped:
                 self.publish_waypoint()
             self.get_logger().info('Traffic Compliance: GREEN light detected! Resuming path.')
             return
 
-        if 'SPEED_LIMIT' in tag:
+        if t_limit:
             if not self._in_action_range(dist_m, self.max_speed_dist_m):
                 return
-            if '50' in tag:
+            if '50' in tokens:
                 lim = 0.50
-            elif '20' in tag:
+            elif '20' in tokens:
                 lim = 0.20
             else:
                 lim = 0.30
-            if abs(self.active_speed_limit - lim) > 1e-3:
-                self._publish_speed_limit(lim)
+            if abs(self._caps['sign'] - lim) > 1e-3:
+                self._set_cap('sign', lim)
                 self.get_logger().info(f'Traffic Compliance: {tag} -> /speed_limit = {lim:.2f} m/s')
             return
 
-        if 'ARROW_LEFT' in tag or 'ARROW_RIGHT' in tag:
+        if t_arrow_l or t_arrow_r:
+            if self.state in (CompetitionState.PAYLOAD_GRASP, CompetitionState.PARKING):
+                return                       # an injected waypoint would shift the index under the grasp / parking handler
             if not self._in_action_range(dist_m, self.max_arrow_dist_m):
                 return
             if self.arrow_cooldown <= 0 and self.current_pose is not None:
                 rx = self.current_pose.pose.position.x
                 ry = self.current_pose.pose.position.y
                 yaw = self._pose_yaw()
-                turn_angle = math.pi / 2.0 if 'ARROW_LEFT' in tag else -math.pi / 2.0
+                turn_angle = math.pi / 2.0 if t_arrow_l else -math.pi / 2.0
                 turn_dir = yaw + turn_angle
                 tx = rx + 2.0 * math.cos(turn_dir) + 0.5 * math.cos(yaw)
                 ty = ry + 2.0 * math.sin(turn_dir) + 0.5 * math.sin(yaw)
-                label = 'Arrow Left Turn' if 'ARROW_LEFT' in tag else 'Arrow Right Turn'
+                label = 'Arrow Left Turn' if t_arrow_l else 'Arrow Right Turn'
                 self.waypoints.insert(self.current_waypoint_idx, (tx, ty, label))
                 self.arrow_cooldown = 80  # 8.0s cooldown
                 self.publish_waypoint()
@@ -359,15 +404,31 @@ class TaskStateMachineNode(Node):
             self.inject_branch(self.branch_right_waypoints)
         self.decision_made = True
         self.pending_decision_branch = None
+        self._advance()
+
+    def _advance(self) -> bool:
+        """Move to the next waypoint. Past the last one: COMPLETED with a zero Twist (the only place the index may advance)."""
         self.current_waypoint_idx += 1
+        if self.current_waypoint_idx >= len(self.waypoints):
+            self.state = CompetitionState.COMPLETED
+            self.cmd_pub.publish(Twist())
+            self.get_logger().info('IGVC Course Fully Completed! Rover disarmed.')
+            return False
         self.state = CompetitionState.NAVIGATE
         self.publish_waypoint()
+        return True
 
     def inject_branch(self, branch_pts):
         # Insert branch waypoints directly after decision waypoint (index 3)
         self.waypoints[self.current_waypoint_idx + 1:self.current_waypoint_idx + 1] = branch_pts
 
     def fsm_tick(self):
+        now_s = self.get_clock().now().nanoseconds * 1e-9
+        if self.dynamic_active and now_s - self._dyn_last_t > 1.0:
+            self.dynamic_active = False          # /dynamic_obstacles (published per /obstacle_list) went silent: do not latch the stop
+        if self._caps['terrain'] > 0.0 and now_s - self._terrain_last_t > 2.0:
+            self._set_cap('terrain', 0.0)        # traction back for 2 s: lift the terrain cap
+            self.get_logger().info('Traction recovered: terrain speed cap cleared.')
         if self.state == CompetitionState.INIT:
             if self.current_pose is not None:
                 self.state = CompetitionState.NAVIGATE
@@ -398,6 +459,7 @@ class TaskStateMachineNode(Node):
                     self.traffic_stop_timer -= 1
                     if self.traffic_stop_timer == 0:
                         self.traffic_stop = False
+                        self._set_cap('amber', 0.0)
                         self.stop_cooldown = 150  # 15.0s cooldown to drive past the STOP sign
                         self.publish_waypoint()
                         self.get_logger().info('Traffic stop duration completed. Resuming NAVIGATE.')
@@ -407,6 +469,7 @@ class TaskStateMachineNode(Node):
             if self.dynamic_active:
                 self.state = CompetitionState.DYNAMIC_STOP
                 self.wait_counter = 15  # ~1.5 seconds debounce
+                self._set_planner_pause(True)      # the planner publishes nothing while paused: this node is the only /cmd_vel writer
                 self.cmd_pub.publish(Twist())
                 self.get_logger().warn('Dynamic obstacle detected! Holding position.')
                 return
@@ -424,7 +487,7 @@ class TaskStateMachineNode(Node):
             dist = math.hypot(tx - rx, ty - ry)
 
             # Check waypoint arrival
-            tolerance = 0.08 if self.state == CompetitionState.PARKING else (1.0 if 'Branch' in desc else 0.35)
+            tolerance = 1.0 if 'Branch' in desc else 0.35   # the bay's 0.08 m limit is enforced in the PARKING state
             passed_x = ('Branch' in desc and rx >= tx)
             if dist < tolerance or passed_x:
                 self.get_logger().info(f'Reached: {desc}')
@@ -458,25 +521,21 @@ class TaskStateMachineNode(Node):
                 if 'Parking Bay' in desc:
                     self.state = CompetitionState.PARKING
                     self.get_logger().info('Performing PRECISION PARKING.')
-                    # Proceed to return home after parking
-                    self.current_waypoint_idx += 1
-                    self.publish_waypoint()
+                    self.park_ticks, self.park_settled = 0, 0
+                    self.publish_waypoint()          # keeps the bay as goal and (re)sends /target_heading
                     return
 
-                self.current_waypoint_idx += 1
-                if self.current_waypoint_idx >= len(self.waypoints):
-                    self.state = CompetitionState.COMPLETED
-                    self.cmd_pub.publish(Twist())
-                    self.get_logger().info('IGVC Course Fully Completed! Rover disarmed.')
-                else:
-                    self.publish_waypoint()
+                self._advance()
 
         elif self.state == CompetitionState.DYNAMIC_STOP:
             # Hold zero velocity
             self.cmd_pub.publish(Twist())
-            if not self.dynamic_active:
+            if self.dynamic_active:
+                self.wait_counter = 15             # the 1.5 s clear window must be consecutive
+            else:
                 self.wait_counter -= 1
                 if self.wait_counter <= 0:
+                    self._set_planner_pause(False)
                     self.state = CompetitionState.NAVIGATE
                     self.get_logger().info('Dynamic obstacle cleared. Resuming trajectory.')
 
@@ -488,13 +547,12 @@ class TaskStateMachineNode(Node):
             self._publish_hold_waypoint()
             self.cmd_pub.publish(Twist())
             self.decode_attempts += 1
-            if not self.decision_wait_only and self.decode_attempts > self.max_decode_attempts * 10:  # ~5 seconds timeout
+            timeout_ticks = self.decode_attempts > self.decision_timeout_s * 10.0
+            if timeout_ticks or (not self.decision_wait_only and self.decode_attempts > self.max_decode_attempts * 10):  # decision_wait_only=False keeps the old 5 s timeout
                 self.get_logger().warn('Decision zone decode timed out! Applying fallback route (RIGHT).')
                 self.inject_branch(self.branch_right_waypoints)
                 self.decision_made = True
-                self.current_waypoint_idx += 1
-                self.state = CompetitionState.NAVIGATE
-                self.publish_waypoint()
+                self._advance()
 
         elif self.state == CompetitionState.PAYLOAD_GRASP:
             if self.get_parameter('grasp_use_vision').value and self.vg_stage != 'LEGACY':
@@ -504,14 +562,53 @@ class TaskStateMachineNode(Node):
                 self.execute_grasp_sequence()
 
         elif self.state == CompetitionState.PARKING:
-            self.state = CompetitionState.NAVIGATE
+            self._parking_tick()
+
+    def _parking_tick(self):
+        """Hold at the Parking Bay until the rover is within park_tol_m and aligned with the bay axis (yaw 0), then move on.
+        The planner drives to its goal tolerance and turns to /target_heading; the last centimetres are a slow creep here."""
+        if self.current_pose is None:
+            return
+        tx, ty, _ = self.waypoints[self.current_waypoint_idx]
+        rx = self.current_pose.pose.position.x
+        ry = self.current_pose.pose.position.y
+        yaw = self._pose_yaw()
+        dist = math.hypot(tx - rx, ty - ry)
+        yaw_err = math.atan2(math.sin(0.0 - yaw), math.cos(0.0 - yaw))
+        self.park_ticks += 1
+        if self.park_ticks % 5 == 0:
+            self.publish_waypoint(quiet=True)
+        aligned = abs(yaw_err) < self.park_yaw_tol
+        if dist < self.park_tol_m and aligned:
+            self.park_settled += 1
+        else:
+            self.park_settled = 0
+        timeout = self.park_ticks > self.park_timeout_s * 10
+        if self.park_settled >= 10 or timeout:
+            self._set_planner_pause(False)
+            self.cmd_pub.publish(Twist())
+            if timeout:
+                self.get_logger().warn(f'Parking timeout: dist {dist:.3f} m, yaw err {math.degrees(yaw_err):.1f} deg. Moving on.')
+            else:
+                self.get_logger().info(f'Parked: dist {dist:.3f} m, yaw err {math.degrees(yaw_err):.1f} deg.')
+            self._advance()
+            return
+        if aligned and dist < 0.2 and dist >= self.park_tol_m:     # planner stops at its 0.15 m goal tolerance: creep the rest
+            self._set_planner_pause(True)
+            bearing = math.atan2(ty - ry, tx - rx)
+            berr = math.atan2(math.sin(bearing - yaw), math.cos(bearing - yaw))
+            cmd = Twist()
+            if abs(berr) < math.radians(60.0):
+                cmd.linear.x = min(0.08, max(0.03, 0.5 * dist))
+                cmd.angular.z = float(max(-0.3, min(0.3, 1.0 * berr)))
+            self.cmd_pub.publish(cmd)
+        elif self.park_settled > 0:
+            self.cmd_pub.publish(Twist())
 
     def _finish_grasp(self):
         self._set_planner_pause(False)
         self.get_logger().info('Payload secured! Resuming navigation.')
-        self.current_waypoint_idx += 1
-        self.publish_waypoint()
-        self.state = CompetitionState.NAVIGATE
+        self._advance()
 
     def execute_vision_grasp(self):
         """Closed-loop grasp. FIND (stand still, wait for the camera to see the payload) -> ALIGN (creep / turn until the payload sits
@@ -553,6 +650,9 @@ class TaskStateMachineNode(Node):
                     to_legacy(f'payload not seen (crept {crept:.2f} m)')
 
         elif self.vg_stage == 'ALIGN':
+            if self.vg_ticks > self.grasp_align_timeout_s * 10.0:
+                to_legacy(f'alignment timed out ({self.grasp_align_timeout_s:.0f} s)')
+                return
             if not fresh:
                 self.cmd_pub.publish(Twist())
                 self.vg_lost += 1
@@ -577,10 +677,16 @@ class TaskStateMachineNode(Node):
                     rq.phi = float(self.get_parameter('grasp_phi').value)
                     self.vg_prepose_future = self.ik_client.call_async(rq)
                     self.vg_prepose = 'pending'
+                    self.vg_pending_t = 0
                 else:
                     self.vg_prepose = 'done'                  # no IK service: carry on (the old behaviour)
             if self.vg_prepose == 'pending':
                 self.cmd_pub.publish(Twist())
+                self.vg_pending_t += 1
+                if self.vg_pending_t > self.ik_pending_timeout_s * 10.0 and not self.vg_prepose_future.done():
+                    self.get_logger().warn('Vision grasp: pre-pose IK service did not answer; carrying on without the pre-pose.')
+                    self.vg_prepose = 'done'
+                    return
                 if self.vg_prepose_future.done():
                     r = self.vg_prepose_future.result()
                     if r is not None and r.success:
