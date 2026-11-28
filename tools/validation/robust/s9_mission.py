@@ -16,12 +16,15 @@ Reported: state sequence with sim-time stamps, per-leg time, stages entered, min
 
 Env: IGVC_TEST_DOMAIN / IGVC_GZ_PARTITION (harness), S9_LOGS=<dir>, ROBUST_RESULTS, S9_TIMEOUT_S, S9_CONTACT_CLR (default 0.02 m).
 """
-import math, os, re, subprocess, sys, tempfile, time
+import math, os, re, subprocess, sys, tempfile, threading, time
 sys.path.insert(0, os.path.dirname(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'simulation'))
 import rclpy
+from rclpy.executors import SingleThreadedExecutor
 from geometry_msgs.msg import PoseStamped
 from harness import Sim, write_result
 from common import Rc, clearance, rpy_of
+from traffic_signal_controller import TrafficSignalStateMachine
 
 SM_SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'src', 'igvc_planning', 'igvc_planning', 'task_state_machine_node.py')
 CONTACT_CLR = float(os.environ.get('S9_CONTACT_CLR', '0.02'))
@@ -76,11 +79,51 @@ class LogTail:
         return lines
 
 
+LAMP_PHASES = [('red', 10.0), ('green', 20.0), ('amber', 3.0)]   # (state, sim-time dwell in s), repeated
+
+
+class LampCycler:
+    """Cycles the arena traffic lamp red 10 s -> green 20 s -> amber 3 s on simulation time, in its own thread and executor."""
+    def __init__(self, sim):
+        self.sig = TrafficSignalStateMachine(world="igvc_arena", env=sim.env)
+        self.node = Rc(sim.gt)
+        self.ex = SingleThreadedExecutor(); self.ex.add_node(self.node)
+        self.stop_ev = threading.Event()
+        self.changes = []                      # {'sim_t_s', 'state', 'ok'}, sim time since the cycler started
+        self.t0 = 0.0
+        self.thread = threading.Thread(target=self._run, name='lamp_cycler', daemon=True)
+
+    def _hold(self, secs):
+        end = self.node.sim_now() + secs
+        while not self.stop_ev.is_set() and self.node.sim_now() < end:
+            self.ex.spin_once(timeout_sec=0.05)
+
+    def _run(self):
+        while not self.stop_ev.is_set() and self.node.sim_now() <= 0.0:   # wait for /clock
+            self.ex.spin_once(timeout_sec=0.05)
+        self.t0 = self.node.sim_now()
+        while not self.stop_ev.is_set():
+            for state, dwell in LAMP_PHASES:
+                if self.stop_ev.is_set(): break
+                ok = self.sig.set_state(state)
+                self.changes.append({'sim_t_s': round(self.node.sim_now() - self.t0, 2), 'state': state, 'ok': ok})
+                self._hold(dwell)
+
+    def start(self):
+        self.thread.start()
+
+    def stop(self):
+        self.stop_ev.set()
+        self.thread.join(timeout=20)
+        if not self.thread.is_alive():
+            self.ex.remove_node(self.node); self.node.destroy_node()
+
+
 def run_mission():
     wps, left, right = read_route()
     length = route_length(wps, left, right)
     timeout_s = float(os.environ.get('S9_TIMEOUT_S', length / MEAN_SPEED + 120.0))
-    res = dict(case='full mission', route_len_m=length, timeout_s=timeout_s, verdict='FAIL', passed=False)
+    res = dict(case='full mission', route_len_m=length, timeout_s=timeout_s, verdict='FAIL', passed=False, lamp_changes=[])
     if not sm_installed():
         res.update(verdict='SKIPPED', reason='task_state_machine_node executable not installed (build/source igvc_planning)')
         return res
@@ -88,6 +131,7 @@ def run_mission():
     os.makedirs(log_dir, exist_ok=True)
     sim = Sim(stack=True, log_dir=log_dir, extra_nodes=[('igvc_planning', 'task_state_machine_node')],
               node_params={'local_planner_node': ['traversable_zones:=[17.3,-3.2,23.8,-1.8]']})   # same climbable-ramp declaration as S1
+    lamp = None
     try:
         rclpy.init()
         try:
@@ -95,6 +139,7 @@ def run_mission():
         except Exception as e:
             res.update(verdict='SKIPPED', reason=f'simulation did not come up: {e}')
             return res
+        lamp = LampCycler(sim); lamp.start()      # arena signal cycles for the whole run; stopped in the finally below
         n = Rc(sim.gt); n.spin_for(1)
         tail = LogTail(os.path.join(log_dir, 'task_state_machine_node.log'))
         seq = []            # (sim_t, state)
@@ -163,6 +208,8 @@ def run_mission():
         res['verdict'] = 'PASS' if res['passed'] else 'FAIL'
         n.destroy_node()
     finally:
+        if lamp is not None:
+            lamp.stop(); res['lamp_changes'] = lamp.changes
         try: rclpy.shutdown()
         except Exception: pass
         sim.stop()
