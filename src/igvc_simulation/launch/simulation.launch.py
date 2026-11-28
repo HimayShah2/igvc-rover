@@ -4,7 +4,7 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 import xacro
 
@@ -32,6 +32,9 @@ def generate_launch_description():
 
     declare_gui = DeclareLaunchArgument(
         'gui', default_value='true', description='Set true to start Gazebo graphical GUI'
+    )
+    declare_sim_flow = DeclareLaunchArgument(
+        'sim_flow', default_value='false', description='Start sim_flow_sensor_node (/vo_speed from Gazebo truth); also IGVC_SIM_FLOW=1'
     )
     declare_stack = DeclareLaunchArgument(
         'start_stack', default_value='true', description='Set true to start autonomy navigation stack'
@@ -207,6 +210,17 @@ def generate_launch_description():
         condition=IfCondition(start_stack),
     )
 
+    # SIM ONLY downward optical-flow + ToF model -> /vo_speed (StallGuard evidence). Default OFF: IGVC_SIM_FLOW=1 or sim_flow:=true.
+    sim_flow = Node(
+        package='igvc_simulation',
+        executable='sim_flow_sensor_node',
+        name='sim_flow_sensor_node',
+        output='screen',
+        parameters=[{'use_sim_time': True}],
+        condition=IfCondition(PythonExpression(
+            ["'", LaunchConfiguration('sim_flow'), "' == 'true' or '", os.environ.get('IGVC_SIM_FLOW', '0'), "' == '1'"])),
+    )
+
     checkpoint_correction = Node(
         package='igvc_localization',
         executable='checkpoint_correction_node',
@@ -239,6 +253,7 @@ def generate_launch_description():
     return LaunchDescription([
         declare_gui,
         declare_stack,
+        declare_sim_flow,
         declare_rviz,
         declare_world,
         gz_sim,
@@ -252,6 +267,7 @@ def generate_launch_description():
         camera_node,
         lane_estimator,
         visual_odometry,
+        sim_flow,
         lidar_obstacle,
         dynamic_obstacle,
         local_planner,

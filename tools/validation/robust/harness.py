@@ -63,11 +63,18 @@ class Sim:
         self.node_params = {k: list(v) for k, v in (node_params or {}).items()}
         # the harness reseeds the estimator after every teleport (checkpoint_id 99), which the estimator only accepts in test_mode
         self.node_params.setdefault('pose_estimator_node', []).append('test_mode:=true')
+        # IGVC_TEST_SPEED_SOURCE=flow|fused|encoders switches the estimator's speed source for any suite; 'flow' also starts the
+        # simulated optical-flow sensor (simulation.launch.py reads IGVC_SIM_FLOW). Unset = the default (encoders).
+        ss = os.environ.get('IGVC_TEST_SPEED_SOURCE')
+        if ss:
+            self.node_params['pose_estimator_node'].append(f'speed_source:={ss}')
         self.stack, self.procs, self.log_dir, self.world_file = stack, [], log_dir, world_file
         self.env = os.environ.copy()
         self.env.update({'ROS_DOMAIN_ID': DOMAIN, 'GZ_PARTITION': PARTITION, 'LIBGL_ALWAYS_SOFTWARE': '1',
                          'GALLIUM_DRIVER': 'llvmpipe', 'MESA_GL_VERSION_OVERRIDE': '3.3'})
         self.env['IGVC_ROBUST_TAG'] = TAG
+        if ss == 'flow':
+            self.env['IGVC_SIM_FLOW'] = '1'
         self.env.update(extra_env or {})
         os.environ['GZ_PARTITION'] = PARTITION
         os.environ['ROS_DOMAIN_ID'] = DOMAIN

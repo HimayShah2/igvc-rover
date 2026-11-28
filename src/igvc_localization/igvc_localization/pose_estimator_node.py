@@ -10,6 +10,7 @@ from sensor_msgs.msg import Imu
 from geometry_msgs.msg import Twist, Vector3Stamped
 from std_msgs.msg import Float32
 from igvc_localization.speed_fusion import SpeedFusion
+from igvc_localization.flow_imu_fusion import FlowImuFusion
 from igvc_msgs.msg import EncoderState, CheckpointCorrection, SlipRatio
 import tf2_ros
 try:
@@ -124,7 +125,14 @@ class PoseEstimatorNode(Node):
         self.declare_parameter('test_mode', False)
         # speed_source: 'fused' = NO wheel encoders (motor model + camera ground speed + IMU stand-still; the real rover);
         #               'encoders' = integrate /encoder_state (kept as an optional source, e.g. if encoders are fitted later)
+        # 'flow' = NO encoders: downward optical-flow + ToF sensor (/vo_speed) fused with the IMU in a Kalman filter, the motor
+        #          model (cmd_vel x battery voltage) as a low-weight input (flow_imu_fusion.FlowImuFusion)
         self.declare_parameter('speed_source', 'encoders')   # flips to 'fused' once verified (see docs/UPDATES.md)
+        self.declare_parameter('flow_q_min', 0.3)               # 'flow': flow samples below this quality are ignored
+        self.declare_parameter('flow_sigma', 0.03)              # m/s, flow noise at quality 1 (variance grows as 1/quality^2)
+        self.declare_parameter('flow_model_sigma', 0.12)        # m/s, motor-model noise: flow dominates ~10:1
+        self.declare_parameter('flow_timeout', 0.3)             # s without an accepted flow sample: model + IMU carry
+        self.declare_parameter('flow_accel_has_gravity', True)  # UNVERIFIED on the Mega: BNO085 accelerometer (True) or linear-acceleration report (False)
         self.declare_parameter('motor_gain', 1.0)           # k: achieved / commanded speed at nominal voltage (floor calibration)
         self.declare_parameter('motor_tau', 0.25)           # s, drive + inertia lag
         self.declare_parameter('nominal_voltage', 12.0)
@@ -156,6 +164,14 @@ class PoseEstimatorNode(Node):
         self.fusion = SpeedFusion(k=self.get_parameter('motor_gain').value, v_nom=self.get_parameter('nominal_voltage').value,
                                   tau=self.get_parameter('motor_tau').value,
                                   turn_k=self.get_parameter('motor_turn_k').value)
+        self.flow_fusion = None
+        if self.speed_source == 'flow':
+            self.flow_fusion = FlowImuFusion(k=self.get_parameter('motor_gain').value, v_nom=self.get_parameter('nominal_voltage').value,
+                                             tau=self.get_parameter('motor_tau').value, turn_k=self.get_parameter('motor_turn_k').value,
+                                             q_min=self.get_parameter('flow_q_min').value, flow_sigma=self.get_parameter('flow_sigma').value,
+                                             model_sigma=self.get_parameter('flow_model_sigma').value,
+                                             flow_timeout=self.get_parameter('flow_timeout').value,
+                                             accel_has_gravity=bool(self.get_parameter('flow_accel_has_gravity').value))
         self.pitch = 0.0
         self.last_step_ns = None
         self.icr_x = float(self.get_parameter('icr_x').value)
@@ -197,6 +213,12 @@ class PoseEstimatorNode(Node):
             if self.stall.enable:
                 self.create_subscription(Vector3Stamped, '/vo_speed', self.stall_vo_callback, 10)
                 self.create_subscription(SlipRatio, '/slip_ratio', self.stall_slip_callback, 10)
+        elif self.speed_source == 'flow':
+            self.create_subscription(Twist, '/cmd_vel', lambda m: self.flow_fusion.set_command(m.linear.x, m.angular.z), 10)
+            if bool(self.get_parameter('use_battery_voltage').value):
+                self.create_subscription(Float32, '/battery_voltage', lambda m: self.flow_fusion.set_battery(m.data), 10)
+            self.create_timer(1.0, self._log_flow)
+            self.create_subscription(Vector3Stamped, '/vo_speed', lambda m: self.flow_fusion.set_flow(m.vector.x, m.vector.z), 10)
         else:
             self.create_subscription(Twist, '/cmd_vel', lambda m: self.fusion.set_command(m.linear.x, m.angular.z), 10)
             if bool(self.get_parameter('use_battery_voltage').value):
@@ -224,6 +246,9 @@ class PoseEstimatorNode(Node):
         self.pitch = math.asin(max(-1.0, min(1.0, 2.0 * (q.w * q.y - q.z * q.x))))
         self.fusion.set_gyro(msg.angular_velocity.z)
         self.fusion.set_pitch(self.pitch, self.get_clock().now().nanoseconds * 1e-9)
+        if self.flow_fusion is not None:
+            self.flow_fusion.set_gyro(msg.angular_velocity.z)
+            self.flow_fusion.set_imu(msg.linear_acceleration.x, self.pitch)
 
     def vo_callback(self, msg: Vector3Stamped):
         # stamp = middle of the camera frame interval (visual_odometry_node); the fusion compares it with the model at that time
@@ -248,6 +273,11 @@ class PoseEstimatorNode(Node):
             f'fusion: src={f.src} k={f.k:.3f} s={f.s:.3f} n={f.n:.3f} v={f.v_est:.3f} cam_healthy={f.cam_healthy} '
             f'rejected={f.n_rejected} vbatt={f.v_batt:.2f}', throttle_duration_sec=0.9)
 
+    def _log_flow(self):
+        f = self.flow_fusion
+        self.get_logger().info(f'flow fusion: src={f.src} v={f.v_est:.3f} bias={f.b:.3f} healthy={f.flow_healthy} '
+                               f'rejected={f.n_rejected} model={f.model.v_model:.3f}', throttle_duration_sec=0.9)
+
     def _slope_factor(self):
         """Ground distance -> horizontal distance (cos of the IMU pitch); `pitch_correction` can be changed at run time."""
         if not self.get_parameter('pitch_correction').value:
@@ -265,7 +295,7 @@ class PoseEstimatorNode(Node):
         now_ns = self.get_clock().now().nanoseconds
         if self.last_step_ns is not None and now_ns > self.last_step_ns:
             dt = (now_ns - self.last_step_ns) * 1e-9
-            v = self.fusion.step(dt, now_ns * 1e-9)
+            v = (self.flow_fusion if self.flow_fusion is not None else self.fusion).step(dt, now_ns * 1e-9)
             # ground distance -> horizontal distance on a slope
             d = v * min(dt, 0.2) * self._slope_factor()
             self._advance(d)
