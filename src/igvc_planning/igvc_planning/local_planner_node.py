@@ -227,6 +227,8 @@ class LocalPlannerNode(Node):
         self.pitch_gate_deg = float(self.get_parameter('pitch_gate_deg').value)
         self.lidar_h = geo('wheel_radius', 0.10) + 0.05    # scan plane height above the support plane (URDF lidar_joint)
         self.gate_r = math.inf                             # current range gate (from /imu/data pitch)
+        self.pitch_hist = []                               # last ~1 s of IMU pitch samples (rad)
+        self.tilted = False                                # pitched or rocking: the scan plane sweeps static walls, so they look like movers
         self.create_subscription(Imu, '/imu/data', self.imu_cb, qos_profile_sensor_data)
         self.create_subscription(Vector3, self.get_parameter('lane_topic').value, self.lane_cb, 10)
         # moving obstacles: world-frame tracks with a velocity estimate; rollouts are scored against where each one WILL be
@@ -316,7 +318,7 @@ class LocalPlannerNode(Node):
         rover is (nearly) stationary: a new track is 'unmeasured' (vok False) until it has 4 such updates. A track survives 3 s
         without a detection."""
         c, s = math.cos(yaw), math.sin(yaw)
-        still = self.meas_speed < 0.08
+        still = self.meas_speed < 0.08 and not self.tilted   # tilted scan plane: wall hit points shift, no velocity learning
         if still and self.last_yaw is not None and now - self.last_yaw[1] > 1e-3:
             # last_yaw still holds the previous tick's (yaw, t) here: it is overwritten later in the same tick
             yaw_rate = abs(math.atan2(math.sin(yaw - self.last_yaw[0]), math.cos(yaw - self.last_yaw[0]))) / (now - self.last_yaw[1])
@@ -471,7 +473,7 @@ class LocalPlannerNode(Node):
                 if tr['vok'] and math.hypot(tr['vx'], tr['vy']) < 0.10:
                     continue                                # measured stationary: not a mover
                 gap = bx - tr['r'] - self.HALF_L
-                if not tr['vok'] and now < self.unmeasured_ok_after:
+                if not tr['vok'] and (now < self.unmeasured_ok_after or self.tilted):
                     continue                                # an unmeasured track already failed to show any motion: wall edge, not a mover
                 if tr['n'] >= 6 and now - tr['t'] < 0.6 and 0.0 < gap < 3.5 and abs(by) < 2.5:   # n>=6: wall edges give 1-3 sighting flickers
                     stop_d = self.meas_speed ** 2 / (2.0 * self.a_dec) + 0.25
@@ -598,6 +600,8 @@ class LocalPlannerNode(Node):
         if q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w > 0.5:
             pitch = math.asin(max(-1.0, min(1.0, 2.0 * (q.w * q.y - q.z * q.x))))
             self.gate_r = pitch_range_gate(pitch, self.lidar_h, self.pitch_gate_deg)
+            self.pitch_hist = (self.pitch_hist + [pitch])[-100:]
+            self.tilted = abs(pitch) > 0.05 or max(self.pitch_hist) - min(self.pitch_hist) > 0.03
 
     def scan_cb(self, msg):
         r = np.asarray(msg.ranges, dtype=float)
