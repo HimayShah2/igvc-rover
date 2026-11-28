@@ -181,6 +181,7 @@ class LocalPlannerNode(Node):
         self.creep_ref = None              # (dist, t): final-approach creep progress reference
         self.creep_t = -1e9                # last time the final creep was commanded
         self.backout_until = 0.0           # after a stall escape: reverse arcs are candidates until this time
+        self.detour = None                 # (side, expiry): lean the goal bearing to one side to pass an obstacle that sits on the goal line
 
         self.create_subscription(PoseStamped, '/pose', self.pose_cb, 10)
         self.create_subscription(PoseStamped, '/target_waypoint', self.wp_cb, 10)
@@ -250,6 +251,7 @@ class LocalPlannerNode(Node):
         ) > 0.20:
             self.progress_ref = None
             self.escape_goal = None
+            self.detour = None
             self.arrived = None
             self.creep_ref = None
         self.target_waypoint = msg
@@ -696,6 +698,35 @@ class LocalPlannerNode(Node):
                 return self.rev_v, w, True
         return 0.0, 0.0, False
 
+    @staticmethod
+    def _to_base(gx, gy, rx, ry, yaw):
+        c, s = math.cos(yaw), math.sin(yaw)
+        return ((gx - rx) * c + (gy - ry) * s, -(gx - rx) * s + (gy - ry) * c)
+
+    DETOUR_LEAN = 1.3            # rad the goal bearing is rotated while a detour is active
+    DETOUR_HOLD_S = 14.0
+
+    def _corridor_clear(self, goal_b, obs):
+        """True when the footprint can drive straight at the goal (up to 2.5 m) without coming within the margin of anything."""
+        b = math.atan2(goal_b[1], goal_b[0])
+        st = np.arange(1, 26) * 0.1
+        st = st[st <= max(0.1, math.hypot(goal_b[0], goal_b[1]))]
+        clr = self._clearance(st * math.cos(b), st * math.sin(b), np.full(st.shape, b), obs)
+        return bool(clr.min() >= self.margin)
+
+    def _detour_side(self, goal_b, obs):
+        """Side (+1 left, -1 right) to pass the obstacle that blocks the goal line: the side with more free sweep, ties to the left."""
+        best, best_n = 1.0, -1
+        b0 = math.atan2(goal_b[1], goal_b[0])
+        for side in (1.0, -1.0):
+            ang = b0 + side * self.DETOUR_LEAN
+            st = np.arange(1, 13) * 0.1
+            clr = self._clearance(st * math.cos(ang), st * math.sin(ang), np.full(st.shape, ang), obs)
+            n_ok = int(np.sum(np.cumprod(clr >= self.margin)))
+            if n_ok > best_n:
+                best, best_n = side, n_ok
+        return best
+
     CREEP_V = 0.06
 
     def _final_creep(self, goal_b, obs):
@@ -756,6 +787,7 @@ class LocalPlannerNode(Node):
             self.dyn_pending = None
             self.cl_hist = []
             self.escape_goal = None
+            self.detour = None
             self.backout_until = 0.0
             self.progress_ref = None
             self.yield_state = 'GO'
@@ -816,8 +848,17 @@ class LocalPlannerNode(Node):
         if (self.progress_ref is None or dist_goal < self.progress_ref[0] - 0.15
                 or math.hypot(gx - self.progress_ref[2], gy - self.progress_ref[3]) > 0.20):
             self.progress_ref = (dist_goal, now, gx, gy)
+        elif self.detour is not None:
+            self.progress_ref = (dist_goal, now, gx, gy)      # a detour is the stall response: it ends by itself (goal line clear or timeout)
         elif now - self.progress_ref[1] > 6.0 and self._creep_progress(dist_goal, now):
             self.progress_ref = (dist_goal, now, gx, gy)      # final creep is closing the last centimetres: not a stall
+        elif (now - self.progress_ref[1] > 6.0 and dist_goal > 0.8
+              and not self._corridor_clear(self._to_base(gx, gy, rx, ry, yaw), obs)):
+            gb0 = self._to_base(gx, gy, rx, ry, yaw)
+            side = self._detour_side(gb0, obs)
+            self.detour = (side, now + self.DETOUR_HOLD_S)
+            self.progress_ref = (dist_goal, now, gx, gy)
+            self.get_logger().info(f'No progress for 6 s with the goal line blocked: detour to the {"left" if side > 0 else "right"}.')
         elif now - self.progress_ref[1] > 6.0:
             sign = random.choice((-1.0, 1.0))
             base = math.atan2(gy - ry, gx - rx)
@@ -884,7 +925,14 @@ class LocalPlannerNode(Node):
             self.last_cmd = (0.0, 0.0)
             self.cmd_pub.publish(Twist())
             return
-        v, w, ok = self._best_arc(goal_b, obs, 0.0, (rx, ry, yaw), now)
+        bias = 0.0
+        if self.detour is not None:
+            if now > self.detour[1] or self._corridor_clear(goal_b, obs):
+                self.get_logger().info('Detour ended.')
+                self.detour = None
+            elif obs.shape[0] and np.any((obs[:, 0] > 0.2) & (obs[:, 0] < self.HALF_L + 1.2) & (np.abs(obs[:, 1]) < self.HALF_W + 0.15)):
+                bias = self.detour[0] * self.DETOUR_LEAN      # something still sits in front of the nose: keep leaning past it
+        v, w, ok = self._best_arc(goal_b, obs, bias, (rx, ry, yaw), now)
         if v < 0.02 and self.goal_tol < dist_goal < 0.6 and self.escape_goal is None:
             cv, cw = self._final_creep(goal_b, obs)
             if cv > 0.0:
