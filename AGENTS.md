@@ -126,6 +126,7 @@ Every cycle (10 Hz) it:
 3. Rejects arcs whose swept **0.954 × 0.733 m footprint** comes within the 0.07 m safety margin of an obstacle, or that cannot stop ($a = 0.8$ m/s²) before the contact point.
 4. Chooses the arc with the best score: goal progress + end-heading error + clearance + speed − steering change; a truncated arc is penalised.
 5. If it makes <0.15 m of progress for 6 s it drives to a temporary **escape waypoint** (60–100° off the goal bearing, 3.5 s). Planned next: a rolling-grid A\* over the same memory for true dead ends.
+6. With `boundary_polygon` set (flat x0,y0,x1,y1,… in odom; empty = off) a rollout whose swept footprint comes within `boundary_margin_m` (0.10 m) of the polygon edge, or leaves it, is cut there like an obstacle hit (the stop rule still applies), and an escape waypoint whose 1.5 m leg is not inside by that margin is never used. Test it with `tools/validation/robust/s7_boundary.py` (ASSUMED 16 x 3 m rectangle; the rulebook layout is not known).
 Wheel odometry still gives distance only; the IMU is the sole heading authority (section B). Test it with `tools/validation/robust/s1_navigation.py`.
 
 ---
