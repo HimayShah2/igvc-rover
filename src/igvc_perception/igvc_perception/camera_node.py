@@ -1,5 +1,6 @@
 import collections
 import math
+import os
 import time
 import rclpy
 from rclpy.node import Node
@@ -216,7 +217,10 @@ class CameraPerceptionNode(Node):
         self.declare_parameter('grasp_object_height_m', 0.12)
         self.declare_parameter('grasp_size_tol', 0.30)         # relative tolerance on width and on height
         # Real gripper opening is NOT known. OWNER MUST SET IT from the built gripper. 0.0 = not set: the check is skipped.
-        self.declare_parameter('gripper_opening_m', 0.0)
+        # SIMULATION TEST VALUE ONLY (2026-11-28), not the real gripper: the real opening is still unknown (owner to measure).
+        # Gate: reject when blob width > gripper_opening_m (no tolerance). 0.0 = check off (default).
+        # Sim test: IGVC_SIM_GRIPPER_OPENING_M=0.05 sets the default for one run without changing other runs.
+        self.declare_parameter('gripper_opening_m', float(os.environ.get('IGVC_SIM_GRIPPER_OPENING_M', '0.0')))
         self.declare_parameter('grasp_stable_frames', 5)       # same object in this many consecutive frames
         self.declare_parameter('grasp_stable_tol_m', 0.05)     # and within this distance between frames
 
