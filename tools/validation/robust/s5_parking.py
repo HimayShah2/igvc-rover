@@ -9,6 +9,10 @@ Pass criteria (stated limits):
   - Final ground-truth position error <= 0.25 m
   - Final heading error <= 15.0 deg (relative to 0 rad bay axis)
   - Minimum clearance to every pylon and obstacle >= 0.07 m (planner safety margin)
+
+Procedure per case: pre-align at PRE_ALIGN (outside the pylons, yaw 0, via /target_heading), then creep to the bay
+centre with /speed_limit 0.15 m/s (latched) and /target_heading yaw 0 for the bay. A case ends when the rover is settled
+(speed < 0.02 m/s and yaw rate < 0.05 rad/s for 1.0 s, ground truth) within 0.30 m of the bay centre, or on timeout.
 """
 
 import math
@@ -23,10 +27,13 @@ if "IGVC_TEST_DOMAIN" in os.environ:
     harness.DOMAIN = os.environ["IGVC_TEST_DOMAIN"]
 
 import rclpy
-from common import Rc
+from common import Rc, clearance
 from harness import Sim, write_result
 
 BAY_CENTER = (42.0, -5.0)
+PRE_ALIGN = (39.6, -5.0)          # outside the pylons (x < 41.2), on the bay axis
+CREEP_MPS = 0.15
+SETTLE_SPEED, SETTLE_RATE, SETTLE_S = 0.02, 0.05, 1.0
 BAY_X = (41.2, 42.8)
 BAY_Y = (-5.7, -4.3)
 HALF_LEN = 0.954 / 2.0
@@ -55,6 +62,38 @@ def _footprint_inside_bay(x: float, y: float, yaw: float) -> bool:
             if not (BAY_X[0] <= wx <= BAY_X[1] and BAY_Y[0] <= wy <= BAY_Y[1]):
                 return False
     return True
+
+
+def _settle_leg(n, goal, heading_yaw, near_m, yaw_tol_deg, timeout_s, hd_pub, trace):
+    """Publish goal + /target_heading; end when ground-truth settled near the goal (and aligned), or on timeout.
+    Appends samples to `trace`. Returns True if settled."""
+    from geometry_msgs.msg import PoseStamped, Twist, Vector3
+    hd = Vector3(); hd.x, hd.y, hd.z = float(goal[0]), float(goal[1]), float(heading_yaw)
+    hd_pub.publish(hd)
+    wp = PoseStamped(); wp.header.frame_id = 'odom'
+    wp.pose.position.x, wp.pose.position.y = float(goal[0]), float(goal[1])
+    t0, w0 = n.sim_now(), time.time()
+    win = []                                              # (t, x, y, yaw) over the last SETTLE_S
+    while n.sim_now() - t0 < timeout_s and time.time() - w0 < timeout_s * 6 + 10:
+        wp.header.stamp = n.get_clock().now().to_msg(); n.wp_pub.publish(wp)
+        rclpy.spin_once(n, timeout_sec=0.04)
+        p = n.rover()
+        if p is None:
+            continue
+        t, x, y, yaw = n.sim_now(), p[0], p[1], p[3]
+        cl, who = clearance((x, y, yaw), n.obstacles, n.dyn_circle())
+        trace.append(dict(t=t, x=x, y=y, yaw=yaw, z=p[2], roll=0.0, pitch=0.0, clr=cl, who=who))
+        win.append((t, x, y, yaw)); win = [q for q in win if t - q[0] <= SETTLE_S]
+        if t - win[0][0] < SETTLE_S - 0.1 or math.hypot(goal[0] - x, goal[1] - y) > near_m:
+            continue
+        path = sum(math.hypot(b[1] - a[1], b[2] - a[2]) for a, b in zip(win, win[1:])) / SETTLE_S
+        dyaw = sum(abs(math.atan2(math.sin(b[3] - a[3]), math.cos(b[3] - a[3]))) for a, b in zip(win, win[1:])) / SETTLE_S
+        yerr = abs(math.degrees(math.atan2(math.sin(yaw - heading_yaw), math.cos(yaw - heading_yaw))))
+        if path < SETTLE_SPEED and dyaw < SETTLE_RATE and yerr <= yaw_tol_deg:
+            n.cmd_pub.publish(Twist())
+            return True
+    n.cmd_pub.publish(Twist())
+    return False
 
 
 def _spawn_or_move_cone(x: float, y: float) -> None:
@@ -102,6 +141,12 @@ def main() -> int:
         time.sleep(4.0)
         n = Rc(sim.gt)
         n.spin_for(2.0)
+        from geometry_msgs.msg import Vector3
+        from std_msgs.msg import Float32
+        from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy
+        latched = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        hd_pub = n.create_publisher(Vector3, '/target_heading', latched)
+        speed_pub = n.create_publisher(Float32, '/speed_limit', latched)
 
         print("\n== S5 Precision Parking Suite (tools/validation/robust/s5_parking.py) ==")
         for name, (sx, sy, syaw), cone_xy in CASES:
@@ -113,7 +158,14 @@ def main() -> int:
 
             n.teleport(sx, sy, syaw)
             n.wait_sim(1.0)
-            m = n.drive_to(BAY_CENTER[0], BAY_CENTER[1], timeout_s=90.0, tol=POS_LIMIT_M, line_from=(sx, sy), yaw=0.0)
+            trace = []
+            lim = Float32(); lim.data = 0.0; speed_pub.publish(lim)                    # uncapped for the approach
+            _settle_leg(n, PRE_ALIGN, 0.0, 0.30, 8.0, 90.0, hd_pub, trace)
+            lim.data = CREEP_MPS; speed_pub.publish(lim)                              # latched creep cap for the bay
+            reached = _settle_leg(n, BAY_CENTER, 0.0, POS_LIMIT_M + 0.05, 8.0, 90.0, hd_pub, trace)
+            lim.data = 0.0; speed_pub.publish(lim)
+            n.last_trace = trace
+            m = n._metrics(trace, BAY_CENTER, (sx, sy), reached)
             n.wait_sim(1.0)
 
             rx, ry, ryaw = n.rover_xyyaw()
