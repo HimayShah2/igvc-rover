@@ -227,3 +227,39 @@ The hardware manifest lists multiple ESP32-WROOM-32 boards (6 total in bench inv
 * **S4b result: 3/4.** Straight on, 0.25 m left, 0.25 m right with 10 deg yaw all lift the payload 0.155 m through the vision path (no fallback). "Starts close (arm 0.4 m from payload)" fails: the payload is off its pedestal before alignment starts. The stowed gripper reaches about 0.30 m ahead of the arm base: static probe, payload untouched at 0.425 m, pushed at 0.325 m.
 * **Assumptions, not from any document**: payload 7 cm x 12 cm red cylinder on a pedestal 0.33 m high (`payload_radius_m`, `payload_height_m`, `payload_base_z_m`, `payload_hue_ranges` in camera_node). Set these when the real payload and station are known.
 * **Contract rows still to add** to CLAUDE.md / AGENTS.md: `/payload_target` (camera_node -> task_state_machine_node), `/planner_pause` (task_state_machine_node -> local_planner_node), `/arm/target_pose`, `/arm/execute_pickup`, `/arm/status` (already used, not in the table). Not added yet: both files carry the Opus agent's uncommitted `/vo_speed` row.
+
+---
+
+## 13. S9 mission fixes, one-shot grasp, S12 and S11 results (2026-11-28)
+
+Commits since de02cbd (newest first):
+
+* `2759706` S9 head-on tunnel and parking entries (CP3e (23.7, -2.6), CP6a (39.8, -5.0)); return-leg waypoints CP7a (31.0, -0.8) and CP7b (15.0, 0.2); the SPEED_LIMIT sign cap ends at the next waypoint.
+* `100ef82` no mover velocity learning or unmeasured-track yield while pitched or rocking.
+* `e9e4d5d` straight 0.6 m back-off after the grasp before navigation resumes.
+* `c9a0dae` S9 payload approach waypoint west of the payload, entered head-on (+x).
+* `02f26db` S9 ramp and bridge fixes: zone mask in the closing probe, pitch range gate.
+* `151dbc6` S12 early trigger: IDLE payload check at half scale with the arm mask, trigger range 1.5 m.
+* `cb34d07` one-shot payload pick, carry to a deck holding area, release, stow.
+* `6db845a` S2 stows the arm with the gripper closed (open fingers enter the camera view since `2abb7b8`).
+* `4e6e588` lane end cost (return to the lane centre once the nose is clear).
+* `a26a8d4` `speed_source:=flow` (opt-in) and the sim flow sensor.
+* `56a4fe7` StallGuard for the encoder distance, default OFF.
+* `90f4b14` S11 cone in lane, with and without the lane cue.
+* `d9dbb34` S12 grasp from driving at 0.3-0.6 m/s caps.
+* `d3c524d` S10 ramp sweep 12-50 deg and underpass (generated world, ASSUMED geometry).
+* `268bce8` stall detour (lean 1.3 rad, at most 14 s) instead of a random escape.
+* `92b4dbd` boundary polygon keeping; S7 boundary suite.
+* `6fc8f31` bridge, ramp and tunnel centreline waypoints; checkpoint reset blocked 3 s after slip.
+* `e7f03de`, `aaa28b6` small-item gate tests; gripper opening from `IGVC_SIM_GRIPPER_OPENING_M` (sim only, default off).
+* `33e40b1` triggered payload tracking (IDLE and ARMED), halt at a confirmed standoff.
+* `02f26db`, `c9a0dae`, `e9e4d5d`, `100ef82` as listed above.
+
+Results (headless Gazebo, ground truth):
+
+* **S1 navigation 12/12.** S5 parking **6/6**. S12 grasp from driving **6/6** (on `c9a0dae`). S4b vision grasp **4/4** (on `cb34d07` and `c9a0dae`). S2 camera **23/23** (after `6db845a`; the 19/23 regression came from the open finger swing). S2b signs 9/9 and S2c decision zone 7/7 (HEAD `4e6e588`).
+* **S4b open issue:** the "starts close" case reports `lifted=False` and still passes with outcome secured. The sim grip-current check can pass with an empty gripper.
+* **S9 full mission:** the run before the cap change got tunnel, grasp and parking right, reached CP6 at 429 s with 0 faults and 0.23 m pose error, and failed only on the 537 s time limit (return to CP0 not done). The two full runs with the cap change are **pending**; no pass is claimed.
+* **S3 moving obstacle 8/10** (stress patrol at 0.4 and 0.8 m/s fails). **S10 ramp sweep 5/10** (same result on rerun). **S11 cone in lane 1/3** with the lane cue. **S7 boundary 2/3** (corner escape fails). **S4 arm grasp 5/7**: stow height kept at 0.615 m by user decision (arena tunnel 1.52 m high).
+* `validate_workspace` 0 errors; `pytest` 180 passed (after `2759706`).
+* **Not done:** S2b rerun with the cap change, S8 endurance, real-rover runs. Gripper width bias (7 cm read as 5.4-6.4 cm) is not fixed in sim.
