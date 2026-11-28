@@ -120,6 +120,9 @@ class LocalPlannerNode(Node):
         self.last_yaw = None               # (yaw, t)
         self.progress_ref = None           # (distance, time)
         self.escape_goal = None            # (x, y, expiry_time)
+        self.arrived = None                # (x, y): waypoint with a heading requirement that the rover has reached (latched)
+        self.creep_ref = None              # (dist, t): final-approach creep progress reference
+        self.creep_t = -1e9                # last time the final creep was commanded
         self.backout_until = 0.0           # after a stall escape: reverse arcs are candidates until this time
 
         self.create_subscription(PoseStamped, '/pose', self.pose_cb, 10)
@@ -163,6 +166,8 @@ class LocalPlannerNode(Node):
         ) > 0.20:
             self.progress_ref = None
             self.escape_goal = None
+            self.arrived = None
+            self.creep_ref = None
         self.target_waypoint = msg
 
     def heading_cb(self, msg):
@@ -602,6 +607,34 @@ class LocalPlannerNode(Node):
                 return self.rev_v, w, True
         return 0.0, 0.0, False
 
+    CREEP_V = 0.06
+
+    def _final_creep(self, goal_b, obs):
+        """Final approach: the rollout planner may pick v = 0 a few decimetres short of the goal. Offer a slow arc
+        straight at the goal, checked against the same LiDAR memory (clearance and stop distance). -> (v, w)"""
+        b = math.atan2(goal_b[1], goal_b[0])
+        if abs(b) > 0.6:
+            return 0.0, 0.0                        # facing away: the normal rotation handles it
+        v = self.CREEP_V
+        for w in (max(-0.5, min(0.5, 1.5 * b)), 0.0):
+            x, y, th = self._rollout(v, w)
+            clr = self._clearance(x, y, th, obs)
+            hit = np.nonzero(clr < self.margin)[0]
+            if hit.size and v * self.dt * int(hit[0]) < v * v / (2.0 * self.a_dec) + 0.05:
+                continue
+            return v, w
+        return 0.0, 0.0
+
+    def _creep_progress(self, dist_goal, now):
+        """True while the final creep is active and closes the distance by > 1 cm per second."""
+        if self.creep_ref is None or self.creep_t < now - 0.5:
+            return False
+        dt = now - self.creep_ref[1]
+        ok = dt > 0.5 and (self.creep_ref[0] - dist_goal) > 0.01 * dt
+        if dt >= 2.0:
+            self.creep_ref = (dist_goal, now)      # sliding window: old progress must not excuse a new stall
+        return ok
+
     def _nearest(self, obs):
         if obs.shape[0] == 0:
             return 9.0
@@ -653,6 +686,10 @@ class LocalPlannerNode(Node):
         dist_goal = math.hypot(gx - rx, gy - ry)
         hd_active = self.heading is not None and math.hypot(gx - self.heading[0], gy - self.heading[1]) < 0.3
         if hd_active and dist_goal < self.goal_tol:
+            self.arrived = (gx, gy)
+        arrived = (hd_active and self.arrived is not None and math.hypot(gx - self.arrived[0], gy - self.arrived[1]) < 0.2
+                   and dist_goal < max(self.goal_tol, 0.30))
+        if hd_active and (dist_goal < self.goal_tol or arrived):
             err = math.atan2(math.sin(self.heading[2] - yaw), math.cos(self.heading[2] - yaw))
             if abs(err) > math.radians(6.0):                  # close to the waypoint: turn on the spot to the requested heading
                 w = math.copysign(max(0.25, min(0.8, 1.5 * abs(err))), err)
@@ -690,6 +727,8 @@ class LocalPlannerNode(Node):
         if (self.progress_ref is None or dist_goal < self.progress_ref[0] - 0.15
                 or math.hypot(gx - self.progress_ref[2], gy - self.progress_ref[3]) > 0.20):
             self.progress_ref = (dist_goal, now, gx, gy)
+        elif now - self.progress_ref[1] > 6.0 and self._creep_progress(dist_goal, now):
+            self.progress_ref = (dist_goal, now, gx, gy)      # final creep is closing the last centimetres: not a stall
         elif now - self.progress_ref[1] > 6.0:
             sign = random.choice((-1.0, 1.0))
             base = math.atan2(gy - ry, gx - rx)
@@ -753,6 +792,15 @@ class LocalPlannerNode(Node):
             self.cmd_pub.publish(Twist())
             return
         v, w, ok = self._best_arc(goal_b, obs, 0.0, (rx, ry, yaw), now)
+        if v < 0.02 and self.goal_tol < dist_goal < 0.6 and self.escape_goal is None:
+            cv, cw = self._final_creep(goal_b, obs)
+            if cv > 0.0:
+                v, w, ok = cv, cw, True
+                self.creep_t = now
+                if self.creep_ref is None:
+                    self.creep_ref = (dist_goal, now)
+        if self.creep_t < now - 0.5:
+            self.creep_ref = None
         self.rev_cycles = self.rev_cycles + 1 if v < 0.0 else 0
         self.get_logger().info(
             f'plan: goal_b=({goal_b[0]:.2f},{goal_b[1]:.2f}) n_obs={len(obs)} dyn={len(self.dyn_tracks)} nearest={self._nearest(obs):.2f} -> v={v:.2f} w={w:.2f} ok={ok} yaw_gain={self.yaw_gain:.2f} lane_shift={self.lane_shift:.2f}',
