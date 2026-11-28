@@ -68,6 +68,15 @@ def test_gripper_opening_gate():
     assert not ok and 'opening' in why
 
 
+def test_sim_test_opening_0_05():
+    # 0.05 m is a simulation test value, not the real gripper. size_gate(w, h, want_w, want_h, tol, opening)
+    assert size_gate(0.050, 0.12, 0.07, 0.12, 0.30, 0.05)[0]                 # within the opening and within +-30 %
+    ok, why = size_gate(0.064, 0.12, 0.07, 0.12, 0.30, 0.05)                 # measured 7 cm payload width in sim
+    assert not ok and 'opening' in why
+    ok, why = size_gate(0.105, 0.12, 0.07, 0.12, 0.30, 0.05)                 # "starts close" blob
+    assert not ok
+
+
 def test_one_row_range_jitter_is_tolerated_but_a_jump_is_not():
     t = StabilityTracker(5, 0.05)
     res = [t.update((0.30 + (0.04 if i % 2 else 0.0), 0.0, GOOD_Z), slack_m=0.03) for i in range(5)]
