@@ -3,6 +3,7 @@ import random
 import numpy as np
 import rclpy
 from rclpy.node import Node
+from rclpy.parameter import Parameter
 from rcl_interfaces.msg import SetParametersResult
 from geometry_msgs.msg import Twist, PoseStamped, Vector3
 from std_msgs.msg import Bool, Float32
@@ -14,6 +15,52 @@ try:
 except ImportError:  # geometry yaml package not installed: keep the built-in defaults
     def geo(name, default, logger=None):
         return default
+
+
+def parse_boundary(values):
+    """Flat [x0, y0, x1, y1, ...] -> ((N, 2) array, None), or (None, None) when empty (boundary off), or (None, error text)."""
+    v = [float(q) for q in (values if values is not None else [])]
+    if not v:
+        return None, None
+    if len(v) % 2 or len(v) < 6:
+        return None, 'boundary_polygon needs an even count of values and at least 3 vertices'
+    return np.array(v, dtype=float).reshape(-1, 2), None
+
+
+def footprint_polygon_gap(poly, cx, cy, th, half_l, half_w):
+    """Gap (m) between the footprint rectangle at each world pose (cx, cy, th: equal-length arrays) and the boundary of `poly`
+    ((N, 2) vertices). Positive = the footprint is inside, by that distance to the nearest edge. Negative = outside, or an edge
+    touches it (-1e-9). Exact: the distance is taken from every polygon edge to the rectangle, the sign from its centre."""
+    cx, cy, th = np.asarray(cx, float), np.asarray(cy, float), np.asarray(th, float)
+    a, b = poly, np.roll(poly, -1, axis=0)
+    c, s = np.cos(th)[:, None], np.sin(th)[:, None]
+
+    def local(px, py):
+        dx, dy = px[None, :] - cx[:, None], py[None, :] - cy[:, None]
+        return dx * c + dy * s, -dx * s + dy * c
+    ax, ay = local(a[:, 0], a[:, 1])                       # (poses, edges): edge ends in the footprint frame
+    bx, by = local(b[:, 0], b[:, 1])
+
+    def to_box(px, py):
+        return np.hypot(np.maximum(np.abs(px) - half_l, 0.0), np.maximum(np.abs(py) - half_w, 0.0))
+    d = np.minimum(to_box(ax, ay), to_box(bx, by))
+    ex, ey = bx - ax, by - ay
+    den = np.maximum(ex * ex + ey * ey, 1e-12)
+    for kx, ky in ((half_l, half_w), (half_l, -half_w), (-half_l, half_w), (-half_l, -half_w)):   # box corners to each edge
+        t = np.clip(((kx - ax) * ex + (ky - ay) * ey) / den, 0.0, 1.0)
+        d = np.minimum(d, np.hypot(kx - (ax + t * ex), ky - (ay + t * ey)))
+    # an edge that crosses the rectangle has distance 0: separating-axis test (box x, box y, edge normal)
+    sep = (np.maximum(ax, bx) < -half_l) | (np.minimum(ax, bx) > half_l) | (np.maximum(ay, by) < -half_w) | (np.minimum(ay, by) > half_w)
+    nx, ny = -ey, ex
+    sep |= np.abs(nx * ax + ny * ay) > half_l * np.abs(nx) + half_w * np.abs(ny)
+    touch = ~sep
+    d = np.where(touch, 0.0, d).min(axis=1)
+    # centre inside polygon (even-odd rule)
+    x0, y0, x1, y1 = a[:, 0][None, :], a[:, 1][None, :], b[:, 0][None, :], b[:, 1][None, :]
+    py_, px_ = cy[:, None], cx[:, None]
+    crossing = ((y0 > py_) != (y1 > py_)) & (px_ < (x1 - x0) * (py_ - y0) / np.where(y1 == y0, 1e-12, y1 - y0) + x0)
+    inside = (crossing.sum(axis=1) % 2) == 1
+    return np.where((d <= 0.0) | ~inside, -np.maximum(d, 1e-9), d)
 
 
 class LocalPlannerNode(Node):
@@ -62,6 +109,10 @@ class LocalPlannerNode(Node):
         self.declare_parameter('lane_ki', 0.4)             # 1/s
         self.declare_parameter('lane_max_shift', 0.8)      # m
         self.declare_parameter('lane_goal_cone', 1.05)     # rad: only when the goal lies roughly along the lane (not a turn-off)
+        # Arena boundary: flat [x0, y0, x1, y1, ...] in the odom frame; empty = off. A rollout whose swept footprint comes within
+        # boundary_margin_m of an edge, or leaves the polygon, is cut at that point like an obstacle hit; escape waypoints must lie inside.
+        self.declare_parameter('boundary_polygon', Parameter.Type.DOUBLE_ARRAY)
+        self.declare_parameter('boundary_margin_m', 0.10)
         self.declare_parameter('evade_hold_s', 2.5)        # s the evade stays latched (mover predicted from its last measured state) after the measured track is lost
         self.declare_parameter('lane_max_abs_lat', 0.9)    # m: a reported offset beyond this would put the rover outside the lane: ignore
 
@@ -75,6 +126,10 @@ class LocalPlannerNode(Node):
         self.pose_jump_m = float(self.get_parameter('pose_jump_reset_m').value)
         z = list(self.get_parameter('traversable_zones').value)
         self.zones = [tuple(z[i:i + 4]) for i in range(0, len(z) - 3, 4) if any(abs(v) > 1e-9 for v in z[i:i + 4])]
+        self.boundary, err = parse_boundary(self.get_parameter_or('boundary_polygon', Parameter('boundary_polygon', Parameter.Type.DOUBLE_ARRAY, [])).value)   # unset = off
+        if err:
+            self.get_logger().error(err)
+        self.boundary_margin = float(self.get_parameter('boundary_margin_m').value)
         self.add_on_set_parameters_callback(self._params_cb)   # the mission layer may declare the bridge/ramp zone at run time
         self.rev_cycles = 0
         self.meas_speed, self.prev_pose_t = 0.0, None
@@ -157,7 +212,27 @@ class LocalPlannerNode(Node):
             if p.name == 'traversable_zones':
                 z = [float(v) for v in p.value]
                 self.zones = [tuple(z[i:i + 4]) for i in range(0, len(z) - 3, 4) if any(abs(v) > 1e-9 for v in z[i:i + 4])]
+            elif p.name == 'boundary_polygon':
+                poly, err = parse_boundary(p.value)
+                if err:
+                    return SetParametersResult(successful=False, reason=err)
+                self.boundary = poly
+            elif p.name == 'boundary_margin_m':
+                self.boundary_margin = float(p.value)
         return SetParametersResult(successful=True)
+
+    def _boundary_gap(self, x, y, th, pose):
+        """Footprint-to-boundary gap along a base-frame rollout (x, y, th) from world pose (rx, ry, yaw). Positive = inside."""
+        c, s = math.cos(pose[2]), math.sin(pose[2])
+        return footprint_polygon_gap(self.boundary, pose[0] + c * x - s * y, pose[1] + s * x + c * y, pose[2] + th, self.HALF_L, self.HALF_W)
+
+    def _escape_in_bounds(self, rx, ry, ang):
+        """True when a straight 1.5 m escape leg at world bearing `ang` keeps the footprint inside the boundary by the margin."""
+        if self.boundary is None:
+            return True
+        st = np.arange(1, 16) * 0.1
+        gap = footprint_polygon_gap(self.boundary, rx + st * math.cos(ang), ry + st * math.sin(ang), np.full(st.shape, ang), self.HALF_L, self.HALF_W)
+        return bool(gap.min() >= self.boundary_margin)
 
     def pause_cb(self, msg):
         self.paused = bool(msg.data)
@@ -577,7 +652,10 @@ class LocalPlannerNode(Node):
                     clr = np.minimum(clr, dc)
             if not evading and pose is not None and dc is not None and v > 0.0 and np.any(dc < self.margin):
                 continue                          # yield: never drive into the predicted path of a moving obstacle
-            hit = np.nonzero(clr < self.margin)[0]
+            bad = clr < self.margin
+            if self.boundary is not None and pose is not None:
+                bad = bad | (self._boundary_gap(x, y, th, pose) < self.boundary_margin)   # leaving / hugging the arena edge cuts the arc
+            hit = np.nonzero(bad)[0]
             n_ok = len(clr) if hit.size == 0 else int(hit[0])
             if hit.size:
                 travelled = v * self.dt * n_ok
@@ -749,15 +827,19 @@ class LocalPlannerNode(Node):
                 rel = ang - yaw
                 st = np.arange(1, 16) * 0.1
                 clr = self._clearance(st * math.cos(rel), st * math.sin(rel), np.full(st.shape, rel), obs)
-                if float(clr.min()) >= self.margin:
+                if float(clr.min()) >= self.margin and self._escape_in_bounds(rx, ry, ang):
                     break
                 sign = -sign
             else:
                 self.get_logger().info('Escape waypoint: no clear candidate in 6 tries, using the last one.')
-            self.escape_goal = (rx + 1.5 * math.cos(ang), ry + 1.5 * math.sin(ang), now + 3.5)
+                if not self._escape_in_bounds(rx, ry, ang):
+                    ang = None                      # never aim outside the arena boundary: back out only
+            if ang is not None:
+                self.escape_goal = (rx + 1.5 * math.cos(ang), ry + 1.5 * math.sin(ang), now + 3.5)
             self.backout_until = now + 3.0
             self.progress_ref = (dist_goal, now, gx, gy)
-            self.get_logger().info(f'No progress for 6 s: escape waypoint at {math.degrees(ang):.0f} deg.')
+            self.get_logger().info(f'No progress for 6 s: escape waypoint at {math.degrees(ang):.0f} deg.' if ang is not None
+                                   else 'No progress for 6 s: no escape direction stays inside the boundary, backing out.')
         tx, ty = gx, gy
         if self.escape_goal is not None:
             if now < self.escape_goal[2]:
