@@ -128,6 +128,7 @@ Every cycle (10 Hz) it:
 4. Chooses the arc with the best score: goal progress + end-heading error + clearance + speed − steering change; a truncated arc is penalised.
 5. If it makes <0.15 m of progress for 6 s it drives to a temporary **escape waypoint** (60–100° off the goal bearing, 3.5 s). Planned next: a rolling-grid A\* over the same memory for true dead ends. If the goal is more than 0.8 m away and the straight footprint corridor to it is blocked, it instead latches a **detour**: the goal bearing leans 1.3 rad to the freer side while something is ahead of the nose, until the corridor is clear or 14 s pass.
 6. With `boundary_polygon` set (flat x0,y0,x1,y1,… in odom; empty = off) a rollout whose swept footprint comes within `boundary_margin_m` (0.10 m) of the polygon edge, or leaves it, is cut there like an obstacle hit (the stop rule still applies), and an escape waypoint whose 1.5 m leg is not inside by that margin is never used. Test it with `tools/validation/robust/s7_boundary.py` (ASSUMED 16 x 3 m rectangle; the rulebook layout is not known).
+With the lane cue on (`/lane_offset_v2`), once nothing sits within 1.5 m in front of the nose each arc also pays `lane_score_w` x |lane offset of the arc end| + `lane_score_hw` x |end heading vs the lane| (`lane_end_cost`): the rover returns to the centre quickly after passing a cone, and is free to leave the lane while dodging.
 Wheel odometry still gives distance only; the IMU is the sole heading authority (section B). Test it with `tools/validation/robust/s1_navigation.py`.
 
 ---
