@@ -21,7 +21,7 @@ from rclpy.node import Node                                    # noqa: E402
 from rclpy.qos import qos_profile_sensor_data                  # noqa: E402
 from geometry_msgs.msg import Twist                            # noqa: E402
 from sensor_msgs.msg import Imu                                # noqa: E402
-from std_msgs.msg import Float32                               # noqa: E402
+from std_msgs.msg import Bool, Float32                               # noqa: E402
 from igvc_msgs.msg import ArmCommand, ArmFeedback, EncoderState  # noqa: E402
 from igvc_control.serial_bridge_node import SerialBridgeNode, START_BYTE, compute_checksum  # noqa: E402
 
@@ -71,6 +71,7 @@ def rig():
     tester.create_subscription(Float32, '/battery_voltage', lambda m: got['bat'].append(m), 10)
     cmd_pub = tester.create_publisher(Twist, '/cmd_vel', 10)
     arm_pub = tester.create_publisher(ArmCommand, '/arm_cmd', 10)
+    estop_pub = tester.create_publisher(Bool, '/estop', 10)
     ex = SingleThreadedExecutor()
     ex.add_node(bridge)
     ex.add_node(tester)
@@ -80,7 +81,7 @@ def rig():
         while time.time() - t0 < seconds:
             ex.spin_once(timeout_sec=0.02)
 
-    yield dict(master=master, spin=spin, got=got, cmd_pub=cmd_pub, arm_pub=arm_pub, bridge=bridge)
+    yield dict(master=master, spin=spin, got=got, cmd_pub=cmd_pub, arm_pub=arm_pub, estop_pub=estop_pub, bridge=bridge)
     ex.shutdown()
     bridge.destroy_node()
     tester.destroy_node()
@@ -135,3 +136,52 @@ def test_pi_to_mega_commands(rig):
     assert abs(v - 0.3) < 1e-5 and abs(w + 0.2) < 1e-5
     j0, j1, j2, j3, grip = struct.unpack('<ffffB', by_id[0x11])
     assert all(abs(a - b) < 1e-5 for a, b in zip((j0, j1, j2, j3), (0.5, 0.6, 0.7, 0.8))) and grip == 1
+
+
+def test_estop_frame_on_change_and_resent(rig):
+    m, spin = rig['master'], rig['spin']
+    spin(1.0)
+    spin(0.7)
+    assert 0x12 not in {i for i, _ in read_frames(m, 0.05)}, 'nothing may be sent before the first /estop message'
+    rig['estop_pub'].publish(Bool(data=True))
+    spin(1.3)
+    ids = [(i, p) for i, p in read_frames(m, 0.05) if i == 0x12]
+    assert len(ids) >= 3 and all(p == b'\x01' for _, p in ids), 'latch frame on change, then re-sent at 2 Hz'
+    rig['estop_pub'].publish(Bool(data=False))
+    spin(0.6)
+    fr = [p for i, p in read_frames(m, 0.05) if i == 0x12]
+    assert fr.count(b'\x00') == 3, 'True->False edge: exactly 3 clear frames'
+    spin(2.0)
+    assert [p for i, p in read_frames(m, 0.05) if i == 0x12] == [], 'no 0x12 frames at all after the clear repeats'
+    rig['estop_pub'].publish(Bool(data=False))
+    spin(1.0)
+    assert [p for i, p in read_frames(m, 0.05) if i == 0x12] == [], 'False after False sends nothing'
+
+
+def test_estop_false_first_sends_nothing(rig):
+    m, spin = rig['master'], rig['spin']
+    spin(1.0)
+    rig['estop_pub'].publish(Bool(data=False))
+    spin(2.0)
+    assert 0x12 not in {i for i, _ in read_frames(m, 0.05)}
+
+
+def test_bad_checksum_resyncs_one_byte(rig):
+    m, spin, got = rig['master'], rig['spin'], rig['got']
+    spin(1.0)
+    bat = struct.pack('<f', 11.7)
+    imu = struct.pack('<10f', 1.0, 0, 0, 0, 0, 0, 0, 0, 0, 9.81)
+    os.write(m, bytes([0xAA, 0x01, 0x1D]) + b'\x00' * 10 + frame(0x20, imu) + frame(0x03, bat))   # fake 29-byte frame swallowing a real IMU frame
+    spin(0.8)
+    assert len(got['imu']) == 1 and len(got['bat']) == 1
+
+
+def test_port_loss_does_not_crash_and_reopens(rig):
+    spin, bridge = rig['spin'], rig['bridge']
+    spin(0.5)
+    bridge.ser_main.close()                      # simulate a dead port: is_open False, then OSError-like failures
+    tw = Twist(); tw.linear.x = 0.1
+    rig['cmd_pub'].publish(tw)
+    spin(0.5)                                    # must not raise
+    spin(2.5)                                    # the reopen timer brings the link back
+    assert bridge.ser_main is not None and bridge.ser_main.is_open
