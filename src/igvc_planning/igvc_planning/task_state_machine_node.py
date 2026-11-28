@@ -144,6 +144,7 @@ class TaskStateMachineNode(Node):
                 (26.5, -2.6, "CP3f: Tunnel Centre (walls y=-1.99 / -3.21)"),
                 (29.6, -2.6, "CP3g: Tunnel Exit (walls end x=28.8)"),
                 (25.95, 4.1, "CP4: Decision Zone Entry"),
+                (31.5, 0.0, "CP5a: Payload Approach (west of the payload, facing +x)"),
                 (34.0, 0.0, "CP5: Payload Station"),
                 (42.0, -5.0, "CP6: Parking Bay"),
                 (0.0, 0.0, "CP0: Return Home Origin"),
@@ -670,7 +671,7 @@ class TaskStateMachineNode(Node):
             tolerance = 1.0 if 'Branch' in desc else 0.35   # the bay's 0.08 m limit is enforced in the PARKING state
             passed_x = ('Branch' in desc and rx >= tx)
             head_on = True
-            if 'Bridge Entry' in desc:       # the bridge is entered head-on: turn on the spot to +x first (planner does it inside 0.30 m of the goal)
+            if 'Bridge Entry' in desc or 'Payload Approach' in desc:       # entered head-on: turn on the spot to +x first (planner does it inside 0.30 m of the goal)
                 tolerance = 0.30
                 head_on = abs(math.atan2(math.sin(self._pose_yaw()), math.cos(self._pose_yaw()))) < 0.26
             if (dist < tolerance and head_on) or passed_x:
@@ -1004,7 +1005,7 @@ class TaskStateMachineNode(Node):
             wp.pose.position.x = float(x)
             wp.pose.position.y = float(y)
             wp.pose.orientation.w = 1.0
-            if 'Parking Bay' in desc or 'Bridge Entry' in desc:                          # park aligned with the bay axis (+x): the planner turns on the spot at the goal
+            if 'Parking Bay' in desc or 'Bridge Entry' in desc or 'Payload Approach' in desc:                          # park aligned with the bay axis (+x): the planner turns on the spot at the goal
                 from geometry_msgs.msg import Vector3
                 hd = Vector3(); hd.x, hd.y, hd.z = float(x), float(y), 0.0
                 self.heading_pub.publish(hd)
