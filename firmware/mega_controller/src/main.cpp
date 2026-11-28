@@ -26,7 +26,9 @@ static float target_v = 0.0f;           // m/s, from 0x10
 static float target_w = 0.0f;           // rad/s, from 0x10
 static uint32_t last_cmd_ms = 0;        // time of the last valid 0x10 frame
 static bool have_cmd = false;           // false until the first valid 0x10 arrives (motors stay at 0)
-static bool estop_active = false;
+static bool estop_active = false;       // true while latched (pin or software); cleared only by an explicit 0x12 = 0
+static bool sw_estop_request = false;   // set/cleared by 0x12 frames
+static bool estop_clear_request = false;// a 0x12 = 0 arrived; applied in loop() once the pin is healthy
 static uint32_t seq_counter = 0;
 
 static Servo servo_joint[4];
@@ -138,12 +140,16 @@ static void handleFrame(uint8_t id, uint8_t len, const uint8_t* p) {
         last_cmd_ms = millis();
         have_cmd = true;
     } else if (id == MSG_ARM_CMD && len == 17) {
+        if (estop_active) return;                   // arm is frozen while the E-stop is latched
         float a[4];
         memcpy(a, p, 16);
         for (uint8_t i = 0; i < 4; i++) if (!finite(a[i])) return;
         for (uint8_t i = 0; i < 4; i++) arm_target[i] = a[i];
         grip_target = (p[16] != 0);
         last_arm_cmd_ms = millis();
+    } else if (id == MSG_ESTOP_SW && len == 1) {
+        if (p[0] == 1) { sw_estop_request = true; estop_clear_request = false; }
+        else if (p[0] == 0) { estop_clear_request = true; }
     }
     // Any other id or length is dropped silently; the parser has already resynchronised.
 }
@@ -210,21 +216,32 @@ void setup() {
 }
 
 void loop() {
-    static uint32_t t_arm = 0, t_enc = 0, t_imu = 0, t_fb = 0, t_batt = 0;
-    uint32_t now = millis();
+    static uint32_t t_arm = 0, t_enc = 0, t_imu = 0, t_fb = 0, t_batt = 0, t_estop_ok = 0;
+    static uint32_t imu_last_ms = 0;
+    static bool imu_have_data = false;
 #if USE_HW_WDT
     wdt_reset();
 #endif
 
     parseSerial();
+    uint32_t now = millis();                         // read AFTER parsing: handleFrame() stamps are then never newer than now
 
-    // 1. E-stop (active LOW): every output off, command forgotten so motion does not resume on release.
-    estop_active = (digitalRead(PIN_ESTOP) == LOW);
+    // 1. E-stop LATCH. Pin open (NC switch pressed or wire cut) or a software request latches it; it stays latched when the pin
+    //    is released. It clears only on an explicit 0x12 = 0 frame, and only while the pin has read healthy for the debounce time.
+    bool pin_active = (digitalRead(PIN_ESTOP) == ESTOP_ACTIVE_LEVEL);
+    if (pin_active) t_estop_ok = now;
+    bool pin_healthy = !pin_active && (uint32_t)(now - t_estop_ok) >= ESTOP_RELEASE_DEBOUNCE_MS;
+    if (pin_active || sw_estop_request) estop_active = true;
+    if (estop_clear_request) {
+        if (pin_healthy) { estop_active = false; sw_estop_request = false; }
+        estop_clear_request = false;                 // a refused clear is dropped (the clear is consumed here each loop, so a 0 that arrived before a press cannot linger); the operator must send a new True->False edge
+    }
+    if (estop_active) {
+        target_v = 0.0f; target_w = 0.0f; have_cmd = false;   // command forgotten: a new 0x10 is needed after the clear
+    }
 
     // 2. 500 ms command watchdog on 0x10, and no motion before the first valid command.
     bool cmd_fresh = have_cmd && (uint32_t)(now - last_cmd_ms) <= WATCHDOG_TIMEOUT_MS;
-    if (estop_active) { target_v = 0.0f; target_w = 0.0f; have_cmd = false; }
-
     if (estop_active || !cmd_fresh) {
         stopMotors();
     } else {
@@ -233,16 +250,18 @@ void loop() {
         setMotors(clampDuty(v_left), clampDuty(v_right));
     }
 
-    // 3. Arm: freeze in place if the 0x11 stream stops for 500 ms; slew-limit at 50 Hz.
-    if ((uint32_t)(now - last_arm_cmd_ms) > WATCHDOG_TIMEOUT_MS) {
+    // 3. Arm: frozen in place (servos keep holding the last pose) on E-stop or if the 0x11 stream stops for 500 ms; slew-limit at 50 Hz.
+    if (estop_active || (uint32_t)(now - last_arm_cmd_ms) > WATCHDOG_TIMEOUT_MS) {
         for (uint8_t i = 0; i < 4; i++) arm_target[i] = arm_current[i];
+        grip_target = grip_current_closed;
     }
     if ((uint32_t)(now - t_arm) >= 20) { t_arm = now; armStep(); }
 
     // 4. IMU: poll the sensor hub every pass, send the latest sample at 100 Hz.
-    static bool imu_have_data = false;
-    if (imu_ok && imu.dataAvailable()) imu_have_data = true;
-    if (imu_ok && imu_have_data && (uint32_t)(now - t_imu) >= 10) {
+    //    Samples older than IMU_STALE_MS (hub hung, I2C broken) are NOT resent: 0x20 frames stop and the Pi sees the loss.
+    if (imu_ok && imu.dataAvailable()) { imu_have_data = true; imu_last_ms = now; }
+    bool imu_fresh = imu_have_data && (uint32_t)(now - imu_last_ms) <= IMU_STALE_MS;
+    if (imu_ok && imu_fresh && (uint32_t)(now - t_imu) >= 10) {
         ImuPacket p = { imu.getQuatReal(), imu.getQuatI(), imu.getQuatJ(), imu.getQuatK(),
                         imu.getGyroX(), imu.getGyroY(), imu.getGyroZ(),
                         imu.getAccelX(), imu.getAccelY(), imu.getAccelZ() };

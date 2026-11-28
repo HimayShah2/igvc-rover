@@ -1,14 +1,21 @@
 import struct
+
 import serial
+from serial import SerialException
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from geometry_msgs.msg import Twist
 from sensor_msgs.msg import Imu
-from std_msgs.msg import Float32
+from std_msgs.msg import Bool, Float32
 from igvc_msgs.msg import EncoderState, ArmCommand, ArmFeedback
 
 START_BYTE = 0xAA
+MSG_ESTOP_SW = 0x12          # Pi -> Mega, LEN 1: 1 = latch software E-stop, 0 = clear
+REOPEN_PERIOD_S = 2.0
+ESTOP_RESEND_PERIOD_S = 0.5  # 2 Hz, only while the value is True
+ESTOP_CLEAR_REPEAT_S = 0.1   # spacing of the clear repeats after a True->False edge
+ESTOP_CLEAR_FRAMES = 3       # total clear frames per True->False edge
 
 
 def compute_checksum(msg_id: int, length: int, payload: bytes) -> int:
@@ -49,18 +56,22 @@ class SerialBridgeNode(Node):
         self.enable_imu_serial = bool(self.get_parameter('enable_imu_serial').value)
         baud = self.get_parameter('baud_rate').value
 
+        self.baud = baud
+        self._warned = set()                  # log each port fault once until it recovers
         self.single_port = bool(self.get_parameter('single_port').value)
+        # attr name -> (label, port); every link is (re)opened by _reopen_timer_cb every REOPEN_PERIOD_S
+        self._links = {}
         if self.single_port:
-            self.ser_main = self._open_serial('Arduino Mega', self.get_parameter('port').value, baud)
-            self.ser_motor = self.ser_arm = self.ser_main      # commands for every subsystem leave on the one link
-            self.ser_imu = None                                # nothing is read from here: ser_main carries IMU frames too
+            self._links['ser_main'] = ('Arduino Mega', self.get_parameter('port').value)
         else:
-            self.ser_main = None
-            self.ser_motor = self._open_serial('Motor ESP32', motor_port, baud)
-            self.ser_arm = self._open_serial('Arm ESP32', arm_port, baud)
-            self.ser_imu = (
-                self._open_serial('IMU ESP32', imu_port, baud) if self.enable_imu_serial else None
-            )
+            self._links['ser_motor'] = ('Motor ESP32', motor_port)
+            self._links['ser_arm'] = ('Arm ESP32', arm_port)
+            if self.enable_imu_serial:
+                self._links['ser_imu'] = ('IMU ESP32', imu_port)
+        self.ser_main = self.ser_motor = self.ser_arm = self.ser_imu = None
+        for attr, (label, port) in self._links.items():
+            setattr(self, attr, self._open_serial(label, port, baud))
+        self._sync_single_port_aliases()
 
         # Publishers
         self.enc_pub = self.create_publisher(EncoderState, '/encoder_state', 10)
@@ -74,62 +85,155 @@ class SerialBridgeNode(Node):
         # Subscribers
         self.cmd_sub = self.create_subscription(Twist, '/cmd_vel', self.cmd_vel_callback, 10)
         self.arm_sub = self.create_subscription(ArmCommand, '/arm_cmd', self.arm_cmd_callback, 10)
+        # /estop: same QoS as simulated_esp32_bridge (reliable, volatile, depth 10); a transient_local subscriber would not match its publishers.
+        self.estop_sub = self.create_subscription(Bool, '/estop', self.estop_callback, 10)
+        self.estop_clear_left = 0             # remaining repeats of the one-off 0x12 = 0 after a True->False edge
+        self.estop_state = None               # None until the first /estop message: nothing is sent before then
 
         # Receive Poll Timer (100 Hz)
         self.poll_timer = self.create_timer(0.01, self.read_serial)
+        self.reopen_timer = self.create_timer(REOPEN_PERIOD_S, self._reopen_timer_cb)
+        self.estop_timer = self.create_timer(ESTOP_RESEND_PERIOD_S, self._send_estop)
+        self.estop_clear_timer = self.create_timer(ESTOP_CLEAR_REPEAT_S, self._send_estop_clear_repeat)
 
         self.motor_rx_buffer = bytearray()
         self.arm_rx_buffer = bytearray()
         self.imu_rx_buffer = bytearray()
         self.main_rx_buffer = bytearray()
 
+    def _warn_once(self, key: str, text: str):
+        if key not in self._warned:
+            self._warned.add(key)
+            self.get_logger().warn(text)
+
     def _open_serial(self, label: str, port: str, baud: int):
         try:
-            ser = serial.Serial(port, baud, timeout=0.01)
-            self.get_logger().info(f'Connected to {label} on {port}')
-            return ser
-        except Exception as e:
-            self.get_logger().warn(f'Could not open {label} port {port}: {e}')
+            ser = serial.Serial(port, baud, timeout=0.01, write_timeout=0.05)
+        except (SerialException, OSError, ValueError) as e:
+            self._warn_once(f'open:{port}', f'Could not open {label} port {port}: {e} (retrying every {REOPEN_PERIOD_S:.0f} s)')
             return None
+        self._warned.discard(f'open:{port}')
+        self._warned.discard(f'io:{port}')
+        self.get_logger().info(f'Connected to {label} on {port}')
+        return ser
+
+    def _sync_single_port_aliases(self):
+        if self.single_port:
+            self.ser_motor = self.ser_arm = self.ser_main    # commands for every subsystem leave on the one link
+            self.ser_imu = None                              # nothing is read from here: ser_main carries IMU frames too
+
+    def _reopen_timer_cb(self):
+        for attr, (label, port) in self._links.items():
+            ser = getattr(self, attr)
+            if ser is not None and not ser.is_open:
+                self._link_failed(attr, 'port closed')
+            if getattr(self, attr) is None:
+                setattr(self, attr, self._open_serial(label, port, self.baud))
+        self._sync_single_port_aliases()
+
+    def _link_failed(self, attr: str, exc: Exception):
+        """Close a broken link (once logged); _reopen_timer_cb retries it. Never raises."""
+        label, port = self._links[attr]
+        self._warn_once(f'io:{port}', f'{label} port {port} failed: {exc}; closing, will retry every {REOPEN_PERIOD_S:.0f} s')
+        ser = getattr(self, attr)
+        setattr(self, attr, None)
+        try:
+            if ser is not None:
+                ser.close()
+        except Exception:
+            pass
+        self._rx_buffer_for(attr).clear()
+        self._sync_single_port_aliases()
+
+    def _rx_buffer_for(self, attr: str) -> bytearray:
+        return {'ser_main': self.main_rx_buffer, 'ser_motor': self.motor_rx_buffer,
+                'ser_arm': self.arm_rx_buffer, 'ser_imu': self.imu_rx_buffer}[attr]
+
+    def _write(self, attr: str, packet: bytes):
+        ser = getattr(self, attr)
+        if ser is None:
+            return
+        try:
+            if ser.is_open:
+                ser.write(packet)
+        except (SerialException, OSError) as e:
+            self._link_failed(attr, e)
+
+    def _link_attr_of(self, ser):
+        if ser is None:
+            return None
+        for attr in self._links:
+            if getattr(self, attr) is ser:
+                return attr
+        return None
 
     def cmd_vel_callback(self, msg: Twist):
-        if self.ser_motor and self.ser_motor.is_open:
-            payload = struct.pack('<ff', float(msg.linear.x), float(msg.angular.z))
-            msg_id = 0x10
-            length = len(payload)
-            cs = compute_checksum(msg_id, length, payload)
-            packet = bytes([START_BYTE, msg_id, length]) + payload + bytes([cs])
-            self.ser_motor.write(packet)
+        payload = struct.pack('<ff', float(msg.linear.x), float(msg.angular.z))
+        self._write(self._link_attr_of(self.ser_motor) or 'ser_motor', self._pack(0x10, payload))
 
     def arm_cmd_callback(self, msg: ArmCommand):
-        if self.ser_arm and self.ser_arm.is_open:
-            payload = struct.pack('<ffffB', msg.joint_angles[0], msg.joint_angles[1],
-                                  msg.joint_angles[2], msg.joint_angles[3],
-                                  1 if msg.gripper_close else 0)
-            msg_id = 0x11
-            length = len(payload)
-            cs = compute_checksum(msg_id, length, payload)
-            packet = bytes([START_BYTE, msg_id, length]) + payload + bytes([cs])
-            self.ser_arm.write(packet)
+        payload = struct.pack('<ffffB', msg.joint_angles[0], msg.joint_angles[1],
+                              msg.joint_angles[2], msg.joint_angles[3],
+                              1 if msg.gripper_close else 0)
+        self._write(self._link_attr_of(self.ser_arm) or 'ser_arm', self._pack(0x11, payload))
+
+    def estop_callback(self, msg: Bool):
+        new = bool(msg.data)
+        prev = self.estop_state
+        self.estop_state = new
+        if new:
+            self.estop_clear_left = 0
+            if prev is not True:
+                self._write_estop(1)
+        elif prev is True:
+            # True->False edge only: a bare False (first message, or False after False) never clears the latch.
+            self._write_estop(0)
+            self.estop_clear_left = ESTOP_CLEAR_FRAMES - 1
+
+    def _write_estop(self, value: int):
+        self._write(self._link_attr_of(self.ser_motor) or 'ser_motor',
+                    self._pack(MSG_ESTOP_SW, bytes([value])))
+
+    def _send_estop(self):
+        """Re-send 0x12 = 1 at 2 Hz while /estop is True. Never re-sends 0 (an explicit operator clear is required)."""
+        if self.estop_state is True:
+            self._write_estop(1)
+
+    def _send_estop_clear_repeat(self):
+        if self.estop_clear_left > 0 and self.estop_state is False:
+            self.estop_clear_left -= 1
+            self._write_estop(0)
+        else:
+            self.estop_clear_left = 0
+
+    @staticmethod
+    def _pack(msg_id: int, payload: bytes) -> bytes:
+        return bytes([START_BYTE, msg_id, len(payload)]) + payload + bytes([compute_checksum(msg_id, len(payload), payload)])
+
+    def _read_link(self, attr: str, buf: bytearray) -> bool:
+        """Read pending bytes of one link into buf. Returns True when new data was added; never raises."""
+        ser = getattr(self, attr)
+        if ser is None:
+            return False
+        try:
+            if ser.is_open and ser.in_waiting:
+                buf.extend(ser.read(ser.in_waiting))
+                return True
+        except (SerialException, OSError) as e:
+            self._link_failed(attr, e)
+        return False
 
     def read_serial(self):
         if self.single_port:
-            if self.ser_main and self.ser_main.is_open and self.ser_main.in_waiting:
-                self.main_rx_buffer.extend(self.ser_main.read(self.ser_main.in_waiting))
+            if self._read_link('ser_main', self.main_rx_buffer):
                 for msg_id, length, payload in self._drain_frames(self.main_rx_buffer):
                     self._dispatch(msg_id, length, payload)
             return
-
-        if self.ser_motor and self.ser_motor.is_open and self.ser_motor.in_waiting:
-            self.motor_rx_buffer.extend(self.ser_motor.read(self.ser_motor.in_waiting))
+        if self._read_link('ser_motor', self.motor_rx_buffer):
             self.process_motor_buffer()
-
-        if self.ser_arm and self.ser_arm.is_open and self.ser_arm.in_waiting:
-            self.arm_rx_buffer.extend(self.ser_arm.read(self.ser_arm.in_waiting))
+        if self._read_link('ser_arm', self.arm_rx_buffer):
             self.process_arm_buffer()
-
-        if self.ser_imu and self.ser_imu.is_open and self.ser_imu.in_waiting:
-            self.imu_rx_buffer.extend(self.ser_imu.read(self.ser_imu.in_waiting))
+        if self._read_link('ser_imu', self.imu_rx_buffer):
             self.process_imu_buffer()
 
     def _drain_frames(self, rx_buffer: bytearray):
@@ -151,10 +255,11 @@ class SerialBridgeNode(Node):
 
             payload = bytes(rx_buffer[3:3 + length])
             cs = rx_buffer[3 + length]
+            if compute_checksum(msg_id, length, payload) != cs:
+                rx_buffer.pop(0)                 # false start: drop ONE byte and rescan, a good frame inside the claimed span survives
+                continue
             del rx_buffer[:total_len]
-
-            if compute_checksum(msg_id, length, payload) == cs:
-                frames.append((msg_id, length, payload))
+            frames.append((msg_id, length, payload))
         return frames
 
     def _handle_arm_feedback(self, payload: bytes):

@@ -31,8 +31,14 @@
 // ACS712-style / shunt amp scaling used by the ESP32 arm code: amps = volts / 0.5 (UNVERIFIED for the real sensor).
 #define GRIP_AMPS_PER_VOLT    2.0f
 
-// --- E-stop: active LOW, internal pull-up (I2C on 20/21 and USART1 on 18/19 are left free) ---
+// --- E-stop input (I2C on 20/21 and USART1 on 18/19 are left free) ---
+// ASSUMPTION (hardware team, please wire to this): a NORMALLY-CLOSED (NC) mushroom switch between PIN_ESTOP and GND, with the
+// internal pull-up on. Healthy = switch closed = pin LOW. Pressed, OR a cut/unplugged wire, = OPEN circuit = pin HIGH = E-STOP.
+// A normally-open switch with active-LOW logic would fail unsafe (a cut wire reads "not pressed"), so it is NOT used.
+// Consequence: with no switch fitted the Mega stays in E-stop. On the bench, jumper pin 30 to GND.
 #define PIN_ESTOP 30
+#define ESTOP_ACTIVE_LEVEL HIGH
+#define ESTOP_RELEASE_DEBOUNCE_MS 50   // pin must read healthy this long before it counts as released (engaging is immediate)
 
 // --- BNO085 on I2C (SDA 20, SCL 21). Address 0x4A, alternate 0x4B; both are tried at start. ---
 #define BNO_ADDR_PRIMARY   0x4A
@@ -42,9 +48,9 @@
 #endif
 
 // ============ KINEMATICS / MOTOR MODEL ============
-// Keep TRACK_WIDTH and WHEEL_RADIUS equal to src/igvc_bringup/config (single geometry file, see docs/PLAN_NEXT_PHASE.md Phase H).
-const float TRACK_WIDTH   = 0.653f;  // m: left-to-right wheel centre distance from the PDFs (URDF track_width, rover_params wheel_separation); the ESP32 firmware's 0.58 was stale
-const float WHEEL_RADIUS  = 0.10f;   // m
+// TRACK_WIDTH and WHEEL_RADIUS come from src/igvc_description/config/robot_geometry.yaml (single geometry file):
+// edit the yaml, then run tools/geometry/gen_firmware_geometry.py to regenerate geometry_gen.h.
+#include "geometry_gen.h"
 // RMCS-5030: 60 RPM no-load at 12 V -> wheel speed at 100 % duty on a nominal 12 V battery.
 // The Mega does NOT compensate for battery voltage: the Pi motor model (speed_fusion.py) already
 // scales by V_batt / V_nom, compensating here too would count it twice.
@@ -58,4 +64,6 @@ const float V_FULL_DUTY_M_S = (60.0f / 60.0f) * 2.0f * PI * WHEEL_RADIUS;  // 0.
 #define MSG_BATTERY         0x03
 #define MSG_CMD_VEL         0x10
 #define MSG_ARM_CMD         0x11
+#define MSG_ESTOP_SW        0x12   // Pi -> Mega, LEN 1: 1 = latch software E-stop, 0 = clear (ignored while the pin is active)
 #define MSG_IMU_DATA        0x20
+#define IMU_STALE_MS        100    // no BNO085 report for this long: stop sending 0x20 so the Pi sees the loss
