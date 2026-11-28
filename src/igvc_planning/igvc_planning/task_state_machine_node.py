@@ -250,6 +250,7 @@ class TaskStateMachineNode(Node):
         # Traffic rule compliance
         self.traffic_stop = False
         self.traffic_stop_timer = 0
+        self.stop_sign_hold = False   # the active traffic_stop is a STOP sign hold: only its 3 s timer ends it, never a GREEN light
         self.stop_cooldown = 0
         self.amber_slow_timer = 0
         self.arrow_cooldown = 0
@@ -492,6 +493,7 @@ class TaskStateMachineNode(Node):
                 return
             if not self.traffic_stop and self.stop_cooldown <= 0:
                 self.traffic_stop = True
+                self.stop_sign_hold = True
                 self.traffic_stop_timer = 30  # 3.0 seconds at 10 Hz
                 self._publish_hold_waypoint()
                 self.cmd_pub.publish(Twist())
@@ -504,6 +506,7 @@ class TaskStateMachineNode(Node):
             if not self.traffic_stop:
                 self._publish_hold_waypoint()
             self.traffic_stop = True
+            self.stop_sign_hold = False   # a RED light takes over the hold; GREEN ends it
             self.amber_slow_timer = 0
             self._set_cap('amber', 0.0)
             self.traffic_stop_timer = 150  # Hold up to 15s (refreshed while RED) or until GREEN
@@ -523,6 +526,8 @@ class TaskStateMachineNode(Node):
             return
 
         if t_green:
+            if self.stop_sign_hold:
+                return                    # GREEN never shortens a STOP sign hold (the light can be in view past the sign)
             was_stopped = self.traffic_stop or self.amber_slow_timer > 0
             self.traffic_stop = False
             self.traffic_stop_timer = 0
@@ -632,6 +637,7 @@ class TaskStateMachineNode(Node):
                     self.traffic_stop_timer -= 1
                     if self.traffic_stop_timer == 0:
                         self.traffic_stop = False
+                        self.stop_sign_hold = False
                         self._set_cap('amber', 0.0)
                         self.stop_cooldown = 150  # 15.0s cooldown to drive past the STOP sign
                         self.publish_waypoint()

@@ -65,11 +65,15 @@ def _setup_sim():
 def _stow_arm(rc: Rc):
     pub = rc.create_publisher(ArmCommand, "/arm_cmd", 10)
     cmd = ArmCommand()
-    # Rotate waist +90 deg and pitch shoulder back so arm stays behind camera FoV
-    cmd.joint_angles = [1.50, -0.70, -1.80, 0.0]
-    cmd.gripper_close = False
+    # The mission stow pose (grasp_plan.STOW, gripper closed): the arm is out of the camera view and
+    # the state machine sends the same pose at start, so the arm does not swing across the view
+    # while the rover drives (the old side pose [1.50, -0.70, -1.80, 0.0] with the gripper open did:
+    # the red arm read as a near STOP_SIGN and the FSM halted ~1.9 m early).
+    from igvc_planning.grasp_plan import STOW
+    cmd.joint_angles = [float(a) for a in STOW]
+    cmd.gripper_close = True
     t0 = rc.sim_now()
-    while rc.sim_now() - t0 < 2.5:
+    while rc.sim_now() - t0 < 3.2:
         pub.publish(cmd)
         rc.spin_for(0.1)
 
