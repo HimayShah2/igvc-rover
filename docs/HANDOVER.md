@@ -35,7 +35,7 @@ Source: the stage tracker of 2026-11-28. "Last result" is the newest measured re
 | :--- | :--- | :--- | :--- |
 | S1 navigation | `s1_navigation.py` | **12/12** (2026-11-28, rerun after later changes) | Earlier 9/12 in a full run was the planner memory carried across a teleport (section 6, item 1). |
 | S2 camera recognition | `s2_camera.py` | **23/23** (2026-11-28, after 6db845a) | Regression to 19/23 at 4e6e588 was caused by the sim finger sign fix: open fingers swung into the camera view. The gripper now stows closed. |
-| S2b sign actions | `s2b_sign_actions.py` | 8/9 (2026-11-28, on 2759706) | stop_sign FAIL: stop 1.84 m before the sign (limit 1.55 m; 1.41 m on 4e6e588). Cause not known yet (no logs in that run); rerun with logs in progress. Other 8 cases pass. |
+| S2b sign actions | `s2b_sign_actions.py` | 9/9 (2026-11-28, rerun on 2759706) | Rerun with logs: stop_sign PASS, stop 1.42 m before the sign, hold 2.81 s; the FSM halted at a detected range of 0.89 m (`max_stop_dist_m` 0.90). An earlier run on the same commit stopped 1.84 m before the sign (FAIL, limit 1.55 m) and saved no logs, so that cause is not known: treat stop_sign as intermittent (1 of 2 runs). |
 | S2c decision zone | - | 7/7 (HEAD 4e6e588; again on 2759706 before the cap change) | |
 | S3 moving obstacle | `s3_dynamic.py` (10 cases) | **8/10** (2026-11-28 09:38) | All yield and avoid cases pass. Stress patrol at 0.4 m/s and at 0.8 m/s fail. |
 | S4 grasp (arm only) | `s4_grasp.py` | 5/7 | Stow height 0.615 m vs the 0.527 m spec: no pose meets all limits. User decision 2026-11-28: keep 0.615 m (arena openings 1.22 m wide, tunnel 1.52 m high). The 0.527 m PDF rule stays a written exception. |
@@ -102,7 +102,7 @@ tunnel 15 x 4 x 5 ft (L x B x H). Rover 0.954 x 0.733 m, so 0.24 m is free on ea
 
 ## 7. Next steps, in order
 
-1. S2b stop_sign stops 1.84 m before the sign (limit 1.55 m) on 2759706: read the rerun logs (pay9/s2br) and find the cause.
+1. S2b stop_sign is intermittent on 2759706 (1.84 m FAIL without logs, then 1.42 m PASS with logs). Rerun S2b with S2B_LOGS a few times; if it fails again, compare the 'detected at X m' line with the pass run (0.89 m).
 2. Increase the S9 time margin and remove the payload-pedestal contact. Do not change the S9 MEAN_SPEED or timeout formula.
 3. S8 endurance: first accepted result.
 4. S11 excursion, then S7 corner escape (rolling-grid A*).

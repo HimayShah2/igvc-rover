@@ -2,7 +2,7 @@
 
 > **Picking this up? Start with [docs/HANDOVER.md](docs/HANDOVER.md)**: current status of every stage, how to run the tests, known problems and next steps.
 >
-> **Status (2026-11-28, headless Gazebo only, not run on the real rover):** S1 navigation 12/12, S2 camera 23/23, S4b vision grasp 4/4, S5 parking 6/6, S12 grasp from driving 6/6. S3 moving obstacles 8/10, S10 ramp sweep 5/10, S11 cone in lane 1/3. S9 full mission 2/2 (510 s and 517 s of 539 s). S2b sign actions 8/9 (stop sign stops 0.3 m too early). S8 endurance has no result yet.
+> **Status (2026-11-28, headless Gazebo only, not run on the real rover):** S1 navigation 12/12, S2 camera 23/23, S4b vision grasp 4/4, S5 parking 6/6, S12 grasp from driving 6/6. S3 moving obstacles 8/10, S10 ramp sweep 5/10, S11 cone in lane 1/3. S9 full mission 2/2 (510 s and 517 s of 539 s). S2b sign actions 9/9 on the latest run (an earlier run on the same commit had the stop sign 0.3 m too early, cause unknown). S8 endurance has no result yet.
 
 ## 1. Executive Summary & Hardware Realities
 
