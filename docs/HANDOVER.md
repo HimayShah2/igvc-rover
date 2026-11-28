@@ -35,7 +35,7 @@ Source: the stage tracker of 2026-11-28. "Last result" is the newest measured re
 | :--- | :--- | :--- | :--- |
 | S1 navigation | `s1_navigation.py` | **12/12** (2026-11-28, rerun after later changes) | Earlier 9/12 in a full run was the planner memory carried across a teleport (section 6, item 1). |
 | S2 camera recognition | `s2_camera.py` | **23/23** (2026-11-28, after 6db845a) | Regression to 19/23 at 4e6e588 was caused by the sim finger sign fix: open fingers swung into the camera view. The gripper now stows closed. |
-| S2b sign actions | `s2b_sign_actions.py` | 9/9 (HEAD 4e6e588) | Rerun with the sign cap change (2759706): **pending**. |
+| S2b sign actions | `s2b_sign_actions.py` | 8/9 (2026-11-28, on 2759706) | stop_sign FAIL: stop 1.84 m before the sign (limit 1.55 m; 1.41 m on 4e6e588). Cause not known yet (no logs in that run); rerun with logs in progress. Other 8 cases pass. |
 | S2c decision zone | - | 7/7 (HEAD 4e6e588; again on 2759706 before the cap change) | |
 | S3 moving obstacle | `s3_dynamic.py` (10 cases) | **8/10** (2026-11-28 09:38) | All yield and avoid cases pass. Stress patrol at 0.4 m/s and at 0.8 m/s fail. |
 | S4 grasp (arm only) | `s4_grasp.py` | 5/7 | Stow height 0.615 m vs the 0.527 m spec: no pose meets all limits. User decision 2026-11-28: keep 0.615 m (arena openings 1.22 m wide, tunnel 1.52 m high). The 0.527 m PDF rule stays a written exception. |
@@ -44,7 +44,7 @@ Source: the stage tracker of 2026-11-28. "Last result" is the newest measured re
 | S5 parking | `s5_parking.py` | **6/6** (2026-11-28, stall detour commit; also 6/6 on 2759706) | One live run only after the change. |
 | S7 boundary | `s7_boundary.py` | 2/3 (ASSUMED fence x -1..15, y -1.5..1.5) | Cone on edge line and mover crossing the edge pass. Corner escape fails: the rover stays in the pocket. Needs a rolling-grid A*. |
 | S8 endurance | - | no accepted result | Open. |
-| S9 full mission | - | **Pending** for the two full runs with the cap change (2759706) | Previous run (tunnel fix only, before 2759706): tunnel, grasp and parking OK; CP6 reached at 429 s; faults 0; pose error 0.23 m; **FAIL only on the 537 s time limit** (return to CP0 not done). |
+| S9 full mission | `s9_mission.py` | **2/2 PASS** (2026-11-28, on 2759706, real 539 s limit) | Run 1: COMPLETED at 510 s; run 2: COMPLETED at 517 s. Faults 0, 1 contact each (clr 0.01 m, payload_pedestal), pose error max 0.39 / 0.36 m, end 0.21 / 0.08 m. Payload secured (sim grip check, see open problems), sign cap cleared at the checkpoint, parking and return leg CP7a-CP7b-CP0 done. Time margin is small (22-29 s). |
 | S10 ramp sweep + underpass | - | 5/10 (rerun 2026-11-28, same result) | Ramps 12-35 deg pass. 39, 45 and 50 deg fail (wheels spin, no climb). Underpass at 39 deg fails at the up-ramp foot. The real slope and tread friction are unknown. |
 | S11 cone in lane | - | 1/3 with the lane cue on (4e6e588); 0/3 without (90f4b14) | Lane end cost cut the lateral error to 0.016 / 0.001 / 0.044 m. The excursion check still fails 2 of 3 (dodge-phase overshoot). |
 | S12 grasp from driving | - | **6/6** (commit c9a0dae rerun; 6/6 on 151dbc6) | All fire before the reach at 1.44-1.45 m, lift, place on the holding area, reset. Min clearance 0.010 m. |
@@ -60,7 +60,7 @@ tunnel 15 x 4 x 5 ft (L x B x H). Rover 0.954 x 0.733 m, so 0.24 m is free on ea
 ## 4. What changed, and why (2026-11-27 to 2026-11-28)
 
 * **S9 mission waypoints** (2759706, c9a0dae, 100ef82, e9e4d5d). Tunnel Entry CP3e is (23.7, -2.6), entered head-on. Parking Approach CP6a is (39.8, -5.0), entered head-on. Return-leg waypoints CP7a (31.0, -0.8) north of the tunnel and CP7b (15.0, 0.2) north of crate_1. A straight 0.6 m back-off runs after the grasp. Mover velocity is not learned and unmeasured tracks do not yield while the rover is pitched or rocking.
-* **SPEED_LIMIT sign cap** (2759706). The cap now ends when the next waypoint is reached (user decision "until next checkpoint"). Before, the 0.30 m/s cap stayed on to the end of the mission and made the return leg too slow. Its effect on the full mission is pending (section 3, S9).
+* **SPEED_LIMIT sign cap** (2759706). The cap now ends when the next waypoint is reached (user decision "until next checkpoint"). Before, the 0.30 m/s cap stayed on to the end of the mission and made the return leg too slow. With it, S9 passed 2/2 (section 3).
 * **One-shot payload pick** (cb34d07, 151dbc6). The old grasp creeped to the payload and called `/arm/execute_pickup` in stages. Now the rover waits for a confirmed `/payload_target`, then runs one pick, carry, release and stow. S12 uses an early trigger: an IDLE payload check at half scale with the arm mask, trigger range 1.5 m.
 * **Camera payload tracking** (33e40b1). The state machine halts at the standoff when `/payload_target` is confirmed. The camera runs an IDLE check (1 frame in 5) and an ARMED check at full resolution.
 * **Arm stow with the gripper closed** (6db845a). Open fingers swing into the camera view. The sim finger sign was the cause of the S2 regression.
@@ -92,7 +92,7 @@ tunnel 15 x 4 x 5 ft (L x B x H). Rover 0.954 x 0.733 m, so 0.24 m is free on ea
 1. **Planner memory across a teleport.** Fixed by the pose-jump reset (064671e). S1 12/12 on the 2026-11-28 rerun. Re-check the S3 full run after this change.
 2. **S3 stress patrol** (0.4 m/s: faults 142, rammed 450, clearance 0.01 m; 0.8 m/s: faults 450, rammed 1469, clearance 0.00 m) fails. The head-on and 0.4 m/s cases pass alone.
 3. **S4b grip check.** The "starts close" case passes with outcome secured while lifted=False. The sim grip-current check passes with an empty gripper. Needs a real lift check or a gripper-width check.
-4. **S9 return leg.** The run stops at the 537 s time limit before CP0 is reached. The cap change (2759706) is meant to fix this; the two full runs are pending.
+4. **S9 time margin.** Both full runs pass, but with only 22-29 s to spare of 539 s. The rover also touches the payload pedestal once per run (clr 0.01 m).
 5. **Slip detector.** The threshold was set to 0.25 in 73667b6. The 30 % slip case has not been re-measured. `dashboard_node.py` reads `msg.slip_ratio`; the field is `ratio`. Not checked in this update.
 6. **`igvc_simulation` build.** A dangling symlink in `build/igvc_simulation/worlds/` was reported. Not checked in this update: remove the stale file and rebuild.
 7. **S7 corner escape** fails (stuck in the pocket, never leaves the fence). Needs a rolling-grid A*. The real fence is not known.
@@ -102,8 +102,8 @@ tunnel 15 x 4 x 5 ft (L x B x H). Rover 0.954 x 0.733 m, so 0.24 m is free on ea
 
 ## 7. Next steps, in order
 
-1. Rerun S2b and the two full S9 runs with the cap change (2759706). Record the results; do not claim S9 passes until they do.
-2. If S9 still misses the return leg, look at the CP0 return waypoints and the cap end.
+1. S2b stop_sign stops 1.84 m before the sign (limit 1.55 m) on 2759706: read the rerun logs (pay9/s2br) and find the cause.
+2. Increase the S9 time margin and remove the payload-pedestal contact. Do not change the S9 MEAN_SPEED or timeout formula.
 3. S8 endurance: first accepted result.
 4. S11 excursion, then S7 corner escape (rolling-grid A*).
 5. S3 stress patrol (0.4 and 0.8 m/s), then the S4b grip check.
