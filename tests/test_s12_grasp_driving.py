@@ -35,7 +35,8 @@ def test_stop_metrics():
 
 
 def test_judge():
-    ok = dict(fired=True, min_clr=0.1, lifted=True, used_vision=True, fell_back=False)
+    ok = dict(fired=True, min_clr=0.1, lifted=True, used_vision=True, fell_back=False, outcome='secured', on_holding=True, arm_reset=True)
     assert s12.judge(ok)
-    for k, v in (('fired', False), ('min_clr', 0.0), ('lifted', False), ('used_vision', False), ('fell_back', True)):
+    for k, v in (('fired', False), ('min_clr', 0.0), ('lifted', False), ('used_vision', False), ('fell_back', True),
+                 ('outcome', 'failed'), ('on_holding', False), ('arm_reset', False)):
         assert not s12.judge({**ok, k: v})
