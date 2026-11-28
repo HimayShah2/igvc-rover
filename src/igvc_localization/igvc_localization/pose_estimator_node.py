@@ -10,7 +10,7 @@ from sensor_msgs.msg import Imu
 from geometry_msgs.msg import Twist, Vector3Stamped
 from std_msgs.msg import Float32
 from igvc_localization.speed_fusion import SpeedFusion
-from igvc_msgs.msg import EncoderState, CheckpointCorrection
+from igvc_msgs.msg import EncoderState, CheckpointCorrection, SlipRatio
 import tf2_ros
 try:
     from igvc_description.geometry import geo
@@ -34,6 +34,70 @@ def yaw_to_quaternion(yaw: float) -> Quaternion:
     q.y = 0.0
     q.z = math.sin(yaw / 2.0)
     return q
+
+
+class StallGuard:
+    """Stall / zero-velocity guard for the encoder distance (pure Python, no ROS: unit-tested in tests/test_stall_guard.py).
+
+    Problem: a rover hanging on a ramp edge spins its wheels, so the encoders report distance the body never covered
+    (S9: +4.5 m of x drift in 210 s). Encoders alone cannot tell this from driving, and neither can the IMU:
+    a constant-velocity drive and a stand-still both read ~0 linear acceleration, so IMU acceleration is NOT used as stall
+    evidence (it would freeze the pose in every steady drive). The IMU only supplies a veto: |gyro_z| above `gyro_turn` means the
+    body is rotating, i.e. moving, so no stall.
+
+    Evidence that the body is really still while the wheels turn (|v_enc| >= v_min):
+      1. camera ground speed /vo_speed (fresh, quality >= q_min) below max(vo_abs, vo_rel * |v_enc|); or
+      2. /slip_ratio traction_loss (slip_detector threshold 0.25) with ratio >= slip_stall_ratio. s = |v_wheel - v_ground| /
+         (|v_wheel| + 0.1), so a standing body at v_wheel >= 0.2 m/s gives s >= 0.67; partial slip (0.25..0.6) is not a stall.
+    No circular dependency: slip_detector_node computes v_wheel from the /cmd_vel motor model (default wheel_source 'model',
+    or the raw encoder speed) and v_ground from /vo_speed. It never reads /pose or this node's output, and it does not use the IMU
+    for speed. The detector is used because it is the existing, independently tuned traction-loss signal; the pose is not fed back.
+    Without /vo_speed and /slip_ratio (stale or absent) there is no evidence and the guard stays inactive (default behaviour).
+
+    A stall needs `confirm_s` of continuous evidence and ends `release_s` after the evidence is gone. While stalled the encoder
+    distance is multiplied by `scale` (0 = hold the pose).
+    """
+
+    def __init__(self, enable=True, v_min=0.10, confirm_s=0.6, release_s=0.3, scale=0.1, gyro_turn=0.5,
+                 vo_q_min=0.3, vo_timeout=0.5, vo_abs=0.03, vo_rel=0.25, slip_stall_ratio=0.6, slip_timeout=0.5):
+        self.enable, self.v_min, self.confirm_s, self.release_s = bool(enable), float(v_min), float(confirm_s), float(release_s)
+        self.scale, self.gyro_turn = float(scale), float(gyro_turn)
+        self.vo_q_min, self.vo_timeout, self.vo_abs, self.vo_rel = float(vo_q_min), float(vo_timeout), float(vo_abs), float(vo_rel)
+        self.slip_stall_ratio, self.slip_timeout = float(slip_stall_ratio), float(slip_timeout)
+        self.stalled = False
+        self._on_t = None       # start of the current continuous evidence
+        self._off_t = None      # start of the current continuous absence of evidence
+
+    def evidence(self, now, v_enc, gyro_z, vo_v=None, vo_q=0.0, vo_t=None, slip_ratio=0.0, slip_loss=False, slip_t=None):
+        """True when the wheels turn but the body is shown to be still (instantaneous, before debouncing)."""
+        if abs(v_enc) < self.v_min or abs(gyro_z) > self.gyro_turn:
+            return False
+        if vo_v is not None and vo_t is not None and now - vo_t <= self.vo_timeout and vo_q >= self.vo_q_min:
+            if abs(vo_v) < max(self.vo_abs, self.vo_rel * abs(v_enc)):
+                return True
+        if slip_t is not None and now - slip_t <= self.slip_timeout and slip_loss and slip_ratio >= self.slip_stall_ratio:
+            return True
+        return False
+
+    def update(self, now, v_enc, gyro_z, **kw):
+        """Debounced stall state; returns the factor to apply to the encoder distance (1.0 = not stalled)."""
+        if not self.enable:
+            return 1.0
+        if self.evidence(now, v_enc, gyro_z, **kw):
+            self._off_t = None
+            if self._on_t is None:
+                self._on_t = now
+            if not self.stalled and now - self._on_t >= self.confirm_s:
+                self.stalled = True
+        else:
+            self._on_t = None
+            if self.stalled:
+                if self._off_t is None:
+                    self._off_t = now
+                if now - self._off_t >= self.release_s:
+                    self.stalled = False
+                    self._off_t = None
+        return self.scale if self.stalled else 1.0
 
 
 class PoseEstimatorNode(Node):
@@ -74,6 +138,16 @@ class PoseEstimatorNode(Node):
         # Battery voltage term of the motor model (/battery_voltage). Off = nominal voltage assumed. The real path is the Mega
         # 0x03 frame -> serial_bridge_node; rover_bringup keeps it off until the divider ratio is measured.
         self.declare_parameter('use_battery_voltage', True)
+        # Stall guard (encoder mode only): see StallGuard. Needs /vo_speed or /slip_ratio as evidence; inactive without them.
+        self.declare_parameter('stall_guard_enable', False)   # OFF until /vo_speed (flow sensor) is live in sim and on the rover
+        self.declare_parameter('stall_v_min', 0.10)             # m/s encoder speed below which nothing can be a stall
+        self.declare_parameter('stall_confirm_s', 0.6)
+        self.declare_parameter('stall_release_s', 0.3)
+        self.declare_parameter('stall_scale', 0.1)              # encoder distance factor while stalled (0 = hold)
+        self.declare_parameter('stall_gyro_turn', 0.5)          # rad/s: rotating body = moving, veto
+        self.declare_parameter('stall_vo_abs', 0.03)            # m/s
+        self.declare_parameter('stall_vo_rel', 0.25)            # camera speed < rel * |v_enc| counts as still
+        self.declare_parameter('stall_slip_ratio', 0.6)         # with traction_loss (detector threshold 0.25)
 
         self.wheel_radius = self.get_parameter('wheel_radius').value
         self.encoder_cpr = self.get_parameter('encoder_cpr').value
@@ -97,6 +171,15 @@ class PoseEstimatorNode(Node):
 
         self.last_imu_time = None
         self.last_encoder_time = None
+        g = self.get_parameter
+        self.stall = StallGuard(enable=g('stall_guard_enable').value, v_min=g('stall_v_min').value, confirm_s=g('stall_confirm_s').value,
+                                release_s=g('stall_release_s').value, scale=g('stall_scale').value, gyro_turn=g('stall_gyro_turn').value,
+                                vo_abs=g('stall_vo_abs').value, vo_rel=g('stall_vo_rel').value, slip_stall_ratio=g('stall_slip_ratio').value)
+        self.enc_speed = 0.0                # unguarded filtered encoder speed (stall evidence input)
+        self.vo_v = self.vo_q = self.vo_t = None
+        self.slip_ratio = 0.0
+        self.slip_loss = False
+        self.slip_t = None
 
         # QoS Profiles
         sensor_qos = QoSProfile(
@@ -111,6 +194,9 @@ class PoseEstimatorNode(Node):
         if self.speed_source == 'encoders':
             self.enc_sub = self.create_subscription(
                 EncoderState, '/encoder_state', self.encoder_callback, 10)
+            if self.stall.enable:
+                self.create_subscription(Vector3Stamped, '/vo_speed', self.stall_vo_callback, 10)
+                self.create_subscription(SlipRatio, '/slip_ratio', self.stall_slip_callback, 10)
         else:
             self.create_subscription(Twist, '/cmd_vel', lambda m: self.fusion.set_command(m.linear.x, m.angular.z), 10)
             if bool(self.get_parameter('use_battery_voltage').value):
@@ -146,6 +232,15 @@ class PoseEstimatorNode(Node):
         if stamp <= 0.0 or abs(now - stamp) > 2.0:
             stamp = now                     # unstamped or foreign clock: fall back to the arrival time
         self.fusion.set_vo(msg.vector.x, msg.vector.z, stamp, arrival=now)
+
+    def _now_s(self):
+        return self.get_clock().now().nanoseconds * 1e-9
+
+    def stall_vo_callback(self, msg: Vector3Stamped):
+        self.vo_v, self.vo_q, self.vo_t = float(msg.vector.x), float(msg.vector.z), self._now_s()
+
+    def stall_slip_callback(self, msg: SlipRatio):
+        self.slip_ratio, self.slip_loss, self.slip_t = float(msg.ratio), bool(msg.traction_loss), self._now_s()
 
     def _log_fusion(self):
         f = self.fusion
@@ -191,6 +286,14 @@ class PoseEstimatorNode(Node):
 
         # Discard absurdly large single-packet jumps (encoder reset / noise)
         if abs(distance) < 2.0:
+            was_stalled = self.stall.stalled
+            scale = self.stall.update(self._now_s(), self.enc_speed, self.angular_velocity, vo_v=self.vo_v, vo_q=self.vo_q or 0.0,
+                                      vo_t=self.vo_t, slip_ratio=self.slip_ratio, slip_loss=self.slip_loss, slip_t=self.slip_t)
+            if self.stall.stalled != was_stalled:
+                self.get_logger().warn('stall guard: wheels turn but the body is still, encoder distance x%.2f' % scale
+                                       if self.stall.stalled else 'stall guard: released')
+            raw = distance
+            distance *= scale
             self._advance(distance)
             now_ns = self.get_clock().now().nanoseconds
             dt = 0.02
@@ -199,6 +302,7 @@ class PoseEstimatorNode(Node):
             self.last_encoder_time = now_ns
             # per-packet speed is noisy (tick quantisation, packet timing): light low-pass, ~0.06 s
             self.linear_velocity += (dt / (0.06 + dt)) * (distance / dt - self.linear_velocity)
+            self.enc_speed += (dt / (0.06 + dt)) * (raw / dt - self.enc_speed)
 
     def checkpoint_callback(self, msg: CheckpointCorrection):
         allow_teleport_bypass = self.test_mode and msg.checkpoint_id == 99
