@@ -509,7 +509,7 @@ class TaskStateMachineNode(Node):
             self.stop_sign_hold = False   # a RED light takes over the hold; GREEN ends it
             self.amber_slow_timer = 0
             self._set_cap('amber', 0.0)
-            self.traffic_stop_timer = 150  # Hold up to 15s (refreshed while RED) or until GREEN
+            self.traffic_stop_timer = 0    # no timeout: a RED hold ends only on a confirmed GREEN (the RED -> GREEN change)
             self.cmd_pub.publish(Twist())
             self.get_logger().warn('Traffic Compliance: RED light detected! Holding position.')
             return
@@ -623,7 +623,7 @@ class TaskStateMachineNode(Node):
                 self.amber_slow_timer -= 1
                 if self.amber_slow_timer == 0 and not self.traffic_stop:
                     self.traffic_stop = True
-                    self.traffic_stop_timer = 150
+                    self.traffic_stop_timer = 0    # held until a confirmed GREEN, no timeout
                     self._publish_hold_waypoint()
                     self.cmd_pub.publish(Twist())
                     self.get_logger().warn('Traffic Compliance: AMBER slow phase complete -> holding stopped.')
