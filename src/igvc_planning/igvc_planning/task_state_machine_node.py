@@ -140,13 +140,16 @@ class TaskStateMachineNode(Node):
                 (18.0, -2.5, "CP3c: Ramp Approach (head-on, before the ramp foot at x=18.55)"),
                 (19.5, -2.5, "CP3: Terrain Ramp Entry"),
                 (21.0, -2.5, "CP3d: Ramp Plateau Centre"),
-                (23.9, -2.5, "CP3e: Ramp Exit (before the tunnel mouth at x=24.2)"),
+                (23.7, -2.6, "CP3e: Tunnel Entry (ramp exit, on the tunnel centreline y=-2.6, mouth x=24.2, facing +x)"),
                 (26.5, -2.6, "CP3f: Tunnel Centre (walls y=-1.99 / -3.21)"),
                 (29.6, -2.6, "CP3g: Tunnel Exit (walls end x=28.8)"),
                 (25.95, 4.1, "CP4: Decision Zone Entry"),
                 (31.5, 0.0, "CP5a: Payload Approach (west of the payload, facing +x)"),
                 (34.0, 0.0, "CP5: Payload Station"),
+                (39.8, -5.0, "CP6a: Parking Approach (west of the bay, pylons x=41.2, facing +x)"),
                 (42.0, -5.0, "CP6: Parking Bay"),
+                (31.0, -0.8, "CP7a: Return Leg north of the tunnel (outer wall face y=-1.84)"),
+                (15.0, 0.2, "CP7b: Return Leg north of crate_1 (15,-1)"),
                 (0.0, 0.0, "CP0: Return Home Origin"),
             ]
 
@@ -671,11 +674,14 @@ class TaskStateMachineNode(Node):
             tolerance = 1.0 if 'Branch' in desc else 0.35   # the bay's 0.08 m limit is enforced in the PARKING state
             passed_x = ('Branch' in desc and rx >= tx)
             head_on = True
-            if 'Bridge Entry' in desc or 'Payload Approach' in desc:       # entered head-on: turn on the spot to +x first (planner does it inside 0.30 m of the goal)
+            if 'Bridge Entry' in desc or 'Tunnel Entry' in desc or 'Payload Approach' in desc or 'Parking Approach' in desc:       # entered head-on: turn on the spot to +x first (planner does it inside 0.30 m of the goal)
                 tolerance = 0.30
                 head_on = abs(math.atan2(math.sin(self._pose_yaw()), math.cos(self._pose_yaw()))) < 0.26
             if (dist < tolerance and head_on) or passed_x:
                 self.get_logger().info(f'Reached: {desc}')
+                if self._caps['sign'] > 0.0:     # a SPEED_LIMIT sign applies until the next checkpoint
+                    self._set_cap('sign', 0.0)
+                    self.get_logger().info('Traffic Compliance: speed-limit sign cap cleared at the checkpoint')
 
                 # Check if this waypoint triggers special challenge state
                 if 'Decision Zone Entry' in desc and not self.decision_made:
@@ -1012,7 +1018,7 @@ class TaskStateMachineNode(Node):
             wp.pose.position.x = float(x)
             wp.pose.position.y = float(y)
             wp.pose.orientation.w = 1.0
-            if 'Parking Bay' in desc or 'Bridge Entry' in desc or 'Payload Approach' in desc:                          # park aligned with the bay axis (+x): the planner turns on the spot at the goal
+            if 'Parking Bay' in desc or 'Bridge Entry' in desc or 'Tunnel Entry' in desc or 'Payload Approach' in desc or 'Parking Approach' in desc:                          # park aligned with the bay axis (+x): the planner turns on the spot at the goal
                 from geometry_msgs.msg import Vector3
                 hd = Vector3(); hd.x, hd.y, hd.z = float(x), float(y), 0.0
                 self.heading_pub.publish(hd)
