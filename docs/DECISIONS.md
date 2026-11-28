@@ -1,0 +1,92 @@
+# Decisions and working preferences
+
+For whoever works on this rover next. Part A lists the design decisions taken since the start (2026-11-19), with the reason and the current state. Part B lists how this team works, so new work follows the same rules.
+
+Where a decision is in a commit, the commit hash is given. Status and numbers: [COMPETITION_COVERAGE.md](COMPETITION_COVERAGE.md) and [HANDOVER.md](HANDOVER.md). Spec mismatches between the reports and the build: [SPEC_CONFLICTS.md](SPEC_CONFLICTS.md).
+
+## Part A: decision log
+
+### Platform
+
+| Date | Decision | Why | State |
+|---|---|---|---|
+| 2026-11-19 | **Raspberry Pi 5 (16 GB)**, not the Jetson Orin Nano from the report | The Pi 5 is what the team owns | Final. No CUDA/TensorRT anywhere; vision on CPU (optional Hailo-8L). |
+| 2026-11-19 | **Ubuntu 24.04 + ROS 2 Jazzy + Gazebo Harmonic**, not 22.04/Humble | Matches the Pi 5 image; Humble packages do not fit | Final. Python 3.12, no `distutils`, `ament_python`. |
+| 2026-11-19 | Wheel radius **0.10 m** (report said 0.075 m) | Measured/planned wheels are 200 mm | Kept; the mech team can change it in ONE file, `src/igvc_bringup/config/robot_geometry.yaml` (73667b6). `tests/test_geometry_consistency.py` fails if files disagree. |
+| 2026-11-19 | **IMU is the only heading source**; wheels give distance only | Skid-steer wheels scrub in turns | Final. QR resets correct x, y only, never heading. |
+| 2026-11-28 | **No GPS** | 2-5 m GPS accuracy is useless in a ~40 m arena | Recommendation; open if the rules allow GPS. |
+
+### Electronics
+
+| Date | Decision | Why | State |
+|---|---|---|---|
+| 2026-11-19 | STM32 (report) -> ESP32 boards | Team had ESP32s | **Superseded** on 2026-11-27. |
+| 2026-11-27 | **One Arduino Mega 2560 replaces both ESP32 boards** (29eba6d, bb01f05) | One board, one USB port (`/dev/ttyMEGA`), board in hand | Firmware in `firmware/mega_controller` compiles (RAM 12 %, flash 7 %); protocol tested on the host. **Never run on a board.** `firmware/esp32_*` kept but retired. |
+| 2026-11-27 | **No wheel encoders.** Open-loop drive (duty = speed / 0.628 m/s) | Encoder motors cost more; budget Rs 40,000 | The Mega sends ticks = 0. Real-rover launch: `speed_source:=fused`. Option still open: two encoder motors (one per side, Mega pins 2/3); see HANDOVER section 5. |
+| 2026-11-27 | **Battery voltage** through a resistor divider into one Mega analog pin, frame `0x03` at 5 Hz | Motor speed falls as the battery sags; the motor model needs it | Divider ratio 4.0 is a placeholder. `use_battery_voltage` default `false`. |
+| 2026-11-28 | **Soft E-stop frame `0x12`**, sent on change and at 2 Hz; Mega latches on `1` or an open pin 30 | One E-stop path for software and hardware | Not bench-tested. |
+| 2026-11-28 | **MicoAir MTF-02P optical flow + ToF** under evaluation as the encoder replacement | Ground speed measured directly, not from the motor command | Hard to buy; team still looking. Driver not written (needs datasheet). |
+| 2026-11-27 | Battery 4S LiFePO4 12.8 V (12 Ah in BOM_FINAL; 20 Ah in older docs) | 3S LiPo sags under six motors on ramps | Re-check with real prices. |
+
+### Software design
+
+| Date | Decision | Why | State |
+|---|---|---|---|
+| 2026-11-26 | **Rollout (DWA/DWB) planner replaces APF** (faed263) | APF trapped in local minima, oscillated, ignored the footprint | Final. World-frame obstacle memory (30 s) because the LiDAR sees only 160 deg. |
+| 2026-11-26 | **Camera = soft guidance, LiDAR = hard safety** | A wrong lane reading must never drive the rover into an obstacle | Lane cue shifts the goal / adds a cost; LiDAR rollouts keep the veto. Lane guidance is optional (the arena may have no lines). |
+| 2026-11-27 | Speed without encoders: **`fused`** = motor model x battery x turn factor, corrected by `/vo_speed` (8965541) | No encoders | Code default stays `encoders` until verified on the floor. |
+| 2026-11-28 | **`flow`** speed source: 1-D Kalman [v, accel bias], IMU predict, flow update, motor model at LOW weight (a26a8d4) | Team asked for flow + IMU with little trust in the motor model | Opt-in; sim flow sensor `IGVC_SIM_FLOW=1`. |
+| 2026-11-28 | Camera VO (`use_camera_speed`) **off by default** | In sim it was not better than the motor model on flat texture | Reconsider with the real camera and floor. |
+| 2026-11-28 | **Boundary polygon** in the planner (92b4dbd) | Rule: do not cross the arena boundary | Fence layout ASSUMED (16 x 3 m). |
+| 2026-11-28 | **Lane end cost** (4e6e588) | Return to the lane centre quickly after a cone | S11 still 1/3 (overshoot while dodging). |
+| 2026-11-28 | Sign speed cap **ends at the next checkpoint** (2759706) | Cap held to the end made the return leg too slow | S9 2/2 after it. |
+| 2026-11-28 | S9 waypoints enter the **tunnel and parking head-on**, plus return-leg waypoints | Diagonal entries hit walls and pylons | S9 2/2. |
+| deferred | **Trigger-gated perception** (run signs, QR, VO, lane only when needed) | Save Pi CPU | Do at the end, after all stages pass. |
+
+### Arm and payload
+
+| Date | Decision | Why | State |
+|---|---|---|---|
+| 2026-11-28 | **Arm occlusion is solved in software**, not by moving the camera | One fixed camera on the top plate; the arm will always be partly in view. The team rejected "move the camera / change the stow" | `arm_view.py`: arm FK + `/arm_feedback` predicts the arm mask in the image. |
+| 2026-11-28 | **One-shot pick** (FIND -> APPROACH -> SETTLE -> IK -> REACH), no creep/align loops (cb34d07) | The staged creep was slow and fragile | S4b 4/4, S12 6/6. |
+| 2026-11-28 | **Holding area beside the arm** (x 0.03, y 0.16 m in `arm_base_link`), not behind it | The team wanted "behind the arm", but the waist is limited to +-90 deg, so every point behind is unreachable | ASSUMED; needs a rim on the real deck. |
+| 2026-11-28 | **Stow with the gripper closed** (6db845a) | Open fingers swing into the camera view (this broke S2 to 19/23) | S2 23/23. |
+| 2026-11-28 | **Stow height 0.615 m kept** (option C), above the 0.527 m PDF rule | Arena openings 1.22 m wide, tunnel 1.52 m high; no stow pose meets all limits | Written exception; S4 reports 5/7 for it. |
+| 2026-11-28 | Gated pick (gripper opening check) **parked** in `.claude/parked/` | Camera width bias (reads 7 cm as 5.4-6.4 cm) | Redo pixel-to-size calibration on the real rover. |
+| open | Servo model (MG996R vs DS3218 on shoulder/elbow) | Held payload torque is near the MG996R limit | Decide when parts are bought. |
+
+### Values from the team (not in any rulebook text we have)
+
+Arena (approximate): underpass 10 x 4 x 8 ft (L x B x depth), narrow passage 10 x 4 ft, tunnel 15 x 4 x 5 ft. Budget Rs 40,000 excluding the Pi 5, LiDAR, BNO085 and the controller. Payload mass and size: unknown (sim assumes a red 7 x 12 cm cylinder on a 0.33 m pedestal). Ramp: sweep 12-50 deg as the rulebook suggests; real angle and tyre friction unknown.
+
+## Part B: how this team works
+
+These are the owner's preferences. Keep them.
+
+**Testing and honesty**
+- **Done means it ran.** A change is done only when the test ran and passed. Report real measured numbers only; never a guess presented as a result.
+- Every number says where it came from (suite, commit, date). Mark guesses as **ASSUMED** and things not run as **not verified**.
+- Commit messages say what is NOT yet verified.
+- Before every commit: `python3 tools/validation/validate_workspace.py` (zero errors). For code changes, also `pytest` (workspace sourced).
+- **One Gazebo suite at a time** on a machine (`flock` on a shared lock file). Parallel simulations starve the CPU and give false failures.
+- Work order: **every stage passes on its own first**, then integration (S9). Functionality over speed: Pi CPU budgets are targets, not pass/fail gates.
+
+**Repository rules**
+- [CLAUDE.md](../CLAUDE.md) and [AGENTS.md](../AGENTS.md) are the ground truth (hardware, topic contract, maths) and must stay byte-identical.
+- Topic names and types follow CLAUDE.md section 3. New topics are added to that table first.
+- Commit and push to `origin master` as each tested change lands, so work is not lost.
+- Do not commit generated textures (`_tmp_*.png`), `.claude/worktrees/` or `.claude/parked/`.
+- Never kill processes by pattern (`pkill -f`, `killall`): kill only the PIDs you started.
+- Do not invent hardware or APIs. If a fact is unknown (pin, datasheet, rule), say so and ask.
+
+**Engineering preferences**
+- Solve problems in software before asking for hardware changes (example: arm occlusion).
+- Keep one source of truth for geometry (`robot_geometry.yaml`).
+- Keep simple, explainable logic: no hidden retries, no loops that hide a failure. A real failure is logged and the mission goes on.
+- Hardware facts must come from the real part, not from CAD or a report.
+
+**Working with AI assistants** (this repo was built with Claude Code)
+- The lead session plans and checks; subagents write the code. At most two subagents at a time (cost).
+- A subagent report is data, not proof: check the diff and rerun the test.
+- Replies in plain, short English (ASD-STE100 style).
+- Do not change the S9 mean-speed or timeout formula to make S9 pass.
