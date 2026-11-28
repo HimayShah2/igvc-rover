@@ -181,6 +181,76 @@ def _max_stopped_streak(samples, speed_thresh=0.08):
     return best
 
 
+class _StopDiag:
+    """Diagnostic for the stop_sign case: every STOP_SIGN range from camera_node with the
+    ground-truth base_link x at that moment, the ground-truth pose at the FSM halt (/rosout),
+    and the annotated camera frames around a range jump (saved to the log dir)."""
+
+    def __init__(self, rc: Rc, log_dir):
+        from rcl_interfaces.msg import Log
+        from sensor_msgs.msg import Image
+        self.rc, self.log_dir = rc, log_dir
+        self.reads = []      # (sim_t, range_m, gt_x)
+        self.halts = []      # (sim_t, logged text, gt_x)
+        self.frames = []     # ring of (sim_t, Image)
+        self.saved = []
+        self.subs = [
+            rc.create_subscription(QRDetection, "/qr_detection", self._qr, 50),
+            rc.create_subscription(Log, "/rosout", self._log, 50),
+            rc.create_subscription(Image, "/camera/image_annotated", self._img, 5),
+        ]
+
+    def _gt_x(self):
+        p = self.rc.gt.get("igvc_rover")
+        return p[0] if p is not None else float("nan")
+
+    def _img(self, msg):
+        self.frames.append((self.rc.sim_now(), msg))
+        del self.frames[:-6]
+
+    def _qr(self, msg):
+        if "STOP" not in msg.tag_id.upper():
+            return
+        t, r = self.rc.sim_now(), float(msg.x)
+        if self.reads and self.reads[-1][1] - r > 0.4 and len(self.saved) < 12:
+            self._save(t)
+        self.reads.append((t, r, self._gt_x()))
+
+    def _log(self, msg):
+        if "STOP_SIGN detected" in msg.msg:
+            self.halts.append((self.rc.sim_now(), msg.msg, self._gt_x()))
+
+    def _save(self, t):
+        if not self.log_dir:
+            return
+        try:
+            import cv2
+            from cv_bridge import CvBridge
+            br = CvBridge()
+            for ft, fm in self.frames[-3:]:
+                fn = os.path.join(self.log_dir, f"stopdiag_{ft:.2f}.png")
+                if fn not in self.saved:
+                    cv2.imwrite(fn, br.imgmsg_to_cv2(fm, "bgr8"))
+                    self.saved.append(fn)
+        except Exception as e:  # diagnostic only
+            print(f"  stop_sign diag: frame save failed: {e}", flush=True)
+
+    def close(self, sign_x: float) -> str:
+        for sub in self.subs:
+            self.rc.destroy_subscription(sub)
+        jumps = [(self.reads[i][0], self.reads[i - 1][1], self.reads[i][1], self.reads[i][2])
+                 for i in range(1, len(self.reads)) if self.reads[i - 1][1] - self.reads[i][1] > 0.4]
+        if self.log_dir:
+            with open(os.path.join(self.log_dir, "stopdiag_reads.txt"), "w") as f:
+                f.write("sim_t range_m gt_base_x sign_minus_gt_x\n")
+                for t, r, x in self.reads:
+                    f.write(f"{t:.2f} {r:.3f} {x:.3f} {sign_x - x:.3f}\n")
+        h = "; ".join(f"halt t={t:.2f} gt_x={x:.2f} sign-gt_x={sign_x - x:.2f} ({m.split('detected')[-1].strip()[:12]})"
+                      for t, m, x in self.halts) or "no halt logged"
+        j = "; ".join(f"jump t={t:.2f} {a:.2f}->{b:.2f}m at gt_x={x:.2f}" for t, a, b, x in jumps[:4]) or "no range jump"
+        return f"{h} | {j} | reads={len(self.reads)} frames_saved={len(self.saved)}"
+
+
 def main() -> int:
     sim = _setup_sim()
     spawned = []
@@ -216,9 +286,12 @@ def main() -> int:
         sm.set_state("green")
         rc.teleport(20.5, 1.5, 0.0)
         rc.wait_sim(1.2)
+        diag = _StopDiag(rc, sim.log_dir)
         fsm = _start_fsm(sim, rc, [[26.0, 2.5, "Past STOP"]])
         samples = _sample_gt(rc, 30.0)
         _stop_proc(fsm)
+        diag_txt = diag.close(sign_x=24.0)
+        print("  stop_sign diag: " + diag_txt, flush=True)
         sp = _speeds(samples)
         stop_pts = [s for s in sp if s[1] < 0.06 and 22.0 <= s[2] <= 24.0]
         stop_x = stop_pts[0][2] if stop_pts else None
@@ -231,6 +304,7 @@ def main() -> int:
             case="stop_sign", status=status, passed=ok,
             expected="stop <=1.5m before x=24.0, hold >=2.5s, resume >24.2m",
             measured=f"dist_before={dist_before_sign:.2f}m hold={hold_s:.2f}s final_x={final_x:.2f}m",
+            diag=diag_txt,
         ))
         print(f"  [{status}] stop_sign: {results[-1]['measured']}", flush=True)
 
