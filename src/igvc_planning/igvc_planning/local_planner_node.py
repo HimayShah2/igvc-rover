@@ -63,6 +63,14 @@ def footprint_polygon_gap(poly, cx, cy, th, half_l, half_w):
     return np.where((d <= 0.0) | ~inside, -np.maximum(d, 1e-9), d)
 
 
+def lane_end_cost(lat, hdg, xe, ye, te, lat_ref=0.8):
+    """Lane-keeping cost of an arc end pose (xe, ye, te in base_link). lat / hdg = camera lane cue (rover offset left of the
+    lane centre in m, rover heading left of the lane in rad). Returns (|lateral offset of the end|/lat_ref capped at 1, |end heading error|/pi)."""
+    lat_e = lat + xe * math.sin(hdg) + ye * math.cos(hdg)
+    h_e = math.atan2(math.sin(hdg + te), math.cos(hdg + te))
+    return min(abs(lat_e) / lat_ref, 1.0), abs(h_e) / math.pi
+
+
 class LocalPlannerNode(Node):
     """
     Sample-and-score local planner (Dynamic-Window / DWB style, the Nav2 default family).
@@ -114,11 +122,15 @@ class LocalPlannerNode(Node):
         self.declare_parameter('boundary_polygon', Parameter.Type.DOUBLE_ARRAY)
         self.declare_parameter('boundary_margin_m', 0.10)
         self.declare_parameter('evade_hold_s', 2.5)        # s the evade stays latched (mover predicted from its last measured state) after the measured track is lost
+        self.declare_parameter('lane_score_w', 1.0)        # rollout score weight of the arc END offset from the lane centre (0 = off); needs the lane cue
+        self.declare_parameter('lane_score_hw', 0.5)       # same for the arc end heading versus the lane direction
         self.declare_parameter('lane_max_abs_lat', 0.9)    # m: a reported offset beyond this would put the rover outside the lane: ignore
 
         self.max_v = self.get_parameter('max_v').value
         self.max_w = self.get_parameter('max_w').value
         self.goal_tol = self.get_parameter('goal_tolerance').value
+        self.lane_w = self.get_parameter('lane_score_w').value
+        self.lane_hw = self.get_parameter('lane_score_hw').value
         self.T = self.get_parameter('horizon_s').value
         self.margin = self.get_parameter('safety_margin').value
         self.a_dec = self.get_parameter('max_decel').value
@@ -166,6 +178,7 @@ class LocalPlannerNode(Node):
         self.lane_hist = []               # recent (lat, hdg) samples: the camera is only trusted while it is self-consistent
 
         self.lane_shift = 0.0              # m, low-passed lateral goal correction from the camera
+        self.lane_cost_cue = None          # (lat, hdg) while the lane cue is in use this cycle, else None
         self.lane_int = 0.0                # m*s, integral of the camera lateral offset (leaks away while the camera is not usable)
         self.last_plan_t = None
         self.prev_w = 0.0
@@ -636,6 +649,11 @@ class LocalPlannerNode(Node):
         backing = pose is not None and now < self.backout_until
         if evading or backing:
             cands += [(self.rev_v, float(w)) for w in self.w_samples]
+        # lane-centre cost only once nothing sits in front of the nose: while an obstacle is being dodged the rover must be free to
+        # leave the lane (the cost then made it stop before the cone and stall into the detour); it pulls the rover back after the pass
+        lane_cue = self.lane_cost_cue
+        if lane_cue is not None and obs.shape[0] and np.any((obs[:, 0] > self.HALF_L) & (obs[:, 0] < self.HALF_L + 1.5) & (np.abs(obs[:, 1]) < self.HALF_W + 0.3)):
+            lane_cue = None
         best, best_score = None, -1e9
         horizon_len = max(self.max_v * self.T, 0.3)
         for v, w in cands:
@@ -675,6 +693,9 @@ class LocalPlannerNode(Node):
             min_clr = float(clr[:n_ok].min())
             score = (1.6 * progress - 1.1 * herr + 0.7 * min(min_clr, 0.8) / 0.8
                      + 0.15 * v / self.max_v - 0.12 * abs(w - self.prev_w) / self.max_w)
+            if lane_cue is not None:
+                cl_, ch_ = lane_end_cost(lane_cue[0], lane_cue[1], xe, ye, te)
+                score -= self.lane_w * cl_ + self.lane_hw * ch_
             if hit.size:
                 score -= 0.8                      # truncated arc: obstacle ahead
             if backing and v < 0.0:
@@ -901,6 +922,7 @@ class LocalPlannerNode(Node):
             h = self.lane_hdg_err
             gbear = math.atan2(goal_b[1], goal_b[0])
             use = abs(math.atan2(math.sin(gbear + h), math.cos(gbear + h))) < self.get_parameter('lane_goal_cone').value
+        self.lane_cost_cue = (self.lane_lat_err, self.lane_hdg_err) if use else None
         lim = self.get_parameter('lane_max_shift').value
         ki = self.get_parameter('lane_ki').value
         if use:
