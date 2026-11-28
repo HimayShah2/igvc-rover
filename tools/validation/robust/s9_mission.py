@@ -173,10 +173,10 @@ def run_mission():
             p = n.rover()
             if p is None: continue
             cl, who = clearance((p[0], p[1], p[3]), n.obstacles, n.dyn_circle())
-            roll, _ = rpy_of(p[4])
+            roll, pitch = rpy_of(p[4])
             e = n.est
             pe = (e.pose.position.x - p[0], e.pose.position.y - p[1]) if e is not None else None   # estimator /pose minus ground truth
-            tr.append(dict(t=now, x=p[0], y=p[1], yaw=p[3], clr=cl, who=who, roll=roll, pe=pe))
+            tr.append(dict(t=now, x=p[0], y=p[1], yaw=p[3], clr=cl, who=who, roll=roll, pitch=pitch, pe=pe))
         for ln in tail.new_lines():            # last flush
             if 'Fully Completed' in ln and state != 'COMPLETED': state = 'COMPLETED'; seq.append((n.sim_now() - t0, state))
         duration = n.sim_now() - t0
@@ -220,7 +220,7 @@ def run_mission():
                    faults=faults, rammed=rammed, max_abs_roll_deg=roll_deg,
                    max_roll_at=max_roll_at, contact_windows=contact_windows, pose_error=pose_err,
                    trace=[dict(t=round(q['t'], 1), x=round(q['x'], 2), y=round(q['y'], 2), yaw=round(q['yaw'], 3), clr=round(min(q['clr'], 9.99), 3),
-                               who=q['who'], roll=round(q['roll'], 4),
+                               who=q['who'], roll=round(q['roll'], 4), pitch=round(q['pitch'], 4),
                                perr=round(math.hypot(*q['pe']), 3) if q['pe'] is not None else None) for q in tr[::100]],
                    last_pose=(tr[-1]['x'], tr[-1]['y']) if tr else None)
         if not seq[1:] and not wp_changes:

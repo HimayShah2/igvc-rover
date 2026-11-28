@@ -8,7 +8,7 @@ from rcl_interfaces.msg import SetParametersResult
 from geometry_msgs.msg import Twist, PoseStamped, Vector3
 from std_msgs.msg import Bool, Float32
 from igvc_msgs.msg import ObstacleList
-from sensor_msgs.msg import LaserScan
+from sensor_msgs.msg import LaserScan, Imu
 from rclpy.qos import qos_profile_sensor_data
 try:
     from igvc_description.geometry import geo
@@ -61,6 +61,29 @@ def footprint_polygon_gap(poly, cx, cy, th, half_l, half_w):
     crossing = ((y0 > py_) != (y1 > py_)) & (px_ < (x1 - x0) * (py_ - y0) / np.where(y1 == y0, 1e-12, y1 - y0) + x0)
     inside = (crossing.sum(axis=1) % 2) == 1
     return np.where((d <= 0.0) | ~inside, -np.maximum(d, 1e-9), d)
+
+
+def points_outside_zones(P, rx, ry, yaw, zones):
+    """P = (N, 2) scan points in base_link; zones = (x0, y0, x1, y1) rectangles in odom. Returns the points that lie outside every zone."""
+    if not zones or P.shape[0] == 0:
+        return P
+    c, s = math.cos(yaw), math.sin(yaw)
+    wx = rx + c * P[:, 0] - s * P[:, 1]
+    wy = ry + s * P[:, 0] + c * P[:, 1]
+    inside = np.zeros(P.shape[0], dtype=bool)
+    for z in zones:
+        inside |= (wx >= z[0]) & (wx <= z[2]) & (wy >= z[1]) & (wy <= z[3])
+    return P[~inside]
+
+
+def pitch_range_gate(pitch, lidar_h, gate_deg, r_min=0.8):
+    """Range (m from the LiDAR) beyond which a return is not trusted while the nose points down (REP 103: pitch > 0 = nose down).
+    The scan plane is rigid with the body. Pitched down by `pitch` on a ramp end or crest, it meets the floor `lidar_h / tan(pitch)` ahead
+    (more where the floor is lower than the ramp): a straight 'wall' that is no obstacle, and, as the rover moves, a 'mover'. Inactive
+    (inf) below `gate_deg` or when gate_deg <= 0; otherwise 0.9 * lidar_h / tan(pitch), never below r_min."""
+    if gate_deg <= 0.0 or pitch < math.radians(gate_deg):
+        return math.inf
+    return max(r_min, 0.9 * lidar_h / math.tan(min(pitch, 1.2)))
 
 
 def lane_end_cost(lat, hdg, xe, ye, te, lat_ref=0.8):
@@ -200,6 +223,11 @@ class LocalPlannerNode(Node):
         self.create_subscription(PoseStamped, '/target_waypoint', self.wp_cb, 10)
         self.create_subscription(ObstacleList, '/obstacle_list', self.obs_cb, 10)
         self.create_subscription(LaserScan, '/scan', self.scan_cb, qos_profile_sensor_data)
+        self.declare_parameter('pitch_gate_deg', 4.0)      # nose down by more than this: ignore LiDAR returns beyond pitch_range_gate (floor hits); 0 = off
+        self.pitch_gate_deg = float(self.get_parameter('pitch_gate_deg').value)
+        self.lidar_h = geo('wheel_radius', 0.10) + 0.05    # scan plane height above the support plane (URDF lidar_joint)
+        self.gate_r = math.inf                             # current range gate (from /imu/data pitch)
+        self.create_subscription(Imu, '/imu/data', self.imu_cb, qos_profile_sensor_data)
         self.create_subscription(Vector3, self.get_parameter('lane_topic').value, self.lane_cb, 10)
         # moving obstacles: world-frame tracks with a velocity estimate; rollouts are scored against where each one WILL be
         self.dyn_tracks = []               # dicts x, y, vx, vy, r, t (world frame)
@@ -295,6 +323,8 @@ class LocalPlannerNode(Node):
             still = yaw_rate < 0.15                     # turning on the spot also sweeps the LiDAR arc: no velocity learning
         if self.dyn_pending is not None:
             for ox, oy, orad in self.dyn_pending:
+                if math.hypot(ox, oy) > self.gate_r:
+                    continue                 # nose down: floor beyond the ramp end, not an object
                 bx = ox + self.LIDAR_X
                 wx, wy = rx + c * bx - s * oy, ry + s * bx + c * oy
                 if any(z[0] <= wx <= z[2] and z[1] <= wy <= z[3] for z in self.zones):
@@ -344,6 +374,7 @@ class LocalPlannerNode(Node):
         point at 0.12-1.0 m/s towards the rover becomes a synthetic measured track, so the evade rule sees it."""
         P = self.scan_pts
         self.dyn_tracks = [t for t in self.dyn_tracks if not t.get('syn')]
+        P = points_outside_zones(P, rx, ry, yaw, self.zones)   # a ramp / bridge slope is not a mover: its nearest point 'closes in' as the rover pitches onto it
         if P.shape[0]:
             sel = P[(P[:, 0] > 0.5) & (np.abs(P[:, 1]) < 0.6)]
         else:
@@ -562,10 +593,16 @@ class LocalPlannerNode(Node):
         self.lane_hist = (self.lane_hist + [(self.lane_lat_err, self.lane_hdg_err)])[-8:]
 
     # ------------------------------------------------------------------ memory
+    def imu_cb(self, msg):
+        q = msg.orientation
+        if q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w > 0.5:
+            pitch = math.asin(max(-1.0, min(1.0, 2.0 * (q.w * q.y - q.z * q.x))))
+            self.gate_r = pitch_range_gate(pitch, self.lidar_h, self.pitch_gate_deg)
+
     def scan_cb(self, msg):
         r = np.asarray(msg.ranges, dtype=float)
         ang = msg.angle_min + msg.angle_increment * np.arange(r.size)
-        ok = np.isfinite(r) & (r > max(msg.range_min, 0.05)) & (r < min(msg.range_max, 5.0))
+        ok = np.isfinite(r) & (r > max(msg.range_min, 0.05)) & (r < min(msg.range_max, 5.0, self.gate_r))
         self.scan_pts = np.stack([r[ok] * np.cos(ang[ok]) + self.LIDAR_X, r[ok] * np.sin(ang[ok])], axis=1)
 
     def _update_memory(self, rx, ry, yaw, now):
@@ -591,7 +628,7 @@ class LocalPlannerNode(Node):
             lx = (arr[:, 0] - rx) * c + (arr[:, 1] - ry) * s - self.LIDAR_X
             ly = -(arr[:, 0] - rx) * s + (arr[:, 1] - ry) * c
             rng, brg = np.hypot(lx, ly), np.arctan2(ly, lx)
-            visible = (rng > 0.4) & (rng < 4.0) & (np.abs(brg) < math.radians(70))
+            visible = (rng > 0.4) & (rng < min(4.0, self.gate_r)) & (np.abs(brg) < math.radians(70))
             alive = (now - arr[:, 2]) <= self.mem_s
             if wx.size == 0:
                 pass                       # an empty scan is no evidence that anything is gone (dropout): keep the memory, expire by age only
