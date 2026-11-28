@@ -174,7 +174,9 @@ def run_mission():
             if p is None: continue
             cl, who = clearance((p[0], p[1], p[3]), n.obstacles, n.dyn_circle())
             roll, _ = rpy_of(p[4])
-            tr.append(dict(t=now, x=p[0], y=p[1], clr=cl, who=who, roll=roll))
+            e = n.est
+            pe = (e.pose.position.x - p[0], e.pose.position.y - p[1]) if e is not None else None   # estimator /pose minus ground truth
+            tr.append(dict(t=now, x=p[0], y=p[1], yaw=p[3], clr=cl, who=who, roll=roll, pe=pe))
         for ln in tail.new_lines():            # last flush
             if 'Fully Completed' in ln and state != 'COMPLETED': state = 'COMPLETED'; seq.append((n.sim_now() - t0, state))
         duration = n.sim_now() - t0
@@ -188,6 +190,22 @@ def run_mission():
                 else: rammed += 1
         worst = min(tr, key=lambda q: q['clr']) if tr else None
         roll_deg = math.degrees(max(abs(q['roll']) for q in tr)) if tr else 0.0
+        rmax = max(tr, key=lambda q: abs(q['roll'])) if tr else None
+        max_roll_at = dict(t=round(rmax['t'], 1), x=round(rmax['x'], 2), y=round(rmax['y'], 2), roll_deg=round(math.degrees(rmax['roll']), 1)) if rmax else None
+        contact_windows = []            # consecutive samples (gap <= 1 s) with clearance < CONTACT_CLR: [t_start, t_end, who, min_clr]
+        for q in tr:
+            if q['clr'] < CONTACT_CLR:
+                w = contact_windows[-1] if contact_windows else None
+                if w and q['t'] - w['t_end'] <= 1.0:
+                    w['t_end'] = round(q['t'], 1); w['min_clr'] = min(w['min_clr'], round(q['clr'], 3))
+                else:
+                    contact_windows.append(dict(t_start=round(q['t'], 1), t_end=round(q['t'], 1), who=q['who'], min_clr=round(q['clr'], 3), x=round(q['x'], 2), y=round(q['y'], 2)))
+        pes = [(math.hypot(*q['pe']), q) for q in tr if q['pe'] is not None]
+        pose_err = None
+        if pes:
+            mx, mq = max(pes, key=lambda a: a[0])
+            pose_err = dict(max_m=round(mx, 3), max_at_t=round(mq['t'], 1), max_dxy=(round(mq['pe'][0], 2), round(mq['pe'][1], 2)),
+                            end_m=round(pes[-1][0], 3), end_dxy=(round(pes[-1][1]['pe'][0], 2), round(pes[-1][1]['pe'][1], 2)))
         # per-leg time: from the previous 'Reached' (or the first leg start) to this 'Reached'
         leg_rows = []; prev = legs[0][0] if legs else 0.0
         for t, desc in reached:
@@ -200,7 +218,10 @@ def run_mission():
                    legs=leg_rows, target_waypoint_changes=[(round(t, 1), x, y) for t, x, y in wp_changes],
                    events=events[:80], min_clearance=min(worst['clr'], 9.99) if worst else -1, clr_obstacle=worst['who'] if worst else None,
                    faults=faults, rammed=rammed, max_abs_roll_deg=roll_deg,
-                   trace=[dict(t=round(q['t'], 1), x=round(q['x'], 2), y=round(q['y'], 2)) for q in tr[::100]],
+                   max_roll_at=max_roll_at, contact_windows=contact_windows, pose_error=pose_err,
+                   trace=[dict(t=round(q['t'], 1), x=round(q['x'], 2), y=round(q['y'], 2), yaw=round(q['yaw'], 3), clr=round(min(q['clr'], 9.99), 3),
+                               who=q['who'], roll=round(q['roll'], 4),
+                               perr=round(math.hypot(*q['pe']), 3) if q['pe'] is not None else None) for q in tr[::100]],
                    last_pose=(tr[-1]['x'], tr[-1]['y']) if tr else None)
         if not seq[1:] and not wp_changes:
             res['note'] = 'state machine never left INIT and published no waypoint: check <log_dir>/task_state_machine_node.log'
@@ -225,7 +246,7 @@ def main():
         for lg in r['legs']: print(f"  leg to {lg['to']}: {lg['leg_s']:.0f}s (t {lg['t_start']:.0f}..{lg['t_end']:.0f})", flush=True)
         print(f"[{r['verdict']}] {r['case']}: completed={r['completed']} final_state={r['final_state']} t={r['duration_sim_s']:.0f}/{r['timeout_s']:.0f}s "
               f"route={r['route_len_m']:.0f}m faults={r['faults']} rammed={r['rammed']} clr={r['min_clearance']:.2f}({r['clr_obstacle']}) "
-              f"roll={r['max_abs_roll_deg']:.1f} not_entered={r['stages_not_entered']}", flush=True)
+              f"roll={r['max_abs_roll_deg']:.1f}@{r['max_roll_at']} pose_err={r['pose_error']} contacts={len(r['contact_windows'])} not_entered={r['stages_not_entered']}", flush=True)
     write_result(os.path.join(os.environ.get('ROBUST_RESULTS', os.path.join(os.path.dirname(__file__), 'results')), 's9_mission.json'), out)
     print(f"S9: {sum(x['passed'] for x in out)}/{len(out)} passed" + (f" ({sum(x['verdict'] == 'SKIPPED' for x in out)} skipped)" if any(x['verdict'] == 'SKIPPED' for x in out) else ''))
 
