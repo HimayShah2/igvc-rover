@@ -53,7 +53,7 @@ def _stow_arm(rc: Rc):
     pub = rc.create_publisher(ArmCommand, "/arm_cmd", 10)
     cmd = ArmCommand()
     cmd.joint_angles = [0.0, math.radians(75.0), math.radians(-110.0), math.radians(35.0)]
-    cmd.gripper_close = False
+    cmd.gripper_close = True
     t0 = rc.sim_now()
     while rc.sim_now() - t0 < 3.2:
         pub.publish(cmd)
