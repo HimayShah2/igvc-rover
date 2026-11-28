@@ -3,6 +3,7 @@ import random
 import numpy as np
 import rclpy
 from rclpy.node import Node
+from rcl_interfaces.msg import SetParametersResult
 from geometry_msgs.msg import Twist, PoseStamped, Vector3
 from std_msgs.msg import Bool, Float32
 from igvc_msgs.msg import ObstacleList
@@ -74,6 +75,7 @@ class LocalPlannerNode(Node):
         self.pose_jump_m = float(self.get_parameter('pose_jump_reset_m').value)
         z = list(self.get_parameter('traversable_zones').value)
         self.zones = [tuple(z[i:i + 4]) for i in range(0, len(z) - 3, 4) if any(abs(v) > 1e-9 for v in z[i:i + 4])]
+        self.add_on_set_parameters_callback(self._params_cb)   # the mission layer may declare the bridge/ramp zone at run time
         self.rev_cycles = 0
         self.meas_speed, self.prev_pose_t = 0.0, None
         self.heading = None                # (x, y, yaw): final heading wanted at the waypoint (x, y), from /target_heading
@@ -150,6 +152,13 @@ class LocalPlannerNode(Node):
         self.get_logger().info('LocalPlannerNode (rollout planner with obstacle memory) running at 10 Hz.')
 
     # ---------------------------------------------------------------- callbacks
+    def _params_cb(self, params):
+        for p in params:
+            if p.name == 'traversable_zones':
+                z = [float(v) for v in p.value]
+                self.zones = [tuple(z[i:i + 4]) for i in range(0, len(z) - 3, 4) if any(abs(v) > 1e-9 for v in z[i:i + 4])]
+        return SetParametersResult(successful=True)
+
     def pause_cb(self, msg):
         self.paused = bool(msg.data)
 
@@ -198,6 +207,8 @@ class LocalPlannerNode(Node):
             for ox, oy, orad in self.dyn_pending:
                 bx = ox + self.LIDAR_X
                 wx, wy = rx + c * bx - s * oy, ry + s * bx + c * oy
+                if any(z[0] <= wx <= z[2] and z[1] <= wy <= z[3] for z in self.zones):
+                    continue                 # ramp / bridge edge seen by the LiDAR: not a mover
                 best, bd = None, 0.8
                 for tr in self.dyn_tracks:
                     d = math.hypot(wx - tr['x'], wy - tr['y'])

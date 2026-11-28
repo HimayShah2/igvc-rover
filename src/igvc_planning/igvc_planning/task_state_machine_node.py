@@ -5,6 +5,8 @@ import math
 import re
 import rclpy
 from rclpy.node import Node
+from rcl_interfaces.msg import Parameter, ParameterType, ParameterValue
+from rcl_interfaces.srv import SetParameters
 from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy
 from enum import Enum
 from geometry_msgs.msg import Point, PointStamped, PoseStamped, Twist
@@ -131,7 +133,13 @@ class TaskStateMachineNode(Node):
                 (12.5, 3.2, "CP2: Carpet Turn End / Two-Tape Entry"),
                 (15.5, 3.2, "CP2b: Two-Tape Straight End / Right Turn"),
                 (13.0, -2.5, "CP3a: Bridge Entry (head-on to bridge and ramp)"),
+                (16.0, -2.5, "CP3b: Bridge Deck Centre"),
+                (18.0, -2.5, "CP3c: Ramp Approach (head-on, before the ramp foot at x=18.55)"),
                 (19.5, -2.5, "CP3: Terrain Ramp Entry"),
+                (21.0, -2.5, "CP3d: Ramp Plateau Centre"),
+                (23.9, -2.5, "CP3e: Ramp Exit (before the tunnel mouth at x=24.2)"),
+                (26.5, -2.6, "CP3f: Tunnel Centre (walls y=-1.99 / -3.21)"),
+                (29.6, -2.6, "CP3g: Tunnel Exit (walls end x=28.8)"),
                 (25.95, 4.1, "CP4: Decision Zone Entry"),
                 (34.0, 0.0, "CP5: Payload Station"),
                 (42.0, -5.0, "CP6: Parking Bay"),
@@ -243,6 +251,13 @@ class TaskStateMachineNode(Node):
         self.ik_client = self.create_client(SolveIK, '/solve_ik')
 
         # 10 Hz master tick
+        # The LiDAR sees the bridge entry ramp, curbs and ramp faces as walls. Tell the planner that this strip is climbable
+        # (same rectangle idea as its traversable_zones parameter), else it steers round the bridge. Retried until the planner answers.
+        self.declare_parameter('planner_traversable_zones', [13.6, -3.3, 23.8, -1.7])   # bridge entry x=13.75 .. ramp_down end x=23.45; tunnel starts x=24.2
+        self._zone_sent = False
+        self._zone_future = None
+        self._zone_client = self.create_client(SetParameters, '/local_planner_node/set_parameters')
+        self.create_timer(1.0, self._send_zones)
         self.timer = self.create_timer(0.1, self.fsm_tick)
         self.get_logger().info('TaskStateMachineNode initialized in INIT state.')
 
@@ -290,6 +305,26 @@ class TaskStateMachineNode(Node):
         lim = min(active) if active else 0.0
         if abs(lim - self.active_speed_limit) > 1e-6:
             self._publish_speed_limit(lim)
+
+    def _send_zones(self):
+        zones = [float(v) for v in self.get_parameter('planner_traversable_zones').value]
+        if self._zone_sent or not any(abs(v) > 1e-9 for v in zones):
+            return
+        if self._zone_future is not None:
+            if not self._zone_future.done():
+                return
+            res = self._zone_future.result()
+            self._zone_future = None
+            if res is not None and all(r.successful for r in res.results):
+                self._zone_sent = True
+                self.get_logger().info(f'planner traversable_zones set to {zones}')
+            return
+        if not self._zone_client.service_is_ready():
+            return
+        req = SetParameters.Request()
+        pv = ParameterValue(type=ParameterType.PARAMETER_DOUBLE_ARRAY, double_array_value=zones)
+        req.parameters = [Parameter(name='traversable_zones', value=pv)]
+        self._zone_future = self._zone_client.call_async(req)
 
     def _publish_hold_waypoint(self):
         if self.current_pose is None:
@@ -539,7 +574,11 @@ class TaskStateMachineNode(Node):
             # Check waypoint arrival
             tolerance = 1.0 if 'Branch' in desc else 0.35   # the bay's 0.08 m limit is enforced in the PARKING state
             passed_x = ('Branch' in desc and rx >= tx)
-            if dist < tolerance or passed_x:
+            head_on = True
+            if 'Bridge Entry' in desc:       # the bridge is entered head-on: turn on the spot to +x first (planner does it inside 0.30 m of the goal)
+                tolerance = 0.30
+                head_on = abs(math.atan2(math.sin(self._pose_yaw()), math.cos(self._pose_yaw()))) < 0.26
+            if (dist < tolerance and head_on) or passed_x:
                 self.get_logger().info(f'Reached: {desc}')
 
                 # Check if this waypoint triggers special challenge state
@@ -863,7 +902,7 @@ class TaskStateMachineNode(Node):
             wp.pose.position.x = float(x)
             wp.pose.position.y = float(y)
             wp.pose.orientation.w = 1.0
-            if 'Parking Bay' in desc:                          # park aligned with the bay axis (+x): the planner turns on the spot at the goal
+            if 'Parking Bay' in desc or 'Bridge Entry' in desc:                          # park aligned with the bay axis (+x): the planner turns on the spot at the goal
                 from geometry_msgs.msg import Vector3
                 hd = Vector3(); hd.x, hd.y, hd.z = float(x), float(y), 0.0
                 self.heading_pub.publish(hd)
