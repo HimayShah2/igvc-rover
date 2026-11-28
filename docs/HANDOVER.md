@@ -1,7 +1,8 @@
 # Handover: where the project stands (2026-11-28)
 
 Written for whoever picks the repo up next. Read this first, then [CLAUDE.md](../CLAUDE.md) (hardware, topic contract, rules) and
-[PLAN_NEXT_PHASE.md](PLAN_NEXT_PHASE.md) (phases). Every number below was measured in headless Gazebo against ground truth unless it says
+[PLAN_NEXT_PHASE.md](PLAN_NEXT_PHASE.md) (phases), [COMPETITION_COVERAGE.md](COMPETITION_COVERAGE.md) (status per competition task, what is left,
+hardware bring-up order) and [DECISIONS.md](DECISIONS.md) (decision log and the team's working preferences). Every number below was measured in headless Gazebo against ground truth unless it says
 "not verified" or "pending". Nothing has been run on the real rover.
 
 ## 1. What this is
@@ -35,7 +36,7 @@ Source: the stage tracker of 2026-11-28. "Last result" is the newest measured re
 | :--- | :--- | :--- | :--- |
 | S1 navigation | `s1_navigation.py` | **12/12** (2026-11-28, rerun after later changes) | Earlier 9/12 in a full run was the planner memory carried across a teleport (section 6, item 1). |
 | S2 camera recognition | `s2_camera.py` | **23/23** (2026-11-28, after 6db845a) | Regression to 19/23 at 4e6e588 was caused by the sim finger sign fix: open fingers swung into the camera view. The gripper now stows closed. |
-| S2b sign actions | `s2b_sign_actions.py` | 9/9 (2026-11-28, rerun on 2759706) | Rerun with logs: stop_sign PASS, stop 1.42 m before the sign, hold 2.81 s; the FSM halted at a detected range of 0.89 m (`max_stop_dist_m` 0.90). An earlier run on the same commit stopped 1.84 m before the sign (FAIL, limit 1.55 m) and saved no logs, so that cause is not known: treat stop_sign as intermittent (1 of 2 runs). |
+| S2b sign actions | `s2b_sign_actions.py` | stop_sign 2/5 on 2759706 (2026-11-28); the other 8 cases pass in all 5 runs | stop_sign FAIL (intermittent). Passes: 1.42 m and 1.41 m before the sign (FSM halt at detected 0.89 m). Fails: 1.84 m before the sign (limit 1.55 m, no logs); twice no stop between x 22 and 24 m although the FSM logged the halt at 'detected 0.88 m' and '0.65 m' (the 0.65 m halt came 1.8 s after the start at x 20.5, so about 3 m before the sign). Probable cause (not confirmed): wrong sign range estimate, rover stops too early. Logs: /tmp/claude-1000/pay9/s2bx/r{1,2,3}/logs. |
 | S2c decision zone | - | 7/7 (HEAD 4e6e588; again on 2759706 before the cap change) | |
 | S3 moving obstacle | `s3_dynamic.py` (10 cases) | **8/10** (2026-11-28 09:38) | All yield and avoid cases pass. Stress patrol at 0.4 m/s and at 0.8 m/s fail. |
 | S4 grasp (arm only) | `s4_grasp.py` | 5/7 | Stow height 0.615 m vs the 0.527 m spec: no pose meets all limits. User decision 2026-11-28: keep 0.615 m (arena openings 1.22 m wide, tunnel 1.52 m high). The 0.527 m PDF rule stays a written exception. |
@@ -102,7 +103,7 @@ tunnel 15 x 4 x 5 ft (L x B x H). Rover 0.954 x 0.733 m, so 0.24 m is free on ea
 
 ## 7. Next steps, in order
 
-1. S2b stop_sign is intermittent on 2759706 (1.84 m FAIL without logs, then 1.42 m PASS with logs). Rerun S2b with S2B_LOGS a few times; if it fails again, compare the 'detected at X m' line with the pass run (0.89 m).
+1. S2b stop_sign passes 2 of 5 runs on 2759706; the fails stop too early (logged range 0.65-0.88 m while the rover was up to ~3 m from the sign). Make S2b record the ground-truth pose at the FSM halt, compare it with the logged range, then fix the range estimate in camera_node.
 2. Increase the S9 time margin and remove the payload-pedestal contact. Do not change the S9 MEAN_SPEED or timeout formula.
 3. S8 endurance: first accepted result.
 4. S11 excursion, then S7 corner escape (rolling-grid A*).
