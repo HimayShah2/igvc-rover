@@ -169,7 +169,11 @@ class CameraPerceptionNode(Node):
 
         # Payload modes (see payload_mode): IDLE is coarse and cheap, ARMED is the full pipeline.
         self.declare_parameter('payload_idle_every_n', 5)      # IDLE: payload check on 1 frame in N
-        self.declare_parameter('payload_idle_scale', 0.25)     # IDLE: image scale of the payload check
+        # Blob area at depth d (fx 350.5): 0.07 * 0.12 * fx^2 / d^2 = 1032 / d^2 px^2 at full size, so 2.5 m (payload_trigger_range_m) gives
+        # ~165 px^2, ~41 px^2 at scale 0.5 (only ~10 px^2 at 0.25: noise). payload_idle_min_area_px is in FULL-resolution px^2 and is
+        # multiplied by scale^2: 100 -> 25 px^2 in the scaled image.
+        self.declare_parameter('payload_idle_scale', 0.5)      # IDLE: image scale of the payload check
+        self.declare_parameter('payload_idle_min_area_px', 100)  # IDLE: minimum blob area (full-resolution px^2, scaled by scale^2)
         self.declare_parameter('payload_roi_margin_px', 80)    # ARMED: search window around the last detection
         self.declare_parameter('arm_mask_pad_px', 15)          # ARMED: arm links are grown by this many pixels before masking
         self.planner_paused = False
@@ -934,11 +938,11 @@ class CameraPerceptionNode(Node):
         for i in range(0, len(hr) - 1, 2):
             mask_c |= cv2.inRange(hsv_c, np.array([hr[i], smin, vmin]), np.array([hr[i + 1], 255, 255]))
         arm_polys = []
-        if armed and self.arm_joints is not None:
+        if self.arm_joints is not None:          # IDLE too: the stowed arm is red and, straight ahead, can hide the payload at range
             polys = arm_polys = arm_mask_polygon(self.arm_joints, self._cam_params(width, height))
             if polys:
                 arm_img = np.zeros(mask_c.shape, dtype=np.uint8)
-                cv2.fillPoly(arm_img, [np.round(np.asarray(pl)).astype(np.int32) for pl in polys], 255, offset=(-x0, -y0))
+                cv2.fillPoly(arm_img, [np.round(np.asarray(pl) * scale).astype(np.int32) for pl in polys], 255, offset=(-x0, -y0))
                 mask_c[arm_img > 0] = 0
         if armed:
             mask_payload = np.zeros((img_h, img_w), dtype=np.uint8)
@@ -946,7 +950,7 @@ class CameraPerceptionNode(Node):
         else:
             mask_payload = mask_c
         cnts_payload, _ = cv2.findContours(mask_c, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE, offset=(x0, y0))
-        pmin = float(self.get_parameter('payload_min_area_px').value) * scale * scale
+        pmin = float(self.get_parameter('payload_min_area_px' if armed else 'payload_idle_min_area_px').value) * scale * scale
         payload_seen = False
         found = False
         for cnt in cnts_payload:
