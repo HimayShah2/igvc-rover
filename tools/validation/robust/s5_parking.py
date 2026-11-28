@@ -12,7 +12,7 @@ Pass criteria (stated limits):
 
 Procedure per case: pre-align at PRE_ALIGN (outside the pylons, yaw 0, via /target_heading), then creep to the bay
 centre with /speed_limit 0.15 m/s (latched) and /target_heading yaw 0 for the bay. A case ends when the rover is settled
-(speed < 0.02 m/s and yaw rate < 0.05 rad/s for 1.0 s, ground truth) within 0.30 m of the bay centre, or on timeout.
+(speed < 0.02 m/s and yaw rate < 0.05 rad/s for 1.0 s, ground truth) within the 0.25 m position limit of the bay centre, or on timeout.
 """
 
 import math
@@ -32,6 +32,11 @@ from harness import Sim, write_result
 
 BAY_CENTER = (42.0, -5.0)
 PRE_ALIGN = (39.6, -5.0)          # outside the pylons (x < 41.2), on the bay axis
+# The planner stops about 0.2 m short of a waypoint (goal_tolerance 0.15 m, stops by rollout), and a 180 deg turn on the spot
+# drifts a skid-steer rover. So the pre-align only needs to be roughly there, roughly aligned; the bay leg is the judged one.
+PRE_ALIGN_NEAR_M, PRE_ALIGN_YAW_DEG = 0.45, 15.0
+# The cone at x=40.2 sits inside the footprint of a rover at the default pre-align (front edge 40.08 m): unreachable.
+PRE_ALIGN_FOR = {"cone_in_way": (38.6, -5.0)}
 CREEP_MPS = 0.15
 SETTLE_SPEED, SETTLE_RATE, SETTLE_S = 0.02, 0.05, 1.0
 BAY_X = (41.2, 42.8)
@@ -160,9 +165,9 @@ def main() -> int:
             n.wait_sim(1.0)
             trace = []
             lim = Float32(); lim.data = 0.0; speed_pub.publish(lim)                    # uncapped for the approach
-            _settle_leg(n, PRE_ALIGN, 0.0, 0.30, 8.0, 90.0, hd_pub, trace)
+            _settle_leg(n, PRE_ALIGN_FOR.get(name, PRE_ALIGN), 0.0, PRE_ALIGN_NEAR_M, PRE_ALIGN_YAW_DEG, 90.0, hd_pub, trace)
             lim.data = CREEP_MPS; speed_pub.publish(lim)                              # latched creep cap for the bay
-            reached = _settle_leg(n, BAY_CENTER, 0.0, POS_LIMIT_M + 0.05, 8.0, 90.0, hd_pub, trace)
+            reached = _settle_leg(n, BAY_CENTER, 0.0, POS_LIMIT_M, 8.0, 90.0, hd_pub, trace)   # judged limit: a stall at 0.28 m is not 'settled'
             lim.data = 0.0; speed_pub.publish(lim)
             n.last_trace = trace
             m = n._metrics(trace, BAY_CENTER, (sx, sy), reached)

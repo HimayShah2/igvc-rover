@@ -61,6 +61,7 @@ class LocalPlannerNode(Node):
         self.declare_parameter('lane_ki', 0.4)             # 1/s
         self.declare_parameter('lane_max_shift', 0.8)      # m
         self.declare_parameter('lane_goal_cone', 1.05)     # rad: only when the goal lies roughly along the lane (not a turn-off)
+        self.declare_parameter('evade_hold_s', 2.5)        # s the evade stays latched (mover predicted from its last measured state) after the measured track is lost
         self.declare_parameter('lane_max_abs_lat', 0.9)    # m: a reported offset beyond this would put the rover outside the lane: ignore
 
         self.max_v = self.get_parameter('max_v').value
@@ -80,6 +81,9 @@ class LocalPlannerNode(Node):
         self.yield_state, self.yield_t0 = 'GO', 0.0
         self.yield_seen_t = 0.0
         self.evading = False
+        self.evade_hold_s = float(self.get_parameter('evade_hold_s').value)
+        self.evade_ghost = None            # last measured intruder track (x, y, vx, vy, r, t): predicted at constant velocity during the hold
+        self.evade_last_t = -1e9           # last time a MEASURED intruder was seen
         self.unmeasured_ok_after = 0.0     # until this time an UNMEASURED track cannot start a stop (it already timed out once: a wall edge)
         self.cl_hist = []                  # (t, wx, wy) of the nearest scan point straight ahead
         self.dyn_pad = 0.20                # m extra radius around a moving obstacle (prediction error)
@@ -285,8 +289,28 @@ class LocalPlannerNode(Node):
             px, py = rx - tr['x'], ry - tr['y']                  # mover -> rover
             t = max(0.0, min(self.EVADE_T, (px * tr['vx'] + py * tr['vy']) / sp2))
             if t > 0.0 and math.hypot(px - tr['vx'] * t, py - tr['vy'] * t) < reach + tr['r']:
+                self.evade_ghost = dict(x=tr['x'], y=tr['y'], vx=tr['vx'], vy=tr['vy'], r=tr['r'], t=tr['t'])
+                self.evade_last_t = now
                 return True
         return False
+
+    def _ghost_active(self, rx, ry, yaw, now):
+        """True while the evade is latched: a measured intruder was seen within evade_hold_s and, predicted at constant velocity from
+        its last measured state, it has not yet passed the rover (more than 1 m behind, or past closest approach and > 1 m away).
+        A re-association to a fresh fragment (no velocity) must not end the evade mid-pass."""
+        g = self.evade_ghost
+        if g is None:
+            return False
+        if now - self.evade_last_t > self.evade_hold_s:
+            self.evade_ghost = None
+            return False
+        lag = min(now - g['t'], 3.0)
+        dx, dy = g['x'] + g['vx'] * lag - rx, g['y'] + g['vy'] * lag - ry
+        bx = dx * math.cos(yaw) + dy * math.sin(yaw)
+        if bx < -1.0 or (dx * g['vx'] + dy * g['vy'] > 0.0 and math.hypot(dx, dy) > 1.0):
+            self.evade_ghost = None
+            return False
+        return True
 
     def _yield_hold(self, rx, ry, yaw, now):
         """Stop -> wait -> resume for moving obstacles. True = hold still this tick.
@@ -294,7 +318,7 @@ class LocalPlannerNode(Node):
         (blind, past the nose) never triggers a stop: keep going out of its way.
         YIELD -> GO: nothing seen for 1.5 s, or every mover has a measured velocity (rover standing still) and is outside the
         corridor and either moving away from it or too far from it to arrive before we have crossed."""
-        self.evading = self._intruder(rx, ry, now)
+        self.evading = self._intruder(rx, ry, now) or self._ghost_active(rx, ry, yaw, now)
         if self.evading:
             if self.yield_state != 'GO':
                 self.yield_state = 'GO'
@@ -398,7 +422,10 @@ class LocalPlannerNode(Node):
         out = np.full(x.shape, 9.0)
         cc, ss = np.cos(th), np.sin(th)
         tt = self.dt * np.arange(1, x.shape[0] + 1)
-        for tr in self.dyn_tracks:
+        trs = list(self.dyn_tracks)
+        if self.evade_ghost is not None and now - self.evade_last_t <= self.evade_hold_s:
+            trs.append(dict(self.evade_ghost, vok=True))    # latched mover: constant velocity from its last measured state
+        for tr in trs:
             if not tr['vok'] or math.hypot(tr['vx'], tr['vy']) < 0.10:
                 continue
             t = tt + min(now - tr['t'], 3.0)
@@ -611,6 +638,8 @@ class LocalPlannerNode(Node):
             self.progress_ref = None
             self.yield_state = 'GO'
             self.yield_seen_t = 0.0
+            self.evade_ghost = None
+            self.evade_last_t = -1e9
             self.unmeasured_ok_after = 0.0
             self.meas_speed = 0.0
             self.get_logger().info(f'Pose jump > {self.pose_jump_m:.2f} m: planner memory and tracks cleared.')
