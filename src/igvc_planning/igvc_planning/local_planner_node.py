@@ -8,6 +8,11 @@ from std_msgs.msg import Bool, Float32
 from igvc_msgs.msg import ObstacleList
 from sensor_msgs.msg import LaserScan
 from rclpy.qos import qos_profile_sensor_data
+try:
+    from igvc_description.geometry import geo
+except ImportError:  # geometry yaml package not installed: keep the built-in defaults
+    def geo(name, default, logger=None):
+        return default
 
 
 class LocalPlannerNode(Node):
@@ -27,12 +32,13 @@ class LocalPlannerNode(Node):
     """
 
     # rover footprint in base_link (wheels outermost). Overall 0.954 x 0.733 m (document, p.3)
-    HALF_L = 0.477
-    HALF_W = 0.3665
-    LIDAR_X = 0.425          # lidar_link offset ahead of base_link
+    HALF_L = geo('footprint_length', 0.954) / 2.0
+    HALF_W = geo('footprint_width', 0.733) / 2.0
+    LIDAR_X = geo('lidar_x', 0.425)         # lidar_link offset ahead of base_link
 
     def __init__(self):
         super().__init__('local_planner_node')
+        geo('footprint_length', 0.954, self.get_logger())   # warns once when robot_geometry.yaml is missing
         self.declare_parameter('max_v', 0.6)               # m/s (60 RPM x r 0.10 m = 0.628 m/s ceiling)
         self.declare_parameter('max_w', 1.4)               # rad/s
         self.declare_parameter('goal_tolerance', 0.15)     # m
@@ -219,7 +225,7 @@ class LocalPlannerNode(Node):
         dx, dy = tr['x'] - rx, tr['y'] - ry
         return (dx * c + dy * s, -dx * s + dy * c, tr['vx'] * c + tr['vy'] * s, -tr['vx'] * s + tr['vy'] * c)
 
-    EVADE_T = 6.0
+    EVADE_T = 10.0
 
     def _closing_probe(self, rx, ry, yaw, now):
         """Direct check for something coming at us along our heading, independent of the cluster tracker (a head-on mover is split
@@ -372,13 +378,26 @@ class LocalPlannerNode(Node):
 
     DYN_ZONE_T = 4.0
 
+    EVADE_LOOK_T = 10.0
+
+    def _extend_arc(self, v, x, y, th):
+        """The rollout only spans the planning horizon (3 s), but a head-on mover 5 m away arrives later: continue the arc STRAIGHT at
+        its final heading and speed up to EVADE_LOOK_T, so an arc counts as leaving the mover's path only if it really gets out of it."""
+        n = int(round(self.EVADE_LOOK_T / self.dt)) - self.steps
+        if n <= 0:
+            return x, y, th
+        k = np.arange(1, n + 1) * self.dt * max(v, 0.0)
+        te = th[-1]
+        return (np.concatenate([x, x[-1] + k * math.cos(te)]), np.concatenate([y, y[-1] + k * math.sin(te)]),
+                np.concatenate([th, np.full(n, te)]))
+
     def _dyn_clearance_timed(self, x, y, th, rx, ry, yaw, now):
         """Like _dyn_clearance but TIME-INDEXED: rollout step i is compared with the mover where it will be at step i (constant
         velocity). Used only while evading: an arc that leaves the mover's path in time is admissible. -> (steps,) or None."""
         c, s = math.cos(yaw), math.sin(yaw)
         out = np.full(x.shape, 9.0)
         cc, ss = np.cos(th), np.sin(th)
-        tt = self.dt * np.arange(1, self.steps + 1)
+        tt = self.dt * np.arange(1, x.shape[0] + 1)
         for tr in self.dyn_tracks:
             if not tr['vok'] or math.hypot(tr['vx'], tr['vy']) < 0.10:
                 continue
@@ -504,10 +523,11 @@ class LocalPlannerNode(Node):
             clr = self._clearance(x, y, th, obs)
             dc = None
             if evading:
-                dc = self._dyn_clearance_timed(x, y, th, pose[0], pose[1], pose[2], now)
+                xe_, ye_, te_ = self._extend_arc(v, x, y, th)
+                dc = self._dyn_clearance_timed(xe_, ye_, te_, pose[0], pose[1], pose[2], now)
                 if np.any(dc < self.margin + 0.30):
-                    continue                      # evade: this arc still meets the mover
-                clr = np.minimum(clr, dc)
+                    continue                      # evade: this arc still meets the mover (within EVADE_LOOK_T)
+                clr = np.minimum(clr, dc[:self.steps])
             elif pose is not None:
                 dc = self._dyn_clearance(x, y, th, pose[0], pose[1], pose[2], now)
                 if dc is not None:
