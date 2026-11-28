@@ -80,6 +80,7 @@ class TaskStateMachineNode(Node):
         self.declare_parameter('waypoints_json', '')
         self.declare_parameter('max_stop_dist_m', 0.90)
         self.declare_parameter('max_signal_dist_m', 3.0)
+        self.declare_parameter('signal_hold_max_s', 60.0)   # RED/AMBER hold safety limit if GREEN is never read (<= 0 = wait for GREEN only); not used for STOP signs
         self.declare_parameter('max_arrow_dist_m', 2.0)
         self.declare_parameter('max_speed_dist_m', 2.5)
         self.declare_parameter('min_sign_dist_m', 0.35)
@@ -104,6 +105,7 @@ class TaskStateMachineNode(Node):
 
         self.max_stop_dist_m = float(self.get_parameter('max_stop_dist_m').value)
         self.max_signal_dist_m = float(self.get_parameter('max_signal_dist_m').value)
+        self.signal_hold_ticks = max(0, int(round(float(self.get_parameter('signal_hold_max_s').value) * 10.0)))  # fsm_tick is 10 Hz
         self.max_arrow_dist_m = float(self.get_parameter('max_arrow_dist_m').value)
         self.max_speed_dist_m = float(self.get_parameter('max_speed_dist_m').value)
         self.min_sign_dist_m = float(self.get_parameter('min_sign_dist_m').value)
@@ -503,13 +505,15 @@ class TaskStateMachineNode(Node):
         if t_red:
             if not self._in_action_range(dist_m, self.max_signal_dist_m):
                 return
+            was_red_hold = self.traffic_stop and not self.stop_sign_hold
             if not self.traffic_stop:
                 self._publish_hold_waypoint()
             self.traffic_stop = True
             self.stop_sign_hold = False   # a RED light takes over the hold; GREEN ends it
             self.amber_slow_timer = 0
             self._set_cap('amber', 0.0)
-            self.traffic_stop_timer = 0    # no timeout: a RED hold ends only on a confirmed GREEN (the RED -> GREEN change)
+            if not was_red_hold:
+                self.traffic_stop_timer = self.signal_hold_ticks   # ends on a confirmed GREEN; safety limit signal_hold_max_s (NOT refreshed by RED reads)
             self.cmd_pub.publish(Twist())
             self.get_logger().warn('Traffic Compliance: RED light detected! Holding position.')
             return
@@ -623,7 +627,7 @@ class TaskStateMachineNode(Node):
                 self.amber_slow_timer -= 1
                 if self.amber_slow_timer == 0 and not self.traffic_stop:
                     self.traffic_stop = True
-                    self.traffic_stop_timer = 0    # held until a confirmed GREEN, no timeout
+                    self.traffic_stop_timer = self.signal_hold_ticks   # held until a confirmed GREEN or signal_hold_max_s
                     self._publish_hold_waypoint()
                     self.cmd_pub.publish(Twist())
                     self.get_logger().warn('Traffic Compliance: AMBER slow phase complete -> holding stopped.')
