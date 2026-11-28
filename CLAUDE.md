@@ -92,6 +92,7 @@ All nodes must communicate using these precise topic names and types. No unautho
 | `/battery_voltage` | `std_msgs/msg/Float32` | `serial_bridge_node` (Mega frame `0x03`) / `simulated_esp32_bridge` | `pose_estimator_node` | 5 Hz | Battery voltage in V for the motor-model speed estimate (resistor divider into a Mega analog pin on the real rover). Subscribed only when `speed_source` is not `encoders` |
 | `/payload_target` | `geometry_msgs/msg/PointStamped` | `camera_node` | `task_state_machine_node` | Per camera frame with the payload in view | Payload position in the `arm_base_link` frame (x forward, y left, z up), from the bottom edge of the colour blob (ground-plane ranging). Sim assumes a red 7 cm x 12 cm cylinder on a 0.33 m pedestal: see the `payload_*` camera_node parameters |
 | `/planner_pause` | `std_msgs/msg/Bool` | `task_state_machine_node` | `local_planner_node` | Event, latched | `True` = the vision grasp drives `/cmd_vel`; the planner publishes nothing |
+| `/cmd_vel_plant` | `geometry_msgs/msg/Twist` | `simulated_esp32_bridge` (only when `IGVC_SIM_PLANT_RELAY=1`) | ros_gz bridge to the Gazebo drive (replaces `/cmd_vel` in `simulation.launch.py`) | With `/cmd_vel` | Opt-in simulator motor plant: `/cmd_vel` with wheel speed scaled by `battery_voltage / nominal_voltage` and forward speed by `(1 - plant_slip)`. Off by default (the drive then follows `/cmd_vel`) |
 
 ---
 
@@ -111,6 +112,7 @@ $$\omega_{L} = \frac{v_L}{r}, \quad \omega_{R} = \frac{v_R}{r}$$
      $$x_{k+1} = x_k + v \cdot \Delta t \cdot \cos(\theta)$$
      $$y_{k+1} = y_k + v \cdot \Delta t \cdot \sin(\theta)$$
    *(Never integrate $\omega_{\text{wheel}}$ for heading due to unknown instantaneous center of rotation and lateral scrub).*
+   - Skid-steer side-slip term: `pose_estimator_node._advance` integrates the point `icr_x` m (default 0.04, from the Gazebo plant; the real rover needs a floor calibration) ahead of `base_link`, which has no sideways speed, so `base_link` is shifted by `-icr_x * (cos θ_k+1 - cos θ_k)` in x and `-icr_x * (sin θ_k+1 - sin θ_k)` in y. The heading is still the IMU yaw.
 2. **Event-Triggered Checkpoint Reset**:
    When Checkpoint $i$ QR code is scanned:
    $$x \leftarrow x_{\text{tag}, i}, \quad y \leftarrow y_{\text{tag}, i}$$
@@ -132,10 +134,15 @@ Wheel odometry still gives distance only; the IMU is the sole heading authority 
 
 Frame layout: `[0xAA] [MSG_ID] [LEN] [PAYLOAD...] [CHECKSUM]`
 - `START_BYTE` = `0xAA` (1 byte)
-- `MSG_ID` = 1 byte (`0x01`: EncoderState, `0x02`: ArmFeedback, `0x10`: CmdVel, `0x11`: ArmCmd, `0x20`: IMUData)
+- `MSG_ID` = 1 byte (`0x01`: EncoderState, `0x02`: ArmFeedback, `0x10`: CmdVel, `0x11`: ArmCmd, `0x12`: SoftEstop, `0x20`: IMUData)
 - `LEN` = Payload length in bytes (1 byte)
 - `PAYLOAD` = `LEN` bytes (little-endian binary representation)
 - `CHECKSUM` = 1 byte: XOR of `MSG_ID ^ LEN ^ PAYLOAD[0] ^ ... ^ PAYLOAD[LEN-1]`
+
+- Mega frame `0x03` (Mega to Pi, battery voltage): `LEN` = 4, payload one little-endian `float32` (`<f`) in V, sent by the Mega at about 5 Hz from the divider on `PIN_BATTERY_ADC` (A1, divider ratio 4.0); `serial_bridge_node` publishes it on `/battery_voltage`.
+
+- `0x12` SoftEstop (Pi -> Mega): `LEN` = 1, payload `1` = latch software E-stop, `0` = clear. `serial_bridge_node` sends it on every `/estop` change and re-sends it at 2 Hz once `/estop` has been seen. The Mega latches on a `1` or on an open hardware E-stop circuit (pin 30, normally-closed switch to GND), freezes the arm and zeroes the motors, and clears only on a `0` frame while the pin reads healthy.
+- `0x20` IMUData is NOT sent while the BNO085 has reported nothing for more than 100 ms.
 
 ### Heartbeat & Failsafe:
 The low-level firmware (Mega; previously the ESP32 motor board) **MUST** implement a 500ms watchdog on `0x10` (`/cmd_vel`). If no valid motion packet is received within 500ms, the ESP32 automatically sets all 6 motor PWM outputs to 0 (neutral brake).

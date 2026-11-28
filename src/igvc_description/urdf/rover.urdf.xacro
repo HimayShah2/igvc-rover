@@ -2,13 +2,15 @@
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="igvc_rover">
 
   <!-- ================= PROPERTIES ================= -->
-  <xacro:property name="chassis_length" value="0.75"/>
-  <xacro:property name="chassis_width"  value="0.45"/>
-  <xacro:property name="chassis_height" value="0.25"/>
-  <xacro:property name="wheel_radius"   value="0.10"/>
-  <xacro:property name="wheel_width"    value="0.08"/>
-  <xacro:property name="track_width"    value="0.653"/>  <!-- 0.653 + 0.08 wheel = 0.733 m overall width (PDF p.3) -->
-  <xacro:property name="wheelbase"      value="0.754"/>  <!-- 0.754 + 2*0.10 = 0.954m (95.4 cm per PDF) -->
+  <!-- geometry numbers live in ../config/robot_geometry.yaml (single source; edit there) -->
+  <xacro:property name="geo" value="${xacro.load_yaml('$(find igvc_description)/config/robot_geometry.yaml')['robot_geometry']}"/>
+  <xacro:property name="chassis_length" value="${geo['chassis_length']}"/>
+  <xacro:property name="chassis_width"  value="${geo['chassis_width']}"/>
+  <xacro:property name="chassis_height" value="${geo['chassis_height']}"/>
+  <xacro:property name="wheel_radius"   value="${geo['wheel_radius']}"/>
+  <xacro:property name="wheel_width"    value="${geo['wheel_width']}"/>
+  <xacro:property name="track_width"    value="${geo['track_width']}"/>  <!-- + wheel_width = overall width -->
+  <xacro:property name="wheelbase"      value="${geo['wheelbase']}"/>    <!-- + 2*wheel_radius = overall length -->
 
   <!-- BASE FOOTPRINT (Ground projection) -->
   <link name="base_footprint"/>
@@ -194,7 +196,7 @@
   <joint name="lidar_joint" type="fixed">
     <parent link="base_link"/>
     <child link="lidar_link"/>
-    <origin xyz="${chassis_length/2 + 0.05} 0.0 ${wheel_radius + 0.05}" rpy="0 0 0"/>
+    <origin xyz="${geo['lidar_x']} 0.0 ${wheel_radius + 0.05}" rpy="0 0 0"/>
   </joint>
 
   <!-- BNO085 IMU LINK (Center of chassis) -->
@@ -236,7 +238,7 @@
     <parent link="base_link"/>
     <child link="camera_link"/>
     <!-- Pitched 0.08 rad (~4.6 deg) downward so ground lane boundaries and elevated signs/QR are both in FoV -->
-    <origin xyz="${chassis_length/2 - 0.05} 0.0 ${chassis_height + wheel_radius + 0.05}" rpy="0 0.08 0"/>
+    <origin xyz="${geo['camera_x']} 0.0 ${chassis_height + wheel_radius + 0.05}" rpy="0 ${geo['camera_pitch']} 0"/>
   </joint>
 
   <!-- 4-DOF MANIPULATOR ARM (waist, shoulder, elbow, wrist + gripper) -->
