@@ -731,7 +731,15 @@ class TaskStateMachineNode(Node):
                 self._advance()
 
         elif self.state == CompetitionState.PAYLOAD_GRASP:
-            if self.get_parameter('grasp_use_vision').value and self.vg_stage != 'LEGACY':
+            if getattr(self, 'backoff_ticks', 0) > 0:
+                self.backoff_ticks -= 1
+                cmd = Twist()
+                cmd.linear.x = -0.15 if self.backoff_ticks > 0 else 0.0
+                self.cmd_pub.publish(cmd)
+                if self.backoff_ticks == 0:
+                    self._set_planner_pause(False)
+                    self._advance()
+            elif self.get_parameter('grasp_use_vision').value and self.vg_stage != 'LEGACY':
                 self.execute_vision_grasp()
             else:
                 self.cmd_pub.publish(Twist())
@@ -800,13 +808,12 @@ class TaskStateMachineNode(Node):
         self.get_logger().info('Entering PAYLOAD_GRASP sequence.')
 
     def _finish_grasp(self, ok: bool = True, why: str = ''):
-        self._set_planner_pause(False)
+        self.backoff_ticks = 40              # planner stays paused: back straight off the pedestal 0.6 m first (the planner cannot reverse)
         self.cmd_pub.publish(Twist())
         if ok:
             self.get_logger().info('Payload secured! Resuming navigation.')
         else:
             self.get_logger().error(f'Payload NOT secured ({why}). Resuming navigation.')
-        self._advance()
 
     def _grasp_location_gate(self):
         """Gate 4 for the current /payload_target. Station = the 'Payload Station' waypoint."""
