@@ -197,7 +197,7 @@ class TaskStateMachineNode(Node):
         # Early trigger: halt at a standoff when the camera has confirmed the payload, then arm the full pipeline
         self.declare_parameter('payload_trigger_min_hits', 3)
         self.declare_parameter('payload_trigger_window_s', 1.5)
-        self.declare_parameter('payload_trigger_range_m', 2.5)
+        self.declare_parameter('payload_trigger_range_m', 1.5)
         self.declare_parameter('payload_arm_settle_s', 0.6)     # still time at the start of FIND: camera ARMED and locked before the arm moves
         self.payload_hits = collections.deque(maxlen=64)       # receive times of /payload_target
         self.declare_parameter('grasp_find_timeout_s', 20.0)
