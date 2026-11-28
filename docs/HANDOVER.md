@@ -36,7 +36,7 @@ Source: the stage tracker of 2026-11-28. "Last result" is the newest measured re
 | :--- | :--- | :--- | :--- |
 | S1 navigation | `s1_navigation.py` | **12/12** (2026-11-28, rerun after later changes) | Earlier 9/12 in a full run was the planner memory carried across a teleport (section 6, item 1). |
 | S2 camera recognition | `s2_camera.py` | **23/23** (2026-11-28, after 6db845a) | Regression to 19/23 at 4e6e588 was caused by the sim finger sign fix: open fingers swung into the camera view. The gripper now stows closed. |
-| S2b sign actions | `s2b_sign_actions.py` | stop_sign 2/5 on 2759706 (2026-11-28); the other 8 cases pass in all 5 runs | stop_sign FAIL (intermittent). Passes: 1.42 m and 1.41 m before the sign (FSM halt at detected 0.89 m). Fails: 1.84 m before the sign (limit 1.55 m, no logs); twice no stop between x 22 and 24 m although the FSM logged the halt at 'detected 0.88 m' and '0.65 m' (the 0.65 m halt came 1.8 s after the start at x 20.5, so about 3 m before the sign). Probable cause (not confirmed): wrong sign range estimate, rover stops too early. Logs: /tmp/claude-1000/pay9/s2bx/r{1,2,3}/logs. |
+| S2b sign actions | `s2b_sign_actions.py` | 9/9 in 4 of 4 runs (2026-11-28, 752c319-beaffec) | Stop 1.38-1.41 m before the sign, hold 2.74-2.87 s, no range jumps. Before: stop sign 2/5 on 2759706. Causes found with the new diagnostic (`stopdiag_reads.txt`, frames at range jumps): (1) the test's side stow put the red arm in the camera view and the FSM's stow swung it across the view (read as a stop sign at 0.65-0.89 m while 1.9-3 m away); now S2b stows at `grasp_plan.STOW`, gripper closed. (2) a GREEN light past the sign ended the stop hold after 0.2-0.4 s; now `stop_sign_hold` blocks that. |
 | S2c decision zone | - | 7/7 (HEAD 4e6e588; again on 2759706 before the cap change) | |
 | S3 moving obstacle | `s3_dynamic.py` (10 cases) | **8/10** (2026-11-28 09:38) | All yield and avoid cases pass. Stress patrol at 0.4 m/s and at 0.8 m/s fail. |
 | S4 grasp (arm only) | `s4_grasp.py` | 5/7 | Stow height 0.615 m vs the 0.527 m spec: no pose meets all limits. User decision 2026-11-28: keep 0.615 m (arena openings 1.22 m wide, tunnel 1.52 m high). The 0.527 m PDF rule stays a written exception. |
@@ -103,7 +103,7 @@ tunnel 15 x 4 x 5 ft (L x B x H). Rover 0.954 x 0.733 m, so 0.24 m is free on ea
 
 ## 7. Next steps, in order
 
-1. S2b stop_sign passes 2 of 5 runs on 2759706; the fails stop too early (logged range 0.65-0.88 m while the rover was up to ~3 m from the sign). Make S2b record the ground-truth pose at the FSM halt, compare it with the logged range, then fix the range estimate in camera_node.
+1. Rerun S9 with the new traffic rules (beaffec: stop sign fixed 3 s; RED/AMBER held until a confirmed GREEN, limit 60 s). S2b is 9/9 in 4 of 4 runs.
 2. Increase the S9 time margin and remove the payload-pedestal contact. Do not change the S9 MEAN_SPEED or timeout formula.
 3. S8 endurance: first accepted result.
 4. S11 excursion, then S7 corner escape (rolling-grid A*).

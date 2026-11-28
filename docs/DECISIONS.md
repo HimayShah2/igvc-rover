@@ -40,6 +40,8 @@ Where a decision is in a commit, the commit hash is given. Status and numbers: [
 | 2026-11-28 | **Boundary polygon** in the planner (92b4dbd) | Rule: do not cross the arena boundary | Fence layout ASSUMED (16 x 3 m). |
 | 2026-11-28 | **Lane end cost** (4e6e588) | Return to the lane centre quickly after a cone | S11 still 1/3 (overshoot while dodging). |
 | 2026-11-28 | Sign speed cap **ends at the next checkpoint** (2759706) | Cap held to the end made the return leg too slow | S9 2/2 after it. |
+| 2026-11-28 | **Traffic rules** (752c319, beaffec): stop sign = stop, fixed 3 s hold, then drive on; RED/AMBER = hold until a confirmed GREEN (the RED -> GREEN change), safety limit 60 s | Like real traffic. A GREEN light seen past a stop sign must not cut the stop short | S2b 9/9 in 4 of 4 runs. `signal_hold_max_s` (<= 0 = wait for GREEN only). |
+| 2026-11-28 | **The arm stays at the stow pose, out of the camera view, except during the grasp** (team rule) | An arm in view hides signs or reads as one (red arm = false stop sign) | Tests must stow at `grasp_plan.STOW`, gripper closed (S2, S2b). |
 | 2026-11-28 | S9 waypoints enter the **tunnel and parking head-on**, plus return-leg waypoints | Diagonal entries hit walls and pylons | S9 2/2. |
 | deferred | **Trigger-gated perception** (run signs, QR, VO, lane only when needed) | Save Pi CPU | Do at the end, after all stages pass. |
 

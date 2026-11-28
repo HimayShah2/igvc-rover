@@ -5,7 +5,7 @@ Last updated 2026-11-28. Read with [HANDOVER.md](HANDOVER.md) (per-stage numbers
 ## 0. The honest summary
 
 - **Everything below is simulation only** (headless Gazebo Harmonic against ground truth). **Nothing has run on the real rover, the Raspberry Pi 5 or the Arduino Mega.** The rover is not built yet; most parts are not bought.
-- In simulation the full mission passes (S9 2/2), and most single stages pass. The weak points are: moving obstacles at patrol speed, ramps steeper than 35 deg, the underpass, returning to the lane after a cone, the boundary corner case, the stop sign (intermittent), and endurance (no result).
+- In simulation the full mission passes (S9 2/2), and most single stages pass. The weak points are: moving obstacles at patrol speed, ramps steeper than 35 deg, the underpass, returning to the lane after a cone, the boundary corner case, and endurance (no result).
 - Many numbers are **ASSUMED** because the rulebook text we have does not give them: fence layout, payload size/colour/pedestal height, holding area, underpass geometry, ramp friction, real slopes. Each one is marked in the tables.
 - The hardware has **no wheel encoders**. The real-rover speed estimate (motor model, optional flow sensor) is tested only in simulation, and the flow sensor is not bought.
 - Target set by the team: the rover must do the UNION of the PoC task list and the PoC scored stages. The bonus (RL navigation) is out of scope.
@@ -23,7 +23,7 @@ Status words: **PASS** = ran and passed in simulation. **PARTIAL** = some cases 
 | 5 | Detect a stationary obstacle, avoid it, resume the path (PoC 3, Stage 2) | S1 cones and barrels PASS; S11 cone in lane 1/3 with the lane cue (return error now < 0.05 m, but 2 of 3 overshoot the lane while dodging); 0/3 without the cue | PARTIAL | Fix the dodge-phase overshoot (lower clearance saturation, or release the gate when the cone is beside). A no-cue case needs a path-line cue. |
 | 6 | Do not cross the arena boundary while detouring (Stage 2) | S7 boundary 2/3 (fence ASSUMED 16 x 3 m): cone on edge and mover crossing edge PASS, corner escape FAIL | PARTIAL | Rolling-grid A* for dead ends. Get the real fence layout. |
 | 7 | Recognise stop, left, right, speed limit, traffic signal (PoC 4) | S2 camera 23/23 (2026-11-28, after the closed-gripper stow fix 6db845a) | PASS | Real camera not bought; colour thresholds and range are sim-tuned. |
-| 8 | Do the matching action (stop, turn, slow, wait at red) (PoC 4) | S2b on 2759706, 5 runs (2026-11-28): the 8 other cases pass every time; **stop sign passes 2 of 5**. Fails: once 1.84 m before the sign (limit 1.55 m); twice no stop between x 22 and 24 m although the state machine logged the halt ("detected at 0.88 m", "0.65 m"). In the 0.65 m run the halt came 1.8 s after the start at x 20.5, so the rover was still about 3 m before the sign | FAIL (intermittent) | Probable cause: the sign range estimate is wrong, so the rover stops too early (not yet confirmed). Next: make S2b record the ground-truth position at the halt and compare it with the logged range. |
+| 8 | Do the matching action (stop, turn, slow, wait at red) (PoC 4) | S2b 9/9 in 4 of 4 runs (2026-11-28, 752c319-beaffec): stop 1.38-1.41 m before the sign, hold 2.74-2.87 s. Before the fixes: stop sign 2/5 | PASS | Fixed: (1) the S2b test parked the arm to the side in the camera view; the FSM's own stow then swung the red arm across the view and it read as a near stop sign (early halt); (2) a GREEN light seen past the sign ended the stop sign hold after 0.2-0.4 s. Rules now: stop sign = fixed 3 s hold, then drive on (LiDAR-clear arcs only); RED/AMBER = hold until a confirmed GREEN, safety limit 60 s (`signal_hold_max_s`). S9 not rerun with these changes. |
 | 9 | Detect a parking zone, park inside it, stop (PoC 5) | S5 parking 6/6 (2026-11-28; also 6/6 on 2759706) | PASS | 4/6 with the flow speed source (vs 6/6 with encoders). |
 | 10 | Grasp an object en route (Stage 3) | S4b vision grasp 4/4, S12 grasp from driving 6/6, S4 arm 5/7 | PASS (with caveats) | S4 fails 2/7 on stow height 0.615 m vs the 0.527 m PDF rule: kept as a written exception (team decision, option C). The sim grip-current check can say "secured" with an empty gripper. Payload size and the holding area are ASSUMED; no rim on the deck. |
 | 11 | Smart decision zone: read QR/sign, choose the route (Stage 4) | S2c 7/7 | PASS | AR codes are not tested (S2c uses QR tags and signs; the camera pipeline decodes QR). |
@@ -37,7 +37,7 @@ Status words: **PASS** = ran and passed in simulation. **PARTIAL** = some cases 
 
 Rule from the team: make every stage pass on its own first, then spend all effort on the full mission (S9).
 
-1. **S2b stop sign** (row 8): record the ground-truth halt position, find why 3 of 5 runs stop too early.
+1. **S9 rerun** (row 15) with the new traffic rules (beaffec), to confirm nothing broke.
 2. **S8 endurance** (row 2): get a first accepted result.
 3. **S11 overshoot** (row 5), then **S7 corner escape** with a rolling-grid A* (row 6).
 4. **S3 stress patrol** (row 12), then a real lift check for the S4b grip (row 10).
