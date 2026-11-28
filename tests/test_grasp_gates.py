@@ -77,6 +77,18 @@ def test_sim_test_opening_0_05():
     assert not ok
 
 
+def test_small_items_with_0_05_opening():
+    # small items (expected size set to the item) through the pixel path at several ranges
+    for size in (0.025, 0.035, 0.045):
+        for depth in (0.3, 0.6, 1.0):
+            w_m, h_m = blob_size_m(px_for(size, depth), px_for(0.12, depth), depth, FX)
+            ok, why = size_gate(w_m, h_m, size, 0.12, TOL, 0.05)
+            assert ok, (size, depth, why)
+    w_m, h_m = blob_size_m(px_for(0.06, 0.6), px_for(0.12, 0.6), 0.6, FX)
+    ok, why = size_gate(w_m, h_m, 0.06, 0.12, TOL, 0.05)                    # 6 cm item > 5 cm opening
+    assert not ok and 'opening' in why
+
+
 def test_one_row_range_jitter_is_tolerated_but_a_jump_is_not():
     t = StabilityTracker(5, 0.05)
     res = [t.update((0.30 + (0.04 if i % 2 else 0.0), 0.0, GOOD_Z), slack_m=0.03) for i in range(5)]
