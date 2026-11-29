@@ -71,7 +71,7 @@ def generate_launch_description():
             LaunchConfiguration('params_file'),
             {
                 'single_port': True,
-                'port': '/dev/ttyMEGA',
+                'port': '/dev/ttyMEGA' if os.path.exists('/dev/ttyMEGA') else '/dev/ttyUSB1',
                 'enable_imu_serial': PythonExpression(["'", LaunchConfiguration('imu_source'), "' == 'serial'"]),
             }
         ],

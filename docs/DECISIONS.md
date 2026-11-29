@@ -21,7 +21,8 @@ Where a decision is in a commit, the commit hash is given. Status and numbers: [
 | Date | Decision | Why | State |
 |---|---|---|---|
 | 2026-11-19 | STM32 (report) -> ESP32 boards | Team had ESP32s | **Superseded** on 2026-11-27. |
-| 2026-11-27 | **One Arduino Mega 2560 replaces both ESP32 boards** (29eba6d, bb01f05) | One board, one USB port (`/dev/ttyMEGA`), board in hand | Firmware in `firmware/mega_controller` compiles (RAM 12 %, flash 7 %); protocol tested on the host. **Never run on a board.** `firmware/esp32_*` kept but retired. |
+| 2026-11-27 | **One Arduino Mega 2560 replaces both ESP32 boards** (29eba6d, bb01f05) | One board, one USB port (`/dev/ttyMEGA`), board in hand | Firmware in `firmware/mega_controller` compiles (RAM 12 %, flash 7 %); protocol bench-verified on physical board (2026-11-29). `firmware/esp32_*` kept but retired. |
+| 2026-11-29 | **Mega I2C timeout & SHTP FIFO drain for BNO085** | BNO085 I2C transactions hung AVR `Wire` without `setWireTimeout(25000, true)`; unread FIFO caused reports to stall | Bench-verified: 100 kHz I2C, full SHTP report drain in `loop()`, continuous 50-70 Hz streaming verified on hardware without latching. |
 | 2026-11-27 | **No wheel encoders.** Open-loop drive (duty = speed / 0.628 m/s) | Encoder motors cost more; budget Rs 40,000 | The Mega sends ticks = 0. Real-rover launch: `speed_source:=fused`. Option still open: two encoder motors (one per side, Mega pins 2/3); see HANDOVER section 5. |
 | 2026-11-27 | **Battery voltage** through a resistor divider into one Mega analog pin, frame `0x03` at 5 Hz | Motor speed falls as the battery sags; the motor model needs it | Divider ratio 4.0 is a placeholder. `use_battery_voltage` default `false`. |
 | 2026-11-28 | **Soft E-stop frame `0x12`**, sent on change and at 2 Hz; Mega latches on `1` or an open pin 30 | One E-stop path for software and hardware | Not bench-tested. |

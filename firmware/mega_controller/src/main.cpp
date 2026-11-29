@@ -174,21 +174,24 @@ static float readGripAmps() {
 }
 
 static bool imuStart() {
-#ifdef WIRE_HAS_TIMEOUT
-    Wire.setWireTimeout(3000, true);                // never let a stuck I2C bus freeze the control loop
-#endif
     Wire.begin();
+    Wire.setWireTimeout(25000, true);               // 25ms timeout: reset TWI hardware if bus hangs
+    Wire.setClock(100000);                          // 100 kHz standard mode (more robust than 400kHz on jumper wires)
     const uint8_t addrs[2] = {BNO_ADDR_PRIMARY, BNO_ADDR_ALTERNATE};
     for (uint8_t i = 0; i < 2; i++) {
         if (imu.begin(addrs[i], Wire)) {
-            Wire.setClock(400000);
+            Wire.setClock(100000);
+            delay(50);
 #if IMU_USE_GAME_ROTATION_VECTOR
-            imu.enableGameRotationVector(10);       // 100 Hz, no magnetometer
+            imu.enableGameRotationVector(20);       // 50 Hz, no magnetometer
 #else
-            imu.enableRotationVector(10);
+            imu.enableRotationVector(20);           // 50 Hz, full fusion
 #endif
-            imu.enableGyro(10);
-            imu.enableAccelerometer(10);
+            delay(50);
+            imu.enableGyro(20);
+            delay(50);
+            imu.enableAccelerometer(20);
+            delay(50);
             return true;
         }
     }
@@ -257,9 +260,14 @@ void loop() {
     }
     if ((uint32_t)(now - t_arm) >= 20) { t_arm = now; armStep(); }
 
-    // 4. IMU: poll the sensor hub every pass, send the latest sample at 100 Hz.
+    // 4. IMU: drain sensor hub reports every pass, send the latest sample at 100 Hz.
     //    Samples older than IMU_STALE_MS (hub hung, I2C broken) are NOT resent: 0x20 frames stop and the Pi sees the loss.
-    if (imu_ok && imu.dataAvailable()) { imu_have_data = true; imu_last_ms = now; }
+    if (imu_ok) {
+        while (imu.dataAvailable()) {
+            imu_have_data = true;
+            imu_last_ms = now;
+        }
+    }
     bool imu_fresh = imu_have_data && (uint32_t)(now - imu_last_ms) <= IMU_STALE_MS;
     if (imu_ok && imu_fresh && (uint32_t)(now - t_imu) >= 10) {
         ImuPacket p = { imu.getQuatReal(), imu.getQuatI(), imu.getQuatJ(), imu.getQuatK(),
