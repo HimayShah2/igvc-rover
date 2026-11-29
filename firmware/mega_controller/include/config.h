@@ -43,9 +43,7 @@
 // --- BNO085 on I2C (SDA 20, SCL 21). Address 0x4A, alternate 0x4B; both are tried at start. ---
 #define BNO_ADDR_PRIMARY   0x4A
 #define BNO_ADDR_ALTERNATE 0x4B
-#ifndef IMU_USE_GAME_ROTATION_VECTOR
-#define IMU_USE_GAME_ROTATION_VECTOR 1  // gyro+accel only, avoids motor/steel magnetic interference
-#endif
+#define IMU_USE_GAME_ROTATION_VECTOR 0  // 0 = standard rotation vector (with mag / fusion)
 
 // ============ KINEMATICS / MOTOR MODEL ============
 // TRACK_WIDTH and WHEEL_RADIUS come from src/igvc_description/config/robot_geometry.yaml (single geometry file):
