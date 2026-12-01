@@ -278,6 +278,5 @@ The older `tools/validation/stage_*.py` and `verify_*_suite.py` scripts are from
 
 ## 10. License and maintainers
 
-- **Competition**: GUJCOST Robofest 6.0, IGVC Senior Category
 - **Author & Maintainer**: Himay Shah (Nirma University)
 - **License**: MIT License
