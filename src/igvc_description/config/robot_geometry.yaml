@@ -1,10 +1,21 @@
-# Single source of the rover's geometry numbers (metres / radians). Edit HERE only.
-# Read by: urdf/rover.urdf.xacro (xacro.load_yaml), pose_estimator_node, slip_detector_node,
-# local_planner_node, simulated_esp32_bridge (as the DEFAULT of a ROS parameter; a parameter set
-# explicitly still wins) and the Mega firmware (run tools/geometry/gen_firmware_geometry.py to
-# regenerate firmware/mega_controller/include/geometry_gen.h). tests/test_geometry_consistency.py
-# checks every consumer against this file.
+# ROVER GEOMETRY: the ONE file for every size, shape, position and angle of the rover. Edit HERE only.
+#
+# Units: metres and radians, unless the key name says otherwise (_deg = degrees, _px = pixels, _nm = newton metres).
+# Frames (REP 103): base_link = x forward, y left, z up; base_link is at ground level under the chassis centre.
+#   arm_base_link = the arm's mounting point on the deck (same axes as base_link).
+# How to use: measure on the real rover, edit the number, then
+#   source /opt/ros/jazzy/setup.bash && colcon build --symlink-install
+#   python3 tools/geometry/gen_firmware_geometry.py      (only after changing wheel_radius or track_width: Mega header)
+#   python3 -m pytest -q tests/test_geometry_consistency.py
+#
+# Read by: urdf/rover.urdf.xacro (xacro.load_yaml), and through igvc_description.geometry.geo() as the DEFAULT of a constant or of a
+# ROS parameter (a parameter set explicitly still wins) in pose_estimator_node, slip_detector_node, local_planner_node,
+# simulated_esp32_bridge, grasp_plan, task_state_machine_node, arm_view, camera_node, arm_ik_solver_node and arm_manipulator_node.
+# The Mega firmware gets wheel_radius and track_width from firmware/mega_controller/include/geometry_gen.h (generated).
+# tests/test_geometry_consistency.py checks every consumer against this file.
+# Every value is a plain number (no formulas). "was:" gives the formula the number came from before it moved here.
 robot_geometry:
+  # ---------------------------------------------------------------- chassis and wheels
   wheel_radius: 0.10        # 200 mm wheel diameter
   wheel_width: 0.08
   track_width: 0.653        # left-to-right wheel centre distance (PDF p.3)
@@ -14,6 +25,61 @@ robot_geometry:
   chassis_height: 0.25
   footprint_length: 0.954   # overall length (wheelbase + 2*wheel_radius), planner footprint
   footprint_width: 0.733    # overall width (track_width + wheel_width), planner footprint
+
+  # ---------------------------------------------------------------- sensor mounts (in base_link)
   lidar_x: 0.425            # lidar_link ahead of base_link (= chassis_length/2 + 0.05)
+  lidar_z: 0.15             # lidar_link height (was: wheel_radius + 0.05)
+  imu_x: 0.0                # imu_link (BNO085) position
+  imu_y: 0.0
+  imu_z: 0.20               # (was: wheel_radius + 0.10)
   camera_x: 0.325           # camera_link ahead of base_link (= chassis_length/2 - 0.05)
-  camera_pitch: 0.08        # rad
+  camera_z: 0.40            # camera_link height (was: chassis_height + wheel_radius + 0.05)
+  camera_pitch: 0.08        # rad, nose-down
+
+  # ---------------------------------------------------------------- camera intrinsics (sim: RPi Camera Module 3 Wide stub)
+  camera_width_px: 640
+  camera_height_px: 480
+  camera_hfov: 1.48         # rad, horizontal field of view (Gazebo camera sensor)
+  camera_focal_px: 350.5    # focal length in px (= camera_width_px/2 / tan(camera_hfov/2)); calibrate on the real camera
+
+  # ---------------------------------------------------------------- arm (4-DOF: waist yaw, shoulder, elbow, wrist pitch)
+  arm_base_x: 0.275         # arm_base_link ahead of base_link (was: chassis_length/2 - 0.10)
+  arm_base_z: 0.35          # arm_base_link height = deck top (was: chassis_height + wheel_radius)
+  arm_waist_z: 0.04         # waist joint above arm_base_link
+  arm_shoulder_z: 0.08      # shoulder joint above the waist joint (shoulder height h0 = arm_waist_z + arm_shoulder_z = 0.12)
+  arm_upper_arm_length: 0.15  # shoulder to elbow
+  arm_forearm_length: 0.14    # elbow to wrist
+  arm_wrist_to_grasp: 0.08    # wrist joint to the grasp centre between the fingers (IK only; not a URDF joint)
+  # joint limits (rad), angles measured UP from horizontal, zero = arm pointing forward
+  arm_waist_min: -1.57
+  arm_waist_max: 1.57
+  arm_shoulder_min: -0.78
+  arm_shoulder_max: 1.57
+  arm_elbow_min: -2.09
+  arm_elbow_max: 0.52
+  arm_wrist_min: -1.57
+  arm_wrist_max: 1.57
+  servo_effort_nm: 1.1      # MG996R torque limit of each arm joint (URDF effort, grasp torque check)
+  arm_stow_deg: [0.0, 75.0, -110.0, 35.0]   # stow pose [waist, shoulder, elbow, wrist] in DEGREES (above the camera view)
+
+  # ---------------------------------------------------------------- gripper fingers (3 fingers, 120 deg apart)
+  gripper_finger_radius: 0.025    # finger joint distance from the gripper axis
+  gripper_finger_z: 0.045         # finger joint height above the wrist joint
+  gripper_finger_length: 0.07
+  gripper_finger_width: 0.015
+  gripper_finger_thickness: 0.012
+  gripper_finger_offset: 0.025    # finger box centre, radially out from its joint
+  gripper_finger_min: -0.6        # rad
+  gripper_finger_max: 0.6
+  gripper_finger_effort_nm: 1.0
+
+  # ---------------------------------------------------------------- holding area on the deck (ASSUMED, in arm_base_link, z 0 = deck top)
+  holding_x: 0.03           # payload centre
+  holding_y: 0.16
+  holding_phi: -1.4         # rad, gripper pitch at the place
+  holding_clear_m: 0.008    # payload bottom above the deck at release
+
+  # ---------------------------------------------------------------- payload (NOT in any rulebook: sim red cylinder; measure the real one)
+  payload_radius: 0.035     # 7 cm diameter
+  payload_height: 0.12
+  payload_base_z: 0.33      # height of the surface the payload stands on (sim: pedestal top), above ground

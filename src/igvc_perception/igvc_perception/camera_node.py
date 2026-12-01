@@ -12,6 +12,11 @@ from igvc_msgs.msg import QRDetection, ArmFeedback
 from cv_bridge import CvBridge
 from igvc_perception.arm_view import (arm_points_base, project_base_point, arm_mask_polygon, point_in_polygon,  # noqa: F401
                                        rect_touches_polys, payload_visibility)
+try:
+    from igvc_description.geometry import geo
+except ImportError:  # geometry yaml package not installed: keep the built-in defaults
+    def geo(name, default, logger=None):
+        return default
 
 try:
     import cv2
@@ -81,7 +86,8 @@ class StabilityTracker:
 # Payload modes and arm mask (pure functions, no ROS).
 # IDLE = cheap coarse payload check (small image, 1 frame in N); ARMED = full-resolution check with the gates, while the planner is paused.
 # ---------------------------------------------------------------------------------------------------------------------
-ARM_STOWED = (0.0, math.radians(75.0), math.radians(-110.0), math.radians(35.0))   # arm_manipulator_node POSTURE_HOME
+ARM_STOWED = tuple(math.radians(a) for a in geo('arm_stow_deg', [0.0, 75.0, -110.0, 35.0]))   # arm_manipulator_node POSTURE_HOME (robot_geometry.yaml)
+CAMERA_HFOV = geo('camera_hfov', 1.48)   # rad, used only when camera_focal_length_px is not set
 
 
 def payload_mode(planner_paused):
@@ -139,25 +145,25 @@ class CameraPerceptionNode(Node):
         self.declare_parameter('enable_consensus_filter', True)
         self.declare_parameter('consensus_window_size', 5)
         self.declare_parameter('enable_homography_warp', True)
-        self.declare_parameter('camera_focal_length_px', 350.5)  # 640px @ hfov=1.48 rad
+        self.declare_parameter('camera_focal_length_px', geo('camera_focal_px', 350.5))  # 640px @ hfov=1.48 rad
         # Payload (grasp target). Size and colour are NOT in any rulebook document: sim assumes a 0.12 m tall red cylinder.
         # Hue ranges are OpenCV HSV (H 0-179), flat list [h_lo, h_hi, ...]; red wraps round 0, so it needs two ranges.
-        self.declare_parameter('payload_height_m', 0.12)
+        self.declare_parameter('payload_height_m', geo('payload_height', 0.12))
         self.declare_parameter('payload_min_area_px', 600)     # px^2 of the colour blob: small enough to see the payload from ~1.2 m
-        self.declare_parameter('payload_radius_m', 0.035)      # the bottom edge seen is the NEAR side: add this to reach the axis
-        self.declare_parameter('payload_base_z_m', 0.33)       # height of the surface the payload stands on (sim: pedestal top)
+        self.declare_parameter('payload_radius_m', geo('payload_radius', 0.035))      # the bottom edge seen is the NEAR side: add this to reach the axis
+        self.declare_parameter('payload_base_z_m', geo('payload_base_z', 0.33))       # height of the surface the payload stands on (sim: pedestal top)
         self.declare_parameter('payload_hue_ranges', [0, 5, 170, 179, 35, 85])     # red (two ranges) and neon green
         self.declare_parameter('payload_min_sat', 130)
         self.declare_parameter('payload_min_val', 12)
-        self.declare_parameter('camera_x_m', 0.325)            # camera_link x in base_link (URDF: chassis_length/2 - 0.05)
-        self.declare_parameter('camera_z_m', 0.40)             # camera_link z in base_link
-        self.declare_parameter('camera_pitch_rad', 0.08)       # nose-down pitch
-        self.declare_parameter('arm_base_x_m', 0.275)          # arm_base_link in base_link
-        self.declare_parameter('arm_base_z_m', 0.35)
+        self.declare_parameter('camera_x_m', geo('camera_x', 0.325))            # camera_link x in base_link (URDF: chassis_length/2 - 0.05)
+        self.declare_parameter('camera_z_m', geo('camera_z', 0.40))             # camera_link z in base_link
+        self.declare_parameter('camera_pitch_rad', geo('camera_pitch', 0.08))       # nose-down pitch
+        self.declare_parameter('arm_base_x_m', geo('arm_base_x', 0.275))          # arm_base_link in base_link
+        self.declare_parameter('arm_base_z_m', geo('arm_base_z', 0.35))
         # Grasp gates: a colour blob is published on /payload_target only when it also has the payload's size and holds still.
         # Defaults = the SIM payload (red 7 cm x 12 cm cylinder). The real payload size must be set by the owner.
-        self.declare_parameter('grasp_object_width_m', 0.07)
-        self.declare_parameter('grasp_object_height_m', 0.12)
+        self.declare_parameter('grasp_object_width_m', 2 * geo('payload_radius', 0.035))   # payload diameter
+        self.declare_parameter('grasp_object_height_m', geo('payload_height', 0.12))
         self.declare_parameter('grasp_size_tol', 0.30)         # relative tolerance on width and on height
         # Real gripper opening is NOT known. OWNER MUST SET IT from the built gripper. 0.0 = not set: the check is skipped.
         # SIMULATION TEST VALUE ONLY (2026-11-28), not the real gripper: the real opening is still unknown (owner to measure).
@@ -1020,7 +1026,7 @@ class CameraPerceptionNode(Node):
 
     def _cam_params(self, width, height):
         gp = self.get_parameter
-        fx = float(self.focal_length) if self.focal_length > 1.0 else (width / 2.0) / math.tan(1.48 / 2.0)
+        fx = float(self.focal_length) if self.focal_length > 1.0 else (width / 2.0) / math.tan(CAMERA_HFOV / 2.0)
         return {'fx': fx, 'cx': width / 2.0, 'cy': height / 2.0, 'pitch': float(gp('camera_pitch_rad').value),
                 'cam_pos': (float(gp('camera_x_m').value), 0.0, float(gp('camera_z_m').value)),
                 'arm_base': (float(gp('arm_base_x_m').value), 0.0, float(gp('arm_base_z_m').value)),
@@ -1035,7 +1041,7 @@ class CameraPerceptionNode(Node):
         LIMIT: the range, and so the physical size, rests on the ASSUMED pedestal height (payload_base_z_m) and payload_radius_m.
         A wrong assumption scales range and size together; the z of the result is the assumed centre height, not a measurement."""
         # scale < 1: the image is the full image shrunk by `scale`; fx scales with it and the centre stays at the middle of the small image
-        fx = float(self.focal_length) * scale if self.focal_length > 1.0 else (img_w / 2.0) / math.tan(1.48 / 2.0)
+        fx = float(self.focal_length) * scale if self.focal_length > 1.0 else (img_w / 2.0) / math.tan(CAMERA_HFOV / 2.0)
         H = float(self.get_parameter('payload_height_m').value)
         base_z = float(self.get_parameter('payload_base_z_m').value)
         cam_z = float(self.get_parameter('camera_z_m').value)
@@ -1073,7 +1079,7 @@ class CameraPerceptionNode(Node):
 
     def _estimate_sign_distance(self, phys_height_m: float, px_h: int, norm_x: float, img_w: int):
         """Estimate forward distance (m) and lateral offset (m) using pinhole camera geometry."""
-        fx = float(self.focal_length) if self.focal_length > 1.0 else (img_w / 2.0) / math.tan(1.48 / 2.0)
+        fx = float(self.focal_length) if self.focal_length > 1.0 else (img_w / 2.0) / math.tan(CAMERA_HFOV / 2.0)
         dist_m = (phys_height_m * fx) / max(float(px_h), 1.0)
         lat_m = -float(norm_x) * dist_m * (img_w / (2.0 * fx))
         return round(dist_m, 3), round(lat_m, 3)

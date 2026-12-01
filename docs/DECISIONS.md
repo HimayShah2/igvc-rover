@@ -12,7 +12,7 @@ Where a decision is in a commit, the commit hash is given. Status and numbers: [
 |---|---|---|---|
 | 2026-11-19 | **Raspberry Pi 5 (16 GB)**, not the Jetson Orin Nano from the report | The Pi 5 is what the team owns | Final. No CUDA/TensorRT anywhere; vision on CPU (optional Hailo-8L). |
 | 2026-11-19 | **Ubuntu 24.04 + ROS 2 Jazzy + Gazebo Harmonic**, not 22.04/Humble | Matches the Pi 5 image; Humble packages do not fit | Final. Python 3.12, no `distutils`, `ament_python`. |
-| 2026-11-19 | Wheel radius **0.10 m** (report said 0.075 m) | Measured/planned wheels are 200 mm | Kept; the mech team can change it in ONE file, `src/igvc_bringup/config/robot_geometry.yaml` (73667b6). `tests/test_geometry_consistency.py` fails if files disagree. |
+| 2026-11-19 | Wheel radius **0.10 m** (report said 0.075 m) | Measured/planned wheels are 200 mm | Kept; the mech team can change it in ONE file, `src/igvc_description/config/robot_geometry.yaml` (73667b6). `tests/test_geometry_consistency.py` fails if files disagree. |
 | 2026-11-19 | **IMU is the only heading source**; wheels give distance only | Skid-steer wheels scrub in turns | Final. QR resets correct x, y only, never heading. |
 | 2026-11-28 | **No GPS** | 2-5 m GPS accuracy is useless in a ~40 m arena | Recommendation; open if the rules allow GPS. |
 

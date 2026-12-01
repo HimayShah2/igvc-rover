@@ -11,6 +11,14 @@
   <xacro:property name="wheel_width"    value="${geo['wheel_width']}"/>
   <xacro:property name="track_width"    value="${geo['track_width']}"/>  <!-- + wheel_width = overall width -->
   <xacro:property name="wheelbase"      value="${geo['wheelbase']}"/>    <!-- + 2*wheel_radius = overall length -->
+  <!-- arm and gripper (all from robot_geometry.yaml) -->
+  <xacro:property name="arm_waist_z"          value="${geo['arm_waist_z']}"/>
+  <xacro:property name="arm_shoulder_z"       value="${geo['arm_shoulder_z']}"/>
+  <xacro:property name="arm_upper_arm_length" value="${geo['arm_upper_arm_length']}"/>
+  <xacro:property name="arm_forearm_length"   value="${geo['arm_forearm_length']}"/>
+  <xacro:property name="servo_effort_nm"      value="${geo['servo_effort_nm']}"/>
+  <xacro:property name="finger_length"        value="${geo['gripper_finger_length']}"/>
+  <xacro:property name="finger_offset"        value="${geo['gripper_finger_offset']}"/>
 
   <!-- BASE FOOTPRINT (Ground projection) -->
   <link name="base_footprint"/>
@@ -196,7 +204,7 @@
   <joint name="lidar_joint" type="fixed">
     <parent link="base_link"/>
     <child link="lidar_link"/>
-    <origin xyz="${geo['lidar_x']} 0.0 ${wheel_radius + 0.05}" rpy="0 0 0"/>
+    <origin xyz="${geo['lidar_x']} 0.0 ${geo['lidar_z']}" rpy="0 0 0"/>
   </joint>
 
   <!-- BNO085 IMU LINK (Center of chassis) -->
@@ -209,7 +217,7 @@
   <joint name="imu_joint" type="fixed">
     <parent link="base_link"/>
     <child link="imu_link"/>
-    <origin xyz="0.0 0.0 ${wheel_radius + 0.10}" rpy="0 0 0"/>
+    <origin xyz="${geo['imu_x']} ${geo['imu_y']} ${geo['imu_z']}" rpy="0 0 0"/>
   </joint>
 
   <!-- CHASSIS CAMERA LINK (Top plate, front, lateral center, forward-facing) -->
@@ -238,7 +246,7 @@
     <parent link="base_link"/>
     <child link="camera_link"/>
     <!-- Pitched 0.08 rad (~4.6 deg) downward so ground lane boundaries and elevated signs/QR are both in FoV -->
-    <origin xyz="${geo['camera_x']} 0.0 ${chassis_height + wheel_radius + 0.05}" rpy="0 ${geo['camera_pitch']} 0"/>
+    <origin xyz="${geo['camera_x']} 0.0 ${geo['camera_z']}" rpy="0 ${geo['camera_pitch']} 0"/>
   </joint>
 
   <!-- 4-DOF MANIPULATOR ARM (waist, shoulder, elbow, wrist + gripper) -->
@@ -266,14 +274,14 @@
   <joint name="arm_base_joint" type="fixed">
     <parent link="base_link"/>
     <child link="arm_base_link"/>
-    <origin xyz="${chassis_length/2 - 0.10} 0.0 ${chassis_height + wheel_radius}" rpy="0 0 0"/>
+    <origin xyz="${geo['arm_base_x']} 0.0 ${geo['arm_base_z']}" rpy="0 0 0"/>
   </joint>
 
   <!-- Joint 1: Waist (Yaw) -->
   <link name="arm_link_1">
     <visual>
-      <origin xyz="0 0 0.02" rpy="0 0 0"/>
-      <geometry><cylinder radius="0.038" length="0.04"/></geometry>
+      <origin xyz="0 0 ${arm_waist_z/2}" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.038" length="${arm_waist_z}"/></geometry>
       <material name="dark_gray"/>
     </visual>
     <inertial>
@@ -284,67 +292,67 @@
   <joint name="arm_joint_1" type="revolute">
     <parent link="arm_base_link"/>
     <child link="arm_link_1"/>
-    <origin xyz="0 0 0.04" rpy="0 0 0"/>
+    <origin xyz="0 0 ${arm_waist_z}" rpy="0 0 0"/>
     <axis xyz="0 0 1"/>
-    <limit lower="-1.57" upper="1.57" effort="1.1" velocity="1.0"/>
+    <limit lower="${geo['arm_waist_min']}" upper="${geo['arm_waist_max']}" effort="${servo_effort_nm}" velocity="1.0"/>
   </joint>
 
   <!-- Joint 2: Shoulder (Pitch) -->
   <link name="arm_link_2">
     <visual>
-      <origin xyz="0 0 0.075" rpy="0 0 0"/>
+      <origin xyz="0 0 ${arm_upper_arm_length/2}" rpy="0 0 0"/>
       <geometry>
-        <cylinder radius="0.02" length="0.15"/>
+        <cylinder radius="0.02" length="${arm_upper_arm_length}"/>
       </geometry>
       <material name="silver"/>
     </visual>
     <collision>
-      <origin xyz="0 0 0.075" rpy="0 0 0"/>
+      <origin xyz="0 0 ${arm_upper_arm_length/2}" rpy="0 0 0"/>
       <geometry>
-        <cylinder radius="0.02" length="0.15"/>
+        <cylinder radius="0.02" length="${arm_upper_arm_length}"/>
       </geometry>
     </collision>
     <inertial>
       <mass value="0.12"/>
-      <origin xyz="0 0 0.075" rpy="0 0 0"/>
+      <origin xyz="0 0 ${arm_upper_arm_length/2}" rpy="0 0 0"/>
       <inertia ixx="0.001" ixy="0" ixz="0" iyy="0.001" iyz="0" izz="0.0005"/>
     </inertial>
   </link>
   <joint name="arm_joint_2" type="revolute">
     <parent link="arm_link_1"/>
     <child link="arm_link_2"/>
-    <origin xyz="0 0 0.08" rpy="0 ${pi/2} 0"/>  <!-- zero pose = arm pointing forward (horizontal); h0 = 0.04+0.08 = 0.12 m -->
+    <origin xyz="0 0 ${arm_shoulder_z}" rpy="0 ${pi/2} 0"/>  <!-- zero pose = arm pointing forward (horizontal); h0 = arm_waist_z + arm_shoulder_z -->
     <axis xyz="0 -1 0"/>                            <!-- positive = up from horizontal (matches arm_ik_solver_node) -->
-    <limit lower="-0.78" upper="1.57" effort="1.1" velocity="1.0"/>
+    <limit lower="${geo['arm_shoulder_min']}" upper="${geo['arm_shoulder_max']}" effort="${servo_effort_nm}" velocity="1.0"/>
   </joint>
 
   <!-- Joint 3: Elbow (Pitch) -->
   <link name="arm_link_3">
     <visual>
-      <origin xyz="0 0 0.07" rpy="0 0 0"/>
+      <origin xyz="0 0 ${arm_forearm_length/2}" rpy="0 0 0"/>
       <geometry>
-        <cylinder radius="0.018" length="0.14"/>
+        <cylinder radius="0.018" length="${arm_forearm_length}"/>
       </geometry>
       <material name="silver"/>
     </visual>
     <collision>
-      <origin xyz="0 0 0.07" rpy="0 0 0"/>
+      <origin xyz="0 0 ${arm_forearm_length/2}" rpy="0 0 0"/>
       <geometry>
-        <cylinder radius="0.018" length="0.14"/>
+        <cylinder radius="0.018" length="${arm_forearm_length}"/>
       </geometry>
     </collision>
     <inertial>
       <mass value="0.10"/>
-      <origin xyz="0 0 0.07" rpy="0 0 0"/>
+      <origin xyz="0 0 ${arm_forearm_length/2}" rpy="0 0 0"/>
       <inertia ixx="0.0008" ixy="0" ixz="0" iyy="0.0008" iyz="0" izz="0.0003"/>
     </inertial>
   </link>
   <joint name="arm_joint_3" type="revolute">
     <parent link="arm_link_2"/>
     <child link="arm_link_3"/>
-    <origin xyz="0 0 0.15" rpy="0 0 0"/>   <!-- upper arm L = 0.15 m (guide 8.1) -->
+    <origin xyz="0 0 ${arm_upper_arm_length}" rpy="0 0 0"/>   <!-- upper arm length (guide 8.1) -->
     <axis xyz="0 -1 0"/>
-    <limit lower="-2.09" upper="0.52" effort="1.1" velocity="1.0"/>
+    <limit lower="${geo['arm_elbow_min']}" upper="${geo['arm_elbow_max']}" effort="${servo_effort_nm}" velocity="1.0"/>
   </joint>
 
   <!-- Joint 4: Wrist (Pitch) & Gripper -->
@@ -373,39 +381,39 @@
   <joint name="arm_joint_4" type="revolute">
     <parent link="arm_link_3"/>
     <child link="gripper_link"/>
-    <origin xyz="0 0 0.14" rpy="0 0 0"/>   <!-- forearm L = 0.14 m -->
+    <origin xyz="0 0 ${arm_forearm_length}" rpy="0 0 0"/>   <!-- forearm length -->
     <axis xyz="0 -1 0"/>
-    <limit lower="-1.57" upper="1.57" effort="1.1" velocity="1.0"/>
+    <limit lower="${geo['arm_wrist_min']}" upper="${geo['arm_wrist_max']}" effort="${servo_effort_nm}" velocity="1.0"/>
   </joint>
 
   <!-- 3-FINGER ARTICULATED GRIPPER (MG996R Servo-Driven, 120 deg spacing) -->
   <xacro:macro name="gripper_finger" params="idx yaw_angle">
     <link name="gripper_finger_${idx}_link">
       <visual>
-        <origin xyz="0.025 0 0.035" rpy="0 0 0"/>
+        <origin xyz="${finger_offset} 0 ${finger_length/2}" rpy="0 0 0"/>
         <geometry>
-          <box size="0.012 0.015 0.07"/>
+          <box size="${geo['gripper_finger_thickness']} ${geo['gripper_finger_width']} ${finger_length}"/>
         </geometry>
         <material name="dark_gray"/>
       </visual>
       <collision>
-        <origin xyz="0.025 0 0.035" rpy="0 0 0"/>
+        <origin xyz="${finger_offset} 0 ${finger_length/2}" rpy="0 0 0"/>
         <geometry>
-          <box size="0.012 0.015 0.07"/>
+          <box size="${geo['gripper_finger_thickness']} ${geo['gripper_finger_width']} ${finger_length}"/>
         </geometry>
       </collision>
       <inertial>
         <mass value="0.015"/>
-        <origin xyz="0.025 0 0.035" rpy="0 0 0"/>
+        <origin xyz="${finger_offset} 0 ${finger_length/2}" rpy="0 0 0"/>
         <inertia ixx="0.00001" ixy="0" ixz="0" iyy="0.00001" iyz="0" izz="0.00001"/>
       </inertial>
     </link>
     <joint name="gripper_finger_${idx}_joint" type="revolute">
       <parent link="gripper_link"/>
       <child link="gripper_finger_${idx}_link"/>
-      <origin xyz="${0.025 * cos(yaw_angle)} ${0.025 * sin(yaw_angle)} 0.045" rpy="0 0 ${yaw_angle}"/>
+      <origin xyz="${geo['gripper_finger_radius'] * cos(yaw_angle)} ${geo['gripper_finger_radius'] * sin(yaw_angle)} ${geo['gripper_finger_z']}" rpy="0 0 ${yaw_angle}"/>
       <axis xyz="0 1 0"/>
-      <limit lower="-0.6" upper="0.6" effort="1.0" velocity="2.0"/>
+      <limit lower="${geo['gripper_finger_min']}" upper="${geo['gripper_finger_max']}" effort="${geo['gripper_finger_effort_nm']}" velocity="2.0"/>
     </joint>
     <gazebo reference="gripper_finger_${idx}_link">
       <mu1>1.5</mu1>
@@ -480,10 +488,10 @@
       <topic>camera/image_raw</topic>
       <camera>
         <!-- 102 deg diagonal FOV for Raspberry Pi Camera Module 3 Wide -->
-        <horizontal_fov>1.48</horizontal_fov>
+        <horizontal_fov>${geo['camera_hfov']}</horizontal_fov>
         <image>
-          <width>640</width>
-          <height>480</height>
+          <width>${geo['camera_width_px']}</width>
+          <height>${geo['camera_height_px']}</height>
           <format>R8G8B8</format>
         </image>
         <clip>
