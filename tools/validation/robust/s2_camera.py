@@ -193,9 +193,9 @@ def main() -> int:
         # Traffic signal red -> green -> amber across 1.6 m (0 deg), 3.2 m (+30 deg), and 4.8 m (+30 deg, clear of stop_sign)
         sm = TrafficSignalStateMachine(world="igvc_arena", env=sim.env)
         sig_views = [
-            ("1.6m, 0deg", _pose_view(26.875, 3.0, 1.6, 0.0)),
-            ("3.2m, +30deg", _pose_view(26.875, 3.0, 3.2, 30.0)),
-            ("4.8m, +30deg", _pose_view(26.875, 3.0, 4.8, 30.0)),
+            ("1.6m, 0deg", _pose_view(25.375, 3.0, 1.6, 0.0)),
+            ("3.2m, +30deg", _pose_view(25.375, 3.0, 3.2, 30.0)),
+            ("4.8m, +30deg", _pose_view(25.375, 3.0, 4.8, 30.0)),
         ]
         exp_sig = {
             "red": ("TRAFFIC_LIGHT_RED",),

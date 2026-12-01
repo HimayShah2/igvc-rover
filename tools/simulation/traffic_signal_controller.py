@@ -19,11 +19,11 @@ SIGNAL_SEQUENCE: Tuple[str, ...] = ("red", "green", "amber")
 
 # Model names, world coordinates, and vertical lens slots matching igvc_arena.sdf
 SIGNAL_MODELS: Dict[str, Tuple[str, float, float, float]] = {
-    "red": ("traffic_signal_light_red", 26.875, 3.0, 0.84),
-    "amber": ("traffic_signal_light_amber", 26.875, 3.0, 0.68),
-    "green": ("traffic_signal_light_green", 26.875, 3.0, 0.52),
+    "red": ("traffic_signal_light_red", 25.375, 3.0, 0.84),
+    "amber": ("traffic_signal_light_amber", 25.375, 3.0, 0.68),
+    "green": ("traffic_signal_light_green", 25.375, 3.0, 0.52),
 }
-HIDDEN_X = 27.00  # Concealed inside 0.22 m dark housing centered at x=27.0
+HIDDEN_X = 25.50  # Concealed inside 0.22 m dark housing centered at x=25.5
 LENS_QY = 0.7071068  # +pi/2 pitch so cylinder face points along -X
 LENS_QW = 0.7071068
 
