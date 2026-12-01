@@ -58,14 +58,7 @@ def _make_qr_png(text: str, out_path: str):
 def _make_world(name: str, tex_rel: str) -> str:
     s = open(ARENA).read()
     s = s.replace("../textures/qr_branch_left.png", tex_rel, 1)
-    # Place signboard 0.05m in front (-X) of the 0.04m radius post and at z=0.80m (matches checkpoint QR height)
-    # Stock igvc_arena.sdf has <pose>0 0 0.5 0 1.57 0</pose> which places it inside the post & clipped above camera FoV.
-    s = s.replace("<pose>0 0 0.5 0 1.57 0</pose>", "<pose>-0.05 0 0.05 0 1.57 0</pose>", 1)
-    s = s.replace(
-        "<diffuse>1 1 1 1</diffuse>\n            <pbr><metal><albedo_map>",
-        "<diffuse>1 1 1 1</diffuse><emissive>0.18 0.18 0.18 1</emissive>\n            <pbr><metal><albedo_map>",
-        1,
-    )
+    # The board pose (0.05 m in front of the post, z 0.80 m) and its emissive are now in igvc_arena.sdf itself (2026-12-01).
     path = os.path.join(os.path.dirname(os.path.abspath(ARENA)), f"_variant_s2c_{re.sub(r'\\W+', '_', name)}.sdf")
     open(path, "w").write(s)
     return path

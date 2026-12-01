@@ -256,11 +256,13 @@
         <collision name="c"><geometry><cylinder><radius>0.04</radius><length>1.5</length></cylinder></geometry></collision>
         <visual name="v_post"><geometry><cylinder><radius>0.04</radius><length>1.5</length></cylinder></geometry><material><diffuse>0.8 0.8 0.8 1</diffuse></material></visual>
         <!-- Signboard Face with Real QR Texture -->
+        <!-- 0.05 m in front (-x) of the post, centre z 0.80 m (as the checkpoint QR boards). It was at z 1.25 m inside the post,
+             above the camera view, so S9 never read it (2026-12-01); S2c already used this pose in its own world copy. -->
         <visual name="v_sign">
-          <pose>0 0 0.5 0 1.57 0</pose>
+          <pose>-0.05 0 0.05 0 1.57 0</pose>
           <geometry><box><size>0.4 0.4 0.02</size></box></geometry>
           <material>
-            <diffuse>1 1 1 1</diffuse>
+            <diffuse>1 1 1 1</diffuse><emissive>0.18 0.18 0.18 1</emissive>
             <pbr><metal><albedo_map>../textures/qr_branch_left.png</albedo_map></metal></pbr>
           </material>
         </visual>
