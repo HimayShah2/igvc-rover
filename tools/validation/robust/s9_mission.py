@@ -14,14 +14,17 @@ Verdicts: PASS / FAIL / SKIPPED. SKIPPED only when the mission cannot run here a
 come up); a stage that never gets entered inside the timeout is a FAIL and the stuck state is named.
 Reported: state sequence with sim-time stamps, per-leg time, stages entered, min clearance, faults.
 
-Env: IGVC_TEST_DOMAIN / IGVC_GZ_PARTITION (harness), S9_LOGS=<dir>, ROBUST_RESULTS, S9_TIMEOUT_S, S9_CONTACT_CLR (default 0.02 m), S9_WORLD (arena variant SDF), S9_LAMP_OFFSET (s into the lamp cycle at start).
+Env: IGVC_TEST_DOMAIN / IGVC_GZ_PARTITION (harness), S9_LOGS=<dir>, ROBUST_RESULTS, S9_TIMEOUT_S, S9_CONTACT_CLR (default 0.02 m), S9_WORLD (arena variant SDF), S9_LAMP_OFFSET (s into the lamp cycle at start), S9_LANE_ESTIMATOR=1 (also start lane_estimator_node, so /lane_offset_v2 exists; off by default: the S9 stack has no lane estimator).
+Outputs next to s9_mission.json: trace.csv (10 Hz, whole run) and events.csv (state changes, waypoints, log lines, fault start/end); see s9_failure_report.py.
 """
-import math, os, re, subprocess, sys, tempfile, threading, time
+import csv, glob, math, os, re, subprocess, sys, tempfile, threading, time
 sys.path.insert(0, os.path.dirname(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'simulation'))
 import rclpy
 from rclpy.executors import SingleThreadedExecutor
-from geometry_msgs.msg import PoseStamped
+from geometry_msgs.msg import PoseStamped, PointStamped, Twist, Vector3
+from std_msgs.msg import Bool, Float32
+from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy, qos_profile_sensor_data
 from harness import Sim, write_result
 from common import Rc, clearance, rpy_of
 from traffic_signal_controller import TrafficSignalStateMachine
@@ -37,6 +40,13 @@ WP_RE = re.compile(r'\(\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*,\s*"([^"]+)"\s*\)')
 LOG_STATES = [('Rover localized', 'NAVIGATE'), ('Entering DECISION_ZONE', 'DECISION_ZONE'), ('Decision Zone Tag Scanned', 'DECISION_ZONE'), ('Entering PAYLOAD_GRASP', 'PAYLOAD_GRASP'),
               ('PRECISION PARKING', 'PARKING'), ('Dynamic obstacle detected', 'DYNAMIC_STOP'), ('Dynamic obstacle cleared', 'NAVIGATE'),
               ('Fully Completed', 'COMPLETED'), ('EMERGENCY', 'EMERGENCY_STOP')]
+# trace.csv / events.csv (10 Hz, whole run; no pass/fail logic reads them)
+TRACE_HZ = 10.0
+TRACE_COLS = ['t', 'gt_x', 'gt_y', 'gt_yaw', 'gt_roll', 'gt_pitch', 'est_x', 'est_y', 'est_yaw', 'pose_err', 'cmd_v', 'cmd_w', 'meas_v', 'clr', 'who',
+              'state', 'wp_name', 'wp_x', 'wp_y', 'speed_limit', 'lane_x', 'lane_y', 'lane_conf', 'planner_pause', 'estop', 'payload_x', 'payload_y', 'payload_z',
+              'payload_age', 'fault', 'contact']
+OTHER_LOG_PATTERNS = {'camera_node.log': r'QR|Sign|sign|lamp|Lamp|signal|Signal|payload|Payload|lock|lane|Lane', 'checkpoint_correction_node.log': r'.',
+                      'local_planner_node.log': r'escape|Escape|detour|Detour|stuck|pause|Pause|boundary|blocked|No safe|stop'}
 EVENT_PATTERNS = ['Traffic', 'Decision', 'decode', 'grasp', 'Grasp', 'Parking', 'parking', 'Reached:']
 NAV_RE = re.compile(r'Navigating to Waypoint \[(\d+)\]: (.*?) \((-?[\d.]+), (-?[\d.]+)\)')
 
@@ -137,7 +147,7 @@ def run_mission():
         return res
     log_dir = os.environ.get('S9_LOGS') or tempfile.mkdtemp(prefix='s9_logs_')
     os.makedirs(log_dir, exist_ok=True)
-    sim = Sim(stack=True, log_dir=log_dir, extra_nodes=[('igvc_planning', 'task_state_machine_node')],
+    sim = Sim(stack=True, log_dir=log_dir, extra_nodes=[('igvc_planning', 'task_state_machine_node')] + ([('igvc_perception', 'lane_estimator_node')] if os.environ.get('S9_LANE_ESTIMATOR') == '1' else []),
               world_file=os.environ.get('S9_WORLD') or None,        # S9_WORLD: an arena variant (s9_envs.py); unset = igvc_arena.sdf
               node_params={'local_planner_node': ['traversable_zones:=[17.3,-3.2,23.8,-1.8]']})   # same climbable-ramp declaration as S1
     lamp = None
@@ -160,13 +170,41 @@ def run_mission():
             xy = (round(m.pose.position.x, 2), round(m.pose.position.y, 2))
             if last_wp[0] != xy: last_wp[0] = xy; wp_changes.append((n.sim_now() - t0, xy[0], xy[1]))
         n.create_subscription(PoseStamped, '/target_waypoint', wp_cb, 10)
+        lat = {}            # latest message per topic: name -> (sim_time_of_arrival, value); count per topic in seen
+        seen = {k: 0 for k in ('cmd_vel', 'speed_limit', 'lane_offset_v2', 'planner_pause', 'estop', 'payload_target', 'pose')}
+        def keep(name, fn):
+            def cb(m):
+                seen[name] += 1; lat[name] = (n.sim_now(), fn(m))
+            return cb
+        latched = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        n.create_subscription(Twist, '/cmd_vel', keep('cmd_vel', lambda m: (m.linear.x, m.angular.z)), qos_profile_sensor_data)
+        n.create_subscription(Float32, '/speed_limit', keep('speed_limit', lambda m: m.data), latched)
+        n.create_subscription(Vector3, '/lane_offset_v2', keep('lane_offset_v2', lambda m: (m.x, m.y, m.z)), qos_profile_sensor_data)
+        n.create_subscription(Bool, '/planner_pause', keep('planner_pause', lambda m: int(m.data)), latched)
+        n.create_subscription(Bool, '/estop', keep('estop', lambda m: int(m.data)), qos_profile_sensor_data)
+        n.create_subscription(PointStamped, '/payload_target', keep('payload_target', lambda m: (m.point.x, m.point.y, m.point.z)), qos_profile_sensor_data)
+        rows, evs, other_tails, last_row_t, fault_on = [], [], {}, [-1e9], [False]
+        last_glob = [0.0]
         reached = []        # (sim_t, desc)
         state = 'INIT'; seq.append((0.0, 'INIT'))
         tr = []; t0 = n.sim_now(); w0 = time.time(); last_idx = None
         while n.sim_now() - t0 < timeout_s and time.time() - w0 < timeout_s * 6 + 60 and state != 'COMPLETED':
             rclpy.spin_once(n, timeout_sec=0.04)
             now = n.sim_now() - t0
+            p0 = n.rover()
+            ex, ey = (round(p0[0], 2), round(p0[1], 2)) if p0 else ('', '')
+            if time.time() - last_glob[0] > 2.0:
+                last_glob[0] = time.time()
+                for pth in glob.glob(os.path.join(log_dir, '*.log')):
+                    b = os.path.basename(pth)
+                    if b in OTHER_LOG_PATTERNS and b not in other_tails:
+                        other_tails[b] = LogTail(pth)
+            for b, tl in other_tails.items():
+                for ln in tl.new_lines():
+                    if re.search(OTHER_LOG_PATTERNS[b], ln) and len(evs) < 6000:
+                        evs.append((round(now, 2), b[:-4], ln.strip()[-200:], ex, ey))
             for ln in tail.new_lines():
+                if len(evs) < 6000: evs.append((round(now, 2), 'task_state_machine_node', ln.strip()[-200:], ex, ey))
                 new = None
                 for pat, st in LOG_STATES:
                     if pat in ln: new = st; break
@@ -176,9 +214,11 @@ def run_mission():
                     if idx != last_idx:
                         last_idx = idx; legs.append((now, idx, m.group(2)))
                         if new is None: new = 'NAVIGATE'
-                if 'Reached:' in ln: reached.append((now, ln.split('Reached:', 1)[1].strip()))
+                if 'Reached:' in ln:
+                    reached.append((now, ln.split('Reached:', 1)[1].strip())); evs.append((round(now, 2), 'waypoint', 'Reached: ' + ln.split('Reached:', 1)[1].strip(), ex, ey))
                 if any(p in ln for p in EVENT_PATTERNS) and 'Navigating to Waypoint' not in ln: events.append((round(now, 1), ln.strip()[-110:]))
-                if new and new != state: state = new; seq.append((now, state))
+                if new and new != state:
+                    evs.append((round(now, 2), 'state', f'{state} -> {new}', ex, ey)); state = new; seq.append((now, state))
             p = n.rover()
             if p is None: continue
             cl, who = clearance((p[0], p[1], p[3]), n.obstacles, n.dyn_circle())
@@ -186,9 +226,45 @@ def run_mission():
             e = n.est
             pe = (e.pose.position.x - p[0], e.pose.position.y - p[1]) if e is not None else None   # estimator /pose minus ground truth
             tr.append(dict(t=now, x=p[0], y=p[1], yaw=p[3], clr=cl, who=who, roll=roll, pitch=pitch, pe=pe))
+            if now - last_row_t[0] >= 1.0 / TRACE_HZ - 1e-6:
+                last_row_t[0] = now
+                k = len(rows) - 1
+                while k > 0 and now - rows[k][0] < 0.5: k -= 1
+                if k >= 0 and now - rows[k][0] > 0.2:
+                    mv = math.hypot(p[0] - rows[k][1], p[1] - rows[k][2]) / (now - rows[k][0])
+                else:
+                    mv = 0.0
+                def g(name, i=None):
+                    v = lat.get(name)
+                    if v is None: return ''
+                    return v[1] if i is None else v[1][i]
+                pl = lat.get('payload_target')
+                fault = int(cl < CONTACT_CLR and mv > MOVING); contact = int(cl < CONTACT_CLR)
+                if fault != fault_on[0] and len(evs) < 6000:
+                    evs.append((round(now, 2), 'fault', 'fault start' if fault else 'fault end', round(p[0], 2), round(p[1], 2)))
+                fault_on[0] = bool(fault)
+                wpn = legs[-1][2] if legs else ''
+                rows.append((now, p[0], p[1], p[3], roll, pitch, e.pose.position.x if e is not None else '', e.pose.position.y if e is not None else '',
+                             (2 * math.atan2(e.pose.orientation.z, e.pose.orientation.w)) if e is not None else '', math.hypot(*pe) if pe else '',
+                             g('cmd_vel', 0), g('cmd_vel', 1), mv, min(cl, 9.99), who, state, wpn, last_wp[0][0] if last_wp[0] else '', last_wp[0][1] if last_wp[0] else '',
+                             g('speed_limit'), g('lane_offset_v2', 0), g('lane_offset_v2', 1), g('lane_offset_v2', 2), g('planner_pause'), g('estop'),
+                             g('payload_target', 0), g('payload_target', 1), g('payload_target', 2), (now - pl[0]) if pl else '', fault, contact))
         for ln in tail.new_lines():            # last flush
             if 'Fully Completed' in ln and state != 'COMPLETED': state = 'COMPLETED'; seq.append((n.sim_now() - t0, state))
         duration = n.sim_now() - t0
+        out_dir = os.environ.get('ROBUST_RESULTS', os.path.join(os.path.dirname(__file__), 'results'))
+        os.makedirs(out_dir, exist_ok=True)
+        try:
+            with open(os.path.join(out_dir, 'trace.csv'), 'w', newline='') as f:
+                w = csv.writer(f); w.writerow(TRACE_COLS)
+                for r in rows: w.writerow([f'{v:.4f}' if isinstance(v, float) else v for v in r])
+            with open(os.path.join(out_dir, 'events.csv'), 'w', newline='') as f:
+                w = csv.writer(f); w.writerow(['t', 'source', 'text', 'x', 'y'])
+                for r in sorted(evs, key=lambda q: q[0]): w.writerow(r)
+        except OSError as ex_:
+            res['trace_error'] = str(ex_)
+        seen['pose'] = int(e is not None)
+        res.update(trace_rows=len(rows), trace_hz=TRACE_HZ, topics_seen=dict(seen), events_rows=len(evs))
         faults = rammed = 0; j = 0
         for i in range(len(tr)):
             while j < i and tr[i]['t'] - tr[j]['t'] > 0.5: j += 1
