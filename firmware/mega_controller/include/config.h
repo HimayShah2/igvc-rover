@@ -49,6 +49,20 @@
 #define IMU_REINIT_MS        500    // no BNO085 report for this long (or an I2C timeout): restart the bus and the sensor
 #define IMU_REINIT_PERIOD_MS 1000   // at most one restart per this period (imuStart() blocks for some 100 ms)
 
+// --- MicoAir MTF-02P optical flow + ToF on USART1 (Serial1: TX1 = pin 18, RX1 = pin 19) ---
+// Pins 14-19 (USART3/2/1) are unused by the rest of this firmware; Serial0 (pins 0/1) is the USB link to the Pi. Only RX1 (pin 19) is
+// needed. The sensor TX is 3.3 V logic (UNVERIFIED: check the MTF-02P datasheet): it must go through a level shifter (or at least a
+// divider) into the 5 V Mega RX1. Do not connect the Mega TX1 (5 V) to the sensor RX without a shifter either.
+#ifndef MICOLINK_ENABLE
+#define MICOLINK_ENABLE 1
+#endif
+// TODO-bench: UNVERIFIED baud rate. The MicoLink page does not state it; 115200 is a guess. Read the MTF-02P datasheet or scope the TX line.
+#ifndef MICOLINK_BAUD
+#define MICOLINK_BAUD 115200
+#endif
+#define MICOLINK_FWD_MIN_MS 40   // forward at most one 0x04 frame per 40 ms (25 Hz, 16 B each = 400 B/s on the Pi link)
+#define MICOLINK_STALE_MS   500  // informational: the Pi sees the loss as missing 0x04 frames
+
 // ============ KINEMATICS / MOTOR MODEL ============
 // TRACK_WIDTH and WHEEL_RADIUS come from src/igvc_description/config/robot_geometry.yaml (single geometry file):
 // edit the yaml, then run tools/geometry/gen_firmware_geometry.py to regenerate geometry_gen.h.
@@ -64,6 +78,7 @@ const float V_FULL_DUTY_M_S = (60.0f / 60.0f) * 2.0f * PI * WHEEL_RADIUS;  // 0.
 #define MSG_ENCODER_STATE   0x01
 #define MSG_ARM_FEEDBACK    0x02
 #define MSG_BATTERY         0x03
+#define MSG_FLOW            0x04   // Mega -> Pi, LEN 12: MTF-02P optical flow + ToF (see micolink.h FlowPacket)
 #define MSG_CMD_VEL         0x10
 #define MSG_ARM_CMD         0x11
 #define MSG_ESTOP_SW        0x12   // Pi -> Mega, LEN 1: 1 = latch software E-stop, 0 = clear (ignored while the pin is active)

@@ -3,12 +3,15 @@ import struct
 import serial
 from serial import SerialException
 import rclpy
+from rclpy.exceptions import ParameterUninitializedException
+from rclpy.parameter import Parameter
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
-from geometry_msgs.msg import Twist
+from geometry_msgs.msg import Twist, Vector3Stamped
 from sensor_msgs.msg import Imu
 from std_msgs.msg import Bool, Float32
 from igvc_msgs.msg import EncoderState, ArmCommand, ArmFeedback
+from igvc_control.micolink_flow import MSG_FLOW, FLOW_PAYLOAD_LEN, FlowConfig, decode_flow_payload, flow_to_vo
 
 START_BYTE = 0xAA
 MSG_ESTOP_SW = 0x12          # Pi -> Mega, LEN 1: 1 = latch software E-stop, 0 = clear
@@ -34,6 +37,8 @@ class SerialBridgeNode(Node):
     - Receives Message 0x02 from Arm ESP32 -> publishes /arm_feedback (10 Hz)
     - Receives Message 0x20 from IMU Bridge -> publishes /imu/data (100 Hz)
     - Receives Message 0x03 (battery voltage, `<f`) -> publishes /battery_voltage (5 Hz)
+    - Receives Message 0x04 (MTF-02P optical flow + ToF, 12 bytes) -> /vo_speed (Vector3Stamped, base_link) ONLY when
+      enable_flow_vo:=true (default false, so the sim flow sensor / visual_odometry_node stay the only /vo_speed publishers)
 
     single_port:=true is the Arduino Mega mode: ONE USB-Serial link carries every frame in both directions (frames are told
     apart by MSG_ID), `port` is that link. The three-port mode (motor/arm/imu ports) is kept for the retired ESP32 boards.
@@ -81,6 +86,26 @@ class SerialBridgeNode(Node):
             if self.enable_imu_serial else None
         )
         self.battery_pub = self.create_publisher(Float32, '/battery_voltage', 10)
+
+        # MTF-02P flow -> /vo_speed. Off by default. Axis map, signs, height offset and good flow_status values are UNVERIFIED bench items.
+        self.declare_parameter('enable_flow_vo', False)
+        self.declare_parameter('flow_height_offset_m', 0.0)
+        self.declare_parameter('flow_swap_axes', False)
+        self.declare_parameter('flow_sign_x', 1.0)
+        self.declare_parameter('flow_sign_y', 1.0)
+        self.declare_parameter('flow_good_status', Parameter.Type.INTEGER_ARRAY)   # not set = accept every flow_status (TODO bench)
+        self.flow_enabled = bool(self.get_parameter('enable_flow_vo').value)
+        try:
+            good = self.get_parameter('flow_good_status').value
+        except ParameterUninitializedException:
+            good = None
+        self.flow_cfg = FlowConfig(
+            height_offset_m=float(self.get_parameter('flow_height_offset_m').value),
+            swap_axes=bool(self.get_parameter('flow_swap_axes').value),
+            sign_x=float(self.get_parameter('flow_sign_x').value),
+            sign_y=float(self.get_parameter('flow_sign_y').value),
+            good_status=[int(g) for g in good] if good else [])
+        self.vo_pub = self.create_publisher(Vector3Stamped, '/vo_speed', 10) if self.flow_enabled else None
 
         # Subscribers
         self.cmd_sub = self.create_subscription(Twist, '/cmd_vel', self.cmd_vel_callback, 10)
@@ -298,6 +323,17 @@ class SerialBridgeNode(Node):
         imu_msg.linear_acceleration.z = az
         self.imu_pub.publish(imu_msg)
 
+    def _handle_flow(self, payload: bytes):
+        sample = decode_flow_payload(payload)
+        if sample is None:
+            return
+        vx, vy, q = flow_to_vo(sample, self.flow_cfg)
+        out = Vector3Stamped()
+        out.header.stamp = self.get_clock().now().to_msg()
+        out.header.frame_id = 'base_link'
+        out.vector.x, out.vector.y, out.vector.z = vx, vy, q
+        self.vo_pub.publish(out)
+
     def _dispatch(self, msg_id: int, length: int, payload: bytes):
         """Route one valid frame by MSG_ID and exact length. Unknown ids / lengths are dropped."""
         if msg_id == 0x01 and length == 29:
@@ -307,6 +343,8 @@ class SerialBridgeNode(Node):
         elif msg_id == 0x03 and length == 4:
             volts, = struct.unpack('<f', payload)
             self.battery_pub.publish(Float32(data=float(volts)))
+        elif msg_id == MSG_FLOW and length == FLOW_PAYLOAD_LEN and self.vo_pub is not None:
+            self._handle_flow(payload)
         elif msg_id == 0x20 and length == 40 and self.imu_pub is not None:
             self._handle_imu(payload)
 
