@@ -7,7 +7,7 @@ import rclpy
 from harness import Sim, write_result
 from common import Rc
 
-# name, start(x,y,yaw), goal(x,y), tol, max_lat_dev, extra
+# name, start(x,y,yaw[,z]), goal(x,y), tol, max_lat_dev   (z: spawn height, default 0.15 m; on the 0.36 m plateau use 0.51)
 CASES = [
  ('straight 5.8m',            (0, 0, 0),        (5.8, 0),     0.35, 1.2),
  ('straight, 20deg yaw start', (0, 0, 0.35),    (5.8, 0),     0.35, 1.2),
@@ -18,6 +18,8 @@ CASES = [
  ('narrow bridge',            (13.5, -2.5, 0),  (17.6, -2.5), 0.40, 0.45),
  ('ramp up/down',             (18.25, -2.5, 0), (23.5, -2.5), 0.45, 0.6),
  ('tunnel',                   (24.1, -2.6, 0),  (29.0, -2.6), 0.45, 0.45),
+ # S9 drives down the ramp straight into the tunnel (0.8 m gap): the scan plane is still rocking at the mouth (S9 2026-12-01 failure)
+ ('ramp exit into tunnel',    (21.0, -2.5, 0, 0.51), (29.0, -2.6), 0.45, 0.45),
  ('rough patch',              (29.5, -1.9, 0),  (33.5, -1.9), 0.45, 0.8),
  ('slick tile zone',          (29.5, -5.0, 0),  (33.5, -5.0), 0.45, 0.8),
  ('parking approach',         (39.5, -5.0, 0),  (42.0, -5.0), 0.30, 0.4),
@@ -29,10 +31,11 @@ def main():
     sim = Sim(stack=True, log_dir=os.environ.get('S1_LOGS'), node_params={'local_planner_node': ['traversable_zones:=[17.3,-3.2,23.8,-1.8]']}); rclpy.init(); res = []
     try:
         sim.start(); time.sleep(4); n = Rc(sim.gt); n.spin_for(2)
-        for name, (sx, sy, syaw), (gx, gy), tol, lat in CASES:
+        for name, start, (gx, gy), tol, lat in CASES:
+            sx, sy, syaw = start[:3]
             if only and not any(o in name for o in only): continue
             print(f'CASE_START {name} {time.time():.3f}', flush=True)
-            n.teleport(sx, sy, syaw); n.wait_sim(1.0)
+            n.teleport(sx, sy, syaw, *start[3:]); n.wait_sim(1.0)
             m = n.drive_to(gx, gy, timeout_s=90, tol=tol, line_from=(sx, sy))
             n.wait_sim(1.0)
             if os.environ.get('S1_TRACE'): e=n.est.pose.position if n.est else None; print('  trace(every 10s):', [(round(q['t']),round(q['x'],2),round(q['y'],2),round(q['yaw'],2)) for i,q in enumerate(n.last_trace) if i%max(1,len(n.last_trace)//18)==0], 'final /pose est:', (round(e.x,2),round(e.y,2)) if e else None)

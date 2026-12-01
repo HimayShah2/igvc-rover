@@ -33,7 +33,8 @@ MEAN_SPEED = 0.3
 EXPECTED_STAGES = ['NAVIGATE', 'DECISION_ZONE', 'PAYLOAD_GRASP', 'PARKING', 'COMPLETED']
 WP_RE = re.compile(r'\(\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*,\s*"([^"]+)"\s*\)')
 # (log substring, state). Order matters only for lines that carry several patterns (none do today).
-LOG_STATES = [('Rover localized', 'NAVIGATE'), ('Entering DECISION_ZONE', 'DECISION_ZONE'), ('Entering PAYLOAD_GRASP', 'PAYLOAD_GRASP'),
+# A QR read before CP4 applies the branch at once with no 'Entering DECISION_ZONE' line: the 'Tag Scanned' line marks the stage.
+LOG_STATES = [('Rover localized', 'NAVIGATE'), ('Entering DECISION_ZONE', 'DECISION_ZONE'), ('Decision Zone Tag Scanned', 'DECISION_ZONE'), ('Entering PAYLOAD_GRASP', 'PAYLOAD_GRASP'),
               ('PRECISION PARKING', 'PARKING'), ('Dynamic obstacle detected', 'DYNAMIC_STOP'), ('Dynamic obstacle cleared', 'NAVIGATE'),
               ('Fully Completed', 'COMPLETED'), ('EMERGENCY', 'EMERGENCY_STOP')]
 EVENT_PATTERNS = ['Traffic', 'Decision', 'decode', 'grasp', 'Grasp', 'Parking', 'parking', 'Reached:']

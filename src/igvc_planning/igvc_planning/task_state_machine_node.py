@@ -163,6 +163,9 @@ class TaskStateMachineNode(Node):
             (38.0, 0.0, "Rejoin Course"),
         ]
         self.branch_right_waypoints = [
+            # south of the traffic signal post (27.0, 3.0): the direct leg from CP4 passes between the signal and the
+            # signpost (28.0, 4.1), where the rover wedged (S9 2026-12-01). No 'Branch' in the name: that would use passed_x.
+            (26.0, 2.0, "Right Route Approach (south of the traffic signal)"),
             (29.0, 2.4, "Branch Right B Entry"),
             (37.0, 2.4, "Branch Right B"),
             (38.0, 0.0, "Rejoin Course"),
@@ -685,7 +688,7 @@ class TaskStateMachineNode(Node):
             tolerance = 1.0 if 'Branch' in desc else 0.35   # the bay's 0.08 m limit is enforced in the PARKING state
             passed_x = ('Branch' in desc and rx >= tx)
             head_on = True
-            if 'Bridge Entry' in desc or 'Tunnel Entry' in desc or 'Payload Approach' in desc or 'Parking Approach' in desc:       # entered head-on: turn on the spot to +x first (planner does it inside 0.30 m of the goal)
+            if 'Bridge Entry' in desc or 'Tunnel Entry' in desc or 'Payload Approach' in desc or 'Parking Approach' in desc or 'Decision Zone Entry' in desc:       # entered head-on (Decision Zone: face the -x-facing QR board on the signpost): turn on the spot to +x first (planner does it inside 0.30 m of the goal)
                 tolerance = 0.30
                 head_on = abs(math.atan2(math.sin(self._pose_yaw()), math.cos(self._pose_yaw()))) < 0.26
             if (dist < tolerance and head_on) or passed_x:
@@ -1029,7 +1032,7 @@ class TaskStateMachineNode(Node):
             wp.pose.position.x = float(x)
             wp.pose.position.y = float(y)
             wp.pose.orientation.w = 1.0
-            if 'Parking Bay' in desc or 'Bridge Entry' in desc or 'Tunnel Entry' in desc or 'Payload Approach' in desc or 'Parking Approach' in desc:                          # park aligned with the bay axis (+x): the planner turns on the spot at the goal
+            if 'Parking Bay' in desc or 'Bridge Entry' in desc or 'Tunnel Entry' in desc or 'Payload Approach' in desc or 'Parking Approach' in desc or 'Decision Zone Entry' in desc:                          # park aligned with the bay axis (+x): the planner turns on the spot at the goal
                 from geometry_msgs.msg import Vector3
                 hd = Vector3(); hd.x, hd.y, hd.z = float(x), float(y), 0.0
                 self.heading_pub.publish(hd)

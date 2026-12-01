@@ -177,7 +177,7 @@ class LocalPlannerNode(Node):
         self.evade_ghost = None            # last measured intruder track (x, y, vx, vy, r, t): predicted at constant velocity during the hold
         self.evade_last_t = -1e9           # last time a MEASURED intruder was seen
         self.unmeasured_ok_after = 0.0     # until this time an UNMEASURED track cannot start a stop (it already timed out once: a wall edge)
-        self.cl_hist = []                  # (t, wx, wy) of the nearest scan point straight ahead
+        self.cl_hist = []                  # (t, wx, wy, cx, cy): nearest scan point straight ahead + centroid of its cluster
         self.dyn_pad = 0.20                # m extra radius around a moving obstacle (prediction error)
 
         self.dt = 0.15
@@ -340,6 +340,7 @@ class LocalPlannerNode(Node):
                     self.dyn_tracks.append(dict(x=wx, y=wy, vx=0.0, vy=0.0, r=max(orad, 0.2), t=now, n=1, ns=0, vok=False, ref=(wx, wy, now)))
                 else:
                     if still:
+                        m0 = best.setdefault('m0', (wx, wy, now))   # first still sample: net displacement check below
                         rx0, ry0, rt0 = best['ref']
                         span = now - rt0
                         if span >= 0.4:                        # velocity from a 0.4 s+ baseline: centroid jitter / span stays small
@@ -349,13 +350,24 @@ class LocalPlannerNode(Node):
                                 vx, vy = vx * 2.0 / sp, vy * 2.0 / sp
                             if best['vok'] and math.hypot(vx - best['vx'], vy - best['vy']) > 0.25:
                                 best['vok'], best['ns'] = False, 1           # it turned round or changed speed: measure again
+                                best['m0'] = (wx, wy, now)
                             a = 0.5 if best['ns'] >= 1 else 1.0
                             best['vx'] += a * (vx - best['vx']); best['vy'] += a * (vy - best['vy'])
                             best['ns'] += 1
                             best['ref'] = (wx, wy, now)
-                            if best['ns'] >= 3:
+                            # Net displacement must agree with the velocity: a wall fragment whose centroid jitters between
+                            # neighbouring fragments gets 0.2 m/s from 0.4 s baselines but does not go anywhere (S1 tunnel 2026-12-01).
+                            mspan = now - m0[2]
+                            disp = math.hypot(wx - m0[0], wy - m0[1])
+                            sp_est = math.hypot(best['vx'], best['vy'])
+                            moved = disp >= max(self.VOK_MIN_DISP, self.VOK_DISP_FRAC * sp_est * mspan)
+                            if best['ns'] >= 3 and moved:
                                 best['vok'] = True
+                            elif best['vok'] and mspan >= 2.0 and not moved:
+                                best['vok'], best['ns'] = False, 1           # velocity not borne out by its position: unmeasured again
+                                best['m0'] = (wx, wy, now)
                     else:
+                        best.pop('m0', None)
                         best['ref'] = (wx, wy, now)             # moving rover: restart the baseline, keep the old velocity
                     best.update(x=wx, y=wy, r=max(orad, 0.2), t=now, n=best['n'] + 1)
             self.dyn_pending = None
@@ -367,7 +379,10 @@ class LocalPlannerNode(Node):
         dx, dy = tr['x'] - rx, tr['y'] - ry
         return (dx * c + dy * s, -dx * s + dy * c, tr['vx'] * c + tr['vy'] * s, -tr['vx'] * s + tr['vy'] * c)
 
+    VOK_MIN_DISP = 0.10      # m: a track must move this far (rover still) before its velocity counts
+    VOK_DISP_FRAC = 0.5      # net displacement >= this x speed x time since the first still sample
     EVADE_T = 10.0
+    PROBE_CLUSTER_R = 0.5    # m: scan points this close to the probe's nearest point form its cluster (centroid direction check)
     YIELD_STILL_S = 6.0      # s: a yield track that moved less than YIELD_STILL_M in this time is not a mover
     YIELD_STILL_M = 0.30     # m: a real mover at >= 0.10 m/s covers >= 0.6 m in 6 s
 
@@ -390,27 +405,32 @@ class LocalPlannerNode(Node):
         c, s_ = math.cos(yaw), math.sin(yaw)
         wx = rx + c * sel[k, 0] - s_ * sel[k, 1]
         wy = ry + s_ * sel[k, 0] + c * sel[k, 1]
+        awx = rx + c * P[:, 0] - s_ * P[:, 1]
+        awy = ry + s_ * P[:, 0] + c * P[:, 1]
+        near = (awx - wx) ** 2 + (awy - wy) ** 2 < self.PROBE_CLUSTER_R ** 2
+        cx, cy = (float(np.mean(awx[near])), float(np.mean(awy[near]))) if np.any(near) else (wx, wy)
         if self.cl_hist and math.hypot(wx - self.cl_hist[-1][1], wy - self.cl_hist[-1][2]) > 0.35:
             self.cl_hist = []                                       # a different object: start again
-        self.cl_hist = [h for h in self.cl_hist if now - h[0] <= 1.5] + [(now, wx, wy)]
-        t0, x0, y0 = self.cl_hist[0]
+        self.cl_hist = [h for h in self.cl_hist if now - h[0] <= 1.5] + [(now, wx, wy, cx, cy)]
+        t0, x0, y0, cx0, cy0 = self.cl_hist[0]
         span = now - t0
         if span < 1.0 or len(self.cl_hist) < 6:
             return
         # a real mover has LEFT its earlier position: the scan must show nothing there now. A wall (or tunnel edge) the nearest point
         # merely slid along is still there.
-        awx = rx + c * P[:, 0] - s_ * P[:, 1]
-        awy = ry + s_ * P[:, 0] + c * P[:, 1]
         if int(np.count_nonzero((awx - x0) ** 2 + (awy - y0) ** 2 < 0.15 ** 2)) >= 2:
-            return
-        vx, vy = (wx - x0) / span, (wy - y0) / span
-        sp = math.hypot(vx, vy)
-        if not 0.12 <= sp <= 1.0:
             return
         ux, uy = rx - wx, ry - wy
         un = math.hypot(ux, uy)
-        if un < 0.3 or (vx * ux + vy * uy) / (sp * un) < 0.8:
-            return                                                  # not coming at us
+        if un < 0.3:
+            return
+        # Both the nearest point AND the centroid of the points around it must come at us. A mover crossing the cone makes the
+        # nearest point slide along its surface towards the rover (a false head-on); its centroid moves sideways (S3 2026-12-01).
+        for qx, qy in ((wx - x0, wy - y0), (cx - cx0, cy - cy0)):
+            q = math.hypot(qx, qy) / span
+            if not 0.12 <= q <= 1.0 or (qx * ux + qy * uy) / (q * span * un) < 0.8:
+                return                                              # not coming at us
+        vx, vy = (cx - cx0) / span, (cy - cy0) / span
         ex, ey = (wx - rx) / un, (wy - ry) / un
         self.dyn_tracks.append(dict(x=wx + 0.25 * ex, y=wy + 0.25 * ey, vx=vx, vy=vy, r=0.25, t=now, n=10, ns=3, vok=True,
                                     ref=(wx, wy, now), syn=True))
@@ -430,7 +450,7 @@ class LocalPlannerNode(Node):
             px, py = rx - tr['x'], ry - tr['y']                  # mover -> rover
             t = max(0.0, min(self.EVADE_T, (px * tr['vx'] + py * tr['vy']) / sp2))
             if t > 0.0 and math.hypot(px - tr['vx'] * t, py - tr['vy'] * t) < reach + tr['r']:
-                self.evade_ghost = dict(x=tr['x'], y=tr['y'], vx=tr['vx'], vy=tr['vy'], r=tr['r'], t=tr['t'])
+                self.evade_ghost = dict(x=tr['x'], y=tr['y'], vx=tr['vx'], vy=tr['vy'], r=tr['r'], t=tr['t'], syn=bool(tr.get('syn')))
                 self.evade_last_t = now
                 return True
         return False
@@ -459,7 +479,13 @@ class LocalPlannerNode(Node):
         (blind, past the nose) never triggers a stop: keep going out of its way.
         YIELD -> GO: nothing seen for 1.5 s, or every mover has a measured velocity (rover standing still) and is outside the
         corridor and either moving away from it or too far from it to arrive before we have crossed."""
+        was_evading = self.evading
         self.evading = self._intruder(rx, ry, now) or self._ghost_active(rx, ry, yaw, now)
+        if self.evading != was_evading:
+            g = self.evade_ghost
+            self.get_logger().info('evade: ' + (f'mover at ({g["x"]:.2f},{g["y"]:.2f}) v=({g["vx"]:.2f},{g["vy"]:.2f}) '
+                                                f'{"closing probe" if g.get("syn") else "tracker"} -> get out of its way'
+                                                if self.evading and g else 'ended'))
         if self.evading:
             if self.yield_state != 'GO':
                 self.yield_state = 'GO'
@@ -1017,8 +1043,14 @@ class LocalPlannerNode(Node):
         if self.creep_t < now - 0.5:
             self.creep_ref = None
         self.rev_cycles = self.rev_cycles + 1 if v < 0.0 else 0
+        blk = ''
+        if v < 0.02 and obs.shape[0]:
+            front = obs[(obs[:, 0] > 0.0) & (obs[:, 0] < self.HALF_L + 2.0) & (np.abs(obs[:, 1]) < self.HALF_W + 0.15)]
+            if front.shape[0]:
+                p = front[np.argmin(front[:, 0])]
+                blk = f' block=({p[0]:.2f},{p[1]:.2f}) n_front={front.shape[0]}'      # nearest point in the straight-ahead strip (base frame)
         self.get_logger().info(
-            f'plan: goal_b=({goal_b[0]:.2f},{goal_b[1]:.2f}) n_obs={len(obs)} dyn={len(self.dyn_tracks)} nearest={self._nearest(obs):.2f} -> v={v:.2f} w={w:.2f} ok={ok} yaw_gain={self.yaw_gain:.2f} lane_shift={self.lane_shift:.2f}',
+            f'plan: goal_b=({goal_b[0]:.2f},{goal_b[1]:.2f}) n_obs={len(obs)} dyn={len(self.dyn_tracks)} nearest={self._nearest(obs):.2f} -> v={v:.2f} w={w:.2f} ok={ok} yaw_gain={self.yaw_gain:.2f} lane_shift={self.lane_shift:.2f}{blk}',
             throttle_duration_sec=3.0)
         if self.dyn_tracks:
             self.get_logger().info('DYN ' + ' | '.join(f"({t['x']:.2f},{t['y']:.2f}) v=({t['vx']:.2f},{t['vy']:.2f}) n={t['n']} vok={t['vok']} age={now - t['t']:.1f}" for t in self.dyn_tracks)
