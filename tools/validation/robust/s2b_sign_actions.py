@@ -314,9 +314,9 @@ def main() -> int:
 
         # 2. Traffic signal RED -> GREEN
         sm.set_state("red")
-        rc.teleport(24.5, 3.0, 0.0)
+        rc.teleport(23.0, 3.0, 0.0)
         rc.wait_sim(1.2)
-        fsm = _start_fsm(sim, rc, [[28.5, 3.8, "Past Signal"]])
+        fsm = _start_fsm(sim, rc, [[27.0, 3.8, "Past Signal"]])
         s_red = _sample_gt(rc, 4.0)
         red_disp = math.hypot(s_red[-1][1] - s_red[0][1], s_red[-1][2] - s_red[0][2]) if len(s_red) > 1 else 99.0
         sm.set_state("green")
@@ -335,9 +335,9 @@ def main() -> int:
         # 3. Traffic signal AMBER (slow to 0.20 m/s for 1.0s then stop until GREEN)
         speed_limits.clear()
         sm.set_state("amber")
-        rc.teleport(24.8, 3.0, 0.0)
+        rc.teleport(23.3, 3.0, 0.0)
         rc.wait_sim(1.2)
-        fsm = _start_fsm(sim, rc, [[28.5, 3.8, "Past Signal Amber"]])
+        fsm = _start_fsm(sim, rc, [[27.0, 3.8, "Past Signal Amber"]])
         s_amber = _sample_gt(rc, 8.0)
         hold_amber = _max_stopped_streak(s_amber)
         saw_slow_cap = any(abs(v - 0.20) < 0.02 for _, v in speed_limits)

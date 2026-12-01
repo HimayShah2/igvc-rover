@@ -13,6 +13,8 @@ from common import Rc
 
 ARENA = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'src', 'igvc_simulation', 'worlds', 'igvc_arena.sdf')
 # name: (centre x, centre y, direction rad, half length m)   -- lane half width 0.88 between tape/carpet edges
+# NOTE (2026-12-01): the model twotape_turn_right (the red/white diagonal) was removed from igvc_arena.sdf; the entry below no longer has tape in the world
+# (it is replaced by the generated course_tape_* legs, tools/sim/gen_course_tape.py). Drop it, or add new entries, before the next frame bank run.
 COURSES = {'carpet_straight': (3.0, 0.0, 0.0, 3.2), 'carpet_turn_left': (9.25, 1.6, 0.457, 3.7),
            'twotape_straight': (14.0, 3.2, 0.0, 1.6), 'twotape_turn_right': (17.0, 0.35, -1.086, 3.3)}
 SS, LATS, YAWS = (-0.9, 0.7), (-0.4, 0.0, 0.4), (-0.25, 0.0, 0.25)
