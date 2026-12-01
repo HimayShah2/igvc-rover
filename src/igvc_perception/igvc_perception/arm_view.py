@@ -1,11 +1,22 @@
 """Arm position in the camera image (pure functions, no ROS): forward kinematics of the 4-DOF arm from the measured joint angles,
 pinhole projection into the chassis camera, the image-plane mask of the arm links, and a visibility prediction for a point or
 the payload (visible / hidden by the arm / outside the image). Used by camera_node (arm mask) and task_state_machine_node
-(occlusion versus gone). Geometry = rover.urdf.xacro and arm_ik_solver_node (links 0.15 / 0.14 / 0.08 m, shoulder 0.12 m above arm_base_link)."""
+(occlusion versus gone). Geometry defaults come from src/igvc_description/config/robot_geometry.yaml (same numbers as rover.urdf.xacro
+and arm_ik_solver_node)."""
 import math
 
+try:
+    from igvc_description.geometry import geo
+except ImportError:  # geometry yaml package not installed: keep the built-in defaults
+    def geo(name, default, logger=None):
+        return default
 
-def arm_points_base(joint_positions, arm_base=(0.275, 0.0, 0.35), links=(0.15, 0.14, 0.08), h0=0.12):
+ARM_BASE = (geo('arm_base_x', 0.275), 0.0, geo('arm_base_z', 0.35))       # arm_base_link in base_link
+ARM_LINKS = (geo('arm_upper_arm_length', 0.15), geo('arm_forearm_length', 0.14), geo('arm_wrist_to_grasp', 0.08))
+ARM_H0 = round(geo('arm_waist_z', 0.04) + geo('arm_shoulder_z', 0.08), 9)  # shoulder above arm_base_link (0.12)
+
+
+def arm_points_base(joint_positions, arm_base=ARM_BASE, links=ARM_LINKS, h0=ARM_H0):
     """Forward kinematics of the 4-DOF arm, points in base_link: arm base, shoulder, elbow, wrist, grasp centre.
     Same convention as arm_ik_solver_node: q2 = upper-arm elevation, q2+q3 = forearm elevation, q2+q3+q4 = gripper elevation; q1 = yaw."""
     q1, q2, q3, q4 = [float(q) for q in joint_positions]
@@ -50,8 +61,8 @@ def arm_mask_polygon(joint_positions, cam_params):
     """Image-plane polygons (lists of (x, y)) covering the arm links, each link a segment grown by cam_params['pad_px'] on every side.
     cam_params: fx, cx, cy, cam_pos, pitch, pad_px; optional arm_base, links, h0. A link that starts behind the camera is clipped
     at 5 cm depth (it still covers the top of the image); a link wholly behind the camera is skipped."""
-    pts = arm_points_base(joint_positions, cam_params.get('arm_base', (0.275, 0.0, 0.35)),
-                          cam_params.get('links', (0.15, 0.14, 0.08)), cam_params.get('h0', 0.12))
+    pts = arm_points_base(joint_positions, cam_params.get('arm_base', ARM_BASE),
+                          cam_params.get('links', ARM_LINKS), cam_params.get('h0', ARM_H0))
     pad = float(cam_params.get('pad_px', 15))
     polys = []
     for p0, p1 in zip(pts[:-1], pts[1:]):

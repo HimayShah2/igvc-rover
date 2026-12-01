@@ -17,6 +17,7 @@ from igvc_msgs.srv import SolveIK
 from igvc_planning.grasp_plan import (PayloadTrack, range_sigma_m, approach_command, arm_to_world, world_to_arm, reach_poses,
                                       build_stages, ReachRunner, payload_gone, STOW, HOLDING_AREA)
 from igvc_perception.arm_view import payload_visibility
+from igvc_planning.grasp_plan import geo, ARM_BASE_X   # robot_geometry.yaml loader (falls back to the default without igvc_description)
 
 
 def grasp_location_ok(rover_xy, station_xy, station_radius_m, z_arm, base_z, height_m, arm_base_z, z_tol_m):
@@ -195,9 +196,9 @@ class TaskStateMachineNode(Node):
         self.arm_status = ''
         self.declare_parameter('grasp_use_vision', True)
         # Grasp gate 4 (size and stability gates 1-3 run in camera_node). Defaults = the SIM payload on its pedestal.
-        self.declare_parameter('payload_base_z_m', 0.33)        # pedestal top height (same meaning as the camera_node parameter)
-        self.declare_parameter('grasp_object_height_m', 0.12)
-        self.declare_parameter('arm_base_z_m', 0.35)            # arm_base_link height in base_link (same as camera_node)
+        self.declare_parameter('payload_base_z_m', geo('payload_base_z', 0.33))        # pedestal top height (same meaning as the camera_node parameter)
+        self.declare_parameter('grasp_object_height_m', geo('payload_height', 0.12))
+        self.declare_parameter('arm_base_z_m', geo('arm_base_z', 0.35))            # arm_base_link height in base_link (same as camera_node)
         self.declare_parameter('grasp_z_tol_m', 0.08)
         self.declare_parameter('grasp_station_radius_m', 2.0)
         # Early trigger: halt at a standoff when the camera has confirmed the payload, then arm the full pipeline
@@ -222,14 +223,14 @@ class TaskStateMachineNode(Node):
         self.declare_parameter('payload_gone_s', 2.5)       # predicted visible but not detected for this long = payload gone
         self.declare_parameter('arm_stow_at_start', True)   # send the arm to the stow pose at start (out of the camera view)
         # Camera geometry for the range error model and the arm mask prediction (same values as the camera_node parameters)
-        self.declare_parameter('camera_x_m', 0.325)
-        self.declare_parameter('camera_z_m', 0.40)
-        self.declare_parameter('camera_pitch_rad', 0.08)
-        self.declare_parameter('camera_focal_px', 350.5)
-        self.declare_parameter('camera_width_px', 640)
-        self.declare_parameter('camera_height_px', 480)
+        self.declare_parameter('camera_x_m', geo('camera_x', 0.325))
+        self.declare_parameter('camera_z_m', geo('camera_z', 0.40))
+        self.declare_parameter('camera_pitch_rad', geo('camera_pitch', 0.08))
+        self.declare_parameter('camera_focal_px', geo('camera_focal_px', 350.5))
+        self.declare_parameter('camera_width_px', geo('camera_width_px', 640))
+        self.declare_parameter('camera_height_px', geo('camera_height_px', 480))
         self.declare_parameter('arm_mask_pad_px', 15)
-        self.declare_parameter('payload_radius_m', 0.035)
+        self.declare_parameter('payload_radius_m', geo('payload_radius', 0.035))
         # ASSUMED holding area on the deck (see igvc_planning/grasp_plan.py): payload centre in arm_base_link, z = 0 is the deck top
         self.declare_parameter('holding_x_m', HOLDING_AREA['x'])
         self.declare_parameter('holding_y_m', HOLDING_AREA['y'])
@@ -338,8 +339,8 @@ class TaskStateMachineNode(Node):
             rover = self._rover_xyyaw()
             p = (msg.point.x, msg.point.y)
             world = arm_to_world(rover, p)
-            cam_w = arm_to_world(rover, (float(gp('camera_x_m').value) - 0.275, 0.0))
-            depth = math.hypot(p[0] + 0.275 - float(gp('camera_x_m').value), p[1])
+            cam_w = arm_to_world(rover, (float(gp('camera_x_m').value) - ARM_BASE_X, 0.0))
+            depth = math.hypot(p[0] + ARM_BASE_X - float(gp('camera_x_m').value), p[1])
             fx = float(gp('camera_focal_px').value)
             dz = float(gp('camera_z_m').value) - float(gp('payload_base_z_m').value)
             if self.track.add(now, world, cam_w, range_sigma_m(depth, fx, dz), max(0.005, depth / fx)):
@@ -354,13 +355,13 @@ class TaskStateMachineNode(Node):
         w, h = int(gp('camera_width_px').value), int(gp('camera_height_px').value)
         return {'fx': float(gp('camera_focal_px').value), 'cx': w / 2.0, 'cy': h / 2.0, 'pitch': float(gp('camera_pitch_rad').value),
                 'cam_pos': (float(gp('camera_x_m').value), 0.0, float(gp('camera_z_m').value)),
-                'arm_base': (0.275, 0.0, float(gp('arm_base_z_m').value)), 'pad_px': int(gp('arm_mask_pad_px').value)}
+                'arm_base': (ARM_BASE_X, 0.0, float(gp('arm_base_z_m').value)), 'pad_px': int(gp('arm_mask_pad_px').value)}
 
     def _predict_payload_view(self, est_arm_xy):
         """Where the camera should see the payload given the world-fixed estimate and the measured arm pose: 'visible', 'occluded' (by
         the arm mask) or 'out_of_view' (outside the image)."""
         gp = self.get_parameter
-        return payload_visibility((est_arm_xy[0] + 0.275, est_arm_xy[1]), self.arm_q, self._cam_params(),
+        return payload_visibility((est_arm_xy[0] + ARM_BASE_X, est_arm_xy[1]), self.arm_q, self._cam_params(),
                                   int(gp('camera_width_px').value), int(gp('camera_height_px').value),
                                   float(gp('payload_base_z_m').value), float(gp('grasp_object_height_m').value),
                                   float(gp('payload_radius_m').value))[0]

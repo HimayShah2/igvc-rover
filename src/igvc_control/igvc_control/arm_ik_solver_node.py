@@ -2,6 +2,11 @@ import math
 import rclpy
 from rclpy.node import Node
 from igvc_msgs.srv import SolveIK
+try:
+    from igvc_description.geometry import geo
+except ImportError:  # geometry yaml package not installed: keep the built-in defaults
+    def geo(name, default, logger=None):
+        return default
 
 
 class ArmIKSolverNode(Node):
@@ -24,10 +29,10 @@ class ArmIKSolverNode(Node):
         self.srv = self.create_service(SolveIK, '/solve_ik', self.solve_ik_callback)
 
         # Link lengths from report (meters)
-        self.declare_parameter('link_1', 0.15)  # Upper arm: shoulder-to-elbow (guide 8.1)
-        self.declare_parameter('link_2', 0.14)  # Forearm: elbow-to-wrist
-        self.declare_parameter('link_3', 0.08)  # Wrist-to-grasp-centre
-        self.declare_parameter('waist_height', 0.12)  # h0: shoulder height above arm_base_link (0.04 + 0.08 in URDF)
+        self.declare_parameter('link_1', geo('arm_upper_arm_length', 0.15))  # Upper arm: shoulder-to-elbow (guide 8.1)
+        self.declare_parameter('link_2', geo('arm_forearm_length', 0.14))  # Forearm: elbow-to-wrist
+        self.declare_parameter('link_3', geo('arm_wrist_to_grasp', 0.08))  # Wrist-to-grasp-centre
+        self.declare_parameter('waist_height', round(geo('arm_waist_z', 0.04) + geo('arm_shoulder_z', 0.08), 9))  # h0: shoulder height above arm_base_link (0.04 + 0.08 in URDF)
 
         self.L1 = self.get_parameter('link_1').value
         self.L2 = self.get_parameter('link_2').value

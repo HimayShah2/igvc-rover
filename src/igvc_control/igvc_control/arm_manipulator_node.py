@@ -7,6 +7,11 @@ from igvc_msgs.msg import ArmCommand, ArmFeedback
 from igvc_msgs.srv import SolveIK
 from std_msgs.msg import String
 from std_srvs.srv import Trigger
+try:
+    from igvc_description.geometry import geo
+except ImportError:  # geometry yaml package not installed: keep the built-in defaults
+    def geo(name, default, logger=None):
+        return default
 
 
 class ArmManipulatorNode(Node):
@@ -22,10 +27,10 @@ class ArmManipulatorNode(Node):
     # Joint angle convention (matches arm_ik_solver_node and the URDF): measured UP from horizontal,
     # zero = arm pointing forward. [joint_1 waist yaw, joint_2 shoulder, joint_3 elbow, joint_4 wrist]
     # Stow pose from COMPLETE_SYSTEM_GUIDE 8.2: q = (0, 75 deg, -110 deg, 35 deg)
-    POSTURE_HOME = [0.0, math.radians(75.0), math.radians(-110.0), math.radians(35.0)]
+    POSTURE_HOME = [math.radians(a) for a in geo('arm_stow_deg', [0.0, 75.0, -110.0, 35.0])]   # robot_geometry.yaml
     # URDF joint limits (rad) for [j1, j2, j3, j4]
-    JOINT_MIN = [-1.57, -0.78, -2.09, -1.57]
-    JOINT_MAX = [1.57, 1.57, 0.52, 1.57]
+    JOINT_MIN = [geo('arm_waist_min', -1.57), geo('arm_shoulder_min', -0.78), geo('arm_elbow_min', -2.09), geo('arm_wrist_min', -1.57)]
+    JOINT_MAX = [geo('arm_waist_max', 1.57), geo('arm_shoulder_max', 1.57), geo('arm_elbow_max', 0.52), geo('arm_wrist_max', 1.57)]
     # Cartesian waypoints in arm_base_link frame (guide 8.2): pre-grasp (0.25, 0, 0.15), grasp z = 0.04, lift z = 0.22
     PRE_GRASP = (0.25, 0.0, 0.15)
     GRASP = (0.25, 0.0, 0.04)

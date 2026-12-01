@@ -15,22 +15,30 @@ literally BEHIND the arm base is not reachable. The holding area is therefore be
 import collections
 import math
 
-ARM_BASE_X = 0.275            # arm_base_link in base_link (rover.urdf.xacro: chassis_length / 2 - 0.10)
-ARM_BASE_Z = 0.35             # = deck top (chassis_height + wheel_radius)
-LINKS = (0.15, 0.14, 0.08)    # upper arm, forearm, wrist to grasp centre (arm_ik_solver_node)
-H0 = 0.12                     # shoulder above arm_base_link
-JOINT_MIN = (-1.57, -0.78, -2.09, -1.57)
-JOINT_MAX = (1.57, 1.57, 0.52, 1.57)
-SERVO_LIMIT_NM = 1.10         # MG996R, same number as the URDF joint effort
+try:
+    from igvc_description.geometry import geo
+except ImportError:  # geometry yaml package not installed: keep the built-in defaults
+    def geo(name, default, logger=None):
+        return default
+
+# Geometry numbers come from src/igvc_description/config/robot_geometry.yaml (the default is used only without that file).
+ARM_BASE_X = geo('arm_base_x', 0.275)     # arm_base_link in base_link
+ARM_BASE_Z = geo('arm_base_z', 0.35)      # = deck top
+LINKS = (geo('arm_upper_arm_length', 0.15), geo('arm_forearm_length', 0.14), geo('arm_wrist_to_grasp', 0.08))   # upper arm, forearm, wrist to grasp centre
+H0 = round(geo('arm_waist_z', 0.04) + geo('arm_shoulder_z', 0.08), 9)   # shoulder above arm_base_link (0.12)
+JOINT_MIN = (geo('arm_waist_min', -1.57), geo('arm_shoulder_min', -0.78), geo('arm_elbow_min', -2.09), geo('arm_wrist_min', -1.57))
+JOINT_MAX = (geo('arm_waist_max', 1.57), geo('arm_shoulder_max', 1.57), geo('arm_elbow_max', 0.52), geo('arm_wrist_max', 1.57))
+SERVO_LIMIT_NM = geo('servo_effort_nm', 1.10)   # MG996R, same number as the URDF joint effort
 G = 9.81
-DECK_HALF_WIDTH = 0.225       # chassis_width / 2
-DECK_FRONT_X = 0.375          # chassis_length / 2
-STOW = (0.0, math.radians(75.0), math.radians(-110.0), math.radians(35.0))     # arm_manipulator_node POSTURE_HOME
+DECK_HALF_WIDTH = geo('chassis_width', 0.45) / 2      # 0.225
+DECK_FRONT_X = geo('chassis_length', 0.75) / 2        # 0.375
+STOW = tuple(math.radians(a) for a in geo('arm_stow_deg', [0.0, 75.0, -110.0, 35.0]))   # arm_manipulator_node POSTURE_HOME
 
 # ASSUMED holding area, arm_base_link frame (x forward, y left, z up; z = 0 is the deck top). The payload centre goes here.
 # x >= 0 is forced by the waist limit. y = 0.16 is the largest r the elbow limit allows at this pitch, with a few cm to the deck edge
 # (the closing fingers push the payload about 3 cm outward along the arm, measured in simulation).
-HOLDING_AREA = {'x': 0.03, 'y': 0.16, 'phi': -1.4, 'clear_m': 0.008, 'radius_m': 0.035, 'height_m': 0.12}
+HOLDING_AREA = {'x': geo('holding_x', 0.03), 'y': geo('holding_y', 0.16), 'phi': geo('holding_phi', -1.4),
+                'clear_m': geo('holding_clear_m', 0.008), 'radius_m': geo('payload_radius', 0.035), 'height_m': geo('payload_height', 0.12)}
 
 
 # ------------------------------------------------------------------------------------------------- frames
