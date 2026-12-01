@@ -90,7 +90,8 @@ class Sim:
         import signal
         for sg in (signal.SIGINT, signal.SIGTERM):      # make Ctrl-C / kill tear the simulation down instead of leaking it
             signal.signal(sg, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
-        self._spawn(['ros2', 'launch', 'igvc_simulation', 'simulation.launch.py', 'gui:=false', 'start_stack:=false']
+        gui = 'true' if os.environ.get('IGVC_SIM_GUI') == '1' else 'false'    # IGVC_SIM_GUI=1: open the Gazebo window (visual runs)
+        self._spawn(['ros2', 'launch', 'igvc_simulation', 'simulation.launch.py', f'gui:={gui}', 'start_stack:=false']
                     + ([f'world_file:={self.world_file}'] if self.world_file else []), 'sim')
         if self.stack:
             for pkg, exe in [q for q in STACK if q[1] not in self.skip] + self.extra_nodes:

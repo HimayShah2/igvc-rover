@@ -299,7 +299,9 @@ class CameraPerceptionNode(Node):
                             cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
 
         # 3. Multi-Aspect Traffic Sign, Signal, Zebra, Parking, & Payload Recognition
-        if not detected_any and self.enable_sign_detection:
+        # Runs also when a QR board is in view: a decision/checkpoint board beside the lamp must not hide the light
+        # (S9 e00: the rover held at RED for 60 s because two QR boards blocked every GREEN read at the stop pose).
+        if self.enable_sign_detection:
             raw_sign, sign_x, sign_y = self.detect_traffic_features_and_signs(
                 proc_bgr, proc_gray, annotated
             )
@@ -307,7 +309,7 @@ class CameraPerceptionNode(Node):
             if confirmed_sign:
                 self.publish_detection(msg.header, confirmed_sign, sign_x, sign_y)
         else:
-            # Clear/slide consensus buffer when QR detected or signs disabled
+            # Clear/slide consensus buffer when signs are disabled
             self.filter_sign_consensus(None)
 
         # 3.5 Robust Ground Plane Lane & Line Following Detection
@@ -1360,7 +1362,7 @@ class CameraPerceptionNode(Node):
             qr_msg.checkpoint_id = 0
 
         self.qr_pub.publish(qr_msg)
-        self.get_logger().info(f'Perception Event: "{tag_id}" (norm_x={x:.2f}, norm_y={y:.2f})')
+        self.get_logger().info(f'Perception Event: "{tag_id}" (x={x:.2f}, y={y:.2f}; QR: image norm_x/norm_y, sign: dist_m/lat_m)')
 
 
 def main(args=None):
