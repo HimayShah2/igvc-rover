@@ -51,7 +51,7 @@ Nothing here is verified. Order:
 1. **Buy parts** within the Rs 40,000 budget (RPi 5, LiDAR, BNO085 and the controller board are already owned). Re-do [BOM_FINAL.md](BOM_FINAL.md) with real prices: the motors and drivers are NOT owned.
 2. **Mega bench test** (no motors first): pin map, 20 kHz PWM on Timer3/4, 500 ms watchdog, E-stop pin 30, servo motion, BNO085 on 5 V I2C (level shift if needed), battery divider ratio, grip-current scaling. Checklist: [esp32_protocol.md](esp32_protocol.md) section 4.4.
 3. **Pi 5 headless run** with the real LiDAR, camera and Mega (no simulation on the Pi). Check topic rates with `ros2 topic hz`.
-4. **Floor calibration**: wheel radius, motor speed constant (0.628 m/s at full duty is the no-load value), `icr_x`, ramp friction, chassis mass. Put the numbers in `src/igvc_bringup/config/robot_geometry.yaml` and rerun S1, S5 and the ramp case in simulation.
+4. **Floor calibration**: wheel radius, motor speed constant (0.628 m/s at full duty is the no-load value), `icr_x`, ramp friction, chassis mass. Put the numbers in `src/igvc_description/config/robot_geometry.yaml` and rerun S1, S5 and the ramp case in simulation.
 5. **Camera**: pixel-to-size calibration (gripper opening check), sign/QR ranges in real light.
 6. **Arm**: real gripper opening, payload, holding area with a rim, stow height vs the real tunnel.
 7. Then the stage tests on the real arena, in the same order as section 2.
@@ -60,3 +60,32 @@ Nothing here is verified. Order:
 
 Stage 1 basic navigation: S1 straight/turn, S8. Stage 2 obstacle avoidance: S1 cones/barrels, S11, S7. Stage 3 terrain and grasp: S1 ramp/bridge/tunnel/rough, S10, S4, S4b, S12.
 Stage 4 decision zone: S2, S2b, S2c. Stage 5 dynamic obstacle: S3. Safety: S6. Whole mission: S9.
+
+## 5. How the stages stack (cumulative behaviour)
+
+Each stage adds to the stages before it. A rule added at one stage stays ON for every later stage. Some behaviours run only when their trigger occurs; then the rover goes back to path following with all the rules still ON. Source: `task_state_machine_node.py` (states) and `local_planner_node.py` (every planner cycle).
+
+**A. Always ON (added in this order, never switched off later)**
+
+| Layer | Added at | What it does | Where it runs |
+|---|---|---|---|
+| 0 Safety | always | E-stop latch, 500 ms `/cmd_vel` watchdog | Mega firmware / bridge |
+| 1 Path following | Stage 1 | waypoint to waypoint, IMU = heading, wheels/model = distance | planner every cycle |
+| 2 Static obstacles + boundary | Stage 2 | rollouts reject arcs that hit an obstacle or leave `boundary_polygon`; lane cue as a soft pull back to the lane centre | planner every cycle |
+| 3 Terrain | Stage 3 | traction loss (`/slip_ratio`) -> TERRAIN_CROSSING with a speed cap, then back to NAVIGATE | state machine |
+| 4 Traffic rules | PoC 4 | stop sign: stop, hold 3 s, go on. RED/AMBER: hold until a confirmed GREEN (limit 60 s). Speed-limit sign: cap until the next checkpoint. Arrow: turn (ignored during grasp and parking) | state machine, every NAVIGATE tick, before the waypoint check |
+| 5 Dynamic obstacles | Stage 5 | a moving obstacle -> DYNAMIC_STOP (planner paused), wait until clear for 1.5 s, then go on. Also checked during the grasp FIND/APPROACH/SETTLE stages | state machine, every NAVIGATE tick |
+
+**B. Conditional (only when the trigger occurs; then back to path following with layers 0-5 ON)**
+
+| Trigger | Behaviour | Then |
+|---|---|---|
+| Payload seen: >= 3 detections in 1.5 s, range <= 1.5 m, AND the rover within 2.0 m (`grasp_station_radius_m`) of the Payload Station waypoint | stop, PAYLOAD_GRASP: one-shot pick, place on the holding area, stow (section 4.D of CLAUDE.md). Real failure -> open, stow, log `Payload NOT secured` | next waypoint |
+| QR read before or at the Decision Zone | inject the LEFT or RIGHT branch waypoints | branch, then rejoin the course |
+| No readable QR for 20 s at the Decision Zone | default RIGHT branch | same |
+| Parking Bay reached | PARKING: align with the bay, stop inside | next waypoint (return home) |
+
+**C. What is NOT done yet**
+
+1. The payload trigger works only near the Payload Station (2.0 m). A red object elsewhere does not start a grasp. Team decision 2026-12-01: keep it so for now. Reason: the stop sign, the red light and the red arm also give red blobs. If the rulebook puts the object at an unknown place, the station gate must change to a shape/size check.
+2. There is no test between the single stages and the full mission. S9 is the only test with all layers ON. The 30-environment S9 set (in progress) varies one layer per group (QR side, obstacle positions, sign type, payload position, start pose), so that each layer is used inside the full mission.
