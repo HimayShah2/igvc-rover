@@ -14,6 +14,7 @@
 #include "SparkFun_BNO080_Arduino_Library.h"
 #include "config.h"
 #include "protocol.h"
+#include "micolink.h"
 
 // Optional AVR hardware watchdog (recovers from a firmware lock-up). OFF by default: some Mega
 // bootloaders do not clear the watchdog after a reset and then boot-loop. Enable only after checking yours.
@@ -38,6 +39,12 @@ static float arm_current[4] = {0.0f, 1.20f, -1.30f, 0.10f};
 static bool grip_target = false;
 static bool grip_current_closed = false;
 static uint32_t last_arm_cmd_ms = 0;
+
+#if MICOLINK_ENABLE
+static micolink::Parser flow_parser;      // ~75 bytes of SRAM, no allocation
+static micolink::RangeSample flow_sample;
+static uint32_t t_flow_fwd = 0;
+#endif
 
 static BNO080 imu;
 static bool imu_ok = false;
@@ -202,6 +209,9 @@ void setup() {
     motorsInit();                                    // motors off before anything else
     pinMode(PIN_ESTOP, INPUT_PULLUP);
     Serial.begin(115200);
+#if MICOLINK_ENABLE
+    Serial1.begin(MICOLINK_BAUD);                    // MTF-02P, 8N1 assumed (UNVERIFIED, see config.h)
+#endif
 
     for (uint8_t i = 0; i < 4; i++) servo_joint[i].attach(i == 0 ? PIN_SERVO_WAIST : i == 1 ? PIN_SERVO_SHOULDER :
                                                            i == 2 ? PIN_SERVO_ELBOW : PIN_SERVO_WRIST, SERVO_MIN_US, SERVO_MAX_US);
@@ -228,6 +238,22 @@ void loop() {
 
     parseSerial();
     uint32_t now = millis();                         // read AFTER parsing: handleFrame() stamps are then never newer than now
+
+    // 0. MTF-02P: drain Serial1 every pass (the AVR RX ring is 64 bytes: never skip this),
+    //    forward the latest msg 0x51 to the Pi as 0x04 at most every MICOLINK_FWD_MIN_MS. Skipped frames are not queued.
+#if MICOLINK_ENABLE
+    while (Serial1.available() > 0) {
+        if (flow_parser.feed((uint8_t)Serial1.read()) && flow_parser.msgId() == micolink::MSG_RANGE_SENSOR &&
+            flow_parser.len() == micolink::RANGE_PAYLOAD_LEN) {
+            micolink::decodeRange(flow_parser.payload(), &flow_sample);
+            if ((uint32_t)(millis() - t_flow_fwd) >= MICOLINK_FWD_MIN_MS) {
+                micolink::FlowPacket fp;
+                micolink::toPacket(flow_sample, &fp);
+                if (sendFrame(MSG_FLOW, &fp, sizeof(fp))) t_flow_fwd = millis();
+            }
+        }
+    }
+#endif
 
     // 1. E-stop LATCH. Pin open (NC switch pressed or wire cut) or a software request latches it; it stays latched when the pin
     //    is released. It clears only on an explicit 0x12 = 0 frame, and only while the pin has read healthy for the debounce time.
