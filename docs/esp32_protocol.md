@@ -112,14 +112,21 @@ One Arduino Mega 2560 now provides everything the ESP32 boards did (motor PWM, a
 | Mega -> Pi | `0x02` | ArmFeedback | 10 Hz | 21 | 25 |
 | Mega -> Pi | `0x20` | IMUData (BNO085) | 100 Hz | 40 | 44 |
 | Mega -> Pi | `0x03` | BatteryVoltage (new) | 5 Hz | 4 | 8 |
+| Mega -> Pi | `0x04` | FlowSample (MTF-02P optical flow + ToF, new) | at most 25 Hz | 12 | 16 |
 | Pi -> Mega | `0x10` | CmdVel | 10-20 Hz | 8 | 12 |
 | Pi -> Mega | `0x11` | ArmCommand | event | 17 | 21 |
 
 ### 4.1 `0x03`: BatteryVoltage (Mega -> Pi @ 5 Hz)
 * **Payload Length**: 4 Bytes (`<f`): battery voltage in volts (IEEE-754 float32), measured by a resistor divider into one Mega analog pin (10-bit ADC, 5 V reference). The divider ratio and the pin are hardware constants, to be set when the board is wired. Published by the bridge on `/battery_voltage` (`std_msgs/Float32`); the encoder-less speed estimate uses it to scale the motor model.
 
+### 4.1a `0x04`: FlowSample (Mega -> Pi, at most 25 Hz, only while the MTF-02P streams)
+* **Source**: MicoAir MTF-02P on Mega USART1 (`Serial1`, RX1 = pin 19, TX1 = pin 18 unused; pins 14-19 are free in the rest of the firmware). The sensor speaks MicoLink (same as MTF-01): `[0xEF] [dev_id] [sys_id] [msg_id] [seq] [len <= 64] [payload] [checksum = uint8 sum of every byte from the head to the last payload byte]`. Only msg `0x51` RANGE_SENSOR (20 bytes) is used. Parser: `firmware/mega_controller/include/micolink.h` (byte state machine, one fixed buffer, no rescan: a frame right after a corrupt one is lost, the next one resynchronises). Sensor protocol: https://micoair.com/docs/decoding-micolink-messages-from-mtf-01/
+* **Payload** (12 bytes, little-endian, `<IhhBBBB`): `distance_mm` u32 (0 = invalid, minimum valid 10), `flow_vel_x` i16, `flow_vel_y` i16 (cm/s at 1 m height), `flow_quality` u8, `flow_status` u8, `dis_status` u8, `strength` u8. `time_ms`, `precision` and the reserved bytes are not forwarded.
+* **Pi side**: `serial_bridge_node` with `enable_flow_vo:=true` (default false) publishes `/vo_speed` (`geometry_msgs/Vector3Stamped`, frame `base_link`): `x = sign_x * flow_vel * 0.01 * height`, `height = distance_mm / 1000 - flow_height_offset_m`, `z = flow_quality / 255`. `z = 0` (ignore) when the distance is below 10 mm, the height is not positive, or `flow_status` is not in `flow_good_status` (not set = accept all). Parameters `flow_swap_axes`, `flow_sign_x`, `flow_sign_y`, `flow_height_offset_m`, `flow_good_status`. Pure code: `src/igvc_control/igvc_control/micolink_flow.py`. Use it with `speed_source:=flow`, and do NOT run the sim flow sensor or `visual_odometry_node` at the same time (one `/vo_speed` publisher).
+* **UNVERIFIED (bench items)**: the sensor UART baud (`MICOLINK_BAUD` in `config.h`, 115200 is a guess), the sensor TX logic level and the level shifter into the 5 V Mega RX1, the byte order of the sensor payload (little-endian assumed), the meaning of `flow_status` and `flow_quality`, the axis directions and signs of the sensor against the rover frame (REP 103: x forward, y left), and the height offset (sensor to ground contact plane).
+
 ### 4.2 Link budget
-Mega -> Pi: 50 x 33 + 10 x 25 + 100 x 44 + 5 x 8 = 6,340 B/s against 11,520 B/s available at 115200 8N1 (55 %). Pi -> Mega: about 20 x 12 + a few arm commands = about 300 B/s. The two directions do not compete (full duplex). If the IMU rate is raised, move the link to 230400 baud on both ends.
+Mega -> Pi: 50 x 33 + 10 x 25 + 100 x 44 + 5 x 8 = 6,340 B/s against 11,520 B/s available at 115200 8N1 (55 %); with the flow frame (25 x 16 = 400 B/s) 6,740 B/s (58 %). Pi -> Mega: about 20 x 12 + a few arm commands = about 300 B/s. The two directions do not compete (full duplex). If the IMU rate is raised, move the link to 230400 baud on both ends.
 
 ### 4.3 Receive rules (verified by `tests/test_serial_bridge_single_port.py`)
 The bridge drops, without publishing and without losing the next good frame: bytes before a start byte, a frame with a bad checksum, an unknown MSG_ID, a known MSG_ID with the wrong length, and it reassembles a frame split across reads.

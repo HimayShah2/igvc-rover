@@ -58,7 +58,7 @@ def bridge_parse(stream):
 
 
 OUTBOUND = {                                    # what the Mega sends: id -> payload length
-    0x01: 29, 0x02: 21, 0x20: 40, 0x03: 4,
+    0x01: 29, 0x02: 21, 0x20: 40, 0x03: 4, 0x04: 12,
 }
 INBOUND = {0x10: 8, 0x11: 17}                  # what the bridge sends to the Mega
 
