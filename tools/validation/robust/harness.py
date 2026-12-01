@@ -70,6 +70,9 @@ class Sim:
             self.node_params['pose_estimator_node'].append(f'speed_source:={ss}')
         self.stack, self.procs, self.log_dir, self.world_file = stack, [], log_dir, world_file
         self.env = os.environ.copy()
+        # the server (physics + camera + gpu_lidar) always renders in software: on the Intel GPU every gpu_lidar ray read
+        # range_min (0.15 m) and the rover drove blind (2026-12-01). The GUI window is a separate client (start()).
+        self.gui_env = dict(os.environ, ROS_DOMAIN_ID=DOMAIN, GZ_PARTITION=PARTITION)
         self.env.update({'ROS_DOMAIN_ID': DOMAIN, 'GZ_PARTITION': PARTITION, 'LIBGL_ALWAYS_SOFTWARE': '1',
                          'GALLIUM_DRIVER': 'llvmpipe', 'MESA_GL_VERSION_OVERRIDE': '3.3'})
         self.env['IGVC_ROBUST_TAG'] = TAG
@@ -90,9 +93,14 @@ class Sim:
         import signal
         for sg in (signal.SIGINT, signal.SIGTERM):      # make Ctrl-C / kill tear the simulation down instead of leaking it
             signal.signal(sg, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
-        gui = 'true' if os.environ.get('IGVC_SIM_GUI') == '1' else 'false'    # IGVC_SIM_GUI=1: open the Gazebo window (visual runs)
-        self._spawn(['ros2', 'launch', 'igvc_simulation', 'simulation.launch.py', f'gui:={gui}', 'start_stack:=false']
+        self._spawn(['ros2', 'launch', 'igvc_simulation', 'simulation.launch.py', 'gui:=false', 'start_stack:=false']
                     + ([f'world_file:={self.world_file}'] if self.world_file else []), 'sim')
+        if os.environ.get('IGVC_SIM_GUI') == '1':
+            # IGVC_SIM_GUI=1: a Gazebo window for visual runs, as its own client on the hardware GPU (forced llvmpipe made
+            # gz-gui segfault in Mesa EGL on Wayland). It only views; sensors stay in the software-rendered server.
+            env, self.env = self.env, dict(self.gui_env, IGVC_ROBUST_TAG=TAG)
+            self._spawn(['gz', 'sim', '-g', '--force-version', '8'], 'gui')
+            self.env = env
         if self.stack:
             for pkg, exe in [q for q in STACK if q[1] not in self.skip] + self.extra_nodes:
                 self._spawn(['ros2', 'run', pkg, exe, '--ros-args', '-p', 'use_sim_time:=true'] + sum([['-p', q] for q in self.node_params.get(exe, [])], []), exe)

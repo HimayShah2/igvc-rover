@@ -158,6 +158,9 @@ class CameraPerceptionNode(Node):
         self.declare_parameter('camera_x_m', geo('camera_x', 0.325))            # camera_link x in base_link (URDF: chassis_length/2 - 0.05)
         self.declare_parameter('camera_z_m', geo('camera_z', 0.40))             # camera_link z in base_link
         self.declare_parameter('camera_pitch_rad', geo('camera_pitch', 0.08))       # nose-down pitch
+        self.declare_parameter('sign_arm_mask_pad_px', 40)     # arm mask pad for sign detection (gripper palm ~64 px wide near the camera)
+        self.declare_parameter('sign_arm_hist_s', 2.5)         # sign detection masks every arm pose reported in this window (servo lag)
+        self.declare_parameter('sign_ground_obj_max_h_m', 1.5)  # a blue blob that fits a ground-standing object this tall is not an arrow board
         self.declare_parameter('arm_base_x_m', geo('arm_base_x', 0.275))          # arm_base_link in base_link
         self.declare_parameter('arm_base_z_m', geo('arm_base_z', 0.35))
         # Grasp gates: a colour blob is published on /payload_target only when it also has the payload's size and holds still.
@@ -184,6 +187,7 @@ class CameraPerceptionNode(Node):
         self.declare_parameter('arm_mask_pad_px', 15)          # ARMED: arm links are grown by this many pixels before masking
         self.planner_paused = False
         self.arm_joints = None                                  # last /arm_feedback joint_positions
+        self._arm_hist = collections.deque(maxlen=40)          # (monotonic t, rounded joints) of recent /arm_feedback, for the sign arm mask
         self._arm_rest = None                                   # joint_positions when the camera went ARMED (the stowed pose)
         self._last_box = None                                   # last payload blob (x, y, w, h) in full-image pixels
         self._frame_count = 0
@@ -240,6 +244,7 @@ class CameraPerceptionNode(Node):
 
     def arm_fb_cb(self, msg: ArmFeedback):
         self.arm_joints = [float(q) for q in msg.joint_positions]
+        self._arm_hist.append((time.monotonic(), tuple(round(q, 2) for q in self.arm_joints)))
         if self.planner_paused and self._arm_rest is None:
             self._arm_rest = list(self.arm_joints)
 
@@ -302,8 +307,9 @@ class CameraPerceptionNode(Node):
         # Runs also when a QR board is in view: a decision/checkpoint board beside the lamp must not hide the light
         # (S9 e00: the rover held at RED for 60 s because two QR boards blocked every GREEN read at the stop pose).
         if self.enable_sign_detection:
+            sign_bgr, sign_gray = self._mask_arm(proc_bgr, proc_gray)
             raw_sign, sign_x, sign_y = self.detect_traffic_features_and_signs(
-                proc_bgr, proc_gray, annotated
+                sign_bgr, sign_gray, annotated
             )
             confirmed_sign = self.filter_sign_consensus(raw_sign)
             if confirmed_sign:
@@ -598,6 +604,14 @@ class CameraPerceptionNode(Node):
 
             cnts_blue, _ = cv2.findContours(mask_blue, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
             cnts_blue = sorted(cnts_blue, key=cv2.contourArea, reverse=True)
+            # A ground-standing blue object (barrel_1: phantom ARROW in S9 e00 2026-12-01, the rover left the carpet) is not a sign.
+            # If the blob bottom is below the horizon, the ground range of that row gives the height an object standing there
+            # would need for this blob; a plausible height (<= sign_ground_obj_max_h_m) = ground object. A pole-mounted board
+            # (bottom above, or only just below, the camera) needs an implausible height and is kept.
+            fx_s = float(self.focal_length) if self.focal_length > 1.0 else (width / 2.0) / math.tan(CAMERA_HFOV / 2.0)
+            pitch_s = float(self.get_parameter('camera_pitch_rad').value)
+            cam_z_s = float(self.get_parameter('camera_z_m').value)
+            max_obj_h = float(self.get_parameter('sign_ground_obj_max_h_m').value)
             for cnt in cnts_blue:
                 area = cv2.contourArea(cnt)
                 if area < 450:
@@ -605,6 +619,9 @@ class CameraPerceptionNode(Node):
                 x, y, w, h = cv2.boundingRect(cnt)
                 aspect_ratio = float(w) / float(h)
                 if not (0.50 <= aspect_ratio <= 2.2):
+                    continue
+                below = pitch_s + math.atan((y + h - height / 2.0) / fx_s)      # ray to the blob bottom, rad below horizontal
+                if below > 1e-3 and h * (cam_z_s / math.tan(below)) / fx_s <= max_obj_h:
                     continue
                 norm_x = (x + w / 2.0 - width / 2.0) / (width / 2.0)
                 norm_y = (y + h / 2.0 - height / 2.0) / (height / 2.0)
@@ -1025,6 +1042,30 @@ class CameraPerceptionNode(Node):
         if armed and not payload_seen:
             self.grasp_tracker.reset()
         return None
+
+    def _mask_arm(self, bgr, gray):
+        """Copies of the frame with the predicted arm (forward kinematics of /arm_feedback) painted neutral grey, so the red
+        gripper/link in view is never read as a sign or a lamp (S9 2026-12-01: the unstowed arm read as SPEED_LIMIT_50 at 2.2 m).
+        No arm feedback yet = the frame unchanged."""
+        if self.arm_joints is None:
+            return bgr, gray
+        h, w = bgr.shape[:2]
+        # The servos (and the Gazebo joint controllers) lag the reported angles, so a moving arm is still in view after its
+        # reported pose has left it: mask every pose of the last sign_arm_hist_s, widened by sign_arm_mask_pad_px (the gripper
+        # palm is wider than the link model).
+        cp = self._cam_params(w, h)
+        cp['pad_px'] = int(self.get_parameter('sign_arm_mask_pad_px').value)
+        t_min = time.monotonic() - float(self.get_parameter('sign_arm_hist_s').value)
+        poses = {j for t, j in self._arm_hist if t >= t_min} or {tuple(self.arm_joints)}
+        polys = [pl for j in poses for pl in (arm_mask_polygon(list(j), cp) or [])]
+        if not polys:
+            return bgr, gray
+        bgr, gray = bgr.copy(), gray.copy()
+        for pl in polys:                     # one call per polygon: a single fillPoly of overlapping polygons leaves the overlaps unfilled
+            pts = [np.round(np.asarray(pl)).astype(np.int32)]
+            cv2.fillPoly(bgr, pts, (128, 128, 128))
+            cv2.fillPoly(gray, pts, 128)
+        return bgr, gray
 
     def _cam_params(self, width, height):
         gp = self.get_parameter
