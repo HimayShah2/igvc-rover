@@ -268,6 +268,29 @@ void loop() {
             imu_last_ms = now;
         }
     }
+    // 4a. IMU recovery: no report for IMU_REINIT_MS, an I2C timeout, or no IMU found at boot -> restart the bus and the
+    //     BNO085, at most once per IMU_REINIT_PERIOD_MS. imuStart() blocks for some 100 ms: motors are stopped first (the
+    //     next valid 0x10 restarts them), the servos keep their pulses (interrupt driven).
+    static uint32_t imu_ok_since = 0, t_reinit = 0;
+    if (imu_ok && !imu_have_data && imu_ok_since == 0) imu_ok_since = now;
+    uint32_t imu_silent_ms = imu_have_data ? (uint32_t)(now - imu_last_ms) : (imu_ok ? (uint32_t)(now - imu_ok_since) : IMU_REINIT_MS + 1);
+    bool i2c_timeout = Wire.getWireTimeoutFlag();
+    if ((imu_silent_ms > IMU_REINIT_MS || i2c_timeout) && (uint32_t)(now - t_reinit) >= IMU_REINIT_PERIOD_MS) {
+        t_reinit = now;
+        stopMotors();
+#if USE_HW_WDT
+        wdt_disable();
+#endif
+        Wire.clearWireTimeoutFlag();
+        imu_ok = imuStart();
+        imu_have_data = false;
+        now = millis();
+        imu_ok_since = now;
+        t_reinit = now;
+#if USE_HW_WDT
+        wdt_enable(WDTO_250MS);
+#endif
+    }
     bool imu_fresh = imu_have_data && (uint32_t)(now - imu_last_ms) <= IMU_STALE_MS;
     if (imu_ok && imu_fresh && (uint32_t)(now - t_imu) >= 10) {
         ImuPacket p = { imu.getQuatReal(), imu.getQuatI(), imu.getQuatJ(), imu.getQuatK(),

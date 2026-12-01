@@ -6,6 +6,7 @@ from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
+from igvc_bringup.serial_ports import find_mega_port
 
 def generate_launch_description():
     pkg_bringup = get_package_share_directory('igvc_bringup')
@@ -71,7 +72,7 @@ def generate_launch_description():
             LaunchConfiguration('params_file'),
             {
                 'single_port': True,
-                'port': '/dev/ttyMEGA' if os.path.exists('/dev/ttyMEGA') else '/dev/ttyUSB1',
+                'port': find_mega_port(),   # /dev/ttyMEGA, else an Arduino/CH340 in /dev/serial/by-id (never the CP2102 RPLiDAR)
                 'enable_imu_serial': PythonExpression(["'", LaunchConfiguration('imu_source'), "' == 'serial'"]),
             }
         ],
