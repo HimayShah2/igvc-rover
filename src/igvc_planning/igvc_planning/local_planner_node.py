@@ -368,6 +368,8 @@ class LocalPlannerNode(Node):
         return (dx * c + dy * s, -dx * s + dy * c, tr['vx'] * c + tr['vy'] * s, -tr['vx'] * s + tr['vy'] * c)
 
     EVADE_T = 10.0
+    YIELD_STILL_S = 6.0      # s: a yield track that moved less than YIELD_STILL_M in this time is not a mover
+    YIELD_STILL_M = 0.30     # m: a real mover at >= 0.10 m/s covers >= 0.6 m in 6 s
 
     def _closing_probe(self, rx, ry, yaw, now):
         """Direct check for something coming at us along our heading, independent of the cluster tracker (a head-on mover is split
@@ -480,6 +482,8 @@ class LocalPlannerNode(Node):
                     if gap > stop_d or abs(by) < self.HALF_W + tr['r']:
                         self.yield_state, self.yield_t0 = 'YIELD', now
                         self.yield_seen_t = now
+                        for t_ in self.dyn_tracks:
+                            t_.pop('y0', None)             # displacement during this yield is measured from here
                         self.get_logger().info(f'yield: moving obstacle {gap:.2f} m ahead, stopping')
                         break
             if self.yield_state == 'GO':
@@ -501,6 +505,13 @@ class LocalPlannerNode(Node):
                 continue                                   # a stale track does not hold us
             if tr['vok'] and math.hypot(tr['vx'], tr['vy']) < 0.10:
                 continue                                   # measured stationary: a static object, nothing to wait for
+            x0, y0, t0 = tr.setdefault('y0', (tr['x'], tr['y'], now))
+            if now - t0 > self.YIELD_STILL_S and math.hypot(tr['x'] - x0, tr['y'] - y0) < self.YIELD_STILL_M:
+                if not tr.get('still_logged'):
+                    tr['still_logged'] = True
+                    self.get_logger().info(f'yield: track at ({tr["x"]:.2f},{tr["y"]:.2f}) moved < {self.YIELD_STILL_M:.2f} m in '
+                                           f'{now - t0:.1f} s: not a mover, ignored')
+                continue                                  # 'velocity' from wall-fragment jitter: it has not moved (S9 2026-12-01: 24 s hold)
             if not tr['vok']:
                 if now - self.yield_t0 < 5.0:
                     return True                            # not measured yet: give the stop 5 s to learn its velocity
