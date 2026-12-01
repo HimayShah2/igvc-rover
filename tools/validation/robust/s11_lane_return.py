@@ -176,6 +176,10 @@ def run_mode(cue, only, log_dir, world):
             if only and not any(o in name for o in only): continue
             y0 = lane_y(li); goal_x = START_X + cones[-1][0] + AFTER_LAST
             r, reached, trace = run_case(n, case, y0, goal_x)
+            if os.environ.get('S11_TRACE'):                       # diagnostic: dump the ground-truth trace (lateral = y - y0)
+                import json
+                with open(os.path.join(os.environ['S11_TRACE'], 'trace_%s_%s.json' % (name.split()[0], 'on' if cue else 'off')), 'w') as f:
+                    json.dump([dict(q, lat=q['y'] - y0, s=q['x'] - START_X) for q in trace], f)
             if r is None:
                 out.append(dict(case=name, cue=cue, passed=False, reached=False, error='no ground truth')); continue
             ok = judge(r, reached)
