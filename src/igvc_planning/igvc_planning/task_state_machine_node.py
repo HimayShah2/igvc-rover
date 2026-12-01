@@ -151,6 +151,9 @@ class TaskStateMachineNode(Node):
                 (34.0, 0.0, "CP5: Payload Station"),
                 (39.8, -5.0, "CP6a: Parking Approach (west of the bay, pylons x=41.2, facing +x)"),
                 (42.0, -5.0, "CP6: Parking Bay"),
+                # leave the bay straight ahead (+x) and turn in the open: turning round inside the 1.6 x 1.4 m pylon bay
+                # stalled for 40 s and the stall escape reversed a corner into pylon_fr (S9 e00, 2026-12-01)
+                (44.5, -5.0, "CP6b: Parking Exit (east of the bay, straight out)"),
                 (31.0, -0.8, "CP7a: Return Leg north of the tunnel (outer wall face y=-1.84)"),
                 (15.0, 0.2, "CP7b: Return Leg north of crate_1 (15,-1)"),
                 (0.0, 0.0, "CP0: Return Home Origin"),

@@ -14,7 +14,7 @@ Verdicts: PASS / FAIL / SKIPPED. SKIPPED only when the mission cannot run here a
 come up); a stage that never gets entered inside the timeout is a FAIL and the stuck state is named.
 Reported: state sequence with sim-time stamps, per-leg time, stages entered, min clearance, faults.
 
-Env: IGVC_TEST_DOMAIN / IGVC_GZ_PARTITION (harness), S9_LOGS=<dir>, ROBUST_RESULTS, S9_TIMEOUT_S, S9_CONTACT_CLR (default 0.02 m).
+Env: IGVC_TEST_DOMAIN / IGVC_GZ_PARTITION (harness), S9_LOGS=<dir>, ROBUST_RESULTS, S9_TIMEOUT_S, S9_CONTACT_CLR (default 0.02 m), S9_WORLD (arena variant SDF), S9_LAMP_OFFSET (s into the lamp cycle at start).
 """
 import math, os, re, subprocess, sys, tempfile, threading, time
 sys.path.insert(0, os.path.dirname(__file__))
@@ -103,8 +103,15 @@ class LampCycler:
         while not self.stop_ev.is_set() and self.node.sim_now() <= 0.0:   # wait for /clock
             self.ex.spin_once(timeout_sec=0.05)
         self.t0 = self.node.sim_now()
+        # S9_LAMP_OFFSET (s): start the cycle this far into it, so the rover meets the lamp in another phase (s9_envs.py)
+        off = float(os.environ.get('S9_LAMP_OFFSET', '0')) % sum(d for _, d in LAMP_PHASES)
+        first = True
         while not self.stop_ev.is_set():
             for state, dwell in LAMP_PHASES:
+                if first:
+                    if off >= dwell:
+                        off -= dwell; continue
+                    dwell -= off; first = False
                 if self.stop_ev.is_set(): break
                 ok = self.sig.set_state(state)
                 self.changes.append({'sim_t_s': round(self.node.sim_now() - self.t0, 2), 'state': state, 'ok': ok})
@@ -131,6 +138,7 @@ def run_mission():
     log_dir = os.environ.get('S9_LOGS') or tempfile.mkdtemp(prefix='s9_logs_')
     os.makedirs(log_dir, exist_ok=True)
     sim = Sim(stack=True, log_dir=log_dir, extra_nodes=[('igvc_planning', 'task_state_machine_node')],
+              world_file=os.environ.get('S9_WORLD') or None,        # S9_WORLD: an arena variant (s9_envs.py); unset = igvc_arena.sdf
               node_params={'local_planner_node': ['traversable_zones:=[17.3,-3.2,23.8,-1.8]']})   # same climbable-ramp declaration as S1
     lamp = None
     try:
@@ -141,7 +149,7 @@ def run_mission():
             res.update(verdict='SKIPPED', reason=f'simulation did not come up: {e}')
             return res
         lamp = LampCycler(sim); lamp.start()      # arena signal cycles for the whole run; stopped in the finally below
-        n = Rc(sim.gt); n.spin_for(1)
+        n = Rc(sim.gt, world=os.environ.get('S9_WORLD') or None); n.spin_for(1)   # clearance against the variant's obstacle poses
         tail = LogTail(os.path.join(log_dir, 'task_state_machine_node.log'))
         seq = []            # (sim_t, state)
         events = []         # (sim_t, text)
