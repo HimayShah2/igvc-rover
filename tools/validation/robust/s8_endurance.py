@@ -31,6 +31,8 @@ STATIC_MARGIN = 1.0         # m: loop corners/edges must be at least this far fr
 # name, loop corners (counter-clockwise, rover starts at corner 0 heading to corner 1)
 CASES = [
  ('loop 8x5 m south of course', [(3.0, -7.0), (11.0, -7.0), (11.0, -12.0), (3.0, -12.0)]),
+ # L-shaped loop: the concave corner (7, -9.5) gives a LEFT turn; the others are right turns (Stage 1: left AND right turns)
+ ('L loop left and right turns', [(3.0, -7.0), (11.0, -7.0), (11.0, -12.0), (7.0, -12.0), (7.0, -9.5), (3.0, -9.5)]),
 ]
 
 
