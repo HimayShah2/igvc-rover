@@ -15,7 +15,10 @@ pio run -t upload                                      # flash the board on USB
   bridge in `tests/test_mega_firmware_protocol.py`: identical bytes both ways, and a good frame behind noise is never lost.
 * The Pi side (`serial_bridge_node` single-port mode) is tested with a pseudo-terminal in `tests/test_serial_bridge_single_port.py`.
 
+* `include/micolink.h` (MicoLink parser for the MTF-02P, forwarded as frame `0x04` from USART1 / Serial1 pin 19) is compiled with g++ and tested in `tests/test_micolink_flow.py`.
+
 ## What is NOT verified (needs the wired board)
+MTF-02P: baud (`MICOLINK_BAUD`, 115200 is a guess), 3.3 V to 5 V level shifter on RX1, byte order, `flow_status` meaning, axis signs.
 Pin map (`include/config.h` is PROPOSED), real 20 kHz PWM on Timer3/Timer4, the 500 ms watchdog, E-stop on pin 30, servo motion,
 BNO085 on 5 V I2C (check the breakout's logic level), battery divider ratio (`BATTERY_DIVIDER_RATIO` is a placeholder), grip-current
 scaling, and how often TX frames are skipped at the 55 % link load. The AVR hardware watchdog is off (`USE_HW_WDT`); enable it only after
