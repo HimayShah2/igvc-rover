@@ -99,7 +99,10 @@ class Sim:
             # IGVC_SIM_GUI=1: a Gazebo window for visual runs, as its own client on the hardware GPU (forced llvmpipe made
             # gz-gui segfault in Mesa EGL on Wayland). It only views; sensors stay in the software-rendered server.
             env, self.env = self.env, dict(self.gui_env, IGVC_ROBUST_TAG=TAG)
-            self._spawn(['gz', 'sim', '-g', '--force-version', '8'], 'gui')
+            gui_cmd = ['gz', 'sim', '-g', '--force-version', '8']
+            if os.environ.get('IGVC_SIM_GUI_CONFIG'):       # e.g. src/igvc_simulation/config/gui_record.config (adds the VideoRecorder plugin)
+                gui_cmd += ['--gui-config', os.environ['IGVC_SIM_GUI_CONFIG']]
+            self._spawn(gui_cmd, 'gui')
             self.env = env
         if self.stack:
             for pkg, exe in [q for q in STACK if q[1] not in self.skip] + self.extra_nodes:
