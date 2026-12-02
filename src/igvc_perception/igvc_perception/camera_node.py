@@ -206,6 +206,7 @@ class CameraPerceptionNode(Node):
         self._tm = {'IDLE': [0.0, 0], 'ARMED': [0.0, 0]}        # payload-branch time (s) and run count per mode
         self._tm_frames = {'IDLE': 0, 'ARMED': 0}               # frames seen per mode
         self._tm_t0 = time.monotonic()
+        self._cb_last, self._cb_gap_max, self._cb_tot, self._cb_n, self._cb_max = None, 0.0, 0.0, 0, 0.0
         self.grasp_lock = None      # (position, time) of the last object that passed the gates
         self.grasp_tracker = StabilityTracker(int(self.get_parameter('grasp_stable_frames').value),
                                               float(self.get_parameter('grasp_stable_tol_m').value))
@@ -270,12 +271,28 @@ class CameraPerceptionNode(Node):
             if frames:
                 parts.append(f'{m}: {1e3 * tot / max(runs, 1):.2f} ms/run ({runs} runs), {1e3 * tot / frames:.2f} ms/frame ({frames} frames)')
         el = time.monotonic() - self._tm_t0
-        self.get_logger().info(f'payload branch timing, {el:.0f} s, {sum(self._tm_frames.values()) / el:.1f} frames/s | ' + ' | '.join(parts))
+        self.get_logger().info(f'payload branch timing, {el:.0f} s, {sum(self._tm_frames.values()) / el:.1f} frames/s | ' + ' | '.join(parts) +
+                               f' | whole callback {1e3 * self._cb_tot / max(self._cb_n, 1):.1f} ms avg, {1e3 * self._cb_max:.0f} ms max, longest gap between frames {self._cb_gap_max:.2f} s')
+        self._cb_gap_max, self._cb_tot, self._cb_n, self._cb_max = 0.0, 0.0, 0, 0.0
         self._tm = {'IDLE': [0.0, 0], 'ARMED': [0.0, 0]}
         self._tm_frames = {'IDLE': 0, 'ARMED': 0}
         self._tm_t0 = time.monotonic()
 
     def image_callback(self, msg: Image):
+        """Times the WHOLE frame callback (all branches) and the gap between frames; both go into the 10 s timing log."""
+        t0 = time.monotonic()
+        gap = t0 - self._cb_last if self._cb_last is not None else 0.0
+        self._cb_last = t0
+        self._cb_gap_max = max(self._cb_gap_max, gap)
+        try:
+            self._image_callback(msg)
+        finally:
+            dt = time.monotonic() - t0
+            self._cb_tot += dt
+            self._cb_n += 1
+            self._cb_max = max(self._cb_max, dt)
+
+    def _image_callback(self, msg: Image):
         if not CV_AVAILABLE:
             return
         self._frame_count += 1
@@ -593,6 +610,12 @@ class CameraPerceptionNode(Node):
         try:
             hsv = cv2.cvtColor(bgr_image, cv2.COLOR_BGR2HSV)
             height, width = bgr_image.shape[:2]
+            # ARMED payload check runs FIRST, on every frame: it sits at the end of this chain, and any earlier return (a false STOP /
+            # ZEBRA / lamp read) skipped it, which starved the lock to 1-3 frames/s with several objects in view (S4b 2 objects, 2026-12-02).
+            payload_first = None
+            payload_armed = payload_mode(self.planner_paused) == 'ARMED'
+            if payload_armed:
+                payload_first = self._payload_branch(bgr_image, width, height, annotated)
 
             # Red HSV boundaries (hue wraps around 0 and 180)
             lower_red1 = np.array([0, 90, 60])
@@ -909,7 +932,7 @@ class CameraPerceptionNode(Node):
             # ---------------------------------------------------------
             # 7. Grasping Payload Target Object (IDLE: coarse and cheap, ARMED: full pipeline; see _payload_branch)
             # ---------------------------------------------------------
-            res_payload = self._payload_branch(bgr_image, width, height, annotated)
+            res_payload = payload_first if payload_armed else self._payload_branch(bgr_image, width, height, annotated)
             if res_payload is not None:
                 return res_payload
 

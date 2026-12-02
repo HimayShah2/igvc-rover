@@ -287,3 +287,17 @@ def test_three_objects_of_three_colours():
     for Y, c in ((0.30, (30, 30, 220)), (0.0, (60, 200, 230)), (-0.30, (220, 60, 30))):
         payload_on_pedestal(img, 1.8, Y, c)
     _check(detect(noisy(img)), [(1.8, 0.30), (1.8, 0.0), (1.8, -0.30)])
+
+
+def test_payload_joined_to_a_long_line_that_reaches_the_image_border_is_still_found():
+    """S4b 2 objects (2026-12-02): a white ground line ran from the image border to the pedestal, so the component touched the border and the
+    whole object was dropped as 'cut off' at 1.05 m. The payload part itself is whole: it must be found."""
+    img = blank()
+    payload_on_pedestal(img, 1.0, 0.30, (30, 30, 220), r=0.03)
+    u, v = proj(1.0, 0.30, CAM_Z - 0.10)
+    img[int(v) - 2:int(v) + 3, 0:int(u)] = (240, 240, 240)
+    res = detect(noisy(img))
+    assert len(res) == 1, [(r['box'], r['score']) for r in res]
+    tx, ty = truth(1.0, 0.30)
+    assert abs(res[0]['pos'][0] - tx) < 0.08 and abs(res[0]['pos'][1] - ty) < 0.04
+

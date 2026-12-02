@@ -361,6 +361,24 @@ def _merge_fragments(lab, stats, n, prm, max_gap=13):
     return n
 
 
+def _payload_part_inside(cam, prm, comp, y, h, w, side_touch, margin=3):
+    """A component that touches the left / right edge of the search window is normally cut off. A LONG thing joined to the pedestal low down
+    (a lane tape or board edge running to the image border behind it) touches the edge too while the payload part itself, the rows above the
+    pedestal top, is whole: True when the columns filled on at least half of those rows keep `margin` px from the touched edge(s)."""
+    if prm.base_z_m <= 0.02:
+        return False
+    X = foot_range(cam, y + h)
+    if X is None or cam.cam_z - prm.base_z_m <= 0.0:
+        return False
+    n_part = int(round(row_at(cam, X, cam.cam_z - prm.base_z_m))) - y
+    if n_part < prm.min_part_px or n_part > h:
+        return False
+    strong = np.nonzero(comp[:n_part].sum(axis=0) >= 0.5 * n_part)[0]
+    if strong.size < 2:
+        return False
+    return not ((side_touch[0] and strong[0] < margin) or (side_touch[1] and strong[-1] > w - 1 - margin))
+
+
 def detect_payloads(bgr, cam, prm, roi=None, exclude_polys=None):
     """All payload-like objects in a BGR image, best first (list of dicts, see _analyse; boxes in working-image pixels).
     roi = (x0, y0, x1, y1): only that window is segmented (the ground model still uses the whole image); components that touch the
@@ -387,9 +405,11 @@ def detect_payloads(bgr, cam, prm, roi=None, exclude_polys=None):
         if area < prm.min_area_px or area > big:
             continue
         # touching the image border or the search-window edge = cut off, not a whole object
-        if x == 0 or y == 0 or x + bw >= x1 - x0 or y + bh >= y1 - y0:
+        if y == 0 or y + bh >= y1 - y0:
             continue
         comp = lab[y:y + bh, x:x + bw] == i
+        if (x == 0 or x + bw >= x1 - x0) and not _payload_part_inside(cam, prm, comp, y, bh, bw, side_touch=(x == 0, x + bw >= x1 - x0)):
+            continue
         for (sc, sx, sy, sw, sh) in _split_by_width(cam, prm, comp, x, y, bw, bh):
             c = _analyse(cam, prm, sc, sx + x0, sy + y0, sw, sh, w, h)
             if c is None:
