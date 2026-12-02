@@ -205,3 +205,35 @@ def test_flow_scale_is_not_learned_from_a_20_percent_disagreement():
     f = FlowImuFusion()
     Rover(f, ramp_v(0.5), lambda t: 0.5 if t > 0.5 else 0.0, flow=good_flow(scale=0.8)).run(60.0)    # 20 % off = outside the band
     assert abs(f.flow_scale - 1.0) < 0.01
+
+
+def test_calibrated_scale_start_removes_the_early_error():
+    """flow_scale_init (from flow_calib.py) starts the filter at the sensor's scale: no 3 % long distance while it is still learning."""
+    errs = {}
+    for init in (1.0, 1.03):
+        f = FlowImuFusion(flow_scale_init=init)
+        r = Rover(f, ramp_v(0.3), lambda t: 0.3 if t > 0.5 else 0.0, flow=good_flow(scale=1.03)).run(30.0)
+        errs[init] = abs(r.est - r.dist) / r.dist
+    assert errs[1.03] < 0.01 < errs[1.0]
+    assert FlowImuFusion(flow_scale_init=5.0).flow_scale <= 1.1          # clamped to the learning band
+
+
+def test_stand_still_is_blocked_by_fresh_flow():
+    """Command 0 and no gyro, but the flow says the rover is rolling (pushed / coasting): the zero-velocity update must not clamp v to 0."""
+    f = FlowImuFusion()
+    r = Rover(f, ramp_v(0.4), lambda t: 0.4 if t > 0.5 else 0.0, flow=good_flow(scale=1.0)).run(8.0)
+    r.cmd = lambda t: 0.0                                  # the command drops to 0 but the rover keeps rolling at 0.4 m/s (pushed / coasting)
+    r.run(1.0)
+    assert f.src != 'still' and abs(r.log[-1][2] - 0.4) < 0.08
+
+
+def test_flow_gap_of_three_seconds_no_jump_when_it_returns():
+    """Quality-0 gap (range under 8 cm): IMU + motor model carry the speed, no step when the flow comes back."""
+    f = FlowImuFusion()
+    gap = good_flow(scale=1.0)
+    r = Rover(f, ramp_v(0.4), lambda t: 0.4 if t > 0.5 else 0.0, flow=lambda t, v, rng: None if 10.0 <= t < 13.0 else gap(t, v, rng))
+    r.run(13.0)
+    assert abs(r.log[-1][2] - 0.4) < 0.06
+    before = r.log[-1][2]
+    r.run(0.5)
+    assert max(abs(e - before) for _, _, e in r.log[-25:]) < 0.06

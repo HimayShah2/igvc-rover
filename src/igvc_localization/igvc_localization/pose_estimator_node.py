@@ -132,6 +132,7 @@ class PoseEstimatorNode(Node):
         self.declare_parameter('flow_sigma', 0.03)              # m/s, flow noise at quality 1 (variance grows as 1/quality^2)
         self.declare_parameter('flow_model_sigma', 0.12)        # m/s, motor-model noise: flow dominates ~10:1
         self.declare_parameter('flow_timeout', 0.3)             # s without an accepted flow sample: model + IMU carry
+        self.declare_parameter('flow_scale_init', 1.0)          # starting flow scale (calibrated: tools/validation/robust/flow_calib.py); learning continues from it
         self.declare_parameter('flow_accel_has_gravity', True)  # UNVERIFIED on the Mega: BNO085 accelerometer (True) or linear-acceleration report (False)
         self.declare_parameter('motor_gain', 1.0)           # k: achieved / commanded speed at nominal voltage (floor calibration)
         self.declare_parameter('motor_tau', 0.25)           # s, drive + inertia lag
@@ -171,6 +172,7 @@ class PoseEstimatorNode(Node):
                                              q_min=self.get_parameter('flow_q_min').value, flow_sigma=self.get_parameter('flow_sigma').value,
                                              model_sigma=self.get_parameter('flow_model_sigma').value,
                                              flow_timeout=self.get_parameter('flow_timeout').value,
+                                             flow_scale_init=self.get_parameter('flow_scale_init').value,
                                              accel_has_gravity=bool(self.get_parameter('flow_accel_has_gravity').value))
         self.pitch = 0.0
         self.last_step_ns = None

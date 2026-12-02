@@ -32,7 +32,8 @@ class FlowImuFusion:
                  still_s=0.3, still_gyro=0.1, max_bias=1.0, accel_has_gravity=True, max_accel=20.0,
                  stale_growth=0.2, stale_cap=1.0, model_gate=1.0,
                  dv_gate=0.2, dv_win=1.0, n_repeat=6,
-                 scale_tau=20.0, scale_band=0.1, scale_steady_s=1.5, scale_min_v=0.15):
+                 scale_tau=20.0, scale_band=0.1, scale_steady_s=1.5, scale_min_v=0.15, flow_scale_init=1.0,
+                 still_flow=0.08):
         self.model = SpeedFusion(k=k, v_nom=v_nom, tau=tau, turn_k=turn_k, still_s=still_s, still_gyro=still_gyro)
         self.q_min, self.flow_sigma, self.model_sigma = float(q_min), float(flow_sigma), float(model_sigma)
         self.accel_sigma, self.bias_walk, self.chi2_gate = float(accel_sigma), float(bias_walk), float(chi2_gate)
@@ -47,7 +48,9 @@ class FlowImuFusion:
         # shared between the flow and the motor model (wheel slip beyond the band is not learned) instead of taking the flow scale 1:1.
         self.scale_tau, self.scale_band = float(scale_tau), float(scale_band)
         self.scale_steady_s, self.scale_min_v = float(scale_steady_s), float(scale_min_v)
-        self.flow_scale = 1.0
+        self.flow_scale = max(1.0 - self.scale_band, min(1.0 + self.scale_band, float(flow_scale_init)))   # calibrated start (flow_calib.py)
+        self.still_flow = float(still_flow)             # m/s: fresh flow above this blocks the stand-still update
+        self._z_last = None                             # last usable (scaled) flow speed
         self._steady_t, self._cmd_prev = 0.0, (0.0, 0.0)
         self._raw = None                                # (t, raw flow v) of the last usable sample
         self._cum_a = 0.0                               # integral of (a - b) dt, for the flow-vs-IMU consistency check
@@ -160,6 +163,7 @@ class FlowImuFusion:
             self._last_seen_t = t
             self._raw = (t, z)
             z = z / self.flow_scale
+            self._z_last = z
             self._run.append((t, z))
             while self._run and self._run[0][0] < t - 0.6:
                 self._run.pop(0)
@@ -220,12 +224,14 @@ class FlowImuFusion:
         if not alive or self._innovation_ok(self.model.v_model, r_m, gate=self.model_gate):
             self._update(self.model.v_model, r_m)       # model at low weight; skipped only while a fresh flow contradicts it
         self.src = 'flow' if fresh else 'model'
+        # stand-still update only while no fresh flow says the rover moves (pushed / coasting with a zero command)
+        flow_moving = alive and self._z_last is not None and abs(self._z_last) > self.still_flow
         if abs(self._cmd[0]) < 0.01 and abs(self._cmd[1]) < 0.01:
             self._still_t += dt
         else:
             self._still_t = 0.0
         v = self.v
-        if self._still_t >= self.still_s and abs(self._gyro) < self.still_gyro:
+        if self._still_t >= self.still_s and abs(self._gyro) < self.still_gyro and not flow_moving:
             self._update(0.0, 1e-6)                     # also teaches the bias while standing
             self.v = v = 0.0
             self.src = 'still'
