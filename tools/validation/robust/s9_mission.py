@@ -7,17 +7,22 @@ The state machine is started through Sim(extra_nodes=...) next to the stack. The
 The node has no state topic, so the state sequence is read from its log (<log_dir>/task_state_machine_node.log; a temp dir when S9_LOGS is
 unset) and cross-checked with every change of /target_waypoint (leg starts), both stamped with simulation time.
 
-Pass = COMPLETED log line seen within the timeout AND no fault (contact, clearance < CONTACT_CLR, while the rover itself moves > 0.05 m/s,
+Pass = COMPLETED log line seen within the timeout AND every payload object ends ON THE ROVER (Gazebo ground truth, `payload k/N secured`; the log
+line "falling back to the fixed-pose sequence" is a FAIL too: that path prints "Payload secured!" with nothing grasped) AND no fault (contact, clearance < CONTACT_CLR, while the rover itself moves > 0.05 m/s,
 same definition as S3) AND |roll| < 25 deg. Timeout = route length / 0.3 m/s + 120 s (S9_TIMEOUT_S overrides). The route length is read
 from the waypoint table in task_state_machine_node.py plus the longer decision branch.
 Verdicts: PASS / FAIL / SKIPPED. SKIPPED only when the mission cannot run here at all (executable not installed, or the stack/sim did not
 come up); a stage that never gets entered inside the timeout is a FAIL and the stuck state is named.
 Reported: state sequence with sim-time stamps, per-leg time, stages entered, min clearance, faults.
 
+Movers: the arena's TrajectoryFollower (25 N) never moves its 5 kg cylinder (static friction 44 N, it tips at 31 N), so the harness removes that plugin
+from a temporary copy of the world, makes the cylinder kinematic and moves it with set_pose along its own waypoints at S9_MOVER_SPEED (default 0.4 m/s;
+a second mover dynamic_obstacle_2 at 0.75 x that). The trace carries their ground-truth x, y (mv1_*, mv2_*) and the payload ground truth (pl1_* .. pl3_*).
 Env: IGVC_TEST_DOMAIN / IGVC_GZ_PARTITION (harness), S9_LOGS=<dir>, ROBUST_RESULTS, S9_TIMEOUT_S, S9_CONTACT_CLR (default 0.02 m), S9_WORLD (arena variant SDF), S9_LAMP_OFFSET (s into the lamp cycle at start), S9_LANE_ESTIMATOR=1 (also start lane_estimator_node, so /lane_offset_v2 exists; off by default: the S9 stack has no lane estimator).
 Outputs next to s9_mission.json: trace.csv (10 Hz, whole run) and events.csv (state changes, waypoints, log lines, fault start/end); see s9_failure_report.py.
 """
 import csv, glob, math, os, re, subprocess, sys, tempfile, threading, time
+import xml.etree.ElementTree as ET
 sys.path.insert(0, os.path.dirname(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'simulation'))
 import rclpy
@@ -26,7 +31,10 @@ from geometry_msgs.msg import PoseStamped, PointStamped, Twist, Vector3
 from std_msgs.msg import Bool, Float32
 from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy, qos_profile_sensor_data
 from harness import Sim, write_result
-from common import Rc, clearance, rpy_of
+from common import Rc, clearance, rpy_of, SDF as ARENA_SDF
+from s3_dynamic import Mover
+from grasp_checks import payload_in_arm_frame, on_holding_area, ARM_BASE_X
+from igvc_msgs.msg import ObstacleList
 from traffic_signal_controller import TrafficSignalStateMachine
 
 SM_SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'src', 'igvc_planning', 'igvc_planning', 'task_state_machine_node.py')
@@ -44,7 +52,12 @@ LOG_STATES = [('Rover localized', 'NAVIGATE'), ('Entering DECISION_ZONE', 'DECIS
 TRACE_HZ = 10.0
 TRACE_COLS = ['t', 'gt_x', 'gt_y', 'gt_yaw', 'gt_roll', 'gt_pitch', 'est_x', 'est_y', 'est_yaw', 'pose_err', 'cmd_v', 'cmd_w', 'meas_v', 'clr', 'who',
               'state', 'wp_name', 'wp_x', 'wp_y', 'speed_limit', 'lane_x', 'lane_y', 'lane_conf', 'planner_pause', 'estop', 'payload_x', 'payload_y', 'payload_z',
-              'payload_age', 'fault', 'contact']
+              'payload_age', 'fault', 'contact', 'pl1_x', 'pl1_y', 'pl1_z', 'pl2_x', 'pl2_y', 'pl2_z', 'pl3_x', 'pl3_y', 'pl3_z', 'mv1_x', 'mv1_y', 'mv2_x', 'mv2_y', 'dyn_n']
+MAX_PAYLOAD_COLS = 3
+MOVER_SPEED = float(os.environ.get('S9_MOVER_SPEED', '0.4'))
+FALLBACK_TXT = 'falling back to the fixed-pose sequence'
+# 'on the rover' = the payload centre is inside the deck footprint (base_link frame) and between just below and 0.4 m above the deck top
+DECK_HX, DECK_HY, DECK_Z_LO, DECK_Z_HI = 0.477, 0.3665, -0.06, 0.40
 OTHER_LOG_PATTERNS = {'camera_node.log': r'QR|Sign|sign|lamp|Lamp|signal|Signal|payload|Payload|lock|lane|Lane', 'checkpoint_correction_node.log': r'.',
                       'local_planner_node.log': r'escape|Escape|detour|Detour|stuck|pause|Pause|boundary|blocked|No safe|stop'}
 EVENT_PATTERNS = ['Traffic', 'Decision', 'decode', 'grasp', 'Grasp', 'Parking', 'parking', 'Reached:']
@@ -75,6 +88,54 @@ def route_length(wps, left, right):
 def sm_installed():
     r = subprocess.run(['ros2', 'pkg', 'executables', 'igvc_planning'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
     return 'task_state_machine_node' in r.stdout
+
+
+def world_info(path):
+    """(payload model names sorted, {mover name: dict(wps, z)}) from a world file."""
+    root = ET.parse(path).getroot()
+    pls, mv = [], {}
+    for m in root.iter('model'):
+        n = m.get('name')
+        if n.startswith('payload_object'):
+            pls.append(n)
+        elif n.startswith('dynamic_obstacle'):
+            wp = [tuple(float(v) for v in w.text.split()) for w in m.iter('waypoint')]
+            pose = [float(v) for v in (m.findtext('pose') or '0 0 0.4').split()]
+            if len(wp) > 1:
+                mv[n] = dict(wps=wp, z=pose[2])
+    return sorted(pls, key=lambda q: (len(q), q)), mv
+
+
+def make_kinematic_world(src):
+    """Copy of the world with the TrajectoryFollower plugin removed from every dynamic_obstacle* and its link kinematic without gravity (the harness moves it).
+    Written next to the source so relative texture paths still resolve; the caller removes it."""
+    tree = ET.parse(src)
+    for m in tree.getroot().iter('model'):
+        if not m.get('name', '').startswith('dynamic_obstacle'):
+            continue
+        for pl in list(m.findall('plugin')):
+            if 'trajectory-follower' in pl.get('filename', ''):
+                m.remove(pl)
+        link = m.find('link')
+        for tag in ('gravity', 'kinematic'):
+            e = link.find(tag)
+            if e is None:
+                e = ET.Element(tag); link.insert(0, e)
+            e.text = 'false' if tag == 'gravity' else 'true'
+    out = os.path.join(os.path.dirname(os.path.abspath(src)), '_variant_s9_kin_%d.sdf' % os.getpid())
+    tree.write(out)
+    return out
+
+
+def payload_status(sim, name, rover_xyyaw, rover_z):
+    """dict(on_rover, on_holding, arm_frame) for one payload model from Gazebo ground truth."""
+    pl = sim.gt.get(name)
+    if pl is None or rover_xyyaw is None:
+        return dict(name=name, seen=pl is not None, on_rover=False, on_holding=False, arm_frame=None)
+    xa, ya, za = payload_in_arm_frame(pl, rover_xyyaw, rover_z)
+    on = abs(xa + ARM_BASE_X) <= DECK_HX and abs(ya) <= DECK_HY and DECK_Z_LO <= za <= DECK_Z_HI
+    return dict(name=name, seen=True, on_rover=bool(on), on_holding=bool(on_holding_area(pl, rover_xyyaw, rover_z)),
+                arm_frame=[round(xa, 3), round(ya, 3), round(za, 3)], world=[round(pl[0], 3), round(pl[1], 3), round(pl[2], 3)])
 
 
 class LogTail:
@@ -147,10 +208,14 @@ def run_mission():
         return res
     log_dir = os.environ.get('S9_LOGS') or tempfile.mkdtemp(prefix='s9_logs_')
     os.makedirs(log_dir, exist_ok=True)
+    src_world = os.environ.get('S9_WORLD') or ARENA_SDF
+    payload_names, mover_defs = world_info(src_world)
+    kin_world = make_kinematic_world(src_world)
+    res.update(speed_source=os.environ.get('IGVC_TEST_SPEED_SOURCE') or 'encoders', payload_total=len(payload_names), payload_names=payload_names, mover_names=sorted(mover_defs))
     sim = Sim(stack=True, log_dir=log_dir, extra_nodes=[('igvc_planning', 'task_state_machine_node')] + ([('igvc_perception', 'lane_estimator_node')] if os.environ.get('S9_LANE_ESTIMATOR') == '1' else []),
-              world_file=os.environ.get('S9_WORLD') or None,        # S9_WORLD: an arena variant (s9_envs.py); unset = igvc_arena.sdf
+              world_file=kin_world,        # S9_WORLD: an arena variant (s9_envs.py); unset = igvc_arena.sdf. Always a kinematic-mover copy (make_kinematic_world)
               node_params={'local_planner_node': ['traversable_zones:=[17.3,-3.2,23.8,-1.8]']})   # same climbable-ramp declaration as S1
-    lamp = None
+    lamp = None; mover = None
     try:
         rclpy.init()
         try:
@@ -159,7 +224,10 @@ def run_mission():
             res.update(verdict='SKIPPED', reason=f'simulation did not come up: {e}')
             return res
         lamp = LampCycler(sim); lamp.start()      # arena signal cycles for the whole run; stopped in the finally below
-        n = Rc(sim.gt, world=os.environ.get('S9_WORLD') or None); n.spin_for(1)   # clearance against the variant's obstacle poses
+        patrols = [(nm, d['wps'], MOVER_SPEED * (0.75 if nm != 'dynamic_obstacle' else 1.0), True, d['z']) for nm, d in sorted(mover_defs.items())]
+        mover = Mover(patrols) if patrols else None
+        if mover: mover.start()                   # set_pose at ~100 Hz on Gazebo's sim clock; stopped in the finally below
+        n = Rc(sim.gt, world=kin_world); n.spin_for(1)   # clearance against the variant's obstacle poses
         tail = LogTail(os.path.join(log_dir, 'task_state_machine_node.log'))
         seq = []            # (sim_t, state)
         events = []         # (sim_t, text)
@@ -170,6 +238,11 @@ def run_mission():
             xy = (round(m.pose.position.x, 2), round(m.pose.position.y, 2))
             if last_wp[0] != xy: last_wp[0] = xy; wp_changes.append((n.sim_now() - t0, xy[0], xy[1]))
         n.create_subscription(PoseStamped, '/target_waypoint', wp_cb, 10)
+        dyn_seen = {'t': -1e9, 'n': 0, 'msgs': 0}
+        def dyn_cb(m):
+            if m.obstacles: dyn_seen.update(t=n.sim_now(), n=len(m.obstacles), msgs=dyn_seen['msgs'] + 1)
+        n.create_subscription(ObstacleList, '/dynamic_obstacles', dyn_cb, 10)     # non-empty only above the node's speed threshold (0.18 m/s)
+        gt_ext = {nm: [] for nm in payload_names + sorted(mover_defs)}             # (t, x, y, z) ground truth, for ranges and displacement
         lat = {}            # latest message per topic: name -> (sim_time_of_arrival, value); count per topic in seen
         seen = {k: 0 for k in ('cmd_vel', 'speed_limit', 'lane_offset_v2', 'planner_pause', 'estop', 'payload_target', 'pose')}
         def keep(name, fn):
@@ -239,6 +312,18 @@ def run_mission():
                     if v is None: return ''
                     return v[1] if i is None else v[1][i]
                 pl = lat.get('payload_target')
+                pgt = []
+                for k in range(MAX_PAYLOAD_COLS):
+                    q = sim.gt.get(payload_names[k]) if k < len(payload_names) else None
+                    pgt += [q[0], q[1], q[2]] if q else ['', '', '']
+                mgt = []
+                for nm in ('dynamic_obstacle', 'dynamic_obstacle_2'):
+                    q = sim.gt.get(nm)
+                    mgt += [q[0], q[1]] if q else ['', '']
+                    if q: gt_ext[nm].append((now, q[0], q[1], q[2]))
+                for nm in payload_names:
+                    q = sim.gt.get(nm)
+                    if q: gt_ext[nm].append((now, q[0], q[1], q[2]))
                 fault = int(cl < CONTACT_CLR and mv > MOVING); contact = int(cl < CONTACT_CLR)
                 if fault != fault_on[0] and len(evs) < 6000:
                     evs.append((round(now, 2), 'fault', 'fault start' if fault else 'fault end', round(p[0], 2), round(p[1], 2)))
@@ -248,7 +333,8 @@ def run_mission():
                              (2 * math.atan2(e.pose.orientation.z, e.pose.orientation.w)) if e is not None else '', math.hypot(*pe) if pe else '',
                              g('cmd_vel', 0), g('cmd_vel', 1), mv, min(cl, 9.99), who, state, wpn, last_wp[0][0] if last_wp[0] else '', last_wp[0][1] if last_wp[0] else '',
                              g('speed_limit'), g('lane_offset_v2', 0), g('lane_offset_v2', 1), g('lane_offset_v2', 2), g('planner_pause'), g('estop'),
-                             g('payload_target', 0), g('payload_target', 1), g('payload_target', 2), (now - pl[0]) if pl else '', fault, contact))
+                             g('payload_target', 0), g('payload_target', 1), g('payload_target', 2), (now - pl[0]) if pl else '', fault, contact, *pgt, *mgt,
+                             dyn_seen['n'] if n.sim_now() - dyn_seen['t'] < 0.5 else 0))
         for ln in tail.new_lines():            # last flush
             if 'Fully Completed' in ln and state != 'COMPLETED': state = 'COMPLETED'; seq.append((n.sim_now() - t0, state))
         duration = n.sim_now() - t0
@@ -310,10 +396,39 @@ def run_mission():
                    last_pose=(tr[-1]['x'], tr[-1]['y']) if tr else None)
         if not seq[1:] and not wp_changes:
             res['note'] = 'state machine never left INIT and published no waypoint: check <log_dir>/task_state_machine_node.log'
-        res['passed'] = bool(completed and faults == 0 and roll_deg < 25)
+        # ---- pick verdict: Gazebo ground truth of every payload object, and the log (the legacy fixed-pose path prints 'Payload secured!' with nothing grasped)
+        rz = (sim.gt.get('igvc_rover') or (0, 0, 0.0))[2]
+        rxy = (tr[-1]['x'], tr[-1]['y'], tr[-1]['yaw']) if tr else None
+        pst = [payload_status(sim, nm, rxy, rz) for nm in payload_names]
+        for st in pst:
+            g = gt_ext.get(st['name']) or []
+            st['start'] = [round(g[0][1], 2), round(g[0][2], 2)] if g else None
+            st['moved_m'] = round(max(math.hypot(q[1] - g[0][1], q[2] - g[0][2]) for q in g), 2) if g else None
+        try:
+            smlog = open(os.path.join(log_dir, 'task_state_machine_node.log'), errors='replace').read()
+        except OSError:
+            smlog = ''
+        fallback = FALLBACK_TXT in smlog
+        secured = sum(1 for st in pst if st['on_rover'])
+        pick_ok = (not payload_names or secured == len(payload_names)) and not fallback
+        mv_range = {}
+        for nm in sorted(mover_defs):
+            g = gt_ext.get(nm) or []
+            if g:
+                mv_range[nm] = dict(y_min=round(min(q[2] for q in g), 2), y_max=round(max(q[2] for q in g), 2), x_min=round(min(q[1] for q in g), 2), x_max=round(max(q[1] for q in g), 2),
+                                    range_y=round(max(q[2] for q in g) - min(q[2] for q in g), 2), speed_cmd=round(MOVER_SPEED * (0.75 if nm != 'dynamic_obstacle' else 1.0), 2))
+        res.update(payload_secured=secured, payload_status=pst, fallback_seen=fallback, pick_ok=bool(pick_ok), payload_line=f'payload {secured}/{len(payload_names)} secured',
+                   vision_picks=smlog.count('Vision grasp: aligned'), released_on_holding=smlog.count('payload released on the holding area'),
+                   log_secured=smlog.count('Payload secured!'), log_not_secured=smlog.count('Payload NOT secured'),
+                   mover_range=mv_range, dyn_msgs_nonempty=dyn_seen['msgs'])
+        res['passed'] = bool(completed and faults == 0 and roll_deg < 25 and pick_ok)
         res['verdict'] = 'PASS' if res['passed'] else 'FAIL'
         n.destroy_node()
     finally:
+        if mover is not None:
+            mover.running = False
+        try: os.remove(kin_world)
+        except OSError: pass
         if lamp is not None:
             lamp.stop(); res['lamp_changes'] = lamp.changes
         try: rclpy.shutdown()
@@ -331,6 +446,8 @@ def main():
         for lg in r['legs']: print(f"  leg to {lg['to']}: {lg['leg_s']:.0f}s (t {lg['t_start']:.0f}..{lg['t_end']:.0f})", flush=True)
         print(f"[{r['verdict']}] {r['case']}: completed={r['completed']} final_state={r['final_state']} t={r['duration_sim_s']:.0f}/{r['timeout_s']:.0f}s "
               f"route={r['route_len_m']:.0f}m faults={r['faults']} rammed={r['rammed']} clr={r['min_clearance']:.2f}({r['clr_obstacle']}) "
+              f"speed_source={r.get('speed_source')} {r.get('payload_line', 'payload ?')} fallback={r.get('fallback_seen')} vision_picks={r.get('vision_picks')} "
+              f"mover_y={ {k: (v['y_min'], v['y_max']) for k, v in (r.get('mover_range') or {}).items()} } "
               f"roll={r['max_abs_roll_deg']:.1f}@{r['max_roll_at']} pose_err={r['pose_error']} contacts={len(r['contact_windows'])} not_entered={r['stages_not_entered']}", flush=True)
     write_result(os.path.join(os.environ.get('ROBUST_RESULTS', os.path.join(os.path.dirname(__file__), 'results')), 's9_mission.json'), out)
     print(f"S9: {sum(x['passed'] for x in out)}/{len(out)} passed" + (f" ({sum(x['verdict'] == 'SKIPPED' for x in out)} skipped)" if any(x['verdict'] == 'SKIPPED' for x in out) else ''))

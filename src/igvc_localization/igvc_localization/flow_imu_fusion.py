@@ -44,6 +44,7 @@ class FlowImuFusion:
         self._cum_a = 0.0                               # integral of (a - b) dt, for the flow-vs-IMU consistency check
         self._hist = []                                 # (t, flow v, _cum_a) of arrived flow samples
         self._repeat, self._last_z = 0, None
+        self._run = []                                  # (t, z) of the last 0.6 s of arrived usable flow samples
         self.v, self.b = 0.0, 0.0
         self.P = [[0.05, 0.0], [0.0, 0.05]]            # [[Pvv, Pvb], [Pvb, Pbb]]
         self.flow_healthy = True
@@ -123,6 +124,18 @@ class FlowImuFusion:
             return True
         return abs((z - z0) - (self._cum_a - c0)) <= self.dv_gate
 
+    def _window_full(self, t):
+        """The flow-vs-IMU consistency window (dv_win) is filled: a flow frozen at a constant is not mistaken for a stall."""
+        return len(self._hist) > 1 and t - self._hist[0][0] >= 0.8 * self.dv_win
+
+    def _run_agrees(self):
+        """>= 4 usable samples in the last 0.6 s that agree with each other within 0.06 m/s (and the IMU consistency check passed)."""
+        if len(self._run) < 4:
+            return False
+        zs = [z for _, z in self._run]
+        m = sum(zs) / len(zs)
+        return max(abs(z - m) for z in zs) < 0.06
+
     def _flow_step(self, t):
         for z, q in self._flow:
             if q < self.q_min:
@@ -136,6 +149,9 @@ class FlowImuFusion:
                 self._bad_since = self._good_since = None
                 self._hist, self._repeat = [], 0
             self._last_seen_t = t
+            self._run.append((t, z))
+            while self._run and self._run[0][0] < t - 0.6:
+                self._run.pop(0)
             r = (self.flow_sigma / max(q, 1e-3)) ** 2
             consistent = self._imu_consistent(t, z)
             if not consistent:                          # frozen / not following the IMU: strong evidence, no debounce
@@ -149,6 +165,15 @@ class FlowImuFusion:
                 self.flow_healthy = True
                 self._update(z, r)
                 self._last_flow_t = t
+            elif consistent and self.flow_healthy and self._window_full(t) and self._run_agrees():
+                # A run of consistent flow samples that the gate rejects means the ESTIMATE is wrong, not the flow (the motor model drove it away
+                # while the wheels pushed against an obstacle: stall). Consistent flow wins: re-anchor on it.
+                zr = sum(zz for _, zz in self._run) / len(self._run)
+                self.v = zr
+                self.P[0][0] = max(self.P[0][0], r)
+                self._update(zr, r)
+                self.flow_healthy = True
+                self._bad_since, self._last_flow_t = None, t
             else:
                 self.n_rejected += 1
                 self._good_since = None
@@ -165,7 +190,8 @@ class FlowImuFusion:
         self._flow_step(t)
         fresh = self.flow_healthy and self._last_flow_t is not None and t - self._last_flow_t <= self.flow_timeout
         r_m = self.model_sigma ** 2
-        if not fresh or self._innovation_ok(self.model.v_model, r_m, gate=self.model_gate):
+        alive = self.flow_healthy and self._last_seen_t is not None and t - self._last_seen_t <= self.flow_timeout    # flow arrives (accepted or not)
+        if not alive or self._innovation_ok(self.model.v_model, r_m, gate=self.model_gate):
             self._update(self.model.v_model, r_m)       # model at low weight; skipped only while a fresh flow contradicts it
         self.src = 'flow' if fresh else 'model'
         if abs(self._cmd[0]) < 0.01 and abs(self._cmd[1]) < 0.01:

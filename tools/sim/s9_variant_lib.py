@@ -124,6 +124,7 @@ def _rgb(c, a=1):
 
 
 def _set_diffuse(blk, c):
+    blk = re.sub(r'<ambient>[^<]*</ambient>', f'<ambient>{_rgb(c)}</ambient>', blk)       # payload / pedestal carry an ambient (the shaded face is black without it)
     return re.sub(r'<diffuse>[^<]*</diffuse>', f'<diffuse>{_rgb(c)}</diffuse>', blk)
 
 
@@ -143,9 +144,10 @@ def _static_model(name, kind, x, y, color, r=None, h=None, size=None):
         geom, z = f'<box><size>{sx:.3f} {sy:.3f} {sz:.3f}</size></box>', sz / 2
     else:
         geom, z = f'<cylinder><radius>{r:.3f}</radius><length>{h:.3f}</length></cylinder>', h / 2
+    amb = f'<ambient>{_rgb(color)}</ambient>' if name.startswith('payload_') else ''
     return (f'    <model name="{name}">\n      <static>true</static>\n      <pose>{x:.3f} {y:.3f} {z:.3f} 0 0 0</pose>\n      <link name="link">\n'
             f'        <collision name="c"><geometry>{geom}</geometry></collision>\n'
-            f'        <visual name="v"><geometry>{geom}</geometry><material><diffuse>{_rgb(color)}</diffuse></material></visual>\n'
+            f'        <visual name="v"><geometry>{geom}</geometry><material>{amb}<diffuse>{_rgb(color)}</diffuse></material></visual>\n'
             f'      </link>\n    </model>\n')
 
 
@@ -268,7 +270,7 @@ def build_variant(cfg, env_id):
         extra_pl += (f'    <model name="payload_object_{k}">\n      <pose>{o["x"]:.3f} {o["y"]:.3f} {h + oh / 2:.3f} 0 0 0</pose>\n      <link name="link">\n'
                      f'        <inertial><mass>0.15</mass><inertia><ixx>0.0002</ixx><ixy>0</ixy><ixz>0</ixz><iyy>0.0002</iyy><iyz>0</iyz><izz>0.0002</izz></inertia></inertial>\n'
                      f'        <collision name="c"><geometry>{g}</geometry></collision>\n'
-                     f'        <visual name="v"><geometry>{g}</geometry><material><diffuse>{_rgb(o.get("color", (0.9, 0.1, 0.1)))}</diffuse></material></visual>\n      </link>\n    </model>\n')
+                     f'        <visual name="v"><geometry>{g}</geometry><material><ambient>{_rgb(o.get("color", (0.9, 0.1, 0.1)))}</ambient><diffuse>{_rgb(o.get("color", (0.9, 0.1, 0.1)))}</diffuse></material></visual>\n      </link>\n    </model>\n')
     # first mover
     d = cfg.get('dyn')
     if d and 'dynamic_obstacle' not in cfg.get('remove', []):

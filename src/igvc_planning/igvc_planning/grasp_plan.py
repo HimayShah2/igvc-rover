@@ -350,3 +350,58 @@ def slew_path(q_from, q_to, step=0.15):
         q = [b if abs(b - a) <= step else a + math.copysign(step, b - a) for a, b in zip(q, q_to)]
         out.append(list(q))
     return out
+
+
+# ------------------------------------------------------------------------------------------------- several payloads (pick all)
+def on_rover_deck(arm_xy, margin_m=0.03, arm_base_x=ARM_BASE_X):
+    """True when a /payload_target position (x, y in arm_base_link) lies on the rover's own deck or holding area footprint (chassis
+    top, grown by margin_m). Such a target is an object already placed, not a payload on a pedestal."""
+    bx = arm_xy[0] + arm_base_x
+    return abs(bx) <= DECK_FRONT_X + margin_m and abs(arm_xy[1]) <= DECK_HALF_WIDTH + margin_m
+
+
+class PickLedger:
+    """Objects the pick-all loop has already tried, in the odom frame (one entry per attempt, secured or not). A new target is
+    refused when it lies within reject_radius_m of an entry: a failed object is never tried twice at the same position, and a
+    stale detection of a picked object is ignored. No slots: every object goes to the same holding-area place pose."""
+
+    def __init__(self, reject_radius_m=0.10, max_count=4):
+        self.reject_radius_m, self.max_count = float(reject_radius_m), int(max_count)
+        self.entries = []          # (index, (x, y), ok, why)
+
+    @property
+    def count(self):
+        return len(self.entries)
+
+    @property
+    def secured(self):
+        return sum(1 for e in self.entries if e[2])
+
+    def near(self, world_xy):
+        return any(math.hypot(world_xy[0] - e[1][0], world_xy[1] - e[1][1]) <= self.reject_radius_m for e in self.entries)
+
+    def gate(self, world_xy, arm_xy):
+        """(ok, why) for a new /payload_target once at least one object has been tried."""
+        if self.entries and on_rover_deck(arm_xy):
+            return False, 'on the rover deck (an object already placed)'
+        if self.near(world_xy):
+            return False, 'at the position of an object already tried'
+        return True, ''
+
+    def add(self, world_xy, ok, why=''):
+        """Records an attempt, returns its log line."""
+        i = len(self.entries) + 1
+        self.entries.append((i, (float(world_xy[0]), float(world_xy[1])), bool(ok), str(why)))
+        res = 'secured' if ok else f'NOT secured ({why})'
+        return f'Payload object {i}: odom ({world_xy[0]:.2f}, {world_xy[1]:.2f}) {res}'
+
+    def may_try_more(self):
+        return self.count < self.max_count
+
+    def summary(self):
+        return f'Payload objects: secured {self.secured} of {self.count} tried'
+
+
+def wait_for_more(waited_s, wait_s):
+    """After an object: 'WAIT' while looking for the next one, 'LEAVE' once no new payload was confirmed for wait_s seconds."""
+    return 'LEAVE' if waited_s >= wait_s else 'WAIT'

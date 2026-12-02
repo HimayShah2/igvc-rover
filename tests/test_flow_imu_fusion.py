@@ -177,3 +177,14 @@ def test_noisy_frozen_flow_fails_imu_consistency_then_heals():
     assert not f.flow_healthy and abs(r.log[-1][2] - 0.2) < 0.08
     r.run(8.0)                                              # sensor recovers at 16 s: healthy again within heal_s + margin
     assert f.flow_healthy and err_after(r, 18.0) < 0.06
+
+
+def test_stall_against_an_obstacle_flow_zero_beats_the_commanded_speed():
+    """The wheels push against a curb: command 0.6 m/s, true speed 0, flow ~0 at good quality, IMU quiet. The estimate must follow the flow
+    and not the motor model (S9 e00 flow run: the model drove the estimate 16 m away while the rover stood at the bridge)."""
+    f = FlowImuFusion()
+    moving = lambda t: 0.5 if 1.0 < t < 6.0 else 0.0           # drives, then hits the obstacle at t = 6
+    cmd = lambda t: 0.6 if t > 1.0 else 0.0
+    r = Rover(f, lambda t: moving(t) if t < 6.0 else 0.0, cmd, flow=good_flow()).run(20.0)
+    assert max(abs(e) for t, v, e in r.log if t >= 8.0) < 0.08, [e for t, v, e in r.log[-5:]]
+    assert abs(r.est - r.dist) < 0.5               # distance travelled follows the true (stalled) motion
