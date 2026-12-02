@@ -76,8 +76,9 @@ class Sim:
         self.env.update({'ROS_DOMAIN_ID': DOMAIN, 'GZ_PARTITION': PARTITION, 'LIBGL_ALWAYS_SOFTWARE': '1',
                          'GALLIUM_DRIVER': 'llvmpipe', 'MESA_GL_VERSION_OVERRIDE': '3.3'})
         self.env['IGVC_ROBUST_TAG'] = TAG
-        if ss == 'flow':
-            self.env['IGVC_SIM_FLOW'] = '1'
+        # The downward flow sensor (MTF-02P) is part of the rover in every speed mode: in encoder mode its /vo_speed is the
+        # stall-guard evidence (wheel spin / slide-back at a curb, S9 e00 2026-12-02: 16 m drift without it). IGVC_SIM_FLOW=0 turns it off.
+        self.env['IGVC_SIM_FLOW'] = os.environ.get('IGVC_SIM_FLOW', '1')
         self.env.update(extra_env or {})
         os.environ['GZ_PARTITION'] = PARTITION
         os.environ['ROS_DOMAIN_ID'] = DOMAIN
