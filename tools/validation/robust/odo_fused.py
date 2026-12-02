@@ -44,7 +44,8 @@ CONFIGS = {
     'fused_tex': dict(params={'pose_estimator_node': ['speed_source:=fused']}, vo=True, tex=True),
     'model_tex': dict(params={'pose_estimator_node': ['speed_source:=fused']}, vo=False, tex=True),
     # flow = no encoders: simulated downward flow sensor (sim_flow_sensor_node, IGVC_SIM_FLOW=1) + IMU + motor model
-    'flow':      dict(params={'pose_estimator_node': ['speed_source:=flow']}, vo=False, tex=False, flow=True),
+    'flow':      dict(params={'pose_estimator_node': ['speed_source:=flow'] + (['flow_scale_init:=' + os.environ['FLOW_SCALE_INIT']] if os.environ.get('FLOW_SCALE_INIT') else [])},
+                      vo=False, tex=False, flow=True),    # FLOW_SCALE_INIT=<value from flow_calib.py> starts the filter at the calibrated scale
 }
 
 
