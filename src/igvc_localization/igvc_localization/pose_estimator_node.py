@@ -276,7 +276,7 @@ class PoseEstimatorNode(Node):
     def _log_flow(self):
         f = self.flow_fusion
         self.get_logger().info(f'flow fusion: src={f.src} v={f.v_est:.3f} bias={f.b:.3f} healthy={f.flow_healthy} '
-                               f'rejected={f.n_rejected} model={f.model.v_model:.3f}', throttle_duration_sec=0.9)
+                               f'rejected={f.n_rejected} model={f.model.v_model:.3f} flow_scale={f.flow_scale:.3f}', throttle_duration_sec=0.9)
 
     def _slope_factor(self):
         """Ground distance -> horizontal distance (cos of the IMU pitch); `pitch_correction` can be changed at run time."""
