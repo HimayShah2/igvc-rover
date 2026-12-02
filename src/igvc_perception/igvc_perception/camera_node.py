@@ -56,6 +56,19 @@ def size_gate(w_m, h_m, want_w, want_h, tol, opening_m=0.0):
     return True, ''
 
 
+def size_gate_range(w_m, h_m, w_range, h_range, opening_m=0.0):
+    """True when the blob size lies in the payload size class: width in w_range, height in h_range (m, inclusive).
+    Several different objects can stand at the station (a 6 x 6 x 10 cm box, a 7 cm wide x 6 cm high cylinder): a single wanted size
+    +-30% rejected the low ones. opening_m > 0: also reject a width larger than the gripper opening. Returns (ok, reason)."""
+    if not (w_range[0] <= w_m <= w_range[1]):
+        return False, f'width {w_m:.3f} m, wanted {w_range[0]:.3f} to {w_range[1]:.3f} m'
+    if not (h_range[0] <= h_m <= h_range[1]):
+        return False, f'height {h_m:.3f} m, wanted {h_range[0]:.3f} to {h_range[1]:.3f} m'
+    if opening_m > 0.0 and w_m > opening_m:
+        return False, f'width {w_m:.3f} m exceeds gripper opening {opening_m:.3f} m'
+    return True, ''
+
+
 class StabilityTracker:
     """Counts consecutive frames in which the candidate stays within tol_m of the previous one.
     update(pos) with pos = (x, y, z) in metres or None (no candidate this frame). Returns True once the count reaches frames."""
@@ -176,6 +189,8 @@ class CameraPerceptionNode(Node):
         self.declare_parameter('grasp_object_width_m', 2 * geo('payload_radius', 0.035))   # payload diameter
         self.declare_parameter('grasp_object_height_m', geo('payload_height', 0.12))
         self.declare_parameter('grasp_size_tol', 0.30)         # relative tolerance on width and on height
+        self.declare_parameter('grasp_size_w_range_m', [0.045, 0.10])   # size gate for a lock: width range (m); box 6 cm seen corner-on measures up to 0.094
+        self.declare_parameter('grasp_size_h_range_m', [0.05, 0.16])    # size gate for a lock: height range (m); covers a 6 cm cylinder to the 12 cm payload
         # Real gripper opening is NOT known. OWNER MUST SET IT from the built gripper. 0.0 = not set: the check is skipped.
         # SIMULATION TEST VALUE ONLY (2026-11-28), not the real gripper: the real opening is still unknown (owner to measure).
         # Gate: reject when blob width > gripper_opening_m (no tolerance). 0.0 = check off (default).
@@ -1026,11 +1041,9 @@ class CameraPerceptionNode(Node):
             x, y, w, h = cand['payload_box']
             norm_x = (x + w / 2.0 - img_w / 2.0) / (img_w / 2.0)
             norm_y = (y + h / 2.0 - img_h / 2.0) / (img_h / 2.0)
-            first_cand = not found
             found = True
             fx0, fy0, fw0, fh0 = cand['full_box']                     # object incl. its support: the next ARMED window must reach the foot
-            if first_cand:                                            # the window follows ONE object (the best candidate), not the last one looked at
-                self._last_box = (int(fx0 / scale), int(fy0 / scale), int(fw0 / scale), int(fh0 / scale))
+            cand_box = (int(fx0 / scale), int(fy0 / scale), int(fw0 / scale), int(fh0 / scale))
             if not armed:
                 # IDLE: coarse detection only, no size or stability gate, no lock
                 self._publish_payload_target(cand)
@@ -1045,6 +1058,7 @@ class CameraPerceptionNode(Node):
                     math.dist(cand['pos'], self.grasp_lock[0]) <=
                     float(self.get_parameter('grasp_stable_tol_m').value) + cand['row_m'] + 0.05):
                 self.grasp_lock = (cand['pos'], now_s)
+                self._last_box = cand_box
                 self._publish_payload_target(cand)
                 return 'PAYLOAD_OBJECT', norm_x, norm_y
             # A new lock forms only while the predicted arm mask stays clear of the blob (from the measured joint angles, camera mount and
@@ -1052,15 +1066,15 @@ class CameraPerceptionNode(Node):
             if arm_polys and rect_touches_polys((x, y, w, h), arm_polys, margin_px=6.0):
                 self.get_logger().info('Payload lock refused: the arm is next to the blob in the image.', throttle_duration_sec=2.0)
                 continue
-            ok, why = size_gate(cand['w_m'], cand['h_m'],
-                                float(self.get_parameter('grasp_object_width_m').value),
-                                float(self.get_parameter('grasp_object_height_m').value),
-                                float(self.get_parameter('grasp_size_tol').value),
-                                float(self.get_parameter('gripper_opening_m').value))
+            ok, why = size_gate_range(cand['w_m'], cand['h_m'],
+                                      tuple(self.get_parameter('grasp_size_w_range_m').value),
+                                      tuple(self.get_parameter('grasp_size_h_range_m').value),
+                                      float(self.get_parameter('gripper_opening_m').value))
             if not ok:
                 self.get_logger().info(f'Payload candidate rejected (size): {why}', throttle_duration_sec=2.0)
                 continue
             payload_seen = True
+            self._last_box = cand_box        # the search window follows only an object that passed the size gate (a rejected one must not hide the others)
             if not self.grasp_tracker.update(cand['pos'], cand['row_m']):
                 self.get_logger().info(
                     f'Payload candidate not stable yet ({self.grasp_tracker.count}/{self.grasp_tracker.frames} frames)',
@@ -1074,7 +1088,7 @@ class CameraPerceptionNode(Node):
                 cv2.putText(annotated, 'TARGET: PAYLOAD_OBJECT', (x, max(y - 10, 20)),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 128), 2)
             return 'PAYLOAD_OBJECT', norm_x, norm_y
-        if not found:
+        if not payload_seen and not (found and self.grasp_lock is not None):
             self._last_box = None
         if armed and not payload_seen:
             self.grasp_tracker.reset()

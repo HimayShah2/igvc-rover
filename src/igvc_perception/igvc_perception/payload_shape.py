@@ -380,6 +380,13 @@ def _payload_part_inside(cam, prm, comp, y, h, w, side_touch, margin=3):
 
 
 def detect_payloads(bgr, cam, prm, roi=None, exclude_polys=None):
+    """3x3 opening first; when that finds nothing, again with 5x5. A lane tape line 3-5 px thick that touches a pedestal foot joins
+    the object to the whole ground-line network in one component (S4b 2 objects, second box 1 m ahead: never seen); the larger opening cuts it."""
+    out = _detect_payloads(bgr, cam, prm, roi, exclude_polys, 3)
+    return out or _detect_payloads(bgr, cam, prm, roi, exclude_polys, 5)
+
+
+def _detect_payloads(bgr, cam, prm, roi, exclude_polys, open_px):
     """All payload-like objects in a BGR image, best first (list of dicts, see _analyse; boxes in working-image pixels).
     roi = (x0, y0, x1, y1): only that window is segmented (the ground model still uses the whole image); components that touch the
     window edge are cut off and ignored. exclude_polys: polygons (Nx2, working-image px) to ignore, e.g. the predicted arm."""
@@ -394,7 +401,7 @@ def detect_payloads(bgr, cam, prm, roi=None, exclude_polys=None):
             cv2.fillPoly(ex, [np.round(np.asarray(pl)).astype(np.int32)], 255)
         fg &= ex[y0:y1, x0:x1] == 0
     # a colour step between two ground colours (horizon, carpet edge) leaves a 1-2 px line of mixed colour: opening removes it
-    fg_u8 = cv2.morphologyEx(fg.astype(np.uint8) * 255, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    fg_u8 = cv2.morphologyEx(fg.astype(np.uint8) * 255, cv2.MORPH_OPEN, np.ones((open_px, open_px), np.uint8))
     n, lab, stats, _ = cv2.connectedComponentsWithStats(fg_u8, connectivity=8)
     n = _merge_fragments(lab, stats, n, prm)
     stats = _comp_stats(lab, n)
