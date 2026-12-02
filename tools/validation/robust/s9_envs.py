@@ -154,6 +154,14 @@ ENVS = [
      dict(payloads=[dict(kind='cyl', x=35.30, y=-0.10, r=0.035, h=0.06)], lanes=C_GG, speed=30, needs_multi_pick=True)),
 ]
 
+# Estimator speed source per env (optional cfg field 'speed_source': encoders (default) | flow | fused). 'flow' also starts the simulated optical-flow sensor
+# (harness: IGVC_TEST_SPEED_SOURCE). About one env in five runs on flow, two more on fused, across the levels and lane styles. An IGVC_TEST_SPEED_SOURCE
+# already set in the shell is kept for envs without the field.
+SPEED_SOURCE = {'e02': 'flow', 'e07': 'flow', 'e12': 'flow', 'e17': 'flow', 'e22': 'flow', 'e27': 'flow', 'e32': 'flow', 'e04': 'fused', 'e29': 'fused'}
+for _e in ENVS:
+    if _e[0] in SPEED_SOURCE:
+        _e[4]['speed_source'] = SPEED_SOURCE[_e[0]]
+
 
 WORLDS = V.WORLDS
 MAPS = '/tmp/claude-1000/s9_envs_maps'
@@ -337,6 +345,8 @@ def main():
         d = os.path.join(out, eid)
         os.makedirs(os.path.join(d, 'logs'), exist_ok=True)
         env = dict(os.environ, S9_WORLD=world, S9_LAMP_OFFSET=str(cfg.get('lamp', 0.0)), S9_LOGS=os.path.join(d, 'logs'), ROBUST_RESULTS=d)
+        if cfg.get('speed_source'):
+            env['IGVC_TEST_SPEED_SOURCE'] = cfg['speed_source']
         if gui:
             env['IGVC_SIM_GUI'] = '1'
         w0 = time.time()

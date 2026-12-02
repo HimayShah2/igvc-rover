@@ -107,6 +107,8 @@ def describe_cfg(e):
         for k, v in lanes.items():
             if k != 'ground':
                 L.append(f'    - {k}: {v}')
+    L.append(f'- estimator speed source: {cfg.get("speed_source", "encoders")}')
+    feats['speed_source=' + cfg.get('speed_source', 'encoders')] = 1
     qr = cfg.get('qr', 'BRANCH_LEFT')
     L.append(f'- QR: {qr!r}   speed sign: {cfg.get("speed", 20)}   lamp offset: {cfg.get("lamp", 0.0)} s')
     feats['qr=' + (qr or 'blank')] = 1
@@ -155,6 +157,8 @@ def tag_run(res, tr, ev, cfg, notes):
         if 'PAYLOAD_GRASP' in res.get('stages_not_entered', []) and 'DECISION_ZONE' in res.get('stages_entered', []):
             add('payload_not_found', 'PAYLOAD_GRASP never entered after the decision zone')
     texts = ' '.join(e['text'] for e in ev)
+    if res.get('pick_ok') is False:
+        add('grasp_fail', f'{res.get("payload_line")}; fallback={res.get("fallback_seen")}; ' + ', '.join(f'{p["name"]} on_rover={p["on_rover"]} world={p.get("world")}' for p in res.get('payload_status', [])))
     if re.search(r'Payload NOT secured|NOT secured', texts):
         add('grasp_fail', 'log says "Payload NOT secured"')
     if re.search(r'never seen|LEGACY|payload gone|Payload gone', texts):
@@ -297,6 +301,7 @@ def report_env(d, eid, force=False):
     if res.get('verdict') != 'PASS': problems.append(f'verdict {res.get("verdict")}')
     if res.get('faults', 0): problems.append(f'faults {res["faults"]}')
     if res.get('rammed', 0): problems.append(f'rammed {res["rammed"]}')
+    if res.get('pick_ok') is False: problems.append(f'pick: {res.get("payload_line")}' + (', fell back to the fixed-pose sequence' if res.get('fallback_seen') else ''))
     if res.get('contact_windows'): problems.append(f'{len(res["contact_windows"])} contact window(s)')
     if not res.get('completed'): problems.append('not completed')
     info = dict(eid=eid, verdict=res.get('verdict'), problems=problems, tags=[], first='', cause='', feats=describe_cfg(e)[1], cfgkeys=sorted(k for k in (cfg or {}) if k != 'lanes'))
@@ -306,6 +311,8 @@ def report_env(d, eid, force=False):
         return info
     lines = [f'# {eid} failure report', '']
     cl, feats = describe_cfg(e)
+    if res.get('speed_source'):       # the run's real source (an IGVC_TEST_SPEED_SOURCE set in the shell is not in the env config)
+        cl = [f'- estimator speed source: {res["speed_source"]} (from the run)' if l.startswith('- estimator speed source') else l for l in cl]
     lines += ['## 1. Env config (changes from the base arena)', ''] + cl + ['']
     # trace completeness
     dur = res.get('duration_sim_s', 0.0)
@@ -332,8 +339,10 @@ def report_env(d, eid, force=False):
               f'| COMPLETED within timeout | {res.get("completed")} (t {dur:.0f} s) | True within {res.get("timeout_s", 0):.0f} s | {"ok" if res.get("completed") else "FAIL"} |',
               f'| faults (contact, clearance < 0.02 m, rover moving > 0.05 m/s) | {res.get("faults")} samples | 0 | {"ok" if not res.get("faults") else "FAIL"} |',
               f'| max abs roll | {res.get("max_abs_roll_deg", 0):.1f} deg | < 25 deg | {"ok" if res.get("max_abs_roll_deg", 0) < 25 else "FAIL"} |',
+              f'| payload objects ON THE ROVER at the end (Gazebo ground truth) | {res.get("payload_line", "n/a (run predates the pick criterion)")} | all | {"ok" if res.get("pick_ok", True) and not res.get("fallback_seen") else "FAIL"} |',
+              f'| log has "falling back to the fixed-pose sequence" | {res.get("fallback_seen", "n/a")} | False | {"FAIL" if res.get("fallback_seen") else "ok"} |',
               f'| stages not entered | {res.get("stages_not_entered")} | none | {"ok" if not res.get("stages_not_entered") else "FAIL"} |', '',
-              f'Other: rammed samples (contact while the rover itself stood still) {res.get("rammed")}; contact windows {len(res.get("contact_windows", []))}.', '']
+              f'Other: rammed samples (contact while the rover itself stood still) {res.get("rammed")}; contact windows {len(res.get("contact_windows", []))}. Estimator speed source {res.get("speed_source")}, pose error {json.dumps(res.get("pose_error"))}. Movers (kinematic, set_pose; ground truth range): {json.dumps(res.get("mover_range", {}))}.', '']
     # 3 timeline
     reached = res.get('legs', [])
     lines += ['## 3. Waypoint timeline', '', '| to | start s | end s | leg s |', '|---|---|---|---|']

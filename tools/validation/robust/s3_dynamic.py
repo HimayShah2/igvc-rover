@@ -81,7 +81,8 @@ class Mover:
         from gz.msgs10.pose_pb2 import Pose
         from gz.msgs10.boolean_pb2 import Boolean
         self.node, self.Pose, self.Boolean = Node(), Pose, Boolean
-        self.patrols = [(nm, [tuple(map(float, w)) for w in wps], float(v), (rest[0] if rest else True)) for nm, wps, v, *rest in patrols if len(wps) > 1]
+        # patrol = (name, waypoints, speed[, loop[, z]]); z = model centre height (default 0.4 = the arena cylinder, 0.8 m tall)
+        self.patrols = [(nm, [tuple(map(float, w)) for w in wps], float(v), (rest[0] if rest else True), (rest[1] if len(rest) > 1 else 0.4)) for nm, wps, v, *rest in patrols if len(wps) > 1]
 
     @staticmethod
     def at(wps, speed, t, loop=True):
@@ -97,9 +98,9 @@ class Mover:
         return pts[-1]
 
     def step(self, t):
-        for nm, wps, v, loop in self.patrols:
+        for nm, wps, v, loop, z in self.patrols:
             x, y = self.at(wps, v, t, loop)
-            m = self.Pose(); m.name = nm; m.position.x = x; m.position.y = y; m.position.z = 0.4; m.orientation.w = 1.0
+            m = self.Pose(); m.name = nm; m.position.x = x; m.position.y = y; m.position.z = z; m.orientation.w = 1.0
             self.node.request('/world/igvc_arena/set_pose', m, self.Pose, self.Boolean, 200)
 
     def start(self):

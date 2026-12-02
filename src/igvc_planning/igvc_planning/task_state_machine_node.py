@@ -15,7 +15,7 @@ from std_srvs.srv import Trigger
 from igvc_msgs.msg import ObstacleList, SlipRatio, ArmCommand, ArmFeedback, QRDetection
 from igvc_msgs.srv import SolveIK
 from igvc_planning.grasp_plan import (PayloadTrack, range_sigma_m, approach_command, arm_to_world, world_to_arm, reach_poses,
-                                      build_stages, ReachRunner, payload_gone, STOW, HOLDING_AREA)
+                                      build_stages, ReachRunner, payload_gone, STOW, HOLDING_AREA, PickLedger, wait_for_more)
 from igvc_perception.arm_view import payload_visibility
 from igvc_planning.grasp_plan import geo, ARM_BASE_X   # robot_geometry.yaml loader (falls back to the default without igvc_description)
 
@@ -213,6 +213,7 @@ class TaskStateMachineNode(Node):
         self.vg_hist = []
         self.vg_pickup_future = None
         self.vg_start = None
+        self.vg_phase = 'BACK'
         self.vg_prepose = None            # None = not asked yet, 'pending' = IK call in flight, 'done'
         self.vg_prepose_future = None
         self.vg_prepose_t = 0
@@ -232,7 +233,8 @@ class TaskStateMachineNode(Node):
         self.declare_parameter('payload_trigger_range_m', 1.5)
         self.declare_parameter('payload_arm_settle_s', 0.6)     # still time at the start of FIND: camera ARMED and locked before the arm moves
         self.payload_hits = collections.deque(maxlen=64)       # receive times of /payload_target
-        self.declare_parameter('grasp_find_timeout_s', 20.0)
+        self.declare_parameter('grasp_back_m', 0.5)         # FIND: back up this far first when the payload is not seen standing (too close for the shape detector)
+        self.declare_parameter('grasp_find_timeout_s', 36.0)
         self.declare_parameter('grasp_arm_x_m', 0.27)       # wanted payload distance from the arm base: footprint front (0.477) clears the 0.05 m pedestal at >= 0.257 m
         self.declare_parameter('grasp_search_m', 0.8)       # longest creep while looking for the payload
         self.declare_parameter('grasp_phi', -1.1)          # gripper pitch of the pick (arm_manipulator uses -0.92); the hold pitch is holding_phi
@@ -245,7 +247,8 @@ class TaskStateMachineNode(Node):
         self.declare_parameter('approach_min_samples', 4)   # fresh gated /payload_target samples needed before the rover moves
         self.declare_parameter('approach_timeout_s', 45.0)
         self.declare_parameter('approach_settle_s', 0.6)    # standstill before the target is handed to the arm
-        self.declare_parameter('payload_gone_s', 2.5)       # predicted visible but not detected for this long = payload gone
+        self.declare_parameter('payload_gone_s', 5.0)       # predicted visible but not detected for this long = payload gone
+        self.declare_parameter('payload_blind_range_m', 0.60)   # camera range below which the shape detector cannot range the payload (the pedestal foot leaves the image bottom at about 0.52 m): 'not detected' is then not 'gone'
         self.declare_parameter('arm_stow_at_start', True)   # send the arm to the stow pose at start (out of the camera view)
         # Camera geometry for the range error model and the arm mask prediction (same values as the camera_node parameters)
         self.declare_parameter('camera_x_m', geo('camera_x', 0.325))
@@ -261,6 +264,11 @@ class TaskStateMachineNode(Node):
         self.declare_parameter('holding_y_m', HOLDING_AREA['y'])
         self.declare_parameter('holding_phi', HOLDING_AREA['phi'])
         self.declare_parameter('holding_clear_m', HOLDING_AREA['clear_m'])
+        # Pick ALL payloads: after one object the loop goes back to FIND until no new payload is confirmed for payload_more_wait_s
+        self.declare_parameter('payload_more_wait_s', 12.0)
+        self.declare_parameter('payload_max_count', 4)
+        self.declare_parameter('payload_reject_radius_m', 0.10)   # a target this close (odom) to an object already tried is ignored
+        self.ledger = PickLedger()
         self.track = PayloadTrack()
         self.vg_ik = {}
         self.vg_runner = None
@@ -364,6 +372,10 @@ class TaskStateMachineNode(Node):
             rover = self._rover_xyyaw()
             p = (msg.point.x, msg.point.y)
             world = arm_to_world(rover, p)
+            ok_more, why_more = self.ledger.gate(world, p)
+            if not ok_more:
+                self.get_logger().info(f'Vision grasp: target skipped ({why_more}).', throttle_duration_sec=2.0)
+                return
             cam_w = arm_to_world(rover, (float(gp('camera_x_m').value) - ARM_BASE_X, 0.0))
             depth = math.hypot(p[0] + ARM_BASE_X - float(gp('camera_x_m').value), p[1])
             fx = float(gp('camera_focal_px').value)
@@ -386,6 +398,10 @@ class TaskStateMachineNode(Node):
         """Where the camera should see the payload given the world-fixed estimate and the measured arm pose: 'visible', 'occluded' (by
         the arm mask) or 'out_of_view' (outside the image)."""
         gp = self.get_parameter
+        # shape detector: the range comes from the pedestal foot, which leaves the image bottom at about 0.5 m. Closer than that the payload is
+        # in the image but cannot be detected: the tracked position stays (same as out_of_view), it is not 'gone'.
+        if math.hypot(est_arm_xy[0] + ARM_BASE_X - float(gp('camera_x_m').value), est_arm_xy[1]) < float(gp('payload_blind_range_m').value):
+            return 'out_of_view'
         return payload_visibility((est_arm_xy[0] + ARM_BASE_X, est_arm_xy[1]), self.arm_q, self._cam_params(),
                                   int(gp('camera_width_px').value), int(gp('camera_height_px').value),
                                   float(gp('payload_base_z_m').value), float(gp('grasp_object_height_m').value),
@@ -845,15 +861,51 @@ class TaskStateMachineNode(Node):
         self.track.clear()
         self.arm_status = ''
         self.payload_hits.clear()
+        gp = self.get_parameter
+        self.ledger = PickLedger(float(gp('payload_reject_radius_m').value), int(gp('payload_max_count').value))
         self._set_planner_pause(True)          # the grasp controller owns /cmd_vel until the payload is secured
         self.cmd_pub.publish(Twist())
         self._arm_send(STOW, True)            # arm out of the camera view before anything else (no-op when it is already stowed)
         self.get_logger().info('Entering PAYLOAD_GRASP sequence.')
 
     def _finish_grasp(self, ok: bool = True, why: str = ''):
+        """End of one pick attempt. Records the object (odom position, result), then looks for the next payload (back to FIND) or
+        leaves PAYLOAD_GRASP. LEGACY (payload never seen) never loops."""
+        self.cmd_pub.publish(Twist())
+        est = self.track.estimate()
+        if est is not None and self.vg_stage != 'LEGACY':
+            self.get_logger().info(self.ledger.add(est, ok, why))
+            if self.ledger.may_try_more():
+                self.get_logger().info(('Payload secured!' if ok else f'Payload NOT secured ({why}).') + ' Looking for the next payload.')
+                self._restart_find()
+                return
+            self.get_logger().info(f'Payload count limit {self.ledger.max_count} reached.')
+        self._leave_payload_grasp(ok, why)
+
+    def _fwd_dist(self):
+        """Signed distance (m) the rover has moved along its heading since FIND started (negative = backed up)."""
+        if self.vg_start is None or self.current_pose is None:
+            return 0.0
+        yaw = self._rover_xyyaw()[2]
+        return (self.current_pose.pose.position.x - self.vg_start[0]) * math.cos(yaw) + (self.current_pose.pose.position.y - self.vg_start[1]) * math.sin(yaw)
+
+    def _restart_find(self):
+        """Back to FIND for the next object: same pause, arm already at the stow pose, no creep (see execute_vision_grasp)."""
+        self.vg_stage, self.vg_ticks, self.vg_lost, self.vg_hist, self.vg_start = 'FIND', 0, 0, [], None
+        self.vg_prepose, self.vg_prepose_future, self.vg_pickup_future = None, None, None
+        self.vg_ik, self.vg_runner, self.vg_target, self.vg_fail, self.vg_done_ticks = {}, None, None, '', 0
+        self.vg_enter_t = self.get_clock().now().nanoseconds * 1e-9
+        self.track.clear()
+        self.payload_hits.clear()
+
+    def _leave_payload_grasp(self, ok: bool = True, why: str = '', report_result: bool = True):
         self.backoff_ticks = 40              # planner stays paused: back straight off the pedestal 0.6 m first (the planner cannot reverse)
         self.cmd_pub.publish(Twist())
-        if ok:
+        if self.ledger.count > 1 or not report_result:
+            self.get_logger().info(self.ledger.summary() + '.')
+        if not report_result:
+            self.get_logger().info('Resuming navigation.')
+        elif ok:
             self.get_logger().info('Payload secured! Resuming navigation.')
         else:
             self.get_logger().error(f'Payload NOT secured ({why}). Resuming navigation.')
@@ -901,6 +953,7 @@ class TaskStateMachineNode(Node):
                 self._arm_send(STOW, True)
             if self.vg_start is None and self.current_pose is not None:
                 self.vg_start = (self.current_pose.pose.position.x, self.current_pose.pose.position.y)
+                self.vg_phase = 'BACK'              # search order: stand, back up grasp_back_m (a payload closer than the detector's range), then creep forward
             settle = 10.0 * float(gp('payload_arm_settle_s').value)
             if self.vg_ticks <= settle or not (self._arm_at(STOW) or self.vg_ticks > 60):
                 self.cmd_pub.publish(Twist())      # settle dwell: arm stowed, camera ARMED and locking before anything moves
@@ -910,16 +963,29 @@ class TaskStateMachineNode(Node):
                 self.vg_stage, self.vg_ticks, self.vg_lost = 'APPROACH', 0, 0
                 self.get_logger().info(f'Vision grasp: payload seen ({self.track.count} samples), approaching.')
                 return
+            if self.ledger.count > 0:
+                # next object: stand still (no creep, no LEGACY); no new payload confirmed within payload_more_wait_s = done
+                self.cmd_pub.publish(Twist())
+                if wait_for_more((self.vg_ticks - settle) / 10.0, float(gp('payload_more_wait_s').value)) == 'LEAVE':
+                    self.get_logger().info('No further payload confirmed.')
+                    self._leave_payload_grasp(report_result=False)
+                return
             crept = 0.0
             if self.vg_start is not None and self.current_pose is not None:
                 crept = math.hypot(self.current_pose.pose.position.x - self.vg_start[0],
                                    self.current_pose.pose.position.y - self.vg_start[1])
             cmd = Twist()
-            if self.vg_ticks > 20 and crept < float(gp('grasp_search_m').value):
-                cmd.linear.x = 0.08                 # creep (<= 0.08 m/s, <= grasp_search_m) until the camera sees the payload
+            fwd = self._fwd_dist()
+            if self.vg_phase == 'BACK' and self.vg_ticks > 50:      # stand 5 s first: the lock needs 5 stable frames
+                if fwd > -float(gp('grasp_back_m').value):
+                    cmd.linear.x = -0.08            # the shape detector ranges the payload from its pedestal foot: closer than ~0.55 m it sees nothing
+                else:
+                    self.vg_phase = 'FWD'
+            if self.vg_phase == 'FWD' and self.vg_ticks > 20 and fwd < float(gp('grasp_search_m').value):
+                cmd.linear.x = 0.08                 # creep (<= 0.08 m/s) up to grasp_search_m ahead of the FIND start until the camera sees the payload
             self.cmd_pub.publish(cmd)
             if self.vg_ticks > 10.0 * float(gp('grasp_find_timeout_s').value) or (
-                    self.vg_ticks > 60 and crept >= float(gp('grasp_search_m').value)):
+                    self.vg_ticks > 60 and self.vg_phase == 'FWD' and fwd >= float(gp('grasp_search_m').value)):
                 to_legacy(f'payload not seen (crept {crept:.2f} m)')
 
         elif self.vg_stage == 'APPROACH':

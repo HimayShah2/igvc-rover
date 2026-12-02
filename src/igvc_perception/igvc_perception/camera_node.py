@@ -12,6 +12,7 @@ from igvc_msgs.msg import QRDetection, ArmFeedback
 from cv_bridge import CvBridge
 from igvc_perception.arm_view import (arm_points_base, project_base_point, arm_mask_polygon, point_in_polygon,  # noqa: F401
                                        rect_touches_polys, payload_visibility)
+from igvc_perception.payload_shape import CameraModel, PayloadParams, detect_payloads
 try:
     from igvc_description.geometry import geo
 except ImportError:  # geometry yaml package not installed: keep the built-in defaults
@@ -34,7 +35,7 @@ except (ImportError, Exception):
 
 
 # ---------------------------------------------------------------------------------------------------------------------
-# Grasp gates (pure functions, no ROS): a colour blob is only a CANDIDATE; it must also have the payload's physical size
+# Grasp gates (pure functions, no ROS): a shape candidate (payload_shape.py, no colour) is only a CANDIDATE; it must also have the payload's physical size
 # and stay put for several frames before /payload_target is published.
 # ---------------------------------------------------------------------------------------------------------------------
 def blob_size_m(w_px, h_px, depth_m, fx):
@@ -152,9 +153,16 @@ class CameraPerceptionNode(Node):
         self.declare_parameter('payload_min_area_px', 600)     # px^2 of the colour blob: small enough to see the payload from ~1.2 m
         self.declare_parameter('payload_radius_m', geo('payload_radius', 0.035))      # the bottom edge seen is the NEAR side: add this to reach the axis
         self.declare_parameter('payload_base_z_m', geo('payload_base_z', 0.33))       # height of the surface the payload stands on (sim: pedestal top)
-        self.declare_parameter('payload_hue_ranges', [0, 5, 170, 179, 35, 85])     # red (two ranges) and neon green
-        self.declare_parameter('payload_min_sat', 130)
-        self.declare_parameter('payload_min_val', 12)
+        # The payload is found by SHAPE and SIZE (payload_shape.py), not by colour. Colour is an optional weak prior:
+        # payload_colour_weight 0 (default) = off; > 0 scales a candidate's score by (1 - w) + w * (share of pixels in these hue ranges).
+        self.declare_parameter('payload_hue_ranges', [0, 5, 170, 179, 35, 85])     # prior hue ranges (red, neon green); unused at weight 0
+        self.declare_parameter('payload_min_sat', 90)
+        self.declare_parameter('payload_colour_weight', 0.0)
+        self.declare_parameter('payload_w_range_m', [0.03, 0.14])     # plausible payload width (shape gate), m
+        self.declare_parameter('payload_h_range_m', [0.05, 0.25])     # plausible payload height (shape gate), m
+        self.declare_parameter('payload_ped_max_w_m', 0.18)           # widest support allowed under the payload (rejects barrels, cones, crates)
+        self.declare_parameter('payload_ground_thr', 16.0)            # Lab distance from the ground palette that makes a pixel an object
+        self.declare_parameter('payload_min_score', 0.30)
         self.declare_parameter('camera_x_m', geo('camera_x', 0.325))            # camera_link x in base_link (URDF: chassis_length/2 - 0.05)
         self.declare_parameter('camera_z_m', geo('camera_z', 0.40))             # camera_link z in base_link
         self.declare_parameter('camera_pitch_rad', geo('camera_pitch', 0.08))       # nose-down pitch
@@ -186,10 +194,14 @@ class CameraPerceptionNode(Node):
         self.declare_parameter('payload_roi_margin_px', 80)    # ARMED: search window around the last detection
         self.declare_parameter('arm_mask_pad_px', 15)          # ARMED: arm links are grown by this many pixels before masking
         self.planner_paused = False
+        self.declare_parameter('payload_lock_hold_s', 2.5)     # a lock survives this long without a detection (a slow camera pipeline delivers 1-2 frames/s with several objects in view)
+        self.declare_parameter('skip_qr_while_paused', False)   # experiment: no QR decoding while the vision grasp drives
+        self.skip_qr_while_paused = bool(self.get_parameter('skip_qr_while_paused').value)
         self.arm_joints = None                                  # last /arm_feedback joint_positions
         self._arm_hist = collections.deque(maxlen=40)          # (monotonic t, rounded joints) of recent /arm_feedback, for the sign arm mask
         self._arm_rest = None                                   # joint_positions when the camera went ARMED (the stowed pose)
-        self._last_box = None                                   # last payload blob (x, y, w, h) in full-image pixels
+        self._last_box = None                                   # last payload object incl. support (x, y, w, h) in full-image pixels
+        self._payload_cands = []                                # all candidates of the last payload check, best first
         self._frame_count = 0
         self._tm = {'IDLE': [0.0, 0], 'ARMED': [0.0, 0]}        # payload-branch time (s) and run count per mode
         self._tm_frames = {'IDLE': 0, 'ARMED': 0}               # frames seen per mode
@@ -290,7 +302,9 @@ class CameraPerceptionNode(Node):
         detected_any = False
 
         # 2. Multi-Stage QR & AprilTag Decoding with Homography Unwarping
-        qr_hits = self.decode_qr_all_multi_tier(
+        # No QR decoding while the vision grasp drives the rover (/planner_pause): a checkpoint reset would move the odom frame under the tracked
+        # payload, and the multi-tier decode costs ~130 ms per frame, which starved the payload detector (1-3 frames/s with 2-3 objects in view).
+        qr_hits = [] if (self.planner_paused and self.skip_qr_while_paused) else self.decode_qr_all_multi_tier(
             proc_gray, width, height, cv_image if self.enable_homography else None
         )
         for tag_str, norm_x, norm_y, bbox_pts in qr_hits:
@@ -925,7 +939,7 @@ class CameraPerceptionNode(Node):
         return None, 0.0, 0.0
 
     def _payload_branch(self, bgr_image, width, height, annotated):
-        """Payload colour check, timed per mode. IDLE runs on 1 frame in payload_idle_every_n; ARMED runs on every frame."""
+        """Payload shape check (payload_shape.py), timed per mode. IDLE runs on 1 frame in payload_idle_every_n; ARMED runs on every frame."""
         mode = payload_mode(self.planner_paused)
         self._tm_frames[mode] += 1
         res = None
@@ -942,58 +956,57 @@ class CameraPerceptionNode(Node):
     def _payload_run(self, mode, bgr_image, width, height, annotated):
         armed = mode == 'ARMED'
         scale = 1.0 if armed else float(self.get_parameter('payload_idle_scale').value)
-        hr = [int(v) for v in self.get_parameter('payload_hue_ranges').value]
-        smin = int(self.get_parameter('payload_min_sat').value)
-        vmin = int(self.get_parameter('payload_min_val').value)
+        gp = self.get_parameter
+        win = None
         if armed:
-            x0, y0, x1, y1 = 0, 0, width, height
+            work, img_w, img_h = bgr_image, width, height
             if self._last_box is not None:
-                m = int(self.get_parameter('payload_roi_margin_px').value)
+                m = int(gp('payload_roi_margin_px').value)
                 bx, by, bw, bh = self._last_box
-                x0, y0 = max(0, bx - m), max(0, by - m)
-                x1, y1 = min(width, bx + bw + m), min(height, by + bh + m)
-            crop = bgr_image[y0:y1, x0:x1]
-            img_w, img_h = width, height
+                win = (max(0, bx - m), max(0, by - m), min(width, bx + bw + m), min(height, by + bh + m))
         else:
-            crop = cv2.resize(bgr_image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
-            img_h, img_w = crop.shape[:2]
-            x0, y0 = 0, 0
-        hsv_c = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
-        mask_c = np.zeros(hsv_c.shape[:2], dtype=np.uint8)
-        for i in range(0, len(hr) - 1, 2):
-            mask_c |= cv2.inRange(hsv_c, np.array([hr[i], smin, vmin]), np.array([hr[i + 1], 255, 255]))
+            work = cv2.resize(bgr_image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+            img_h, img_w = work.shape[:2]
         arm_polys = []
+        ex_polys = None
         if self.arm_joints is not None:          # IDLE too: the stowed arm is red and, straight ahead, can hide the payload at range
-            polys = arm_polys = arm_mask_polygon(self.arm_joints, self._cam_params(width, height))
-            if polys:
-                arm_img = np.zeros(mask_c.shape, dtype=np.uint8)
-                cv2.fillPoly(arm_img, [np.round(np.asarray(pl) * scale).astype(np.int32) for pl in polys], 255, offset=(-x0, -y0))
-                mask_c[arm_img > 0] = 0
-        if armed:
-            mask_payload = np.zeros((img_h, img_w), dtype=np.uint8)
-            mask_payload[y0:y1, x0:x1] = mask_c
-        else:
-            mask_payload = mask_c
-        cnts_payload, _ = cv2.findContours(mask_c, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE, offset=(x0, y0))
-        pmin = float(self.get_parameter('payload_min_area_px' if armed else 'payload_idle_min_area_px').value) * scale * scale
+            arm_polys = arm_mask_polygon(self.arm_joints, self._cam_params(width, height)) or []
+            ex_polys = [np.asarray(pl) * scale for pl in arm_polys] or None
+        fx_w = float(self.focal_length) * scale if self.focal_length > 1.0 else (img_w / 2.0) / math.tan(CAMERA_HFOV / 2.0)
+        cam = CameraModel(fx=fx_w, img_w=img_w, img_h=img_h, pitch=float(gp('camera_pitch_rad').value),
+                          cam_z=float(gp('camera_z_m').value), cam_x=float(gp('camera_x_m').value),
+                          arm_base_x=float(gp('arm_base_x_m').value), arm_base_z=float(gp('arm_base_z_m').value))
+        prm = PayloadParams(
+            radius_m=float(gp('payload_radius_m').value), height_m=float(gp('payload_height_m').value),
+            base_z_m=float(gp('payload_base_z_m').value), w_range_m=tuple(gp('payload_w_range_m').value),
+            h_range_m=tuple(gp('payload_h_range_m').value), ped_max_w_m=float(gp('payload_ped_max_w_m').value),
+            min_area_px=float(gp('payload_min_area_px' if armed else 'payload_idle_min_area_px').value) * scale * scale,
+            ground_thr=float(gp('payload_ground_thr').value), min_score=float(gp('payload_min_score').value),
+            hue_ranges=tuple(int(v) for v in gp('payload_hue_ranges').value), hue_min_sat=int(gp('payload_min_sat').value),
+            colour_weight=float(gp('payload_colour_weight').value))
+        # ALL accepted candidates, best score first (multi-object pick uses the whole list); the best one is published as before
+        cands_all = detect_payloads(work, cam, prm, roi=win, exclude_polys=ex_polys)
+        if armed and self.grasp_lock is not None and len(cands_all) > 1:
+            # one object at a time: while a lock is fresh only the candidate at the locked position counts; every other object in view is
+            # ignored (it must not move the lock, the search window or the published target)
+            now_l = self.get_clock().now().nanoseconds * 1e-9
+            if now_l - self.grasp_lock[1] < float(self.get_parameter('payload_lock_hold_s').value):
+                gate = float(self.get_parameter('grasp_stable_tol_m').value) + 0.10
+                near = [c for c in cands_all if math.dist(c['pos'], self.grasp_lock[0]) <= gate + c['row_m']]
+                self.get_logger().info(f'Payload: {len(cands_all)} candidates in view, {len(near)} at the locked object, others ignored.', throttle_duration_sec=3.0)
+                cands_all = near
+        self._payload_cands = cands_all
         payload_seen = False
         found = False
-        for cnt in cnts_payload:
-            area = cv2.contourArea(cnt)
-            if not (pmin < area < 30000 * scale * scale):
-                continue
-            x, y, w, h = cv2.boundingRect(cnt)
-            aspect = float(h) / float(w)
-            # Vertical cylinder / canister (aspect ~1.2 to 2.8)
-            if not (1.1 <= aspect <= 3.0):
-                continue
+        for cand in cands_all:
+            x, y, w, h = cand['payload_box']
             norm_x = (x + w / 2.0 - img_w / 2.0) / (img_w / 2.0)
             norm_y = (y + h / 2.0 - img_h / 2.0) / (img_h / 2.0)
-            cand = self._payload_candidate(mask_payload, x, y, w, h, img_w, img_h, scale)
-            if cand is None:
-                continue
+            first_cand = not found
             found = True
-            self._last_box = (int(x / scale), int(y / scale), int(w / scale), int(h / scale))
+            fx0, fy0, fw0, fh0 = cand['full_box']                     # object incl. its support: the next ARMED window must reach the foot
+            if first_cand:                                            # the window follows ONE object (the best candidate), not the last one looked at
+                self._last_box = (int(fx0 / scale), int(fy0 / scale), int(fw0 / scale), int(fh0 / scale))
             if not armed:
                 # IDLE: coarse detection only, no size or stability gate, no lock
                 self._publish_payload_target(cand)
@@ -1004,7 +1017,7 @@ class CameraPerceptionNode(Node):
             # Latch: an object that already passed size + stability stays the target while it keeps the same position.
             # The raised arm merges with the blob during the last 0.5 m and spoils the measured size, not the position.
             now_s = self.get_clock().now().nanoseconds * 1e-9
-            if (self.grasp_lock is not None and now_s - self.grasp_lock[1] < 1.5 and
+            if (self.grasp_lock is not None and now_s - self.grasp_lock[1] < float(self.get_parameter('payload_lock_hold_s').value) and
                     math.dist(cand['pos'], self.grasp_lock[0]) <=
                     float(self.get_parameter('grasp_stable_tol_m').value) + cand['row_m'] + 0.05):
                 self.grasp_lock = (cand['pos'], now_s)
@@ -1074,44 +1087,6 @@ class CameraPerceptionNode(Node):
                 'cam_pos': (float(gp('camera_x_m').value), 0.0, float(gp('camera_z_m').value)),
                 'arm_base': (float(gp('arm_base_x_m').value), 0.0, float(gp('arm_base_z_m').value)),
                 'pad_px': int(gp('arm_mask_pad_px').value)}
-
-    def _payload_candidate(self, mask, bx, by, bw, bh, img_w, img_h, scale=1.0):
-        """Payload position in the arm_base_link frame from the camera alone (pinhole model, ground-plane ranging).
-        The payload stands on a surface of known height (payload_base_z_m), so the image row of its BOTTOM edge fixes the distance:
-        the ray through that row meets the surface plane at a computable range. This needs no payload size, and it ignores the top of
-        the blob (the stowed arm is in the camera's view and its red parts merge with the payload there). Sideways position is the
-        middle of the blob on its lowest rows. Returns a dict (arm-frame position, physical blob size) or None.
-        LIMIT: the range, and so the physical size, rests on the ASSUMED pedestal height (payload_base_z_m) and payload_radius_m.
-        A wrong assumption scales range and size together; the z of the result is the assumed centre height, not a measurement."""
-        # scale < 1: the image is the full image shrunk by `scale`; fx scales with it and the centre stays at the middle of the small image
-        fx = float(self.focal_length) * scale if self.focal_length > 1.0 else (img_w / 2.0) / math.tan(CAMERA_HFOV / 2.0)
-        H = float(self.get_parameter('payload_height_m').value)
-        base_z = float(self.get_parameter('payload_base_z_m').value)
-        cam_z = float(self.get_parameter('camera_z_m').value)
-        y0, y1 = int(by + 0.80 * bh), int(by + bh)                      # lowest 20 % of the blob
-        cols = np.nonzero((mask[y0:y1, bx:bx + bw] > 0).any(axis=0))[0]
-        if cols.size == 0:
-            return None
-        cx_px = bx + 0.5 * (cols.min() + cols.max())
-        vb = float(by + bh) - img_h / 2.0                                # bottom edge row, from the image centre (+ = down)
-        u = cx_px - img_w / 2.0
-        pitch = float(self.get_parameter('camera_pitch_rad').value)      # optical axis points this far BELOW horizontal
-        cp, sp = math.cos(pitch), math.sin(pitch)
-        down = sp + (vb / fx) * cp                                       # ray drop per unit depth (> 0: pointing below horizontal)
-        if cam_z - base_z <= 0.0 or down < 0.02:
-            return None                                                       # the ray never reaches the surface plane
-        d = (cam_z - base_z) / down                                      # depth along the optical axis at the plane crossing
-        # ray (x forward, y left, z up) in base_link axes = axis + left * (-u/fx) + up * (-v/fx); point = depth * ray
-        fwd = d * (cp - (vb / fx) * sp) + float(self.get_parameter('payload_radius_m').value)
-        lateral = -d * u / fx
-        up = (base_z - cam_z) + 0.5 * H                                  # payload centre relative to the camera
-        px = float(self.get_parameter('camera_x_m').value + fwd - self.get_parameter('arm_base_x_m').value)
-        pz = float(self.get_parameter('camera_z_m').value + up - self.get_parameter('arm_base_z_m').value)
-        depth_c = d + float(self.get_parameter('payload_radius_m').value)    # depth to the axis, not the near side
-        # width from the lowest rows only (as cx): the stowed arm merges with the upper part of the blob at close range
-        w_m, h_m = blob_size_m(cols.max() - cols.min() + 1, bh, depth_c, fx)
-        row_m = d * d / ((cam_z - base_z) * fx)                       # range change for a one-row shift of the bottom edge
-        return {'row_m': row_m, 'pos': (px, float(lateral), pz), 'w_m': w_m, 'h_m': h_m, 'depth_m': depth_c}
 
     def _publish_payload_target(self, cand):
         msg = PointStamped()

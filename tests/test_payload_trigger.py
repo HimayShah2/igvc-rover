@@ -57,9 +57,10 @@ def _rclpy_shutdown():
 
 
 def test_idle_scale_range_within_5_percent():
-    import cv2
-    img = np.zeros((480, 640, 3), np.uint8)
-    cv2.rectangle(img, (300, 182), (331, 231), (0, 0, 255), -1)      # red 32 x 50 px blob, bottom edge row 232 (multiple of 4)
+    sys.path.insert(0, os.path.dirname(__file__))
+    from test_payload_shape import blank, payload_on_pedestal     # shape detector: payload on its pedestal on green ground
+    img = blank()
+    payload_on_pedestal(img, 1.2, 0.05, (30, 30, 220))             # 1.2 m: still 5 x 9 px at scale 0.25
     node = make_node(publish_debug_image=False, payload_idle_every_n=1)
     got = {}
     node._publish_payload_target = lambda cand: got.setdefault('c', cand)
