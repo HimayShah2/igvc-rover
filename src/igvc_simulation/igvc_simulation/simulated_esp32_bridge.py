@@ -10,7 +10,8 @@ from nav_msgs.msg import Odometry
 from rcl_interfaces.msg import SetParametersResult
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
-from sensor_msgs.msg import Imu
+from sensor_msgs.msg import Imu, JointState
+from igvc_simulation.grip_model import GripSensor
 try:
     from igvc_description.geometry import geo
 except ImportError:  # geometry yaml package not installed: keep the built-in defaults
@@ -245,6 +246,9 @@ class SimulatedESP32BridgeNode(Node):
         self.plant_relay = bool(self.get_parameter('plant_relay').value)
         self.plant_pub = self.create_publisher(Twist, '/cmd_vel_plant', 10) if self.plant_relay else None
         # 10 Hz Arm Loop
+        self.grip_sensor = GripSensor()
+        self.finger_pos = None            # gripper_finger_1_joint from Gazebo (/joint_states): the grip current follows it, not the command
+        self.create_subscription(JointState, '/joint_states', self._joint_cb, 10)
         self.arm_timer = self.create_timer(0.10, self.publish_arm_feedback)
         # Optional 100 Hz Derived IMU Loop
         if self.publish_derived_imu:
@@ -411,6 +415,10 @@ class SimulatedESP32BridgeNode(Node):
         )
         self.imu_pub.publish(msg)
 
+    def _joint_cb(self, msg: JointState):
+        if 'gripper_finger_1_joint' in msg.name:
+            self.finger_pos = float(msg.position[msg.name.index('gripper_finger_1_joint')])
+
     def publish_arm_feedback(self):
         for i in range(4):
             diff = self.arm_targets[i] - self.arm_positions[i]
@@ -423,7 +431,7 @@ class SimulatedESP32BridgeNode(Node):
         arm_fb = ArmFeedback()
         arm_fb.joint_positions = [float(p) for p in self.arm_positions]
         arm_fb.gripper_state = self.gripper_closed
-        arm_fb.grip_current = 0.85 if self.gripper_closed else 0.10
+        arm_fb.grip_current = self.grip_sensor.update(self.get_clock().now().nanoseconds * 1e-9, self.gripper_closed, self.finger_pos)
         self.arm_fb_pub.publish(arm_fb)
 
         for i in range(4):
