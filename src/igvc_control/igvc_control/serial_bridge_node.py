@@ -11,7 +11,8 @@ from geometry_msgs.msg import Twist, Vector3Stamped
 from sensor_msgs.msg import Imu
 from std_msgs.msg import Bool, Float32
 from igvc_msgs.msg import EncoderState, ArmCommand, ArmFeedback
-from igvc_control.micolink_flow import MSG_FLOW, FLOW_PAYLOAD_LEN, FlowConfig, decode_flow_payload, flow_to_vo
+from igvc_control.micolink_flow import (MSG_FLOW, FLOW_PAYLOAD_LEN, FlowConfig, FlowGeometry, FlowPipeline, decode_flow_payload,
+                                        roll_pitch_from_quat)
 
 START_BYTE = 0xAA
 MSG_ESTOP_SW = 0x12          # Pi -> Mega, LEN 1: 1 = latch software E-stop, 0 = clear
@@ -94,6 +95,9 @@ class SerialBridgeNode(Node):
         self.declare_parameter('flow_sign_x', 1.0)
         self.declare_parameter('flow_sign_y', 1.0)
         self.declare_parameter('flow_good_status', Parameter.Type.INTEGER_ARRAY)   # not set = accept every flow_status (TODO bench)
+        # Mount position of the flow sensor in base_link (yaw-rate lever arm). The real mount is NOT decided yet: 0.0 = no correction.
+        self.declare_parameter('flow_pos_x', 0.0)
+        self.declare_parameter('flow_pos_y', 0.0)
         self.flow_enabled = bool(self.get_parameter('enable_flow_vo').value)
         try:
             good = self.get_parameter('flow_good_status').value
@@ -105,6 +109,8 @@ class SerialBridgeNode(Node):
             sign_x=float(self.get_parameter('flow_sign_x').value),
             sign_y=float(self.get_parameter('flow_sign_y').value),
             good_status=[int(g) for g in good] if good else [])
+        self.flow_pipe = FlowPipeline(self.flow_cfg, FlowGeometry(pos_x=float(self.get_parameter('flow_pos_x').value),
+                                                                  pos_y=float(self.get_parameter('flow_pos_y').value)))
         self.vo_pub = self.create_publisher(Vector3Stamped, '/vo_speed', 10) if self.flow_enabled else None
 
         # Subscribers
@@ -322,12 +328,18 @@ class SerialBridgeNode(Node):
         imu_msg.linear_acceleration.y = ay
         imu_msg.linear_acceleration.z = az
         self.imu_pub.publish(imu_msg)
+        roll, pitch = roll_pitch_from_quat(qw, qx, qy, qz)
+        self.flow_pipe.set_imu(gx, gy, gz, roll, pitch)      # gyro + tilt for the flow compensation
 
     def _handle_flow(self, payload: bytes):
         sample = decode_flow_payload(payload)
         if sample is None:
             return
-        vx, vy, q = flow_to_vo(sample, self.flow_cfg)
+        cfg = self.flow_cfg
+        ok = sample.distance_mm >= max(cfg.min_distance_mm, 1) and (not cfg.good_status or sample.flow_status in cfg.good_status)
+        now = self.get_clock().now()
+        vx, vy, q = self.flow_pipe.convert(sample.flow_vel_x, sample.flow_vel_y, sample.distance_mm / 1000.0 if ok else 0.0,
+                                           min(max(sample.flow_quality / 255.0, 0.0), 1.0) if ok else 0.0, now.nanoseconds * 1e-9)
         out = Vector3Stamped()
         out.header.stamp = self.get_clock().now().to_msg()
         out.header.frame_id = 'base_link'
