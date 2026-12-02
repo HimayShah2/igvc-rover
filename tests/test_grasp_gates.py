@@ -109,3 +109,35 @@ def test_size_gate_range_accepts_the_station_objects():
     assert not ok and 'height' in why
     ok, why = size_gate_range(0.09, 0.12, wr, hr, opening_m=0.05)
     assert not ok and 'opening' in why
+
+
+def _speed_node():
+    from igvc_perception.camera_node import CameraPerceptionNode
+    return object.__new__(CameraPerceptionNode)
+
+
+def test_speed_limit_digits_from_clean_textures_at_range_and_squeeze():
+    import cv2
+    import os
+    tex = os.path.join(os.path.dirname(__file__), '..', 'src', 'igvc_simulation', 'textures')
+    node = _speed_node()
+    for nm in ('20', '30', '50'):
+        g0 = cv2.cvtColor(cv2.imread(os.path.join(tex, f'sign_speed_{nm}.png')), cv2.COLOR_BGR2GRAY)
+        for size in (120, 64, 52):                  # 52 px = about 2.4 m, inside the 2.5 m action range
+            for squeeze in (1.0, 0.87, 0.7):        # 0.87 = 30 deg off the sign normal
+                w = max(8, int(size * squeeze))
+                g = cv2.resize(cv2.GaussianBlur(g0, (0, 0), max(0.1, g0.shape[0] / size / 2.5)), (w, size), interpolation=cv2.INTER_AREA)
+                if min(g.shape) < 48:
+                    assert node._classify_speed_limit(g) == 'SPEED_LIMIT'
+                else:
+                    assert node._classify_speed_limit(g) == f'SPEED_LIMIT_{nm}', (nm, size, squeeze)
+
+
+def test_speed_limit_small_blob_is_generic_not_a_wrong_number():
+    import cv2
+    import os
+    tex = os.path.join(os.path.dirname(__file__), '..', 'src', 'igvc_simulation', 'textures')
+    g0 = cv2.cvtColor(cv2.imread(os.path.join(tex, 'sign_speed_20.png')), cv2.COLOR_BGR2GRAY)
+    for size, squeeze in ((40, 0.87), (28, 0.87), (22, 1.0)):    # the clean 20 read as 30 / 50 / nothing at these sizes
+        g = cv2.resize(cv2.GaussianBlur(g0, (0, 0), g0.shape[0] / size / 2.5), (int(size * squeeze), size), interpolation=cv2.INTER_AREA)
+        assert _speed_node()._classify_speed_limit(g) == 'SPEED_LIMIT'

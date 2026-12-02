@@ -1148,6 +1148,10 @@ class CameraPerceptionNode(Node):
         rh, rw = gray_roi.shape[:2]
         if rh < 16 or rw < 16:
             return 'SPEED_LIMIT'
+        if min(rh, rw) < 48:
+            # Digit area under ~14 x 20 px: a 20 sign reads as 30 / 50 / nothing (clean texture at 40 px, 0.87 squeeze: 30; at 28 px: 50).
+            # 48 px = 2.6 m, the state machine's max_speed_dist_m is 2.5 m, so no read inside the action range is lost.
+            return 'SPEED_LIMIT'
         inner = gray_roi[int(rh * 0.25):int(rh * 0.75), int(rw * 0.22):int(rw * 0.78)]
         if inner.size == 0:
             return 'SPEED_LIMIT'
@@ -1167,7 +1171,7 @@ class CameraPerceptionNode(Node):
         br = float(np.mean(d1[dh // 2:, dw // 2:]))
         if tl > tr + 0.04:
             return 'SPEED_LIMIT_50'
-        if bl > br + 0.03:
+        if bl > br - 0.04:           # real frames: 20 has bl-br +0.05..+0.13, 30 has -0.13..-0.16; the old +0.03 sat inside the 20 margin (4.5 m, 30 deg read 30)
             return 'SPEED_LIMIT_20'
         if tr > tl + 0.04 and br > bl + 0.04:
             return 'SPEED_LIMIT_30'
