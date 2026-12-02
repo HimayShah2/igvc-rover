@@ -268,3 +268,18 @@ def test_payload_gone_rule():
     assert not gp.payload_gone('visible', 1.0, 2.5)
     assert not gp.payload_gone('occluded', 10.0, 2.5)           # hidden by the arm: keep the tracked position
     assert not gp.payload_gone('out_of_view', 10.0, 2.5)
+
+
+def test_pose_history_interpolates_and_drops():
+    h = gp.PoseHistory(2.0)
+    assert h.at(1.0) is None
+    for k in range(0, 31):                       # 10 s to 13 s at 10 Hz: x = 0.1 per s, yaw wraps over +-pi
+        t = 10.0 + 0.1 * k
+        h.add(t, 0.1 * (t - 10.0), 0.0, (math.pi - 0.1 + 0.2 * (t - 10.0) + math.pi) % (2 * math.pi) - math.pi)
+    x, y, yaw = h.at(12.05)
+    assert abs(x - 0.205) < 1e-6
+    exp = (math.pi - 0.1 + 0.2 * 2.05 + math.pi) % (2 * math.pi) - math.pi
+    assert abs(math.atan2(math.sin(yaw - exp), math.cos(yaw - exp))) < 1e-6      # interpolated across the +-pi wrap
+    assert h.at(13.5)[0] == h.at(13.0)[0]                                        # newer than the history: nearest
+    assert h.at(10.5) is None                                                    # older than the 2 s span: dropped
+    assert h.at(11.05) is not None
