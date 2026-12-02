@@ -120,6 +120,11 @@ class LocalPlannerNode(Node):
         geo('footprint_length', 0.954, self.get_logger())   # warns once when robot_geometry.yaml is missing
         self.declare_parameter('max_v', 0.6)               # m/s (60 RPM x r 0.10 m = 0.628 m/s ceiling)
         self.declare_parameter('max_w', 1.4)               # rad/s
+        # approach slow-down: v_cap = max(approach_v_min, approach_gain * goal distance). Was 0.12 / 0.9: the rover crawled into
+        # every intermediate waypoint (S9 e00 2026-12-02: mean 0.21 m/s). Precise stops (pick, parking) set /speed_limit or drive themselves.
+        self.declare_parameter('approach_v_min', 0.30)     # m/s
+        self.declare_parameter('approach_gain', 1.2)       # 1/s
+        self.declare_parameter('speed_score_w', 0.40)      # rollout score weight of v / max_v (was 0.15)
         self.declare_parameter('goal_tolerance', 0.15)     # m
         self.declare_parameter('horizon_s', 3.0)
         self.declare_parameter('safety_margin', 0.07)      # m of free space kept around the footprint
@@ -151,6 +156,9 @@ class LocalPlannerNode(Node):
 
         self.max_v = self.get_parameter('max_v').value
         self.max_w = self.get_parameter('max_w').value
+        self.approach_v_min = float(self.get_parameter('approach_v_min').value)
+        self.approach_gain = float(self.get_parameter('approach_gain').value)
+        self.speed_score_w = float(self.get_parameter('speed_score_w').value)
         self.goal_tol = self.get_parameter('goal_tolerance').value
         self.lane_w = self.get_parameter('lane_score_w').value
         self.lane_hw = self.get_parameter('lane_score_hw').value
@@ -385,6 +393,7 @@ class LocalPlannerNode(Node):
     PROBE_CLUSTER_R = 0.5    # m: scan points this close to the probe's nearest point form its cluster (centroid direction check)
     YIELD_STILL_S = 6.0      # s: a yield track that moved less than YIELD_STILL_M in this time is not a mover
     YIELD_STILL_M = 0.30     # m: a real mover at >= 0.10 m/s covers >= 0.6 m in 6 s
+    YIELD_UNMEASURED_MAX_S = 20.0   # s: longest hold for a moving but unmeasured track in or near the corridor
 
     def _closing_probe(self, rx, ry, yaw, now):
         """Direct check for something coming at us along our heading, independent of the cluster tracker (a head-on mover is split
@@ -541,6 +550,11 @@ class LocalPlannerNode(Node):
             if not tr['vok']:
                 if now - self.yield_t0 < 5.0:
                     return True                            # not measured yet: give the stop 5 s to learn its velocity
+                # it has visibly moved and sits in or near the corridor: a real mover the tracker could not measure (patrol across the
+                # lane, S9 e00 2026-12-02: crossed after 5 s and was rammed). Keep holding, at most YIELD_UNMEASURED_MAX_S.
+                moved = math.hypot(tr['x'] - x0, tr['y'] - y0) >= self.YIELD_STILL_M
+                if moved and abs(by) - tr['r'] - half_w < 0.5 and now - self.yield_t0 < self.YIELD_UNMEASURED_MAX_S:
+                    return True
                 self.unmeasured_ok_after = now + 15.0      # still no velocity: it is not behaving like a mover, stop stopping for it
                 self.get_logger().info('yield: no velocity after 5 s, treating it as static')
                 continue
@@ -717,7 +731,7 @@ class LocalPlannerNode(Node):
     def _best_arc(self, goal_b, obs, heading_bias, pose=None, now=0.0):
         """Score all arcs. goal_b = goal in base_link frame. Returns (v, w, found)"""
         gdist0 = math.hypot(goal_b[0], goal_b[1])
-        v_cap = min(self.max_v, max(0.12, 0.9 * gdist0))
+        v_cap = min(self.max_v, max(self.approach_v_min, self.approach_gain * gdist0))
         if self.speed_limit > 0.0:
             v_cap = min(v_cap, self.speed_limit)
         cands = [(float(v), float(w)) for v in self.v_samples if v <= v_cap + 1e-6 for w in self.w_samples]
@@ -770,7 +784,7 @@ class LocalPlannerNode(Node):
             herr = abs(math.atan2(math.sin(bearing - te), math.cos(bearing - te))) / math.pi
             min_clr = float(clr[:n_ok].min())
             score = (1.6 * progress - 1.1 * herr + 0.7 * min(min_clr, 0.8) / 0.8
-                     + 0.15 * v / self.max_v - 0.12 * abs(w - self.prev_w) / self.max_w)
+                     + self.speed_score_w * v / self.max_v - 0.12 * abs(w - self.prev_w) / self.max_w)
             if lane_cue is not None:
                 cl_, ch_ = lane_end_cost(lane_cue[0], lane_cue[1], xe, ye, te)
                 score -= self.lane_w * cl_ + self.lane_hw * ch_

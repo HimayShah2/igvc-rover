@@ -80,7 +80,9 @@ class StallGuard:
         if abs(v_enc) < self.v_min or abs(gyro_z) > self.gyro_turn:
             return False
         if vo_v is not None and vo_t is not None and now - vo_t <= self.vo_timeout and vo_q >= self.vo_q_min:
-            if abs(vo_v) < max(self.vo_abs, self.vo_rel * abs(v_enc)):
+            # ground speed along the wheel direction: a body sliding BACK while the wheels turn forward (curb climb) is a stall too
+            fwd = vo_v if v_enc > 0 else -vo_v
+            if fwd < max(self.vo_abs, self.vo_rel * abs(v_enc)):
                 return True
         if slip_t is not None and now - slip_t <= self.slip_timeout and slip_loss and slip_ratio >= self.slip_stall_ratio:
             return True

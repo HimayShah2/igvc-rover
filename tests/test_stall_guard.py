@@ -103,3 +103,15 @@ def test_node_defaults_do_not_stall_a_real_creep_or_a_creep_below_v_min():
     assert set(out) == {1.0}
     out, _ = run(StallGuard(**STALL_DEFAULTS), 3.0, v_enc=0.03, **vo(0.0, 0.0))
     assert set(out) == {1.0}                                  # below v_min nothing can be a stall
+
+
+def test_body_sliding_back_while_wheels_turn_forward_is_a_stall():
+    g = StallGuard(v_min=0.04, confirm_s=0.3, scale=0.0)
+    out, _ = run(g, 1.0, v_enc=0.2, **vo(-0.12))
+    assert out[-1] == 0.0
+    g = StallGuard(v_min=0.04, confirm_s=0.3, scale=0.0)
+    out, _ = run(g, 1.0, v_enc=-0.2, **vo(0.12))     # reversing wheels, body pushed forward
+    assert out[-1] == 0.0
+    g = StallGuard(v_min=0.04, confirm_s=0.3, scale=0.0)
+    out, _ = run(g, 1.0, v_enc=-0.2, **vo(-0.19))    # normal reversing
+    assert set(out) == {1.0}
