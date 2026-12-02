@@ -14,7 +14,7 @@ from std_msgs.msg import Bool, Float32, String
 from std_srvs.srv import Trigger
 from igvc_msgs.msg import ObstacleList, SlipRatio, ArmCommand, ArmFeedback, QRDetection
 from igvc_msgs.srv import SolveIK
-from igvc_planning.grasp_plan import (PayloadTrack, range_sigma_m, approach_command, arm_to_world, world_to_arm, reach_poses,
+from igvc_planning.grasp_plan import (PayloadTrack, PoseHistory, range_sigma_m, approach_command, arm_to_world, world_to_arm, reach_poses,
                                       build_stages, ReachRunner, payload_gone, STOW, HOLDING_AREA, PickLedger, wait_for_more, more_search_command, YawRate)
 from igvc_perception.arm_view import payload_visibility
 from igvc_planning.grasp_plan import geo, ARM_BASE_X   # robot_geometry.yaml loader (falls back to the default without igvc_description)
@@ -195,6 +195,7 @@ class TaskStateMachineNode(Node):
 
         self.current_pose = None
         self.yaw_rate = YawRate()
+        self.pose_hist = PoseHistory(2.0)
         self.declare_parameter('payload_turn_gate_rps', 0.10)    # /payload_target samples taken while turning faster than this are dropped (frame delay)
         self.dynamic_active = False
         self.wait_counter = 0
@@ -237,9 +238,10 @@ class TaskStateMachineNode(Node):
         self.payload_hits = collections.deque(maxlen=64)       # receive times of /payload_target
         self.declare_parameter('grasp_back_m', 0.5)         # FIND: back up this far first when the payload is not seen standing (too close for the shape detector)
         self.declare_parameter('grasp_find_timeout_s', 36.0)
-        self.declare_parameter('grasp_arm_x_m', 0.27)       # wanted payload distance from the arm base: footprint front (0.477) clears the 0.05 m pedestal at >= 0.257 m
+        self.declare_parameter('grasp_arm_x_m', 0.235)      # wanted payload distance from the arm base, now ranged UNBIASED (0.27 was tuned on estimates 0.035 m too far: true standoff 0.235). The arm then reaches grasp_tool_dx_m beyond it (pre_back is out of reach at 0.31 m)
         self.declare_parameter('grasp_search_m', 0.8)       # longest creep while looking for the payload
         self.declare_parameter('grasp_phi', -1.1)          # gripper pitch of the pick (arm_manipulator uses -0.92); the hold pitch is holding_phi
+        self.declare_parameter('grasp_tool_dx_m', 0.035)    # the gripper closes this far behind the commanded point (S4b: with the payload ranged unbiased, a grasp at its centre misses; the old +0.035 m range bias hid it)
         self.declare_parameter('grasp_dz_m', 0.04)          # grasp centre above the payload centre (same as arm_manipulator_node grasp_dz)
         self.declare_parameter('grasp_pre_dz_m', 0.15)      # pre-grasp height above the payload centre
         self.declare_parameter('grasp_lift_dz_m', 0.15)
@@ -340,6 +342,7 @@ class TaskStateMachineNode(Node):
 
     def pose_cb(self, msg: PoseStamped):
         self.current_pose = msg
+        self.pose_hist.add(msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9, msg.pose.position.x, msg.pose.position.y, self._pose_yaw())
         self.yaw_rate.update(self.get_clock().now().nanoseconds * 1e-9, self._pose_yaw())
 
     def dyn_cb(self, msg: ObstacleList):
@@ -374,7 +377,11 @@ class TaskStateMachineNode(Node):
             gp = self.get_parameter
             if self.yaw_rate.turning(float(gp('payload_turn_gate_rps').value)):
                 return
-            rover = self._rover_xyyaw()
+            st = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+            rover = self.pose_hist.at(st) if st > 0.0 else self._rover_xyyaw()      # the pose at the image stamp
+            if rover is None:
+                self.get_logger().info('Vision grasp: target skipped (older than the pose history).', throttle_duration_sec=2.0)
+                return
             p = (msg.point.x, msg.point.y)
             world = arm_to_world(rover, p)
             ok_more, why_more = self.ledger.gate(world, p)
@@ -1038,7 +1045,7 @@ class TaskStateMachineNode(Node):
             hold = {'x': float(gp('holding_x_m').value), 'y': float(gp('holding_y_m').value), 'phi': float(gp('holding_phi').value),
                     'clear_m': float(gp('holding_clear_m').value), 'radius_m': float(gp('payload_radius_m').value),
                     'height_m': float(gp('grasp_object_height_m').value)}
-            poses = reach_poses(self.vg_target, grasp_dz=float(gp('grasp_dz_m').value), pre_dz=float(gp('grasp_pre_dz_m').value),
+            poses = reach_poses((tx + float(gp('grasp_tool_dx_m').value), ty, tz), grasp_dz=float(gp('grasp_dz_m').value), pre_dz=float(gp('grasp_pre_dz_m').value),
                                 lift_dz=float(gp('grasp_lift_dz_m').value), phi=float(gp('grasp_phi').value), holding=hold)
             if not self.ik_client.service_is_ready():
                 to_legacy('/solve_ik not available')

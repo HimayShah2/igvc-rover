@@ -296,6 +296,7 @@ class CameraPerceptionNode(Node):
         if not CV_AVAILABLE:
             return
         self._frame_count += 1
+        self._img_stamp = msg.header.stamp
 
         try:
             # Handle standard camera & Gazebo encodings: bgr8, rgb8, mono8, 8UC3
@@ -1113,7 +1114,8 @@ class CameraPerceptionNode(Node):
 
     def _publish_payload_target(self, cand):
         msg = PointStamped()
-        msg.header.stamp = self.get_clock().now().to_msg()
+        st = getattr(self, '_img_stamp', None)      # the stamp of the image the target comes from (not the publish time: the frame is late)
+        msg.header.stamp = st if (st is not None and (st.sec or st.nanosec)) else self.get_clock().now().to_msg()
         msg.header.frame_id = 'arm_base_link'
         msg.point.x, msg.point.y, msg.point.z = [float(v) for v in cand['pos']]
         self.payload_pub.publish(msg)

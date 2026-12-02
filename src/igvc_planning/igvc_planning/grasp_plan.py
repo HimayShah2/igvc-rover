@@ -418,6 +418,43 @@ def more_search_command(fwd_m, back_m, v=0.08):
     return cmd, True
 
 
+class PoseHistory:
+    """Short history of (t, x, y, yaw) from /pose. A camera sample is placed with the pose interpolated at the stamp of its image, not with the
+    newest pose: the frame arrives about 0.3 s late (+0.035 m forward error at 0.12 m/s, up to 0.10 m sideways while turning)."""
+
+    def __init__(self, span_s=2.0):
+        self.span_s = float(span_s)
+        self.items = collections.deque()
+
+    def add(self, t, x, y, yaw):
+        if self.items and t <= self.items[-1][0]:
+            return
+        self.items.append((float(t), float(x), float(y), float(yaw)))
+        while len(self.items) > 1 and t - self.items[0][0] > self.span_s:
+            self.items.popleft()
+
+    def at(self, t):
+        """(x, y, yaw) at time t. Nearest entry when t is after the newest one; None when empty or t is older than the history."""
+        if not self.items:
+            return None
+        first, last = self.items[0], self.items[-1]
+        if t < first[0] - 0.02:
+            return None
+        if t <= first[0]:
+            return first[1:]
+        if t >= last[0]:
+            return last[1:]
+        prev = first
+        for cur in self.items:
+            if cur[0] >= t:
+                span = cur[0] - prev[0]
+                f = 0.0 if span <= 1e-9 else (t - prev[0]) / span
+                dyaw = math.atan2(math.sin(cur[3] - prev[3]), math.cos(cur[3] - prev[3]))
+                return (prev[1] + f * (cur[1] - prev[1]), prev[2] + f * (cur[2] - prev[2]), prev[3] + f * dyaw)
+            prev = cur
+        return last[1:]
+
+
 class YawRate:
     """Yaw rate (rad/s) of the rover from successive pose yaws, lightly smoothed. A camera sample taken while the rover turns is placed with the
     pose of the moment it ARRIVES, not of its frame: 0.25 s of delay at 0.25 rad/s and 0.8 m range is 0.05 m sideways, and the near samples carry
