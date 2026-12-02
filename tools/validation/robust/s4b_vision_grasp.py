@@ -23,6 +23,7 @@ import s9_variant_lib as V
 from s9_mission import payload_status
 from grasp_checks import on_holding_area, arm_at_reset, payload_in_arm_frame, log_outcome
 from igvc_msgs.msg import ArmFeedback
+from geometry_msgs.msg import Twist
 from sensor_msgs.msg import Image
 from rclpy.qos import qos_profile_sensor_data
 
@@ -81,8 +82,33 @@ def run_case(name, start, station=STATION, extra=None, timeout_s=200):
         rclpy.init()
         sim.start()
         n = Rc(sim.gt)
-        arm = {'q': None}
-        n.create_subscription(ArmFeedback, '/arm_feedback', lambda m: arm.__setitem__('q', [float(v) for v in m.joint_positions]), 10)
+        arm = {'q': None, 'gc': 0.0}
+        n.create_subscription(ArmFeedback, '/arm_feedback', lambda m: (arm.__setitem__('q', [float(v) for v in m.joint_positions]), arm.__setitem__('gc', float(m.grip_current))), 10)
+        cmd = {'v': 0.0, 'w': 0.0}
+        n.create_subscription(Twist, '/cmd_vel', lambda m: (cmd.__setitem__('v', m.linear.x), cmd.__setitem__('w', m.angular.z)), 10)
+        ev_log = []; ev_lines = [0]
+        EV = [('aligned', re.compile(r'Vision grasp: aligned, target in arm frame \(([-\d.]+), ([-\d.]+), ([-\d.]+)\)')),
+              ('close', re.compile(r'arm stage REACH done -> CLOSE')), ('lift', re.compile(r'arm stage CLOSE done -> LIFT')),
+              ('failed', re.compile(r'Vision grasp: FAILED: (.*)')), ('result', re.compile(r'Payload object (\d+): odom \(([-\d.]+), ([-\d.]+)\) (.*)'))]
+        def snap(kind, line, groups):
+            """Pick measurement: at the moment of a state machine event, the rover and every object from Gazebo truth (arm frame), the /pose estimate, the arm."""
+            rv_ = n.rover_xyyaw(); es_ = n.est
+            if rv_ is None: return
+            rz_ = sim.gt.get('igvc_rover')[2]
+            row = dict(kind=kind, t=round(n.sim_now() - t0, 2), rover=[round(v, 3) for v in rv_],
+                       est=None if es_ is None else [round(es_.pose.position.x, 3), round(es_.pose.position.y, 3)], groups=list(groups), arm_q=arm['q'] and [round(v, 3) for v in arm['q']],
+                       grip_a=round(arm['gc'], 3), objs={})
+            for nm in names:
+                q = sim.gt.get(nm)
+                if q is not None: row['objs'][nm] = [round(v, 3) for v in payload_in_arm_frame(q, rv_, rz_)]
+            ev_log.append(row)
+        def scan_events(txt):
+            lines = txt.splitlines()
+            for ln in lines[ev_lines[0]:]:
+                for kind, rx in EV:
+                    m_ = rx.search(ln)
+                    if m_: snap(kind, ln, m_.groups())
+            ev_lines[0] = len(lines)
         frames = {'img': None}
         n.create_subscription(Image, '/camera/image_raw', lambda m: frames.__setitem__('img', m), qos_profile_sensor_data)
         frame_dir = os.path.join(log_dir, 'frames'); os.makedirs(frame_dir, exist_ok=True); last_frame = [-1e9]
@@ -125,11 +151,12 @@ def run_case(name, start, station=STATION, extra=None, timeout_s=200):
                 gw = tuple(jt.position[jt.name.index(k)] for k in ('arm_joint_1', 'arm_joint_2', 'arm_joint_3')) if jt is not None and 'arm_joint_3' in jt.name else None
                 fg = jt.position[jt.name.index('gripper_finger_1_joint')] if jt is not None and 'gripper_finger_1_joint' in jt.name else 0.0
                 if rv is not None and es is not None and (not dbg or n.sim_now() - t0 - dbg[-1][0] > 0.25):
-                    dbg.append((n.sim_now() - t0, rv[0], rv[1], rv[2], es.pose.position.x, es.pose.position.y, *(gw if gw else (0, 0, 0)), jt.position[jt.name.index('arm_joint_4')] if gw else 0.0, fg, p[0], p[1], p[2]))
+                    dbg.append((n.sim_now() - t0, rv[0], rv[1], rv[2], es.pose.position.x, es.pose.position.y, cmd['v'], cmd['w'], *(gw if gw else (0, 0, 0)), jt.position[jt.name.index('arm_joint_4')] if gw else 0.0, fg, p[0], p[1], p[2]))
                 if p[2] - PED_Z0 >= LIFT_MIN and lift_t is None:
                     lift_t = n.sim_now() - t0
             try:
                 txt_now = open(log_path).read()
+                scan_events(txt_now)
                 outcome = log_outcome(txt_now) if 'Resuming navigation' in txt_now else None     # the pick-all loop ends with this line
             except OSError:
                 outcome = None
@@ -146,8 +173,10 @@ def run_case(name, start, station=STATION, extra=None, timeout_s=200):
             with open(os.path.join(log_dir, f'{nm}_trace.csv'), 'w') as f:
                 f.writelines(f'{a:.2f},{b:.3f},{c:.3f},{d:.3f}\n' for a, b, c, d in rows)
         with open(os.path.join(log_dir, 'debug.csv'), 'w') as f:
-            f.write('t,rx,ry,ryaw,estx,esty,j1,j2,j3,j4,finger1,px,py,pz\n')
+            f.write('t,rx,ry,ryaw,estx,esty,cmdv,cmdw,j1,j2,j3,j4,finger1,px,py,pz\n')
             f.writelines(','.join(f'{v:.3f}' for v in row) + '\n' for row in dbg)
+        with open(os.path.join(log_dir, 'pick_events.json'), 'w') as f:
+            json.dump(ev_log, f, indent=1)
         pl = sim.gt.get('payload_object')
         r = n.rover_xyyaw()
         rz = sim.gt.get('igvc_rover')[2]

@@ -418,6 +418,105 @@ def more_search_command(fwd_m, back_m, v=0.08):
     return cmd, True
 
 
+# ------------------------------------------------------------------------------------------------- approach side
+# S4b 2026-12-02 (2 and 3 objects, measured with Gazebo truth): after pick 1 the EMPTY pedestal of that object stands 0.25..0.40 m beside the
+# next object. The rover footprint (0.954 x 0.733 m, wheels at +-0.29..0.37 m) touches such a pedestal when it drives straight at the
+# object, stops 0.07-0.2 m short, the wheel odometry keeps counting, /pose runs ahead, the state machine reads 'aligned' and the arm closes on
+# air. The pedestals the rover has already picked from are known (PickLedger), so the side of the final approach is chosen so that the footprint
+# stays clear of them.
+FOOT_HALF_L = geo('footprint_length', 0.954) / 2.0
+FOOT_HALF_W = geo('footprint_width', 0.733) / 2.0
+PEDESTAL_R = 0.05                       # ASSUMED (sim payload pedestal radius); the real station is not known
+
+
+def footprint_hits(rover, circle, margin=0.0):
+    """True when the circle (x, y, r) in odom comes within `margin` of the rover footprint rectangle (rover = x, y, yaw of base_link)."""
+    px, py = world_to_rover(rover, (circle[0], circle[1]))
+    qx, qy = max(abs(px) - FOOT_HALF_L, 0.0), max(abs(py) - FOOT_HALF_W, 0.0)
+    return math.hypot(qx, qy) < circle[2] + margin
+
+
+def approach_pose(target_xy, theta, standoff, extra=0.0):
+    """Rover pose (x, y, yaw) that has the target `standoff` m ahead of base_link on a straight line at heading theta (extra = further back)."""
+    d = standoff + extra
+    return target_xy[0] - d * math.cos(theta), target_xy[1] - d * math.sin(theta), theta
+
+
+def approach_clear(target_xy, theta, keepouts, standoff, run_m=0.5, margin=0.03, own_m=0.12, step_m=0.05):
+    """True when the straight final run (the last run_m m up to the standoff pose) at heading theta keeps the footprint away from every
+    keep-out circle (x, y, r). A circle within own_m of the target is the target's own pedestal and is ignored (the payload sits on it)."""
+    others = [c for c in keepouts if math.hypot(c[0] - target_xy[0], c[1] - target_xy[1]) > own_m]
+    if not others:
+        return True
+    n = int(round(run_m / step_m))
+    for k in range(n + 1):
+        pose = approach_pose(target_xy, theta, standoff, extra=k * step_m)
+        if any(footprint_hits(pose, c, margin) for c in others):
+            return False
+    return True
+
+
+def lidar_to_world(rover, obstacles, lidar_x, ped_r=PEDESTAL_R, self_margin=0.0, max_r=0.11):
+    """/obstacle_list clusters (x, y, radius in the lidar_link frame, radius incl. the node's 0.05 m pad) -> keep-out circles (x, y, r) in odom.
+    A cluster whose centre lies inside the rover footprint (grown by self_margin) is the rover's own body and is dropped. The radius is
+    the cluster radius without the pad, at least ped_r (a pedestal seen from one side has a centroid up to its radius off). A cluster wider
+    than max_r is several objects merged and is dropped."""
+    out = []
+    for ox, oy, orad in obstacles:
+        wx, wy = rover_to_world(rover, (ox + lidar_x, oy))
+        px, py = world_to_rover(rover, (wx, wy))
+        if abs(px) < FOOT_HALF_L + self_margin and abs(py) < FOOT_HALF_W + self_margin:
+            continue
+        if orad - 0.05 > max_r:
+            continue                    # neighbouring pedestals merged into one blob (S4b: r 0.18-0.22 between two pedestals): its centre is nowhere
+        out.append((wx, wy, max(ped_r, orad - 0.05)))
+    return out
+
+
+class ObstacleMemory:
+    """Short memory of keep-out circles (odom) seen by the LiDAR, merged by position. The LiDAR has a partial field of view: a neighbour of
+    the next object may be out of view the moment the approach side is chosen."""
+
+    def __init__(self, hold_s=8.0, merge_m=0.10):
+        self.hold_s, self.merge_m = float(hold_s), float(merge_m)
+        self.items = []        # [t, x, y, r]
+
+    def add(self, t, circles):
+        self.items = [i for i in self.items if t - i[0] <= self.hold_s]
+        for x, y, r in circles:
+            for i in self.items:
+                if math.hypot(i[1] - x, i[2] - y) <= self.merge_m:
+                    i[0], i[1], i[2], i[3] = t, x, y, r
+                    break
+            else:
+                self.items.append([t, x, y, r])
+
+    def circles(self, t):
+        return [(i[1], i[2], i[3]) for i in self.items if t - i[0] <= self.hold_s]
+
+    def clear(self):
+        self.items = []
+
+
+def choose_approach(rover_xy, target_xy, keepouts, standoff, stage_m=0.55, step_rad=0.1, max_rad=math.pi, **kw):
+    """Side of the final approach. Returns (theta, stage_xy): theta = heading of the final straight run, stage_xy = None when the straight
+    line from where the rover stands is clear (the single-object case: nothing changes), else the staging point (stage_m behind the
+    standoff pose, on the clear line) to drive to first. The clear heading closest to the direct bearing is taken. (theta, None) with
+    stage_xy None and theta = the direct bearing also when no heading is clear (nothing better exists: the old behaviour)."""
+    theta0 = math.atan2(target_xy[1] - rover_xy[1], target_xy[0] - rover_xy[0])
+    if approach_clear(target_xy, theta0, keepouts, standoff, **kw):
+        return theta0, None
+    k = 1
+    while k * step_rad <= max_rad + 1e-9:
+        for sign in (1.0, -1.0):
+            th = math.atan2(math.sin(theta0 + sign * k * step_rad), math.cos(theta0 + sign * k * step_rad))
+            if approach_clear(target_xy, th, keepouts, standoff, **kw):
+                sx, sy, _ = approach_pose(target_xy, th, standoff, extra=stage_m)
+                return th, (sx, sy)
+        k += 1
+    return theta0, None
+
+
 class PoseHistory:
     """Short history of (t, x, y, yaw) from /pose. A camera sample is placed with the pose interpolated at the stamp of its image, not with the
     newest pose: the frame arrives about 0.3 s late (+0.035 m forward error at 0.12 m/s, up to 0.10 m sideways while turning)."""
