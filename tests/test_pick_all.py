@@ -54,3 +54,26 @@ def test_three_objects_simulated_loop():
                 picked.append(tgt)
                 break
     assert picked == objs and led.secured == 3
+
+
+def test_more_search_backs_up_then_stands():
+    cmd, done = gp.more_search_command(0.0, 0.5)
+    assert not done and cmd.linear.x < 0
+    cmd, done = gp.more_search_command(-0.3, 0.5)
+    assert not done
+    cmd, done = gp.more_search_command(-0.5, 0.5)
+    assert done and cmd.linear.x == 0.0
+
+
+def test_yaw_rate_gate_drops_samples_while_turning():
+    yr = gp.YawRate()
+    for k in range(6):
+        yr.update(k * 0.1, 0.0)
+    assert not yr.turning(0.1)
+    for k in range(6, 12):
+        yr.update(k * 0.1, 0.25 * (k - 5) * 0.1)          # 0.25 rad/s
+    assert yr.turning(0.1)
+    import math
+    yr2 = gp.YawRate()
+    yr2.update(0.0, math.pi - 0.01); yr2.update(0.1, -math.pi + 0.01)   # wrap: 0.2 rad/s, not 62 rad/s
+    assert abs(yr2.rate) < 0.2

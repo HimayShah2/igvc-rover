@@ -405,3 +405,33 @@ class PickLedger:
 def wait_for_more(waited_s, wait_s):
     """After an object: 'WAIT' while looking for the next one, 'LEAVE' once no new payload was confirmed for wait_s seconds."""
     return 'LEAVE' if waited_s >= wait_s else 'WAIT'
+
+
+def more_search_command(fwd_m, back_m, v=0.08):
+    """Search for the next object after a pick: (Twist, backed_up). Reverse at v m/s until the rover is back_m behind where the
+    search started (fwd_m = signed distance along the heading, negative = backed up), then stand."""
+    from geometry_msgs.msg import Twist
+    cmd = Twist()
+    if fwd_m > -float(back_m):
+        cmd.linear.x = -abs(float(v))
+        return cmd, False
+    return cmd, True
+
+
+class YawRate:
+    """Yaw rate (rad/s) of the rover from successive pose yaws, lightly smoothed. A camera sample taken while the rover turns is placed with the
+    pose of the moment it ARRIVES, not of its frame: 0.25 s of delay at 0.25 rad/s and 0.8 m range is 0.05 m sideways, and the near samples carry
+    the most weight (S4b 2 objects: the second pick missed by this much, the first never turns)."""
+
+    def __init__(self, alpha=0.5):
+        self.alpha, self.rate, self._last = float(alpha), 0.0, None
+
+    def update(self, t, yaw):
+        if self._last is not None and t > self._last[0]:
+            d = math.atan2(math.sin(yaw - self._last[1]), math.cos(yaw - self._last[1])) / (t - self._last[0])
+            self.rate = self.alpha * d + (1.0 - self.alpha) * self.rate
+        self._last = (float(t), float(yaw))
+        return self.rate
+
+    def turning(self, limit_rps):
+        return abs(self.rate) > float(limit_rps)
