@@ -43,6 +43,11 @@ CONFIGS = {
     'model':     dict(params={'pose_estimator_node': ['speed_source:=fused']}, vo=False, tex=False),
     'fused_tex': dict(params={'pose_estimator_node': ['speed_source:=fused']}, vo=True, tex=True),
     'model_tex': dict(params={'pose_estimator_node': ['speed_source:=fused']}, vo=False, tex=True),
+    # encoders + the simulated flow sensor on: the stall guard has evidence (checks it never stalls a moving rover)
+    'encoders_flow': dict(params={'pose_estimator_node': ['speed_source:=encoders']}, vo=False, tex=False, flow=True),
+    # flow = no encoders: simulated downward flow sensor (sim_flow_sensor_node, IGVC_SIM_FLOW=1) + IMU + motor model
+    'flow':      dict(params={'pose_estimator_node': ['speed_source:=flow'] + (['flow_scale_init:=' + os.environ['FLOW_SCALE_INIT']] if os.environ.get('FLOW_SCALE_INIT') else [])},
+                      vo=False, tex=False, flow=True),    # FLOW_SCALE_INIT=<value from flow_calib.py> starts the filter at the calibrated scale
 }
 
 
@@ -222,7 +227,7 @@ def _diagnostics(truth, odo, vos, slips, nominal, moving, opt):
 def run_config(cfg, name, log_dir, only_cases):
     world = make_world(cfg['tex'], name)
     sim = Sim(stack=True, skip=('local_planner_node',), log_dir=log_dir, node_params=cfg['params'], world_file=world,
-              extra_env={'IGVC_SIM_PLANT_RELAY': '1'},
+              extra_env=dict({'IGVC_SIM_PLANT_RELAY': '1'}, **({'IGVC_SIM_FLOW': '1'} if cfg.get('flow') else {})),
               extra_nodes=[('igvc_perception', 'visual_odometry_node'), ('igvc_localization', 'slip_detector_node')] if cfg['vo'] else [])
     out = []
     try:

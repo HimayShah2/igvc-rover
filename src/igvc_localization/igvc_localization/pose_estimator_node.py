@@ -37,6 +37,12 @@ def yaw_to_quaternion(yaw: float) -> Quaternion:
     return q
 
 
+# Node defaults of the stall guard. The guard needs /vo_speed (flow sensor) or /slip_ratio as evidence and stays inactive without them, so
+# it is on by default. v_min 0.04: the pick station creeps at 0.05-0.11 m/s and a blocked rover (pedestal, wall) spins its wheels at that speed
+# (S4b 2026-12-02: /pose ran 0.1-0.3 m ahead of the truth per pick); confirm 0.3 s; scale 0 = hold the pose while stalled.
+STALL_DEFAULTS = dict(v_min=0.04, confirm_s=0.3, scale=0.0)
+
+
 class StallGuard:
     """Stall / zero-velocity guard for the encoder distance (pure Python, no ROS: unit-tested in tests/test_stall_guard.py).
 
@@ -132,6 +138,7 @@ class PoseEstimatorNode(Node):
         self.declare_parameter('flow_sigma', 0.03)              # m/s, flow noise at quality 1 (variance grows as 1/quality^2)
         self.declare_parameter('flow_model_sigma', 0.12)        # m/s, motor-model noise: flow dominates ~10:1
         self.declare_parameter('flow_timeout', 0.3)             # s without an accepted flow sample: model + IMU carry
+        self.declare_parameter('flow_scale_init', 1.0)          # starting flow scale (calibrated: tools/validation/robust/flow_calib.py); learning continues from it
         self.declare_parameter('flow_accel_has_gravity', True)  # UNVERIFIED on the Mega: BNO085 accelerometer (True) or linear-acceleration report (False)
         self.declare_parameter('motor_gain', 1.0)           # k: achieved / commanded speed at nominal voltage (floor calibration)
         self.declare_parameter('motor_tau', 0.25)           # s, drive + inertia lag
@@ -147,11 +154,11 @@ class PoseEstimatorNode(Node):
         # 0x03 frame -> serial_bridge_node; rover_bringup keeps it off until the divider ratio is measured.
         self.declare_parameter('use_battery_voltage', True)
         # Stall guard (encoder mode only): see StallGuard. Needs /vo_speed or /slip_ratio as evidence; inactive without them.
-        self.declare_parameter('stall_guard_enable', False)   # OFF until /vo_speed (flow sensor) is live in sim and on the rover
-        self.declare_parameter('stall_v_min', 0.10)             # m/s encoder speed below which nothing can be a stall
-        self.declare_parameter('stall_confirm_s', 0.6)
+        self.declare_parameter('stall_guard_enable', True)    # inactive without /vo_speed or /slip_ratio evidence
+        self.declare_parameter('stall_v_min', STALL_DEFAULTS['v_min'])             # m/s encoder speed below which nothing can be a stall
+        self.declare_parameter('stall_confirm_s', STALL_DEFAULTS['confirm_s'])
         self.declare_parameter('stall_release_s', 0.3)
-        self.declare_parameter('stall_scale', 0.1)              # encoder distance factor while stalled (0 = hold)
+        self.declare_parameter('stall_scale', STALL_DEFAULTS['scale'])              # encoder distance factor while stalled (0 = hold)
         self.declare_parameter('stall_gyro_turn', 0.5)          # rad/s: rotating body = moving, veto
         self.declare_parameter('stall_vo_abs', 0.03)            # m/s
         self.declare_parameter('stall_vo_rel', 0.25)            # camera speed < rel * |v_enc| counts as still
@@ -171,6 +178,7 @@ class PoseEstimatorNode(Node):
                                              q_min=self.get_parameter('flow_q_min').value, flow_sigma=self.get_parameter('flow_sigma').value,
                                              model_sigma=self.get_parameter('flow_model_sigma').value,
                                              flow_timeout=self.get_parameter('flow_timeout').value,
+                                             flow_scale_init=self.get_parameter('flow_scale_init').value,
                                              accel_has_gravity=bool(self.get_parameter('flow_accel_has_gravity').value))
         self.pitch = 0.0
         self.last_step_ns = None
@@ -276,7 +284,7 @@ class PoseEstimatorNode(Node):
     def _log_flow(self):
         f = self.flow_fusion
         self.get_logger().info(f'flow fusion: src={f.src} v={f.v_est:.3f} bias={f.b:.3f} healthy={f.flow_healthy} '
-                               f'rejected={f.n_rejected} model={f.model.v_model:.3f}', throttle_duration_sec=0.9)
+                               f'rejected={f.n_rejected} model={f.model.v_model:.3f} flow_scale={f.flow_scale:.3f}', throttle_duration_sec=0.9)
 
     def _slope_factor(self):
         """Ground distance -> horizontal distance (cos of the IMU pitch); `pitch_correction` can be changed at run time."""

@@ -813,6 +813,16 @@ class LocalPlannerNode(Node):
         clr = self._clearance(st * math.cos(b), st * math.sin(b), np.full(st.shape, b), obs)
         return bool(clr.min() >= self.margin)
 
+    BOXED_IN_GAP = 0.30      # m: an obstacle this close to the nose (inside the footprint width) leaves no forward arc
+
+    def _boxed_in(self, obs):
+        """True when something touches or nearly touches the front of the footprint. A detour only leans the goal bearing and every
+        forward arc is rejected there, so the rover has to back out first (escape waypoint + reverse). S3 head-on: a mover parked
+        against the nose left the rover stuck in detour cycles for 140 s (2026-12-02)."""
+        if not obs.shape[0]:
+            return False
+        return bool(np.any((obs[:, 0] > 0.0) & (obs[:, 0] < self.HALF_L + self.BOXED_IN_GAP) & (np.abs(obs[:, 1]) < self.HALF_W + 0.1)))
+
     def _detour_side(self, goal_b, obs):
         """Side (+1 left, -1 right) to pass the obstacle that blocks the goal line: the side with more free sweep, ties to the left."""
         best, best_n = 1.0, -1
@@ -951,7 +961,7 @@ class LocalPlannerNode(Node):
             self.progress_ref = (dist_goal, now, gx, gy)      # a detour is the stall response: it ends by itself (goal line clear or timeout)
         elif now - self.progress_ref[1] > 6.0 and self._creep_progress(dist_goal, now):
             self.progress_ref = (dist_goal, now, gx, gy)      # final creep is closing the last centimetres: not a stall
-        elif (now - self.progress_ref[1] > 6.0 and dist_goal > 0.8
+        elif (now - self.progress_ref[1] > 6.0 and dist_goal > 0.8 and not self._boxed_in(obs)
               and not self._corridor_clear(self._to_base(gx, gy, rx, ry, yaw), obs)):
             gb0 = self._to_base(gx, gy, rx, ry, yaw)
             side = self._detour_side(gb0, obs)
