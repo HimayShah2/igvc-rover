@@ -84,10 +84,24 @@ def run_case(name, start, station=STATION, extra=None, timeout_s=200):
         frames = {'img': None}
         n.create_subscription(Image, '/camera/image_raw', lambda m: frames.__setitem__('img', m), qos_profile_sensor_data)
         frame_dir = os.path.join(log_dir, 'frames'); os.makedirs(frame_dir, exist_ok=True); last_frame = [-1e9]
+        tgt_log = []
+        def on_tgt(m):        # every /payload_target sample against the Gazebo truth of the nearest object, in the arm frame (tgt_err.csv)
+            rv_ = n.rover_xyyaw()
+            if rv_ is None: return
+            best = None
+            for nm in names:
+                q = sim.gt.get(nm)
+                if q is None: continue
+                a = payload_in_arm_frame(q, rv_, 0.0)
+                d = math.hypot(a[0] - m.point.x, a[1] - m.point.y)
+                if best is None or d < best[0]: best = (d, nm, a)
+            if best: tgt_log.append((n.sim_now(), best[1], m.point.x, m.point.y, best[2][0], best[2][1], rv_[2]))
+        from geometry_msgs.msg import PointStamped
+        n.create_subscription(PointStamped, '/payload_target', on_tgt, 10)
         n.spin_for(2)
         n.teleport(*start); n.wait_sim(2.0)
         t0 = n.sim_now(); w0 = time.time()
-        lift_t = None; z_log = []; z_max = 0.0; end_wall = None; dbg = []
+        lift_t = None; z_log = []; z_max = 0.0; end_wall = None; dbg = []; obj_log = {nm: [] for nm in names[1:]}
         while n.sim_now() - t0 < timeout_s and time.time() - w0 < timeout_s * 6 + 30:
             rclpy.spin_once(n, timeout_sec=0.05)
             if frames['img'] is not None and n.sim_now() - last_frame[0] >= 4.0 and n.sim_now() - t0 < 80 + 150 * (n_obj - 1):    # a frame every 4 s of the approach / search
@@ -95,6 +109,10 @@ def run_case(name, start, station=STATION, extra=None, timeout_s=200):
                 rv0 = n.rover_xyyaw()
                 try: save_png(os.path.join(frame_dir, f't{n.sim_now() - t0:05.1f}_x{rv0[0]:.2f}_y{rv0[1]:.2f}.png'), frames['img'])
                 except Exception as ex: res['frame_error'] = repr(ex)
+            for nm in names[1:]:      # extra objects: position every 0.5 s (where in the pick a payload leaves its pedestal or drops)
+                q = sim.gt.get(nm)
+                if q is not None and (not obj_log[nm] or n.sim_now() - t0 - obj_log[nm][-1][0] > 0.5):
+                    obj_log[nm].append((n.sim_now() - t0, q[0], q[1], q[2]))
             p = sim.gt.get('payload_object')
             if p is not None:
                 if not z_log or n.sim_now() - t0 - z_log[-1][0] > 0.1:
@@ -119,6 +137,12 @@ def run_case(name, start, station=STATION, extra=None, timeout_s=200):
                 break
         with open(os.path.join(log_dir, 'payload_trace.csv'), 'w') as f:
             f.writelines(f'{a:.2f},{b:.3f},{c:.3f},{d:.3f}\n' for a, b, c, d in z_log)
+        with open(os.path.join(log_dir, 'tgt_err.csv'), 'w') as f:
+            f.write('t,obj,est_x,est_y,gt_x,gt_y,rover_yaw\n')
+            f.writelines(','.join([f'{r[0]:.2f}', r[1]] + [f'{v:.3f}' for v in r[2:]]) + '\n' for r in tgt_log)
+        for nm, rows in obj_log.items():
+            with open(os.path.join(log_dir, f'{nm}_trace.csv'), 'w') as f:
+                f.writelines(f'{a:.2f},{b:.3f},{c:.3f},{d:.3f}\n' for a, b, c, d in rows)
         with open(os.path.join(log_dir, 'debug.csv'), 'w') as f:
             f.write('t,rx,ry,ryaw,estx,esty,j1,j2,j3,j4,finger1,px,py,pz\n')
             f.writelines(','.join(f'{v:.3f}' for v in row) + '\n' for row in dbg)

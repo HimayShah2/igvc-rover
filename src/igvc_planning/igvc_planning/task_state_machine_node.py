@@ -15,7 +15,7 @@ from std_srvs.srv import Trigger
 from igvc_msgs.msg import ObstacleList, SlipRatio, ArmCommand, ArmFeedback, QRDetection
 from igvc_msgs.srv import SolveIK
 from igvc_planning.grasp_plan import (PayloadTrack, range_sigma_m, approach_command, arm_to_world, world_to_arm, reach_poses,
-                                      build_stages, ReachRunner, payload_gone, STOW, HOLDING_AREA, PickLedger, wait_for_more)
+                                      build_stages, ReachRunner, payload_gone, STOW, HOLDING_AREA, PickLedger, wait_for_more, more_search_command, YawRate)
 from igvc_perception.arm_view import payload_visibility
 from igvc_planning.grasp_plan import geo, ARM_BASE_X   # robot_geometry.yaml loader (falls back to the default without igvc_description)
 
@@ -194,6 +194,8 @@ class TaskStateMachineNode(Node):
         ]
 
         self.current_pose = None
+        self.yaw_rate = YawRate()
+        self.declare_parameter('payload_turn_gate_rps', 0.10)    # /payload_target samples taken while turning faster than this are dropped (frame delay)
         self.dynamic_active = False
         self.wait_counter = 0
 
@@ -265,7 +267,7 @@ class TaskStateMachineNode(Node):
         self.declare_parameter('holding_phi', HOLDING_AREA['phi'])
         self.declare_parameter('holding_clear_m', HOLDING_AREA['clear_m'])
         # Pick ALL payloads: after one object the loop goes back to FIND until no new payload is confirmed for payload_more_wait_s
-        self.declare_parameter('payload_more_wait_s', 12.0)
+        self.declare_parameter('payload_more_wait_s', 20.0)
         self.declare_parameter('payload_max_count', 4)
         self.declare_parameter('payload_reject_radius_m', 0.10)   # a target this close (odom) to an object already tried is ignored
         self.ledger = PickLedger()
@@ -338,6 +340,7 @@ class TaskStateMachineNode(Node):
 
     def pose_cb(self, msg: PoseStamped):
         self.current_pose = msg
+        self.yaw_rate.update(self.get_clock().now().nanoseconds * 1e-9, self._pose_yaw())
 
     def dyn_cb(self, msg: ObstacleList):
         self.dynamic_active = self.enable_dynamic_stop and (len(msg.obstacles) > 0)
@@ -369,6 +372,8 @@ class TaskStateMachineNode(Node):
                 self.get_logger().info(f'Vision grasp: target skipped ({gate_why}).', throttle_duration_sec=2.0)
                 return
             gp = self.get_parameter
+            if self.yaw_rate.turning(float(gp('payload_turn_gate_rps').value)):
+                return
             rover = self._rover_xyyaw()
             p = (msg.point.x, msg.point.y)
             world = arm_to_world(rover, p)
@@ -895,6 +900,7 @@ class TaskStateMachineNode(Node):
         self.vg_prepose, self.vg_prepose_future, self.vg_pickup_future = None, None, None
         self.vg_ik, self.vg_runner, self.vg_target, self.vg_fail, self.vg_done_ticks = {}, None, None, '', 0
         self.vg_enter_t = self.get_clock().now().nanoseconds * 1e-9
+        self.vg_more_t0 = 0
         self.track.clear()
         self.payload_hits.clear()
 
@@ -965,8 +971,14 @@ class TaskStateMachineNode(Node):
                 return
             if self.ledger.count > 0:
                 # next object: stand still (no creep, no LEGACY); no new payload confirmed within payload_more_wait_s = done
-                self.cmd_pub.publish(Twist())
-                if wait_for_more((self.vg_ticks - settle) / 10.0, float(gp('payload_more_wait_s').value)) == 'LEAVE':
+                # the rover stands at the pedestal after the pick (0.5 m: too close for the shape detector, the next object is out of the
+                # field of view): back up grasp_back_m first, the wait for a new payload starts when the backing is done
+                cmd_more, backed = more_search_command(self._fwd_dist(), float(gp('grasp_back_m').value))
+                self.cmd_pub.publish(cmd_more)
+                if not backed:
+                    self.vg_more_t0 = self.vg_ticks
+                    return
+                if wait_for_more((self.vg_ticks - max(settle, getattr(self, 'vg_more_t0', 0))) / 10.0, float(gp('payload_more_wait_s').value)) == 'LEAVE':
                     self.get_logger().info('No further payload confirmed.')
                     self._leave_payload_grasp(report_result=False)
                 return
