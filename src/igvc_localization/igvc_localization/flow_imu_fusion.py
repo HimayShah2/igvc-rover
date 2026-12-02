@@ -31,7 +31,9 @@ class FlowImuFusion:
                  accel_sigma=0.3, bias_walk=0.02, chi2_gate=9.0, gate_s=1.0, heal_s=1.0, flow_timeout=0.3,
                  still_s=0.3, still_gyro=0.1, max_bias=1.0, accel_has_gravity=True, max_accel=20.0,
                  stale_growth=0.2, stale_cap=1.0, model_gate=1.0,
-                 dv_gate=0.2, dv_win=1.0, n_repeat=6):
+                 dv_gate=0.2, dv_win=1.0, n_repeat=6,
+                 scale_tau=20.0, scale_band=0.1, scale_steady_s=1.5, scale_min_v=0.15, flow_scale_init=1.0,
+                 still_flow=0.08):
         self.model = SpeedFusion(k=k, v_nom=v_nom, tau=tau, turn_k=turn_k, still_s=still_s, still_gyro=still_gyro)
         self.q_min, self.flow_sigma, self.model_sigma = float(q_min), float(flow_sigma), float(model_sigma)
         self.accel_sigma, self.bias_walk, self.chi2_gate = float(accel_sigma), float(bias_walk), float(chi2_gate)
@@ -41,6 +43,16 @@ class FlowImuFusion:
         self.stale_growth, self.stale_cap = float(stale_growth), float(stale_cap)
         self.model_gate = float(model_gate)
         self.dv_gate, self.dv_win, self.n_repeat = float(dv_gate), float(dv_win), int(n_repeat)
+        # Flow scale (a downward flow sensor has a scale error, e.g. +3 % in the sim sensor): a slow average of raw flow / motor-model
+        # speed over steady straight cruising, clamped to +-scale_band. The flow speed is divided by it, so the long-run distance is
+        # shared between the flow and the motor model (wheel slip beyond the band is not learned) instead of taking the flow scale 1:1.
+        self.scale_tau, self.scale_band = float(scale_tau), float(scale_band)
+        self.scale_steady_s, self.scale_min_v = float(scale_steady_s), float(scale_min_v)
+        self.flow_scale = max(1.0 - self.scale_band, min(1.0 + self.scale_band, float(flow_scale_init)))   # calibrated start (flow_calib.py)
+        self.still_flow = float(still_flow)             # m/s: fresh flow above this blocks the stand-still update
+        self._z_last = None                             # last usable (scaled) flow speed
+        self._steady_t, self._cmd_prev = 0.0, (0.0, 0.0)
+        self._raw = None                                # (t, raw flow v) of the last usable sample
         self._cum_a = 0.0                               # integral of (a - b) dt, for the flow-vs-IMU consistency check
         self._hist = []                                 # (t, flow v, _cum_a) of arrived flow samples
         self._repeat, self._last_z = 0, None
@@ -149,6 +161,9 @@ class FlowImuFusion:
                 self._bad_since = self._good_since = None
                 self._hist, self._repeat = [], 0
             self._last_seen_t = t
+            self._raw = (t, z)
+            z = z / self.flow_scale
+            self._z_last = z
             self._run.append((t, z))
             while self._run and self._run[0][0] < t - 0.6:
                 self._run.pop(0)
@@ -183,23 +198,40 @@ class FlowImuFusion:
                     self.flow_healthy = False
         self._flow = []
 
+    def _learn_scale(self, dt, t):
+        c, p = self._cmd, self._cmd_prev
+        self._cmd_prev = c
+        steady = abs(c[0]) >= self.scale_min_v and abs(c[1]) < 0.1 and abs(c[0] - p[0]) < 0.02
+        self._steady_t = self._steady_t + dt if steady else 0.0
+        if self._steady_t < self.scale_steady_s or self._raw is None or t - self._raw[0] > 0.1 or not self.flow_healthy:
+            return
+        vm = self.model.v_model
+        if vm < self.scale_min_v:
+            return
+        r = self._raw[1] / vm
+        if abs(r - 1.0) <= self.scale_band:
+            self.flow_scale += min(1.0, dt / self.scale_tau) * (r - self.flow_scale)
+
     def step(self, dt, t):
         dt = max(0.0, min(0.2, float(dt)))
         self.model.step(dt, t)
         self._predict(dt)
         self._flow_step(t)
+        self._learn_scale(dt, t)
         fresh = self.flow_healthy and self._last_flow_t is not None and t - self._last_flow_t <= self.flow_timeout
         r_m = self.model_sigma ** 2
         alive = self.flow_healthy and self._last_seen_t is not None and t - self._last_seen_t <= self.flow_timeout    # flow arrives (accepted or not)
         if not alive or self._innovation_ok(self.model.v_model, r_m, gate=self.model_gate):
             self._update(self.model.v_model, r_m)       # model at low weight; skipped only while a fresh flow contradicts it
         self.src = 'flow' if fresh else 'model'
+        # stand-still update only while no fresh flow says the rover moves (pushed / coasting with a zero command)
+        flow_moving = alive and self._z_last is not None and abs(self._z_last) > self.still_flow
         if abs(self._cmd[0]) < 0.01 and abs(self._cmd[1]) < 0.01:
             self._still_t += dt
         else:
             self._still_t = 0.0
         v = self.v
-        if self._still_t >= self.still_s and abs(self._gyro) < self.still_gyro:
+        if self._still_t >= self.still_s and abs(self._gyro) < self.still_gyro and not flow_moving:
             self._update(0.0, 1e-6)                     # also teaches the bias while standing
             self.v = v = 0.0
             self.src = 'still'

@@ -216,7 +216,12 @@ def generate_launch_description():
         executable='sim_flow_sensor_node',
         name='sim_flow_sensor_node',
         output='screen',
-        parameters=[{'use_sim_time': True}],
+        # mount position of the sensor in base_link (the real mount is not decided: default 0.0 = rotation centre) and a switch for the
+        # tilt / gyro / offset compensation (IGVC_SIM_FLOW_COMP=0 shows what it is worth); tests set these through the environment
+        parameters=[{'use_sim_time': True,
+                     'flow_pos_x': float(os.environ.get('IGVC_SIM_FLOW_POS_X', '0.0')),
+                     'flow_pos_y': float(os.environ.get('IGVC_SIM_FLOW_POS_Y', '0.0')),
+                     'compensate_flow': os.environ.get('IGVC_SIM_FLOW_COMP', '1') != '0'}],
         condition=IfCondition(PythonExpression(
             ["'", LaunchConfiguration('sim_flow'), "' == 'true' or '", os.environ.get('IGVC_SIM_FLOW', '0'), "' == '1'"])),
     )
