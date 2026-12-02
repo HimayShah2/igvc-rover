@@ -120,3 +120,92 @@ def flow_to_vo(s: FlowSample, cfg: FlowConfig) -> Tuple[float, float, float]:
     vy = cfg.sign_y * fy * 0.01 * height
     quality = min(max(s.flow_quality / 255.0, 0.0), 1.0)
     return vx, vy, quality
+
+
+# ---------------- compensation (PX4 / ArduPilot style), shared by the real path and the sim sensor ----------------
+import math
+from collections import deque
+
+MTF02P_MIN_RANGE_M = 0.08           # user fact: the MTF-02P works from 8 cm; the planned mount is 0.12 m
+
+
+def roll_pitch_from_quat(w: float, x: float, y: float, z: float) -> Tuple[float, float]:
+    """REP 103 roll (about x) and pitch (about y, + = nose down) from a unit quaternion."""
+    roll = math.atan2(2.0 * (w * x + y * z), 1.0 - 2.0 * (x * x + y * y))
+    pitch = math.asin(max(-1.0, min(1.0, 2.0 * (w * y - z * x))))
+    return roll, pitch
+
+
+@dataclass
+class FlowGeometry:
+    """Mount and filter settings. pos_x / pos_y: flow sensor position in base_link (m, x forward, y left). The planned mount is NOT
+    known yet, so the default is 0.0 (the rotation centre: no yaw-rate term). min_range_m: below this slant range the sensor cannot track."""
+    pos_x: float = 0.0
+    pos_y: float = 0.0
+    min_range_m: float = MTF02P_MIN_RANGE_M
+    height_median_n: int = 5            # median of the last n valid heights (a ToF spike must not become a speed spike)
+    height_hold_s: float = 0.3          # a missing / invalid range reuses the last good height for at most this long
+    compensate_tilt: bool = True        # height = range * cos(roll) * cos(pitch)
+    compensate_gyro: bool = True        # subtract the pitch / roll rate from the flow angular rate before multiplying by the height
+    compensate_offset: bool = True      # subtract the yaw-rate lever-arm term for a sensor away from the rotation centre
+
+
+def tilt_height(range_m: float, roll: float, pitch: float) -> float:
+    """Height of the sensor above the ground plane from a slant (along the sensor axis) range: range * cos(roll) * cos(pitch)."""
+    return range_m * math.cos(roll) * math.cos(pitch)
+
+
+def compensate_flow(ang_x: float, ang_y: float, height: float, gyro_x: float, gyro_y: float, gyro_z: float,
+                    pos_x: float = 0.0, pos_y: float = 0.0) -> Tuple[float, float]:
+    """Body-frame ground velocity at base_link (vx forward, vy left, m/s) from the flow angular rate (rad/s, rover axes) and the height.
+
+    A pitch rate gyro_y (+ = nose down) makes the ground appear to slide under a down-looking sensor: ang_x = vx / h - gyro_y, so
+    vx = (ang_x + gyro_y) * h. Roll rate: ang_y = vy / h + gyro_x, so vy = (ang_y - gyro_x) * h. The sensor at (pos_x, pos_y) also
+    sees the yaw-rate lever arm: v_sensor = v_body + gyro_z * (-pos_y, pos_x), subtracted last. The ROTATION SIGNS follow the
+    rover frame (REP 103) from the geometry; the sensor's own axis signs are bench items (FlowConfig sign_x / sign_y)."""
+    vxs = (ang_x + gyro_y) * height
+    vys = (ang_y - gyro_x) * height
+    return vxs + gyro_z * pos_y, vys - gyro_z * pos_x
+
+
+class FlowPipeline:
+    """Raw MTF-02P sample -> (vx, vy, quality) at base_link with height filter, tilt, gyro and mount-offset compensation.
+    Feed the IMU with set_imu() (gyro rad/s, roll, pitch rad), then convert() every flow sample."""
+
+    def __init__(self, cfg: Optional['FlowConfig'] = None, geo: Optional[FlowGeometry] = None):
+        self.cfg, self.geo = cfg or FlowConfig(), geo or FlowGeometry()
+        self.gx = self.gy = self.gz = self.roll = self.pitch = 0.0
+        self._heights = deque(maxlen=max(1, int(self.geo.height_median_n)))
+        self._last_h, self._last_h_t = None, -1e9
+        self.n_in, self.n_lost = 0, 0
+
+    def set_imu(self, gx, gy, gz, roll, pitch):
+        self.gx, self.gy, self.gz, self.roll, self.pitch = float(gx), float(gy), float(gz), float(roll), float(pitch)
+
+    def height(self, range_m: float, t: float) -> Optional[float]:
+        """Filtered height, or None when there is none (range invalid and nothing recent to hold)."""
+        g = self.geo
+        if range_m is not None and range_m >= max(g.min_range_m, 1e-3):
+            h = tilt_height(range_m, self.roll, self.pitch) if g.compensate_tilt else range_m
+            h -= self.cfg.height_offset_m
+            if h > 0.0:
+                self._heights.append(h)
+                self._last_h, self._last_h_t = sorted(self._heights)[len(self._heights) // 2], t
+                return self._last_h
+        if self._last_h is not None and t - self._last_h_t <= g.height_hold_s:
+            return self._last_h
+        return None
+
+    def convert(self, flow_vel_x: float, flow_vel_y: float, range_m: float, quality: float, t: float) -> Tuple[float, float, float]:
+        """flow_vel_* in cm/s at 1 m (sensor frame, as the sensor reports), range in m, quality 0..1."""
+        self.n_in += 1
+        h = self.height(range_m, t)
+        if h is None or quality <= 0.0:
+            self.n_lost += 1
+            return 0.0, 0.0, 0.0
+        c, g = self.cfg, self.geo
+        fx, fy = (flow_vel_y, flow_vel_x) if c.swap_axes else (flow_vel_x, flow_vel_y)
+        ang_x, ang_y = c.sign_x * fx * 0.01, c.sign_y * fy * 0.01            # rad/s
+        vx, vy = compensate_flow(ang_x, ang_y, h, self.gx if g.compensate_gyro else 0.0, self.gy if g.compensate_gyro else 0.0,
+                                 self.gz if g.compensate_offset else 0.0, g.pos_x, g.pos_y)
+        return vx, vy, quality
