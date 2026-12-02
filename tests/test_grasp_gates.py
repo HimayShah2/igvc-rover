@@ -95,3 +95,17 @@ def test_one_row_range_jitter_is_tolerated_but_a_jump_is_not():
     assert res[-1]
     t = StabilityTracker(5, 0.05)
     assert not any(t.update((0.30 + 0.15 * i, 0.0, GOOD_Z), slack_m=0.03) for i in range(8))
+
+
+def test_size_gate_range_accepts_the_station_objects():
+    from igvc_perception.camera_node import size_gate_range
+    wr, hr = (0.045, 0.10), (0.05, 0.16)
+    assert size_gate_range(0.070, 0.12, wr, hr)[0]          # the 7 x 12 cm payload cylinder
+    assert size_gate_range(0.086, 0.105, wr, hr)[0]         # 6 x 6 x 10 cm box seen corner-on (measured in S4b, 3 objects)
+    assert size_gate_range(0.076, 0.067, wr, hr)[0]         # 7 cm wide, 6 cm high cylinder (rejected by the old +-30 % gate)
+    ok, why = size_gate_range(0.15, 0.12, wr, hr)           # a barrel
+    assert not ok and 'width' in why
+    ok, why = size_gate_range(0.07, 0.30, wr, hr)           # a cone
+    assert not ok and 'height' in why
+    ok, why = size_gate_range(0.09, 0.12, wr, hr, opening_m=0.05)
+    assert not ok and 'opening' in why

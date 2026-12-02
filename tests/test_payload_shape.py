@@ -301,3 +301,13 @@ def test_payload_joined_to_a_long_line_that_reaches_the_image_border_is_still_fo
     tx, ty = truth(1.0, 0.30)
     assert abs(res[0]['pos'][0] - tx) < 0.08 and abs(res[0]['pos'][1] - ty) < 0.04
 
+
+
+def test_real_frame_second_box_with_lane_tape_touching_the_pedestal():
+    """Real Gazebo frame (S4b '2 objects, from the west', rover 1.0 m from the second box): a lane tape line touches the pedestal foot and
+    joined it to the whole ground-line network, so the 3x3 opening found nothing for 30 s. The 5x5 retry finds the box."""
+    img = cv2.imread(os.path.join(os.path.dirname(__file__), 'data', 's4b_second_box_tape_touching_pedestal.png'))
+    cam = CameraModel(fx=350.5, img_w=640, img_h=480, pitch=0.08, cam_z=0.40, cam_x=0.325, arm_base_x=0.275, arm_base_z=0.35)
+    res = detect_payloads(img, cam, PayloadParams(min_area_px=600))
+    assert len(res) == 1
+    assert 0.06 < res[0]['w_m'] < 0.10 and 0.09 < res[0]['h_m'] < 0.13 and 0.6 < res[0]['depth_m'] < 1.2
