@@ -37,6 +37,12 @@ def yaw_to_quaternion(yaw: float) -> Quaternion:
     return q
 
 
+# Node defaults of the stall guard. The guard needs /vo_speed (flow sensor) or /slip_ratio as evidence and stays inactive without them, so
+# it is on by default. v_min 0.04: the pick station creeps at 0.05-0.11 m/s and a blocked rover (pedestal, wall) spins its wheels at that speed
+# (S4b 2026-12-02: /pose ran 0.1-0.3 m ahead of the truth per pick); confirm 0.3 s; scale 0 = hold the pose while stalled.
+STALL_DEFAULTS = dict(v_min=0.04, confirm_s=0.3, scale=0.0)
+
+
 class StallGuard:
     """Stall / zero-velocity guard for the encoder distance (pure Python, no ROS: unit-tested in tests/test_stall_guard.py).
 
@@ -148,11 +154,11 @@ class PoseEstimatorNode(Node):
         # 0x03 frame -> serial_bridge_node; rover_bringup keeps it off until the divider ratio is measured.
         self.declare_parameter('use_battery_voltage', True)
         # Stall guard (encoder mode only): see StallGuard. Needs /vo_speed or /slip_ratio as evidence; inactive without them.
-        self.declare_parameter('stall_guard_enable', False)   # OFF until /vo_speed (flow sensor) is live in sim and on the rover
-        self.declare_parameter('stall_v_min', 0.10)             # m/s encoder speed below which nothing can be a stall
-        self.declare_parameter('stall_confirm_s', 0.6)
+        self.declare_parameter('stall_guard_enable', True)    # inactive without /vo_speed or /slip_ratio evidence
+        self.declare_parameter('stall_v_min', STALL_DEFAULTS['v_min'])             # m/s encoder speed below which nothing can be a stall
+        self.declare_parameter('stall_confirm_s', STALL_DEFAULTS['confirm_s'])
         self.declare_parameter('stall_release_s', 0.3)
-        self.declare_parameter('stall_scale', 0.1)              # encoder distance factor while stalled (0 = hold)
+        self.declare_parameter('stall_scale', STALL_DEFAULTS['scale'])              # encoder distance factor while stalled (0 = hold)
         self.declare_parameter('stall_gyro_turn', 0.5)          # rad/s: rotating body = moving, veto
         self.declare_parameter('stall_vo_abs', 0.03)            # m/s
         self.declare_parameter('stall_vo_rel', 0.25)            # camera speed < rel * |v_enc| counts as still
