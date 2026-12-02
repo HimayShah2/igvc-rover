@@ -37,6 +37,8 @@ CASES = [
  ('0.25 m right, 10 deg',   (32.5, -0.25, math.radians(10))),
  ('starts close (arm 0.4 m from payload)', (34.3, 0.0, 0.0)),
  ('from the east, heading west', (37.5, 0.0, math.pi), STATION_EAST),
+ # the rover must turn about 0.3 rad to face the payload (the second pick of a multi-object run starts like this): heading vs second-pick test
+ ('heading 0.3 rad at the pick', (33.8, -0.45, 0.0)),
  # several objects (pick ALL, PickLedger loop): extra payload objects on their own pedestals, same layout as the S9 envs e33 / e34
  ('2 objects, from the west', (32.5, 0.0, 0.0), STATION, dict(payloads=[dict(kind='box', x=35.0, y=0.30, size=(0.06, 0.06, 0.10))])),
  ('3 objects, from the east, heading west', (37.5, 0.0, math.pi), STATION_EAST,
