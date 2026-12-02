@@ -188,3 +188,20 @@ def test_stall_against_an_obstacle_flow_zero_beats_the_commanded_speed():
     r = Rover(f, lambda t: moving(t) if t < 6.0 else 0.0, cmd, flow=good_flow()).run(20.0)
     assert max(abs(e) for t, v, e in r.log if t >= 8.0) < 0.08, [e for t, v, e in r.log[-5:]]
     assert abs(r.est - r.dist) < 0.5               # distance travelled follows the true (stalled) motion
+
+
+def test_flow_scale_error_is_learned_from_the_motor_model():
+    """Flow reads 3 % high, the motor model is right: over a long cruise the distance error falls well below the flow's 3 %."""
+    f = FlowImuFusion()
+    r = Rover(f, ramp_v(0.5), lambda t: 0.5 if t > 0.5 else 0.0, flow=good_flow(scale=1.03)).run(150.0)
+    assert 1.015 < f.flow_scale <= 1.035
+    tail = [(v, e) for t, v, e in r.log if t > 120.0]
+    d_true = sum(v for v, _ in tail) * DT
+    d_est = sum(e for _, e in tail) * DT
+    assert abs(d_est - d_true) / d_true < 0.012
+
+
+def test_flow_scale_is_not_learned_from_a_20_percent_disagreement():
+    f = FlowImuFusion()
+    Rover(f, ramp_v(0.5), lambda t: 0.5 if t > 0.5 else 0.0, flow=good_flow(scale=0.8)).run(60.0)    # 20 % off = outside the band
+    assert abs(f.flow_scale - 1.0) < 0.01
