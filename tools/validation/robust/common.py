@@ -132,7 +132,7 @@ class Rc(Node):
         self.create_subscription(ObstacleList, '/obstacle_list', lambda m: setattr(self, 'obs', m), 10)
         self.create_subscription(ObstacleList, '/dynamic_obstacles', lambda m: setattr(self, 'dyn', m), 10)
         self.create_subscription(QRDetection, '/qr_detection', lambda m: self.qr_log.append((time.time(), m.tag_id)), 10)
-        self.create_subscription(CheckpointCorrection, '/checkpoint_correction', lambda m: self.cp_log.append(m), 10)
+        self.create_subscription(CheckpointCorrection, '/checkpoint_correction', lambda m: self.cp_log.append(m) if m.checkpoint_id != 200 else None, 10)
         self.wp_pub = self.create_publisher(PoseStamped, '/target_waypoint', 10)
         self.cmd_pub = self.create_publisher(Twist, '/cmd_vel', 10)
         self.cp_pub = self.create_publisher(CheckpointCorrection, '/checkpoint_correction', 10)

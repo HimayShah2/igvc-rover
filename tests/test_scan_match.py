@@ -1,0 +1,73 @@
+"""LiDAR static-landmark position fix (igvc_localization/scan_match.py): translation only, constrained directions only."""
+import os
+import sys
+
+import numpy as np
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src', 'igvc_localization'))
+from igvc_localization import scan_match as sm  # noqa: E402
+
+MAP = os.path.join(os.path.dirname(__file__), '..', 'src', 'igvc_bringup', 'config', 'landmark_map.yaml')
+SEGS, CIRC = sm.load_map(MAP)
+RNG = np.random.default_rng(3)
+
+
+def tunnel_points(x0=25.0, x1=28.5, n=60, noise=0.01):
+    """True scan points on the two inner tunnel faces (y = -1.99 and -3.21), as seen from inside."""
+    xs = np.linspace(x0, x1, n)
+    pts = np.concatenate([np.stack([xs, np.full(n, -1.99)], 1), np.stack([xs, np.full(n, -3.21)], 1)])
+    return pts + RNG.normal(0, noise, pts.shape)
+
+
+def pole_points(cx, cy, r, sensor, k=4):
+    """Points on the near side of a pole, seen from sensor."""
+    b = np.arctan2(sensor[1] - cy, sensor[0] - cx)
+    a = b + np.linspace(-0.6, 0.6, k)
+    return np.stack([cx + r * np.cos(a), cy + r * np.sin(a)], 1)
+
+
+def test_tunnel_fixes_lateral_only():
+    true_pts = tunnel_points()
+    err = np.array([0.7, 0.35])                     # estimate is 0.7 m ahead and 0.35 m left of the truth
+    pts = true_pts + err                            # the scan placed with the wrong pose
+    sensor = np.array([24.5, -2.6]) + err
+    r = sm.match(pts, SEGS, CIRC, sensor=sensor)
+    assert r['ok'], r['reason']
+    assert abs(r['delta'][1] + 0.35) < 0.03         # lateral error removed
+    assert abs(r['delta'][0]) < 0.05                # along the tunnel: not constrained, not touched
+
+
+def test_tunnel_does_not_lock_on_outer_face():
+    pts = tunnel_points() + np.array([0.0, -0.17])   # 0.17 m off: the outer face of the left wall is 0.15 m away
+    r = sm.match(pts, SEGS, CIRC, sensor=np.array([24.5, -2.77]))
+    assert r['ok'], r['reason']
+    assert abs(r['delta'][1] - 0.17) < 0.03
+
+
+def test_parking_pylons_fix_both_axes():
+    sensor_true = np.array([39.5, -5.0])
+    pts = np.concatenate([np.repeat(pole_points(cx, cy, 0.04, sensor_true, 3), 1, axis=0)
+                          for cx, cy, _ in CIRC if cx > 40 and cy < -4])
+    err = np.array([-0.5, 0.4])
+    r = sm.match(pts + err, SEGS, CIRC, sensor=sensor_true + err)          # node defaults: pole mode
+    assert r['ok'], r['reason']
+    assert np.allclose(r['delta'], -err, atol=0.04)
+
+
+def test_large_ramp_foot_error_is_caught_by_coarse_search():
+    err = np.array([0.0, 1.5])                       # e00: 1.7 m lateral error at the ramp foot, tunnel walls next
+    pts = tunnel_points() + err
+    r = sm.match(pts, SEGS, CIRC, sensor=np.array([24.5, -2.6]) + err)
+    assert r['ok'], r['reason']
+    assert abs(r['delta'][1] + 1.5) < 0.05
+
+
+def test_no_landmarks_no_fix():
+    pts = RNG.uniform([10, -2], [12, 2], (80, 2))     # cones / clutter only
+    r = sm.match(pts, SEGS, CIRC, sensor=np.array([9.0, 0.0]))
+    assert not r['ok']
+
+
+def test_scan_to_points_frame():
+    pts = sm.scan_to_points([1.0, 1.0], -np.pi / 2, np.pi / 2, (2.0, 3.0, np.pi / 2), lidar_x=0.425)
+    assert np.allclose(pts, [[3.0, 3.425], [2.0, 4.425]], atol=1e-9)    # right of the lidar, then straight ahead (heading +y)
