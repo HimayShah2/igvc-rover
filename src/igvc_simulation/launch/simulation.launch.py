@@ -36,6 +36,11 @@ def generate_launch_description():
     declare_sim_flow = DeclareLaunchArgument(
         'sim_flow', default_value='false', description='Start sim_flow_sensor_node (/vo_speed from Gazebo truth); also IGVC_SIM_FLOW=1'
     )
+    declare_camera_speed = DeclareLaunchArgument(
+        'use_camera_speed', default_value='false',
+        description='Run visual_odometry_node (camera ground speed on /vo_speed). Off by default, as on the rover: with the sim flow sensor '
+                    'on, two nodes wrote /vo_speed and the estimator mixed them (2026-12-04, one speed input)'
+    )
     declare_stack = DeclareLaunchArgument(
         'start_stack', default_value='true', description='Set true to start autonomy navigation stack'
     )
@@ -207,7 +212,7 @@ def generate_launch_description():
         name='visual_odometry_node',
         output='screen',
         parameters=[{'use_sim_time': True}],
-        condition=IfCondition(start_stack),
+        condition=IfCondition(PythonExpression(["'", start_stack, "' == 'true' and '", LaunchConfiguration('use_camera_speed'), "' == 'true'"])),
     )
 
     # SIM ONLY downward optical-flow + ToF model -> /vo_speed (StallGuard evidence). Default OFF: IGVC_SIM_FLOW=1 or sim_flow:=true.
@@ -256,6 +261,7 @@ def generate_launch_description():
     )
 
     return LaunchDescription([
+        declare_camera_speed,
         declare_gui,
         declare_stack,
         declare_sim_flow,

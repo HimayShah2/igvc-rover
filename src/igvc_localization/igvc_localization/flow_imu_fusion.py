@@ -169,6 +169,7 @@ class FlowImuFusion:
                 self._run.pop(0)
             r = (self.flow_sigma / max(q, 1e-3)) ** 2
             consistent = self._imu_consistent(t, z)
+            self._z_last_ok = consistent              # only an IMU-consistent sample may say 'moving' (audit 2026-12-04)
             if not consistent:                          # frozen / not following the IMU: strong evidence, no debounce
                 self.flow_healthy = False
             if consistent and self._innovation_ok(z, r):
@@ -225,7 +226,12 @@ class FlowImuFusion:
             self._update(self.model.v_model, r_m)       # model at low weight; skipped only while a fresh flow contradicts it
         self.src = 'flow' if fresh else 'model'
         # stand-still update only while no fresh flow says the rover moves (pushed / coasting with a zero command)
-        flow_moving = alive and self._z_last is not None and abs(self._z_last) > self.still_flow
+        # Any freshly ARRIVED, IMU-consistent flow sample counts, healthy or not (2026-12-03, S3 'crosses close to start'): a brake right
+        # after a start flagged the flow unhealthy, the zero command then forced v = 0 while the rover was still rolling, every later
+        # flow sample disagreed with that 0 and was rejected, and the flow never healed (75 rejections, 0.5 m along-track error).
+        arrived = self._last_seen_t is not None and t - self._last_seen_t <= self.flow_timeout
+        flow_moving = (arrived and self._z_last is not None and getattr(self, '_z_last_ok', False)
+                       and abs(self._z_last) > self.still_flow)
         if abs(self._cmd[0]) < 0.01 and abs(self._cmd[1]) < 0.01:
             self._still_t += dt
         else:
