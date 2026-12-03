@@ -53,7 +53,9 @@ class OccupancyGridMappingNode(Node):
         self.declare_parameter('odom_frame', 'odom')
         self.declare_parameter('base_frame', 'base_link')
         self.declare_parameter('publish_rate', 2.0)         # 2 Hz map publishing
-        self.declare_parameter('enable_scan_matching', True)
+        # OFF (2026-12-04, one localization system): this matcher also corrected the HEADING into its own map->odom TF, against the
+        # IMU-only heading rule, competing with the LiDAR landmark fix (checkpoint_correction_node). No node reads the map frame.
+        self.declare_parameter('enable_scan_matching', False)
 
         self.res = float(self.get_parameter('resolution').value)
         self.size_x = float(self.get_parameter('map_size_x').value)
