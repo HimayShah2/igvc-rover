@@ -122,15 +122,15 @@ class LocalPlannerNode(Node):
         self.declare_parameter('max_w', 1.4)               # rad/s
         # approach slow-down: v_cap = max(approach_v_min, approach_gain * goal distance). Was 0.12 / 0.9: the rover crawled into
         # every intermediate waypoint (S9 e00 2026-12-02: mean 0.21 m/s). Precise stops (pick, parking) set /speed_limit or drive themselves.
-        self.declare_parameter('approach_v_min', 0.30)     # m/s
-        self.declare_parameter('approach_gain', 1.2)       # 1/s
-        self.declare_parameter('speed_score_w', 0.40)      # rollout score weight of v / max_v (was 0.15)
+        self.declare_parameter('approach_v_min', 0.15)     # m/s
+        self.declare_parameter('approach_gain', 0.9)       # 1/s
+        self.declare_parameter('speed_score_w', 0.15)      # rollout score weight of v / max_v
         self.declare_parameter('goal_tolerance', 0.15)     # m
         self.declare_parameter('horizon_s', 3.0)
         self.declare_parameter('safety_margin', 0.07)      # m of free space kept around the footprint
         self.declare_parameter('max_decel', 0.8)           # m/s^2 used for the stoppability check
-        self.declare_parameter('max_accel', 0.8)           # m/s^2 ramp-up limit on the published forward speed (braking is not limited)
-        self.declare_parameter('speed_change_w', 0.30)     # rollout score weight of |v - last v| / max_v: holds a steady speed (cmd jumped 0.1<->0.5 each cycle)
+        self.declare_parameter('max_accel', 100.0)         # m/s^2 ramp-up limit (100 = OFF: the 0.8 window starved the rollouts beside obstacles, S9 e00 2026-12-03) on the published forward speed (braking is not limited)
+        self.declare_parameter('speed_change_w', 0.0)      # 0 = OFF; rollout score weight of |v - last v| / max_v: holds a steady speed (cmd jumped 0.1<->0.5 each cycle)
         self.declare_parameter('obstacle_memory_s', 30.0)
         self.declare_parameter('pose_jump_reset_m', 1.5)   # pose step between two ticks above this = teleport: drop all world-frame state
         # A 2D LiDAR cannot tell a climbable ramp from a wall. Rectangles [xmin, ymin, xmax, ymax, ...] (world frame)
