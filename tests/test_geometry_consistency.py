@@ -119,6 +119,7 @@ GEO_CONSUMERS = [
     'src/igvc_planning/igvc_planning/local_planner_node.py',
     'src/igvc_perception/igvc_perception/arm_view.py',
     'src/igvc_perception/igvc_perception/camera_node.py',
+    'src/igvc_perception/igvc_perception/lane_estimator_node.py',
     'src/igvc_control/igvc_control/arm_ik_solver_node.py',
     'src/igvc_control/igvc_control/arm_manipulator_node.py',
     'src/igvc_localization/igvc_localization/pose_estimator_node.py',

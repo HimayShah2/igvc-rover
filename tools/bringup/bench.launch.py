@@ -74,7 +74,7 @@ def generate_launch_description():
         executable='camera_node',
         name='camera_driver_node',
         output='screen',
-        parameters=[{'width': 640, 'height': 480, 'format': 'RGB888'}],
+        parameters=[{'width': 640, 'height': 360, 'format': 'RGB888'}],
         condition=IfCondition(LaunchConfiguration('enable_camera')),
     )
 

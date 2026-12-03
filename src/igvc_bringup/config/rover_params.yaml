@@ -65,7 +65,7 @@
     camera_device_id: "/dev/video0"
     camera_frame_id: "camera_link"
     camera_image_width: 640
-    camera_image_height: 480
+    camera_image_height: 360
     camera_fps: 30
     tag_family: "tag36h11"           # AprilTag or standard QR
     yolo_model_path: "yolov8n.pt"

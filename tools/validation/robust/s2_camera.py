@@ -60,6 +60,59 @@ def _stow_arm(rc: Rc):
         rc.spin_for(0.1)
 
 
+def _camera_model():
+    """Camera intrinsics and mount from robot_geometry.yaml (the installed copy): fx, width, height, cam_x, cam_z, pitch."""
+    from igvc_description.geometry import geo
+    return dict(fx=float(geo("camera_focal_px", 350.5)), w=int(geo("camera_width_px", 640)), h=int(geo("camera_height_px", 480)),
+                cx=float(geo("camera_x", 0.325)), cz=float(geo("camera_z", 0.40)), pitch=float(geo("camera_pitch", 0.08)))
+
+
+def _fully_in_view(cam, tx, ty, zs, size, rx, ry, ryaw, margin_px=4.0):
+    """True when a square target (side `size`, centre heights `zs`) centred at (tx, ty) lies completely inside the image from base pose
+    (rx, ry, ryaw). Pinhole, same maths as igvc_perception.arm_view.project_base_point."""
+    cxw, cyw = rx + cam["cx"] * math.cos(ryaw), ry + cam["cx"] * math.sin(ryaw)
+    dx, dy = tx - cxw, ty - cyw
+    f, left = dx * math.cos(ryaw) + dy * math.sin(ryaw), -dx * math.sin(ryaw) + dy * math.cos(ryaw)
+    cp, sp = math.cos(cam["pitch"]), math.sin(cam["pitch"])
+    for z in zs:
+        for dz in (-size / 2.0, size / 2.0):
+            up = z + dz - cam["cz"]
+            depth = f * cp - up * sp
+            if depth < 0.1:
+                return False
+            u = cam["w"] / 2.0 - cam["fx"] * (left + size / 2.0) / depth
+            u2 = cam["w"] / 2.0 - cam["fx"] * (left - size / 2.0) / depth
+            v = cam["h"] / 2.0 - cam["fx"] * (f * sp + up * cp) / depth
+            if min(u, u2) < margin_px or max(u, u2) > cam["w"] - margin_px or v < margin_px or v > cam["h"] - margin_px:
+                return False
+    return True
+
+
+def _fit_view(cam, label, tx, ty, zs, size, dist, yaw_deg):
+    """Scenario placement only. A case whose target is NOT completely inside the image at this FOV cannot be detected by any camera logic,
+    so it is moved: the bearing is reduced and/or the distance increased (<= 5.5 m), smallest change first. A case that already fits is
+    returned unchanged (at the old 85 deg camera nothing moves). Returns (dist, yaw_deg, moved_note or None)."""
+    def fits(d, y):
+        rx, ry, ryaw = _pose_view(tx, ty, d, y)
+        return _fully_in_view(cam, tx, ty, zs, size, rx, ry, ryaw)
+    if fits(dist, yaw_deg):
+        return dist, yaw_deg, None
+    best = None
+    sgn = 1.0 if yaw_deg >= 0 else -1.0
+    for k in range(0, int(abs(yaw_deg)) + 1):
+        y = yaw_deg - sgn * k
+        for j in range(0, 56):
+            d = dist + 0.1 * j
+            if fits(d, y):
+                cost = k / 30.0 + (d - dist) / 5.0
+                if best is None or cost < best[0]:
+                    best = (cost, d, y)
+                break
+    if best is None:
+        return dist, yaw_deg, "NOT FITTABLE"
+    return round(best[1], 2), best[2], f"moved from {dist} m, {yaw_deg:+.0f} deg to {best[1]:.1f} m, {best[2]:+.0f} deg (target outside the image at this FOV)"
+
+
 def _pose_view(tx: float, ty: float, dist_m: float, cam_yaw_offset_deg: float = 0.0):
     """Place rover `dist_m` in front (-X) of (tx, ty) facing +X, offset in yaw by `cam_yaw_offset_deg`."""
     return tx - dist_m, ty, math.radians(cam_yaw_offset_deg)
@@ -182,7 +235,15 @@ def main() -> int:
             ("Speed 50 @ 4.5 m, -30 deg", (16.0, -8.5), 4.5, -30.0, ("SPEED_LIMIT",)),
         ]
 
+        cam_m = _camera_model()
+        meta = {"QR": ((0.7,), 0.35), "STOP": ((0.33,), 0.45), "Arrow": ((0.6,), 0.35), "Speed": ((0.55,), 0.42)}
+        moved = []
         for label, (tx, ty), dist, yaw_deg, expected in cases:
+            zs, size = meta[label.split()[0]]
+            dist, yaw_deg, note = _fit_view(cam_m, label, tx, ty, zs, size, dist, yaw_deg)
+            if note:
+                moved.append(f"{label}: {note}")
+                print(f"  [MOVED] {label}: {note}", flush=True)
             rx, ry, ryaw = _pose_view(tx, ty, dist, yaw_deg)
             rc.teleport(rx, ry, ryaw, sync=False)
             rc.wait_sim(0.8)
@@ -202,7 +263,13 @@ def main() -> int:
             "green": ("TRAFFIC_LIGHT_GREEN",),
             "amber": ("TRAFFIC_LIGHT_AMBER",),
         }
-        for vlabel, (rx, ry, ryaw) in sig_views:
+        sig_fit = []
+        for (vlabel, (rx, ry, ryaw)), (sd, sy) in zip(sig_views, ((1.6, 0.0), (3.2, 30.0), (4.8, 30.0))):
+            nd, ny, note = _fit_view(cam_m, "signal " + vlabel, 25.375, 3.0, (0.84, 0.68, 0.52), 0.15, sd, sy)
+            if note:
+                moved.append(f"TrafficSignal @ {vlabel}: {note}")
+                print(f"  [MOVED] TrafficSignal @ {vlabel}: {note}", flush=True)
+                rx, ry, ryaw = _pose_view(25.375, 3.0, nd, ny)
             rc.teleport(rx, ry, ryaw, sync=False)
             rc.wait_sim(0.6)
             for st in SIGNAL_SEQUENCE:
@@ -217,7 +284,7 @@ def main() -> int:
         sm.set_state("red")
         rc.destroy_node()
         passed = sum(1 for r in results if r["passed"])
-        write_result(os.path.join(RES_DIR, "s2_camera.json"), dict(checks=results, passed=passed, total=len(results)))
+        write_result(os.path.join(RES_DIR, "s2_camera.json"), dict(checks=results, passed=passed, total=len(results), moved_cases=moved))
         print(f"S2_CAMERA: {passed}/{len(results)} passed")
         return 0 if passed == len(results) else 1
     finally:

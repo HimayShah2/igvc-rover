@@ -34,13 +34,16 @@ robot_geometry:
   imu_z: 0.20               # (was: wheel_radius + 0.10)
   camera_x: 0.325           # camera_link ahead of base_link (= chassis_length/2 - 0.05)
   camera_z: 0.40            # camera_link height (was: chassis_height + wheel_radius + 0.05)
-  camera_pitch: 0.08        # rad, nose-down
+  camera_pitch: 0.08        # rad, nose-down. ASSUMED mount (checked on paper for 78 deg diagonal: nearest ground 0.81 m, top of view +17.1 deg, payload foot in view from 0.9 m); set the real mount to match
 
-  # ---------------------------------------------------------------- camera intrinsics (sim: RPi Camera Module 3 Wide stub)
+  # ---------------------------------------------------------------- camera intrinsics (sim: 16:9 webcam stub, FINGERS 722)
+  # ASSUMED (FINGERS 722 spec not published; 78-80 deg DIAGONAL is typical for a webcam): 16:9 landscape, 640 x 360, diagonal 734.4 px.
+  # 78 deg diagonal: focal = 367.2 / tan(39 deg) = 453.4 px, hfov = 2*atan(320/453.4) = 1.2290 rad (70.4 deg), vertical about 43.3 deg.
+  # (80 deg diagonal: focal 437.6, hfov 1.2633.)
   camera_width_px: 640
-  camera_height_px: 480
-  camera_hfov: 1.48         # rad, horizontal field of view (Gazebo camera sensor)
-  camera_focal_px: 350.5    # focal length in px (= camera_width_px/2 / tan(camera_hfov/2)); calibrate on the real camera
+  camera_height_px: 360
+  camera_hfov: 1.2290       # rad, HORIZONTAL FOV (Gazebo camera sensor), ASSUMED 78 deg diagonal; set it and the focal together
+  camera_focal_px: 453.4      # focal length in px (= camera_width_px/2 / tan(camera_hfov/2)); ASSUMED, calibrate on the real camera
 
   # ---------------------------------------------------------------- arm (4-DOF: waist yaw, shoulder, elbow, wrist pitch)
   arm_base_x: 0.275         # arm_base_link ahead of base_link (was: chassis_length/2 - 0.10)

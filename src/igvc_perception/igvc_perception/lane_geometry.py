@@ -15,7 +15,7 @@ except ImportError:  # unit tests of the pure maths do not need cv2
 
 
 class GroundProjector:
-    def __init__(self, width=640, height=480, hfov=1.48, cam_x=0.325, cam_y=0.0, cam_z=0.40, pitch=0.08):
+    def __init__(self, width=640, height=360, hfov=1.2290, cam_x=0.325, cam_y=0.0, cam_z=0.40, pitch=0.08):
         self.w, self.h = int(width), int(height)
         self.fx = (self.w / 2.0) / math.tan(hfov / 2.0)
         self.fy = self.fx

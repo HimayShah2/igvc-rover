@@ -245,7 +245,7 @@
   <joint name="camera_joint" type="fixed">
     <parent link="base_link"/>
     <child link="camera_link"/>
-    <!-- Pitched 0.08 rad (~4.6 deg) downward so ground lane boundaries and elevated signs/QR are both in FoV -->
+    <!-- Pitched camera_pitch (yaml) downward so ground lane boundaries and elevated signs/QR are both in FoV -->
     <origin xyz="${geo['camera_x']} 0.0 ${geo['camera_z']}" rpy="0 ${geo['camera_pitch']} 0"/>
   </joint>
 
@@ -479,7 +479,7 @@
     </sensor>
   </gazebo>
 
-  <!-- CHASSIS CAMERA SENSOR (RPi Cam 3 Wide Spec: 102 deg FOV, 640x480 @ 30Hz, Gaussian noise) -->
+  <!-- CHASSIS CAMERA SENSOR (FINGERS 722 webcam stub: 78 deg diagonal (ASSUMED), 640x360 @ 30Hz, Gaussian noise) -->
   <gazebo reference="camera_link">
     <sensor name="camera" type="camera">
       <always_on>true</always_on>

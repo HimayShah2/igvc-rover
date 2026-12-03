@@ -86,6 +86,9 @@ class TaskStateMachineNode(Node):
         self.declare_parameter('max_arrow_dist_m', 2.0)
         self.declare_parameter('max_speed_dist_m', 2.5)
         self.declare_parameter('min_sign_dist_m', 0.35)
+        # A STOP sign can leave the (narrow) camera view before the rover is inside max_stop_dist_m: it is then still acted on, from the last
+        # confirmed range minus the distance driven since (odometry), for this many seconds after the last read. 0 = off.
+        self.declare_parameter('stop_extrapolate_s', 2.5)
         self.declare_parameter('sign_confirm_count', 2)
         self.declare_parameter('sign_confirm_window_s', 0.8)
         self.declare_parameter('amber_slow_ticks', 10)
@@ -260,9 +263,9 @@ class TaskStateMachineNode(Node):
         self.declare_parameter('camera_x_m', geo('camera_x', 0.325))
         self.declare_parameter('camera_z_m', geo('camera_z', 0.40))
         self.declare_parameter('camera_pitch_rad', geo('camera_pitch', 0.08))
-        self.declare_parameter('camera_focal_px', geo('camera_focal_px', 350.5))
+        self.declare_parameter('camera_focal_px', geo('camera_focal_px', 453.4))
         self.declare_parameter('camera_width_px', geo('camera_width_px', 640))
-        self.declare_parameter('camera_height_px', geo('camera_height_px', 480))
+        self.declare_parameter('camera_height_px', geo('camera_height_px', 360))
         self.declare_parameter('arm_mask_pad_px', 15)
         self.declare_parameter('payload_radius_m', geo('payload_radius', 0.035))
         # ASSUMED holding area on the deck (see igvc_planning/grasp_plan.py): payload centre in arm_base_link, z = 0 is the deck top
@@ -305,6 +308,7 @@ class TaskStateMachineNode(Node):
         self.traffic_stop_timer = 0
         self.stop_sign_hold = False   # the active traffic_stop is a STOP sign hold: only its 3 s timer ends it, never a GREEN light
         self.stop_cooldown = 0
+        self._stop_seen = None        # (time s, read range m, odom x, odom y) of the last confirmed STOP read that was still out of range
         self.amber_slow_timer = 0
         self.arrow_cooldown = 0
         self.active_speed_limit = 0.0
@@ -528,6 +532,33 @@ class TaskStateMachineNode(Node):
         self._last_sign_time = now_s
         return self._sign_streak >= self.sign_confirm_count
 
+    def _halt_for_stop(self, tag: str, dist_m: float):
+        if not self.traffic_stop and self.stop_cooldown <= 0:
+            self.traffic_stop = True
+            self.stop_sign_hold = True
+            self.traffic_stop_timer = 30  # 3.0 seconds at 10 Hz
+            self._stop_seen = None
+            self._publish_hold_waypoint()
+            self.cmd_pub.publish(Twist())
+            self.get_logger().warn(f'Traffic Compliance: {tag} detected at {dist_m:.2f}m! Halting rover for 3.0s.')
+
+    def _stop_extrapolate(self):
+        """STOP sign confirmed but still too far, then no more reads (the sign left the field of view): halt once the range left, from the
+        last read minus the distance driven since, is inside max_stop_dist_m."""
+        seen = self._stop_seen
+        if seen is None or self.traffic_stop or self.stop_cooldown > 0 or self.current_pose is None:
+            return
+        age = self.get_clock().now().nanoseconds * 1e-9 - seen[0]
+        if age > float(self.get_parameter('stop_extrapolate_s').value):
+            self._stop_seen = None
+            return
+        if age < 0.3:
+            return                                        # still being read: qr_cb handles it
+        pp = self.current_pose.pose.position
+        left = seen[1] - math.hypot(pp.x - seen[2], pp.y - seen[3])
+        if left <= self.max_stop_dist_m:
+            self._halt_for_stop('STOP_SIGN (extrapolated)', left)
+
     def _in_action_range(self, dist_m: float, max_dist_m: float) -> bool:
         if dist_m <= 0.0:
             return True  # distance unspecified (e.g. direct topic injection)
@@ -574,14 +605,11 @@ class TaskStateMachineNode(Node):
 
         if t_stop:
             if not self._in_action_range(dist_m, self.max_stop_dist_m):
+                if dist_m > self.max_stop_dist_m and self.current_pose is not None:
+                    pp = self.current_pose.pose.position
+                    self._stop_seen = (self.get_clock().now().nanoseconds * 1e-9, dist_m, pp.x, pp.y)
                 return
-            if not self.traffic_stop and self.stop_cooldown <= 0:
-                self.traffic_stop = True
-                self.stop_sign_hold = True
-                self.traffic_stop_timer = 30  # 3.0 seconds at 10 Hz
-                self._publish_hold_waypoint()
-                self.cmd_pub.publish(Twist())
-                self.get_logger().warn(f'Traffic Compliance: {tag} detected at {dist_m:.2f}m! Halting rover for 3.0s.')
+            self._halt_for_stop(tag, dist_m)
             return
 
         if t_red:
@@ -704,6 +732,7 @@ class TaskStateMachineNode(Node):
                 self.stop_cooldown -= 1
             if self.arrow_cooldown > 0:
                 self.arrow_cooldown -= 1
+            self._stop_extrapolate()
 
             if self.amber_slow_timer > 0:
                 self.amber_slow_timer -= 1
