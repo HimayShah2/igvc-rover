@@ -71,3 +71,17 @@ def test_no_landmarks_no_fix():
 def test_scan_to_points_frame():
     pts = sm.scan_to_points([1.0, 1.0], -np.pi / 2, np.pi / 2, (2.0, 3.0, np.pi / 2), lidar_x=0.425)
     assert np.allclose(pts, [[3.0, 3.425], [2.0, 4.425]], atol=1e-9)    # right of the lidar, then straight ahead (heading +y)
+
+
+def test_pole_mode_rejects_a_large_noisy_alias():
+    """S9 e00 2026-12-03: 8 clutter points lined up with three distant posts at +1.73 m (rms 0.06) while the estimate was right to 0.04 m.
+    The posts are the trio at x 45.5 / 48.5; the scan was placed with the pose 1.73 m off and carries 4.5 cm of noise."""
+    sensor_true = np.array([43.0, 0.0])
+    rng = np.random.default_rng(11)
+    trio = [(45.5, 0.66), (45.5, -0.66), (48.5, 0.66)]
+    pts = np.concatenate([pole_points(cx, cy, 0.04, sensor_true, 3) for cx, cy in trio])
+    pts = pts + np.array([-1.73, 0.0]) + rng.normal(0, 0.045, pts.shape)
+    r = sm.match(pts, SEGS, CIRC, sensor=sensor_true + np.array([-1.73, 0.0]), pole_min_features=3)
+    loose = sm.match(pts, SEGS, CIRC, sensor=sensor_true + np.array([-1.73, 0.0]), pole_max_rms=1.0, pole_max_offset_m=9.0)
+    assert loose['ok'] and np.hypot(*loose['delta']) > 0.8, 'the case must be a fix the old gates accepted'
+    assert not r['ok'], r

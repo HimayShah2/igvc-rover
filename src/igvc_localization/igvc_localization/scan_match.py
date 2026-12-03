@@ -123,7 +123,7 @@ def constrained(delta, H, min_eig):
 
 
 def match(pts, segs, circ, sensor=None, search_m=2.0, step_m=0.2, gate_m=0.15, min_inliers=15, max_rms=0.05, min_eig=8.0, ambig_m=0.6,
-          pole_min_features=3, pole_min_inliers=6, pole_min_eig=1.5):
+          pole_min_features=3, pole_min_inliers=6, pole_min_eig=1.5, pole_max_rms=0.03, pole_max_offset_m=0.8):
     """Full fix. pts: (N,2) scan points in the odom frame, placed with the current pose estimate.
     Returns dict(ok, delta (2,), reason, n_in, rms, eig, n_feat). delta is the correction to ADD to the pose (only constrained directions).
     Two acceptance modes: STRONG (n_in >= min_inliers, eigenvalue >= min_eig: walls) or POLE (the inliers lie on at least
@@ -147,6 +147,8 @@ def match(pts, segs, circ, sensor=None, search_m=2.0, step_m=0.2, gate_m=0.15, m
     dist, _, fidx = nearest_feature(pts + d, segs, circ, None if sensor is None else sensor + d, return_idx=True)
     n_feat = len(np.unique(fidx[dist < gate_m]))
     res.update(n_in=n_in, rms=rms, eig=(float(w[0]), float(w[1])), n_feat=n_feat)
+    inl = dist < gate_m
+    pole_mode = n_in < min_inliers and bool(np.any(inl)) and float(np.mean(fidx[inl] >= len(segs))) >= 0.5   # mostly posts (circles)
     if n_in >= min_inliers:
         eig_lim = min_eig
     elif n_feat >= pole_min_features and n_in >= pole_min_inliers:
@@ -156,6 +158,14 @@ def match(pts, segs, circ, sensor=None, search_m=2.0, step_m=0.2, gate_m=0.15, m
         return res
     if rms > max_rms:
         res['reason'] = f'rms {rms:.3f} > {max_rms}'
+        return res
+    # POLE mode has few points, so unrelated objects (a mover, cones, a wall edge) can line up with distant posts. S9 e00 2026-12-03:
+    # 8 points, rms 0.060, offset +1.73 m while the estimate was right to 0.04 m. Real pole fixes have rms < 0.02 and offsets < 0.8 m.
+    if pole_mode and rms > pole_max_rms:
+        res['reason'] = f'pole mode rms {rms:.3f} > {pole_max_rms}'
+        return res
+    if pole_mode and float(np.hypot(*d)) > pole_max_offset_m:
+        res['reason'] = f'pole mode offset {float(np.hypot(*d)):.2f} m > {pole_max_offset_m} m (a few points can alias to distant posts)'
         return res
     delta, dirs = constrained(d, H, eig_lim)
     if not dirs:
