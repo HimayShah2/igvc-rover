@@ -565,6 +565,9 @@ class TaskStateMachineNode(Node):
             return
         if self.state == CompetitionState.PAYLOAD_GRASP and (t_stop or t_red or t_amber):
             return                           # the grasp controller owns /cmd_vel and the planner goal here; a red payload read as a STOP sign / RED lamp must not zero /cmd_vel, move the hold waypoint or latch a hold for after the pick (S4b 3 objects)
+        wps = getattr(self, 'waypoints', None) or []
+        if (t_stop or t_red or t_amber) and 0 <= self.current_waypoint_idx < len(wps) and 'Payload' in str(wps[self.current_waypoint_idx][2]):
+            return                           # driving to the payload station: the red payload ahead read as a RED lamp held the rover for minutes (S9 e00 2026-12-02)
 
         if not self._confirm_sign_streak(tag):
             return

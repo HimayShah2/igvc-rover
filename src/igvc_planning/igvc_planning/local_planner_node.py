@@ -129,6 +129,8 @@ class LocalPlannerNode(Node):
         self.declare_parameter('horizon_s', 3.0)
         self.declare_parameter('safety_margin', 0.07)      # m of free space kept around the footprint
         self.declare_parameter('max_decel', 0.8)           # m/s^2 used for the stoppability check
+        self.declare_parameter('max_accel', 0.8)           # m/s^2 ramp-up limit on the published forward speed (braking is not limited)
+        self.declare_parameter('speed_change_w', 0.30)     # rollout score weight of |v - last v| / max_v: holds a steady speed (cmd jumped 0.1<->0.5 each cycle)
         self.declare_parameter('obstacle_memory_s', 30.0)
         self.declare_parameter('pose_jump_reset_m', 1.5)   # pose step between two ticks above this = teleport: drop all world-frame state
         # A 2D LiDAR cannot tell a climbable ramp from a wall. Rectangles [xmin, ymin, xmax, ymax, ...] (world frame)
@@ -165,6 +167,8 @@ class LocalPlannerNode(Node):
         self.T = self.get_parameter('horizon_s').value
         self.margin = self.get_parameter('safety_margin').value
         self.a_dec = self.get_parameter('max_decel').value
+        self.a_acc = float(self.get_parameter('max_accel').value)
+        self.speed_change_w = float(self.get_parameter('speed_change_w').value)
         self.mem_s = self.get_parameter('obstacle_memory_s').value
         self.pose_jump_m = float(self.get_parameter('pose_jump_reset_m').value)
         z = list(self.get_parameter('traversable_zones').value)
@@ -213,6 +217,8 @@ class LocalPlannerNode(Node):
         self.lane_int = 0.0                # m*s, integral of the camera lateral offset (leaks away while the camera is not usable)
         self.last_plan_t = None
         self.prev_w = 0.0
+        self.prev_v = 0.0
+        self.prev_v_t = None
         # Skid-steer scrub: the rover turns slower than commanded (measured ~0.65x in sim; real 6WD skid-steers vary with
         # ground). The rollouts assume the commanded w is achieved, so the achieved/commanded yaw-rate ratio is learned
         # from the IMU heading and the command is scaled by its inverse (feed-forward, slow low-pass, clamped).
@@ -734,6 +740,9 @@ class LocalPlannerNode(Node):
         v_cap = min(self.max_v, max(self.approach_v_min, self.approach_gain * gdist0))
         if self.speed_limit > 0.0:
             v_cap = min(v_cap, self.speed_limit)
+        if self.prev_v_t is not None:      # dynamic window: only speeds reachable with max_accel next cycle, so the scored arc is the one published
+            dt_w = max(0.1, min(0.3, self.get_clock().now().nanoseconds * 1e-9 - self.prev_v_t))
+            v_cap = min(v_cap, max(self.prev_v, 0.0) + self.a_acc * dt_w)
         cands = [(float(v), float(w)) for v in self.v_samples if v <= v_cap + 1e-6 for w in self.w_samples]
         if v_cap < self.v_samples[-1]:
             cands += [(float(v_cap), float(w)) for w in self.w_samples]
@@ -784,7 +793,8 @@ class LocalPlannerNode(Node):
             herr = abs(math.atan2(math.sin(bearing - te), math.cos(bearing - te))) / math.pi
             min_clr = float(clr[:n_ok].min())
             score = (1.6 * progress - 1.1 * herr + 0.7 * min(min_clr, 0.8) / 0.8
-                     + self.speed_score_w * v / self.max_v - 0.12 * abs(w - self.prev_w) / self.max_w)
+                     + self.speed_score_w * v / self.max_v - 0.12 * abs(w - self.prev_w) / self.max_w
+                     - self.speed_change_w * abs(v - self.prev_v) / self.max_v)
             if lane_cue is not None:
                 cl_, ch_ = lane_end_cost(lane_cue[0], lane_cue[1], xe, ye, te)
                 score -= self.lane_w * cl_ + self.lane_hw * ch_
@@ -943,11 +953,13 @@ class LocalPlannerNode(Node):
                     cmd.angular.z = float(max(-self.max_w, min(self.max_w, w / self.yaw_gain)))
                     self.cmd_pub.publish(cmd)
                     self.prev_w = 0.0
+                    self.prev_v = 0.0
                     self.last_cmd = (0.0, cmd.angular.z)
                     return
         if dist_goal < self.goal_tol:
             self.cmd_pub.publish(Twist())
             self.prev_w = 0.0
+            self.prev_v = 0.0
             self.last_cmd = (0.0, 0.0)
             return
 
@@ -1046,6 +1058,7 @@ class LocalPlannerNode(Node):
         if self._yield_hold(rx, ry, yaw, now):
             self.rev_cycles = 0
             self.prev_w = 0.0
+            self.prev_v = 0.0
             self.last_cmd = (0.0, 0.0)
             self.cmd_pub.publish(Twist())
             return
@@ -1080,6 +1093,12 @@ class LocalPlannerNode(Node):
             self.get_logger().info('DYN ' + ' | '.join(f"({t['x']:.2f},{t['y']:.2f}) v=({t['vx']:.2f},{t['vy']:.2f}) n={t['n']} vok={t['vok']} age={now - t['t']:.1f}" for t in self.dyn_tracks)
                                    + f' rover=({rx:.2f},{ry:.2f}) cmd=({v:.2f},{w:.2f})', throttle_duration_sec=0.5)
         cmd = Twist()
+        t_now = self.get_clock().now().nanoseconds * 1e-9
+        if v > self.prev_v and v > 0.0 and self.prev_v_t is not None:   # safety net for paths that bypass _best_arc; keep the arc curvature
+            v_r = min(v, max(self.prev_v, 0.0) + self.a_acc * max(0.1, min(0.3, t_now - self.prev_v_t)))
+            w = w * v_r / v
+            v = v_r
+        self.prev_v, self.prev_v_t = float(v), t_now
         cmd.linear.x = float(v)
         w_out = w / self.yaw_gain if v >= 0.0 else w
         cmd.angular.z = float(max(-self.max_w, min(self.max_w, w_out)))
