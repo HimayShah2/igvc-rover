@@ -76,3 +76,20 @@ def test_stop_sign_hold_ends_after_3s(node):
     for _ in range(30):
         node.fsm_tick()
     assert not node.traffic_stop and not node.stop_sign_hold and node.stop_cooldown > 0
+
+
+def test_red_or_stop_ignored_while_driving_to_payload_station(node):
+    """The red payload ahead read as a RED lamp held the rover at CP5 for minutes (S9 e00). The real signal/STOP are behind the rover on these legs."""
+    reset(node)
+    idx0 = node.current_waypoint_idx
+    try:
+        node.current_waypoint_idx = next(i for i, wp in enumerate(node.waypoints) if 'Payload' in str(wp[2]))
+        read(node, 'TRAFFIC_LIGHT_RED', 1.2)
+        read(node, 'STOP_SIGN', 0.85)
+        assert not node.traffic_stop
+        node.current_waypoint_idx = 0
+        read(node, 'TRAFFIC_LIGHT_RED', 1.2)
+        assert node.traffic_stop      # other legs still obey RED
+    finally:
+        node.current_waypoint_idx = idx0
+        reset(node)
