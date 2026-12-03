@@ -995,7 +995,11 @@ class LocalPlannerNode(Node):
             self.progress_ref = (dist_goal, now, gx, gy)
             self.get_logger().info(f'No progress for 6 s with the goal line blocked: detour to the {"left" if side > 0 else "right"}.')
         elif now - self.progress_ref[1] > 6.0:
-            sign = random.choice((-1.0, 1.0))
+            # try the freer side first (fewer remembered obstacles within 2 m on that side), not a coin flip:
+            # a random side made runs unrepeatable and sometimes turned the rover into the blockage
+            near = obs[(np.abs(obs[:, 0]) < 2.0) & (np.abs(obs[:, 1]) < 2.0)] if obs.shape[0] else obs
+            n_left = int(np.sum(near[:, 1] > 0.0)) if near.shape[0] else 0
+            sign = -1.0 if n_left > near.shape[0] - n_left else 1.0
             base = math.atan2(gy - ry, gx - rx)
             ang = base
             for k in range(6):                      # alternate sides; accept the first candidate whose straight path is clear
@@ -1046,8 +1050,10 @@ class LocalPlannerNode(Node):
                 self.lane_int = max(-lim / ki, min(lim / ki, self.lane_int))      # anti-windup
             shift = wgt * max(-lim, min(lim, -self.get_parameter('lane_gain').value * self.lane_lat_err - ki * self.lane_int))
         else:
-            self.lane_int *= math.exp(-dt / 15.0)          # drift is slow: the learned bias outlives a short camera outage
-            shift = max(-lim, min(lim, -ki * self.lane_int))                     # the learned bias fades out, it is not dropped
+            # no usable lane cue (lost, escape leg, sharp turn): no sideways shift. The old code kept steering by the
+            # integral for ~15 s with no lane data, which pulled escape legs and turns off course.
+            self.lane_int *= math.exp(-dt / 2.0)
+            shift = 0.0
         # a sideways correction only makes sense for a goal well AHEAD: next to a near goal it would just turn the rover on the spot
         shift *= max(0.0, min(1.0, (goal_b[0] - 0.5) / 1.0))
         self.lane_shift += 0.3 * (shift - self.lane_shift)

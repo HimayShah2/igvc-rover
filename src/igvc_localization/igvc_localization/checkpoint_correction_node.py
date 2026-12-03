@@ -142,7 +142,9 @@ class CheckpointCorrectionNode(Node):
         if now - self.sm_last_t < self.sm_period or not self.pose_hist:
             return
         self.sm_last_t = now
-        if self.tilt > self.sm_max_tilt or slip_blocks_correction(self.last_slip_bad_t, now, self.slip_hold):
+        # No slip guard here: the LiDAR measures position directly, independent of the wheels. Slip is when the speed-based
+        # estimate drifts most, so blocking the fix while slipping kept the error in exactly when it grew (2026-12-03).
+        if self.tilt > self.sm_max_tilt:
             return
         ts = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
         t, x, y, yaw = min(self.pose_hist, key=lambda p: abs(p[0] - ts))     # pose at the scan time (the rover moves 6 cm per scan)
