@@ -545,6 +545,19 @@ SIZE_LIMITS = {   # prefix: (r_min, r_max, h_min, h_max) for cylinders; ('box', 
     'extra_cone': ('cyl', 0.12, 0.18, 0.50, 0.70), 'extra_barrel': ('cyl', 0.25, 0.35, 0.80, 1.10),
 }
 PASS_GAP = 1.0            # m clear beside an object inside a lane
+WP_KEEPOUT = 0.7          # path envs: static extras stay this far (hull to point) from every waypoint (0.60 m footprint radius + 0.07 m margin)
+PAYLOAD_STRIP = np.array([(35.0 + 1.6 * k / 40, 0.0) for k in range(41)])    # payload pedestal to the end of L6 (36.6, 0.0)
+_WPS = []
+
+
+def path_waypoints():
+    """[(x, y, text)] of the default waypoint table and both decision branches (read from task_state_machine_node.py)."""
+    if not _WPS:
+        src = open(os.path.join(ROOT, 'src', 'igvc_planning', 'igvc_planning', 'task_state_machine_node.py')).read()
+        for start in ('self.waypoints = [\n', 'self.branch_left_waypoints = [\n', 'self.branch_right_waypoints = [\n'):
+            i = src.index(start); j = src.index(']', i)
+            _WPS.extend((float(a), float(b), d) for a, b, d in re.findall(r'\(\s*(-?[\d.]+),\s*(-?[\d.]+),\s*"([^"]*)"\)', src[i:j]))
+    return _WPS
 INTENDED = re.compile(r'^(cone_|barrel_|crate_|speed_limit_sign|stop_sign|dynamic_obstacle)')
 NOT_LANE_RULES = re.compile(r'^(narrow_bridge|ramp_|tunnel_|payload_object|ground_plane)')
 _BASE = {}
@@ -673,6 +686,17 @@ def check_variant(world, cfg, text=None):
                 err.append(f'payload pedestal only {dc:.2f} m from a lane centre line (need 1.0)')
             if shift_of.get(n, 0) > 0.16 and n == 'payload_pedestal':
                 err.append(f'payload moved {shift_of[n]:.2f} m (limit 0.16)')
+        elif n.startswith('extra_') and cfg.get('path_env'):
+            # path envs only: an extra may stand inside a lane (slalom, gate, chicane) under the same PASS_GAP rule as the intended objects
+            for ln, (c, l, r) in ld.items():
+                if c < HL - TAPE_HALF - 0.03 and max(l, r) < PASS_GAP:
+                    err.append(f'{n} in lane {ln}: clear gap beside it {max(l, r):.2f} m (need {PASS_GAP})')
+            for wx, wy, wd in path_waypoints():
+                if hull_to_hull(h, circle_hull(wx, wy, 0.01)) < WP_KEEPOUT:
+                    err.append(f'{n} is {hull_to_hull(h, circle_hull(wx, wy, 0.01)):.2f} m from waypoint "{wd[:24]}" (need {WP_KEEPOUT})')
+            if 'payload_pedestal' in hulls:
+                if hull_to_hull(h, hulls['payload_pedestal']) < 1.0 or hull_to_line(h, PAYLOAD_STRIP) < 1.0:
+                    err.append(f'{n} is closer than 1.0 m to the payload pedestal or its approach strip')
         elif n.startswith('extra_'):
             if dc < HL + TAPE_HALF + 0.10:
                 err.append(f'{n} is {dc:.2f} m from a lane centre line (distractors need {HL + TAPE_HALF + 0.10:.2f})')
@@ -683,6 +707,21 @@ def check_variant(world, cfg, text=None):
                 if c < HL - TAPE_HALF - 0.03 and max(l, r) < PASS_GAP:
                     err.append(f'{n} in lane {ln}: clear gap beside it {max(l, r):.2f} m (need {PASS_GAP})')
         rows.append((n, dc, te, note))
+    if cfg.get('path_env'):
+        # any two objects inside the same lane, at least one of them an extra, must leave a PASS_GAP between their hulls (a gate or slalom partner
+        # must not count as free room)
+        inl = {}
+        for n, h in hulls.items():
+            if NOT_LANE_RULES.match(n) or n.startswith(('payload_', 'dynamic_obstacle', 'course_', 'carpet_', 'twotape_')):
+                continue
+            for ln, (c, l, r) in lane_dists(h).items():
+                if c < HL - TAPE_HALF - 0.03:
+                    inl.setdefault(ln, []).append((n, h))
+        for ln, objs in inl.items():
+            for a in range(len(objs)):
+                for b in range(a + 1, len(objs)):
+                    if (objs[a][0].startswith('extra_') or objs[b][0].startswith('extra_')) and hull_to_hull(objs[a][1], objs[b][1]) < PASS_GAP - 1e-6:
+                        err.append(f'lane {ln}: {objs[a][0]} and {objs[b][0]} are {hull_to_hull(objs[a][1], objs[b][1]):.2f} m apart (need {PASS_GAP})')
     # ---- movers
     for n in sorted(mv_changed):
         m = mv[n]
@@ -694,6 +733,8 @@ def check_variant(world, cfg, text=None):
         if not in_ground(m['hull']):
             err.append(f'{n} outside the ground')
         skip = ('L2',) if n == 'dynamic_obstacle' else ()
+        if cfg.get('path_env') and n == 'dynamic_obstacle_2':
+            skip = tuple(cfg['dyn2'].get('cross', ()))       # path envs: the slow mover may cross these lanes (a bend)
         ld = lane_dists(m['hull'], skip=skip)
         dc = min(v[0] for v in ld.values())
         te = min(min(v[1], v[2]) for v in ld.values())

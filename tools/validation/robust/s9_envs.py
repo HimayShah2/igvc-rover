@@ -11,8 +11,12 @@ Each variant is a copy of igvc_arena.sdf with changes of these kinds (all built 
 Level tags: easy (e00..e09), medium (e10..e19), hard (e20..e29). e30..e32 are 3 extra envs with RED lane marking on the payload legs (tag 'needs shape-based
 payload detector': the payload detector still looks for red; --check does not apply the red rule to them; leave them out of detector-limited runs).
 
-Usage: s9_envs.py [--check] [--maps] [--gui] [--build-only] [--out DIR] [--tag core|shape|multipick|all] [ids...]
-  (ids: e00 e05 ...; none = the 30 core envs e00..e29. e30..e32 = red lane marking, tag 'shape'; e33..e35 = several payload objects, tag 'multipick'; both are
+e36..e47 are 12 PATH envs (tag 'path', cfg path_env=True; e36..e41 medium, e42..e47 hard): extra cones / boxes / barrels INSIDE a lane (slalom, gate, chicane, bend
+squeeze, pocket) and a slow mover that crosses a bend. They use a stricter rule set in s9_variant_lib.check_variant (PASS_GAP between objects, waypoint and payload
+keep-out); the stage order and the waypoint table do not change.
+
+Usage: s9_envs.py [--check] [--maps] [--gui] [--build-only] [--out DIR] [--tag core|shape|multipick|path|all] [ids...]
+  (ids: e00 e05 ...; none = the 30 core envs e00..e29. e30..e32 = red lane marking, tag 'shape'; e33..e35 = several payload objects, tag 'multipick'; e36..e47 = path envs, tag 'path'; all are
   left out of the default batch and picked with --tag or by id)
   --check       no Gazebo: build and parse every variant SDF, print the table and exit 1 if a rule breaks (see s9_variant_lib.check_variant);
                 --maps also writes /tmp/claude-1000/s9_envs_maps/eNN.png (top-down map per env)
@@ -154,6 +158,58 @@ ENVS = [
      dict(payloads=[dict(kind='cyl', x=35.30, y=-0.10, r=0.035, h=0.06)], lanes=C_GG, speed=30, needs_multi_pick=True)),
 ]
 
+# ---------------- path envs (tag 'path'): objects inside the lane that force a weave / a choice of route. Wave 2 = e36..e41 (medium), wave 3 = e42..e47 (hard).
+def _cone(n, x, y, c=OB_ORANGE, r=0.15):
+    return dict(name=f'extra_cone_{n}', kind='cyl', x=x, y=y, r=r, h=0.6, color=c)
+
+
+def _box(n, x, y, sx=0.5, sy=0.5, h=0.3, c=OB_BROWN):
+    return dict(name=f'extra_box_{n}', kind='box', x=x, y=y, size=(sx, sy, h), color=c)
+
+
+def _barrel(n, x, y, c=OB_GREEN, r=0.25):
+    return dict(name=f'extra_barrel_{n}', kind='cyl', x=x, y=y, r=r, h=0.9, color=c)
+
+
+P = dict(path_env=True)
+S0A_SLALOM = [_cone(1, 1.9, 0.35), _cone(2, 5.1, 0.35, OB_TEAL)]                                    # with cone_1 moved to (3.5, -0.35): a 3-cone weave (>= 1.0 m from the start marker)
+S0B_SLALOM = [_cone(3, 7.12, 0.95, OB_GREEN), _cone(4, 9.14, 1.14), _cone(5, 10.53, 2.63, OB_TEAL)]  # alternate sides of the diagonal, 2 m apart
+L4_GATE = [_cone(6, 27.0, 0.84, OB_ORANGE, 0.12), _cone(7, 27.0, -0.44, OB_GREEN, 0.12)]            # 1.04 m between the cones, centre y 0.2
+L4_CHICANE2 = [_box(1, 25.9, 0.70), _box(2, 27.4, -0.30, c=OB_TEAL)]                              # S-gap on the north straight (low boxes: the sign line stays visible)
+L4_CHICANE3 = [_box(3, 25.2, 0.70, 0.5, 0.5, 0.3), _box(4, 26.8, -0.30, 0.6, 0.4, 0.35, OB_GREY), _box(5, 28.4, 0.70, 0.5, 0.5, 0.3, OB_TEAL)]
+BEND_PAIR = [_cone(8, 17.05, 3.05, OB_ORANGE), _barrel(1, 30.5, 0.4)]                               # outer edge of the L2 right U-turn entry (cone) and of the L4 left U-turn exit (barrel; the apex holds the rough patch)
+T1_GATE = [_cone(9, 14.2, 2.56, OB_GREEN, 0.12)]                                                    # with cone_2 moved to (14.2, 3.82), r 0.12
+L7_CONES = [_cone(10, 37.4, -4.64, OB_ORANGE), _cone(11, 38.9, -5.36, OB_TEAL)]                     # after the payload, before the parking bay
+L8_BARREL = [_barrel(2, 46.6, -5.2, OB_BROWN)]
+MV_BEND = dict(x0=19.4, y0=2.15, x1=22.3, y1=2.15, force=12.0, r=0.2, h=0.7, color=OB_TEAL, cross=('L4',))        # slow mover crossing the L4 right U-turn west apex (Turn H)
+MV_STRAIGHT = dict(x0=26.0, y0=1.25, x1=26.0, y1=-0.85, force=12.0, r=0.2, h=0.7, color=OB_PURPLE, cross=('L4',))   # crossing the L4 straight
+ENVS += [
+    ('e36', 'medium', 'path', '[path] slalom on S0a: cone_1 moved to (3.5,-0.35) + extra cones (1.9,0.35) and (5.1,0.35): weave left, right, left', dict(add=S0A_SLALOM, moves={'cone_1': (3.5, -0.35)}, **P)),
+    ('e37', 'medium', 'path', '[path] cone gate on the L4 north straight at x 27.0 (1.04 m between the cones, must be centred); QR RIGHT; speed sign 30',
+     dict(add=L4_GATE, qr='BRANCH_RIGHT', speed=30, **P)),
+    ('e38', 'medium', 'path', '[path] bend squeeze: cone on the outer edge of the L2 right U-turn entry (17.05, 3.05), barrel on the outer edge of the L4 left U-turn exit (30.5, 0.4); white/white tape',
+     dict(add=BEND_PAIR, lanes=T_WW, **P)),
+    ('e39', 'medium', 'path', '[path] S-chicane on the L4 north straight: low boxes (25.9, 0.70) and (27.4, -0.30); grey carpet on green',
+     dict(add=L4_CHICANE2, lanes=C_GG, **P)),
+    ('e40', 'medium', 'path', '[path] slow mover crosses the L4 right U-turn west apex (x 19.4..22.3 at y 2.15); mover 1 starts at the south end (opposite phase); dark carpet on light ground',
+     dict(dyn2=MV_BEND, dyn=dict(y0=-1.2, y1=2.0), lanes=C_DL, **P)),
+    ('e41', 'medium', 'path', '[path] pocket of 3 boxes north of L5_right (x 33.9..35.5) and a barrel in the lane at (34.6, 1.62): the detour lean (freer side) leads into the pocket; QR RIGHT',
+     dict(add=[_barrel(3, 34.6, 1.62, OB_GREEN), _box(6, 33.9, 3.45, c=OB_GREY), _box(7, 35.5, 3.45, c=OB_GREY), _box(8, 34.7, 4.2, 0.6, 0.4, 0.5, OB_GREY)], qr='BRANCH_RIGHT', **P)),
+    # ---- wave 3
+    ('e42', 'hard', 'path', '[path] 3-box chicane on the L4 north straight (north, south, north) + grey carpet, speed sign 30; QR RIGHT',
+     dict(add=L4_CHICANE3, lanes=C_GG, speed=30, qr='BRANCH_RIGHT', **P)),
+    ('e43', 'hard', 'path', '[path] 3-cone slalom along the S0b diagonal + barrel moved to (11.7, 1.0); brown carpet on green; QR RIGHT',
+     dict(add=S0B_SLALOM, moves={'barrel_1': (11.7, 1.0)}, lanes=C_BG, qr='BRANCH_RIGHT', **P)),
+    ('e44', 'hard', 'path', '[path] cone gate on T1 (cone_2 moved to (14.2, 3.82) r 0.12 + extra cone, 1.02 m between) and the L2 mover starting at the south end; yellow/yellow tape; speed sign 50; lamp offset 5 s',
+     dict(add=T1_GATE, moves={'cone_2': (14.2, 3.82)}, sizes={'cone_2': ('cyl', 0.12, 0.6)}, dyn=dict(y0=-1.2, y1=2.0), lanes=T_YY, speed=50, lamp=5.0, **P)),
+    ('e45', 'hard', 'path', '[path] bend squeeze (L2 entry cone, L4 exit barrel) + slow mover crossing the L4 straight at x 26.0 + tunnel 1.1; carpet and tape per leg',
+     dict(add=BEND_PAIR, dyn2=MV_STRAIGHT, tunnel_w=1.10, lanes=M_BACK, **P)),
+    ('e46', 'hard', 'path', '[path] after the payload: 2 cones in the L7 straight east of x 37, barrel at the L8 curve; payload (35.0, 0.10); different carpet per leg; speed sign 30',
+     dict(add=L7_CONES + L8_BARREL, payload=(35.0, 0.10), lanes=M_COLS, speed=30, **P)),
+    ('e47', 'hard', 'path', '[path] S0a slalom + 3-box L4 chicane + L7 cones + slow mover over the L4 west U-turn + L2 mover from the south end; tape and carpet mixed; QR RIGHT; lamp offset 10 s',
+     dict(add=S0A_SLALOM + L4_CHICANE3 + L7_CONES, moves={'cone_1': (3.5, -0.35)}, dyn2=MV_BEND, dyn=dict(y0=-1.2, y1=2.0), lanes=M_OTHER, qr='BRANCH_RIGHT', lamp=10.0, **P)),
+]
+
 # Estimator speed source per env (optional cfg field 'speed_source': encoders (default) | flow | fused). 'flow' also starts the simulated optical-flow sensor
 # (harness: IGVC_TEST_SPEED_SOURCE). About one env in five runs on flow, two more on fused, across the levels and lane styles. An IGVC_TEST_SPEED_SOURCE
 # already set in the shell is kept for envs without the field.
@@ -168,11 +224,11 @@ MAPS = '/tmp/claude-1000/s9_envs_maps'
 
 
 def _special(cfg):
-    return bool(cfg.get('needs_shape_detector') or cfg.get('needs_multi_pick'))
+    return bool(cfg.get('needs_shape_detector') or cfg.get('needs_multi_pick') or cfg.get('path_env'))
 
 
 def _tag(cfg):
-    return 'shape' if cfg.get('needs_shape_detector') else 'multipick' if cfg.get('needs_multi_pick') else 'core'
+    return 'shape' if cfg.get('needs_shape_detector') else 'multipick' if cfg.get('needs_multi_pick') else 'path' if cfg.get('path_env') else 'core'
 
 
 def build(env_id, cfg):
@@ -296,7 +352,8 @@ def run_check(todo, maps):
     n = lambda c: sum(1 for v in cats.values() if v == c)
     if len([e for e in todo if _tag(e[4]) == 'core']) == 30:
         print('\nextra envs outside the 30-env set and the default batch: red lane marking (needs shape-based payload detector): ' + ', '.join(e[0] for e in ENVS if e[4].get('needs_shape_detector')) +
-              '; 2-3 payload objects (needs multi-pick): ' + ', '.join(e[0] for e in ENVS if e[4].get('needs_multi_pick')))
+              '; 2-3 payload objects (needs multi-pick): ' + ', '.join(e[0] for e in ENVS if e[4].get('needs_multi_pick')) +
+              '; path envs (objects inside the lane): ' + ', '.join(e[0] for e in ENVS if e[4].get('path_env')))
         print(f'\nlane styles: default {n("default")}, all-tape non-default {n("tape")}, all-carpet {n("carpet")}, mixed {n("mixed")}')
         nl = sum(1 for v in branches.values() if v == 'LEFT'); nr = sum(1 for v in branches.values() if v == 'RIGHT')
         print(f'QR branch: LEFT {nl}, RIGHT {nr}, blank {len(branches) - nl - nr}; speed values: {sorted(set(speeds.values()))}')
