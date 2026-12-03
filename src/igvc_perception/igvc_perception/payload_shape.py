@@ -220,13 +220,36 @@ def _split_by_width(cam, prm, comp, x, y, w, h):
     return out or one
 
 
-def _analyse(cam, prm, comp, x, y, w, h, img_w, img_h):
-    """Geometry of one component (bool mask over its bounding box). Returns a candidate dict or None."""
+def _clipped_range(cam, prm, comp, h):
+    """Forward range (m) of a payload whose support runs off the BOTTOM of the image (payload closer than the nearest visible ground: the
+    foot row is the image edge, so the foot gives no range). The payload sits on top of the component: its width (known diameter) gives the depth.
+    None when the top rows are not a clean payload-width band."""
+    k = min(max(6, h // 8), 30)
+    rows = comp[2:2 + k]
+    if rows.shape[0] < 4:
+        return None
+    wd = rows.sum(axis=1)
+    if float(np.median(wd)) < 6 or float(wd.max()) > 1.5 * float(np.median(wd)) + 2:
+        return None
+    depth_c = 2.0 * prm.radius_m * cam.fx / float(np.median(wd))
+    return max(depth_c - prm.radius_m, 0.0)
+
+
+def _analyse(cam, prm, comp, x, y, w, h, img_w, img_h, clipped=False):
+    """Geometry of one component (bool mask over its bounding box). Returns a candidate dict or None.
+    clipped: the component runs off the bottom of the image (see _clipped_range): range from the payload width, no shadow trim."""
     h_full = h
-    h = _trim_shadow(cam, prm, comp, y, h)
-    comp = comp[:h]
+    X = None
+    if clipped:
+        X = _clipped_range(cam, prm, comp, h)
+        if X is None or X > 1.3:
+            return None
+    else:
+        h = _trim_shadow(cam, prm, comp, y, h)
+        comp = comp[:h]
     v_foot = y + h
-    X = foot_range(cam, v_foot)
+    if not clipped:
+        X = foot_range(cam, v_foot)
     if X is None or not (prm.x_range_m[0] <= X <= prm.x_range_m[1]):
         return None
     if prm.base_z_m > 0.02:
@@ -412,13 +435,16 @@ def _detect_payloads(bgr, cam, prm, roi, exclude_polys, open_px):
         if area < prm.min_area_px or area > big:
             continue
         # touching the image border or the search-window edge = cut off, not a whole object
-        if y == 0 or y + bh >= y1 - y0:
+        if y == 0:
             continue
+        clipped = y + bh >= y1 - y0
+        if clipped and y1 < h:
+            continue                         # cut by the search window, not by the image: truly cut off
         comp = lab[y:y + bh, x:x + bw] == i
-        if (x == 0 or x + bw >= x1 - x0) and not _payload_part_inside(cam, prm, comp, y, bh, bw, side_touch=(x == 0, x + bw >= x1 - x0)):
+        if (x == 0 or x + bw >= x1 - x0) and (clipped or not _payload_part_inside(cam, prm, comp, y, bh, bw, side_touch=(x == 0, x + bw >= x1 - x0))):
             continue
-        for (sc, sx, sy, sw, sh) in _split_by_width(cam, prm, comp, x, y, bw, bh):
-            c = _analyse(cam, prm, sc, sx + x0, sy + y0, sw, sh, w, h)
+        for (sc, sx, sy, sw, sh) in ([(comp, x, y, bw, bh)] if clipped else _split_by_width(cam, prm, comp, x, y, bw, bh)):
+            c = _analyse(cam, prm, sc, sx + x0, sy + y0, sw, sh, w, h, clipped=clipped)
             if c is None:
                 continue
             if prm.colour_weight > 0.0 and prm.hue_ranges:

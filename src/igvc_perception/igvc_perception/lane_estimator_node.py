@@ -19,6 +19,8 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Image, LaserScan
 
+from igvc_description.geometry import geo
+
 try:
     import cv2
     from igvc_perception.lane_estimator import BoundaryMemory, LaneEstimator
@@ -139,10 +141,10 @@ class LaneEstimatorNode(Node):
         self.declare_parameter('image_topic', '/camera/image_raw')
         self.declare_parameter('max_rate_hz', 10.0)
         self.declare_parameter('publish_rate_hz', 20.0)  # between frames the kept lane is re-predicted from /pose and republished
-        self.declare_parameter('cam_x', 0.325)
-        self.declare_parameter('cam_z', 0.40)
-        self.declare_parameter('cam_pitch', 0.08)
-        self.declare_parameter('hfov', 1.48)
+        self.declare_parameter('cam_x', geo('camera_x', 0.325))
+        self.declare_parameter('cam_z', geo('camera_z', 0.40))
+        self.declare_parameter('cam_pitch', geo('camera_pitch', 0.08))
+        self.declare_parameter('hfov', geo('camera_hfov', 1.2290))
         self.declare_parameter('x_max', 2.4)
         self.declare_parameter('assumed_width', 0.0)     # m; 0 = learn from frames that show both boundaries
         self.declare_parameter('hold_s', 1.0)

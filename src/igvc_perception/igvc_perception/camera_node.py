@@ -101,7 +101,7 @@ class StabilityTracker:
 # IDLE = cheap coarse payload check (small image, 1 frame in N); ARMED = full-resolution check with the gates, while the planner is paused.
 # ---------------------------------------------------------------------------------------------------------------------
 ARM_STOWED = tuple(math.radians(a) for a in geo('arm_stow_deg', [0.0, 75.0, -110.0, 35.0]))   # arm_manipulator_node POSTURE_HOME (robot_geometry.yaml)
-CAMERA_HFOV = geo('camera_hfov', 1.48)   # rad, used only when camera_focal_length_px is not set
+CAMERA_HFOV = geo('camera_hfov', 1.2290)   # rad, used only when camera_focal_length_px is not set
 
 
 def payload_mode(planner_paused):
@@ -159,7 +159,7 @@ class CameraPerceptionNode(Node):
         self.declare_parameter('enable_consensus_filter', True)
         self.declare_parameter('consensus_window_size', 5)
         self.declare_parameter('enable_homography_warp', True)
-        self.declare_parameter('camera_focal_length_px', geo('camera_focal_px', 350.5))  # 640px @ hfov=1.48 rad
+        self.declare_parameter('camera_focal_length_px', geo('camera_focal_px', 453.4))  # 640px @ hfov=1.2290 rad (78 deg diagonal, ASSUMED)
         # Payload (grasp target). Size and colour are NOT in any rulebook document: sim assumes a 0.12 m tall red cylinder.
         # Hue ranges are OpenCV HSV (H 0-179), flat list [h_lo, h_hi, ...]; red wraps round 0, so it needs two ranges.
         self.declare_parameter('payload_height_m', geo('payload_height', 0.12))
@@ -179,6 +179,10 @@ class CameraPerceptionNode(Node):
         self.declare_parameter('camera_x_m', geo('camera_x', 0.325))            # camera_link x in base_link (URDF: chassis_length/2 - 0.05)
         self.declare_parameter('camera_z_m', geo('camera_z', 0.40))             # camera_link z in base_link
         self.declare_parameter('camera_pitch_rad', geo('camera_pitch', 0.08))       # nose-down pitch
+        # Red mask is blanked below the row where flat ground this far ahead appears (floor tape). 1.39 m was 'bottom 35 %' of the 85 deg
+        # 640x480 view; the 65 deg 640x360 camera sees ground only from ~0.96 m and a STOP sign 1.2 m away reaches down to row ~300, so the
+        # cut must sit near the nearest visible ground or the sign is clipped (wrong aspect, short height, range read too far).
+        self.declare_parameter('sign_red_ground_cut_m', 1.0)
         self.declare_parameter('sign_arm_mask_pad_px', 40)     # arm mask pad for sign detection (gripper palm ~64 px wide near the camera)
         self.declare_parameter('sign_arm_hist_s', 2.5)         # sign detection masks every arm pose reported in this window (servo lag)
         self.declare_parameter('sign_ground_obj_max_h_m', 1.5)  # a blue blob that fits a ground-standing object this tall is not an arrow board
@@ -201,7 +205,7 @@ class CameraPerceptionNode(Node):
 
         # Payload modes (see payload_mode): IDLE is coarse and cheap, ARMED is the full pipeline.
         self.declare_parameter('payload_idle_every_n', 5)      # IDLE: payload check on 1 frame in N
-        # Blob area at depth d (fx 350.5): 0.07 * 0.12 * fx^2 / d^2 = 1032 / d^2 px^2 at full size, so 2.5 m (payload_trigger_range_m) gives
+        # Blob area at depth d (fx 350.5, old 85 deg camera): 0.07 * 0.12 * fx^2 / d^2 = 1032 / d^2 px^2 at full size, so 2.5 m (payload_trigger_range_m) gives
         # ~165 px^2, ~41 px^2 at scale 0.5 (only ~10 px^2 at 0.25: noise). payload_idle_min_area_px is in FULL-resolution px^2 and is
         # multiplied by scale^2: 100 -> 25 px^2 in the scaled image.
         self.declare_parameter('payload_idle_scale', 0.5)      # IDLE: image scale of the payload check
@@ -515,7 +519,7 @@ class CameraPerceptionNode(Node):
             try:
                 data, bbox, _ = self.qr_detector.detectAndDecode(gray)
                 if not data and height >= 200:
-                    data, bbox, _ = self.qr_detector.detectAndDecode(gray[0:int(0.70 * height), :])
+                    data, bbox, _ = self.qr_detector.detectAndDecode(gray[0:self._ground_row(width, height, 1.09), :])
                 if data and bbox is not None:
                     pts = bbox.reshape(-1, 2)
                     x, y, w, h = cv2.boundingRect(pts.astype(np.int32))
@@ -536,7 +540,7 @@ class CameraPerceptionNode(Node):
 
         # Tier 5: Multi-Scale Upper-Center Pyramid for distant/oblique tags
         if height >= 200 and width >= 200:
-            roi_y1, roi_y2 = 0, int(0.80 * height)
+            roi_y1, roi_y2 = 0, self._ground_row(width, height, 0.78)
             roi_x1, roi_x2 = width // 12, 11 * width // 12
             roi = gray[roi_y1:roi_y2, roi_x1:roi_x2]
             upscaled = cv2.resize(roi, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
@@ -640,7 +644,7 @@ class CameraPerceptionNode(Node):
             upper_red2 = np.array([180, 255, 255])
             mask_red = cv2.inRange(hsv, lower_red1, upper_red1) | cv2.inRange(hsv, lower_red2, upper_red2)
             # Exclude lower ground-tape ROI (bottom 35%) so floor boundary tapes don't trigger STOP/RED signs
-            mask_red[int(height * 0.65):, :] = 0
+            mask_red[self._ground_row(width, height, float(self.get_parameter('sign_red_ground_cut_m').value)):, :] = 0
             # Morphological closing: tight 5x5 pass preserves unmerged signs; wide 29x7 pass bridges pole splits
             mask_red_tight = cv2.morphologyEx(mask_red, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
             kernel_bridge = cv2.getStructuringElement(cv2.MORPH_RECT, (29, 7))
@@ -653,7 +657,7 @@ class CameraPerceptionNode(Node):
             lower_blue = np.array([95, 100, 60])
             upper_blue = np.array([140, 255, 255])
             mask_blue = cv2.inRange(hsv, lower_blue, upper_blue)
-            mask_blue[int(height * 0.65):, :] = 0
+            mask_blue[self._ground_row(width, height, 1.39):, :] = 0
 
             cnts_blue, _ = cv2.findContours(mask_blue, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
             cnts_blue = sorted(cnts_blue, key=cv2.contourArea, reverse=True)
@@ -831,7 +835,7 @@ class CameraPerceptionNode(Node):
             # ---------------------------------------------------------
             # 3. Traffic Signal Lights (Red, Amber, Green in Upper 60%)
             # ---------------------------------------------------------
-            roi_h = int(height * 0.60)
+            roi_h = self._ground_row(width, height, 1.82)
             hsv_upper = hsv[:roi_h, :]
 
             # 3.1 Red Light: 65 < area < 3800 (covers 1-5m), circularity > 0.72, uniform saturated lens (no white text)
@@ -1134,6 +1138,16 @@ class CameraPerceptionNode(Node):
         msg.point.x, msg.point.y, msg.point.z = [float(v) for v in cand['pos']]
         self.payload_pub.publish(msg)
 
+    def _ground_row(self, width, height, dist_m):
+        """Image row where flat ground `dist_m` ahead of the camera appears (clamped to the image). Rows below it show ground nearer than
+        dist_m. Row cut-offs are set by ground distance, not by a fraction of the image height, so they follow the camera's FOV and pitch:
+        the old fractions 0.80 / 0.70 / 0.65 / 0.60 were ground at 0.78 / 1.09 / 1.39 / 1.82 m for the 85 deg 640x480 camera, and at
+        640x360 / 65 deg 0.65 of the height cut the STOP sign (down to 1.2 m) in two."""
+        fx = float(self.focal_length) if self.focal_length > 1.0 else (width / 2.0) / math.tan(CAMERA_HFOV / 2.0)
+        below = math.atan2(float(self.get_parameter('camera_z_m').value), max(dist_m, 1e-3))
+        row = height / 2.0 + fx * math.tan(below - float(self.get_parameter('camera_pitch_rad').value))
+        return int(max(0, min(height, round(row))))
+
     def _estimate_sign_distance(self, phys_height_m: float, px_h: int, norm_x: float, img_w: int):
         """Estimate forward distance (m) and lateral offset (m) using pinhole camera geometry."""
         fx = float(self.focal_length) if self.focal_length > 1.0 else (img_w / 2.0) / math.tan(CAMERA_HFOV / 2.0)
@@ -1222,7 +1236,7 @@ class CameraPerceptionNode(Node):
         - Draws drivable lane corridor & steering target vector on annotated image
         """
         h, w = bgr.shape[:2]
-        roi_top = int(h * 0.65)
+        roi_top = self._ground_row(w, h, 1.39)
         roi_bgr = bgr[roi_top:h, 0:w]
         h_roi = h - roi_top
 

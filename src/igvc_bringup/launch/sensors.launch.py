@@ -103,7 +103,7 @@ def generate_launch_description():
         output='screen',
         parameters=[{
             'width': 640,
-            'height': 480,
+            'height': 360,
             'format': 'RGB888',
         }],
         remappings=[('/camera/image_raw', '/camera/image_raw')],

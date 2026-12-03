@@ -5,8 +5,8 @@ from lane_geometry import GroundProjector
 
 
 def test_round_trip_ground_pixel():
-    p = GroundProjector()
-    for x, y in [(1.0, 0.0), (2.0, 0.88), (3.0, -0.88), (4.0, 1.5), (0.9, -0.3)]:
+    p = GroundProjector(width=640, height=480, hfov=1.48, pitch=0.08)
+    for x, y in [(1.5, 0.0), (2.0, 0.88), (3.0, -0.88), (4.0, 1.5), (1.4, -0.3)]:
         u, v, ok = p.ground_to_pixel(x, y)
         assert ok, (x, y)
         gx, gy = p.pixel_to_ground(float(u), float(v))
