@@ -1,11 +1,24 @@
 import math
+from collections import deque
 import rclpy
+import numpy as np
 from geometry_msgs.msg import PoseStamped
 from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
+from sensor_msgs.msg import LaserScan, Imu
 import yaml
 import os
 from ament_index_python.packages import get_package_share_directory
 from igvc_msgs.msg import QRDetection, CheckpointCorrection, SlipRatio
+from igvc_localization import scan_match
+
+try:
+    from igvc_description.geometry import geo
+except ImportError:  # geometry yaml package not installed: keep the built-in defaults
+    def geo(name, default, logger=None):
+        return default
+
+SCAN_FIX_ID = 200        # checkpoint_id of a LiDAR landmark fix (QR checkpoints use their map ids, tests use 99)
 
 
 def slip_is_bad(ratio, traction_loss, ratio_limit):
@@ -65,8 +78,95 @@ class CheckpointCorrectionNode(Node):
         self.corr_pub = self.create_publisher(CheckpointCorrection, '/checkpoint_correction', 10)
         self.last_corrected_id = None
 
+        # LiDAR fix against static landmarks (scan_match.py): x, y only, heading stays the IMU yaw
+        self.declare_parameter('scan_match_enabled', True)
+        self.declare_parameter('landmark_map_file', '')           # '' = igvc_bringup/config/landmark_map.yaml (ASSUMED sim layout)
+        self.declare_parameter('scan_match_period_s', 0.5)
+        self.declare_parameter('scan_match_gain', 0.5)            # fraction of the measured offset applied per fix (the estimator snaps)
+        self.declare_parameter('scan_match_search_m', 2.0)        # coarse search half-width
+        self.declare_parameter('scan_match_gate_m', 0.15)         # point-to-feature association distance
+        self.declare_parameter('scan_match_min_inliers', 15)
+        self.declare_parameter('scan_match_max_rms', 0.06)
+        self.declare_parameter('scan_match_min_eig', 8.0)         # information per direction (~ matched points along it) to correct it
+        self.declare_parameter('scan_match_pole_min_features', 3)  # POLE mode: few points, but on >= this many separate posts
+        self.declare_parameter('scan_match_pole_min_inliers', 6)
+        self.declare_parameter('scan_match_pole_min_eig', 1.5)
+        self.declare_parameter('scan_match_min_step_m', 0.03)     # smaller offsets are not published
+        self.declare_parameter('scan_match_max_tilt_deg', 4.0)    # scan plane not level (ramp, bridge ends): no fix
+        gp = lambda n: self.get_parameter(n).value  # noqa: E731
+        self.sm_on = bool(gp('scan_match_enabled'))
+        self.sm_period, self.sm_gain = float(gp('scan_match_period_s')), float(gp('scan_match_gain'))
+        self.sm_kw = dict(search_m=float(gp('scan_match_search_m')), gate_m=float(gp('scan_match_gate_m')),
+                          min_inliers=int(gp('scan_match_min_inliers')), max_rms=float(gp('scan_match_max_rms')),
+                          min_eig=float(gp('scan_match_min_eig')),
+                          pole_min_features=int(gp('scan_match_pole_min_features')),
+                          pole_min_inliers=int(gp('scan_match_pole_min_inliers')),
+                          pole_min_eig=float(gp('scan_match_pole_min_eig')))
+        self.sm_min_step, self.sm_max_tilt = float(gp('scan_match_min_step_m')), math.radians(float(gp('scan_match_max_tilt_deg')))
+        self.lidar_x = geo('lidar_x', 0.425)
+        self.pose_hist = deque(maxlen=100)       # (t, x, y, yaw) from /pose, 2 s at 50 Hz
+        self.tilt = 0.0
+        self.sm_last_t = -1e9
+        self.segs = self.circ = None
+        if self.sm_on:
+            lm = gp('landmark_map_file')
+            if not lm:
+                try:
+                    lm = os.path.join(get_package_share_directory('igvc_bringup'), 'config', 'landmark_map.yaml')
+                except Exception:
+                    lm = ''
+            if lm and os.path.exists(lm):
+                self.segs, self.circ = scan_match.load_map(lm)
+                self.get_logger().info(f'LiDAR landmark fix ON: {len(self.segs)} faces, {len(self.circ)} poles from {lm}')
+                self.create_subscription(LaserScan, '/scan', self.scan_cb, qos_profile_sensor_data)
+                self.create_subscription(Imu, '/imu/data', self.imu_cb, qos_profile_sensor_data)
+            else:
+                self.sm_on = False
+                self.get_logger().warn(f'Landmark map "{lm}" not found: LiDAR landmark fix OFF')
+
     def pose_cb(self, msg: PoseStamped):
         self.pose = msg.pose.position
+        q = msg.pose.orientation
+        yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+        t = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+        self.pose_hist.append((t, msg.pose.position.x, msg.pose.position.y, yaw))
+
+    def imu_cb(self, msg: Imu):
+        q = msg.orientation
+        roll = math.atan2(2.0 * (q.w * q.x + q.y * q.z), 1.0 - 2.0 * (q.x * q.x + q.y * q.y))
+        pitch = math.asin(max(-1.0, min(1.0, 2.0 * (q.w * q.y - q.z * q.x))))
+        self.tilt = max(abs(roll), abs(pitch))
+
+    def scan_cb(self, msg: LaserScan):
+        now = self.get_clock().now().nanoseconds * 1e-9
+        if now - self.sm_last_t < self.sm_period or not self.pose_hist:
+            return
+        self.sm_last_t = now
+        if self.tilt > self.sm_max_tilt or slip_blocks_correction(self.last_slip_bad_t, now, self.slip_hold):
+            return
+        ts = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+        t, x, y, yaw = min(self.pose_hist, key=lambda p: abs(p[0] - ts))     # pose at the scan time (the rover moves 6 cm per scan)
+        if abs(t - ts) > 0.1:
+            return
+        pts = scan_match.scan_to_points(msg.ranges, msg.angle_min, msg.angle_increment, (x, y, yaw), self.lidar_x,
+                                        r_min=max(0.15, msg.range_min), r_max=min(8.0, msg.range_max))
+        sensor = np.array([x + self.lidar_x * math.cos(yaw), y + self.lidar_x * math.sin(yaw)])
+        r = scan_match.match(pts, self.segs, self.circ, sensor=sensor, **self.sm_kw)
+        if not r['ok']:
+            if r['n_in'] > 0:          # landmarks in view but no fix: say why (no landmark in view stays quiet)
+                self.get_logger().info(f'LiDAR fix skipped: {r["reason"]}', throttle_duration_sec=5.0)
+            return
+        dx, dy = (float(v) * self.sm_gain for v in r['delta'])
+        if math.hypot(dx, dy) < self.sm_min_step:
+            return
+        _, xn, yn, _ = self.pose_hist[-1]
+        corr = CheckpointCorrection()
+        corr.checkpoint_id = SCAN_FIX_ID
+        corr.x, corr.y = float(xn + dx), float(yn + dy)
+        self.corr_pub.publish(corr)
+        self.pose_hist.clear()                   # the estimate jumps: older poses no longer match
+        self.get_logger().info(f'LiDAR landmark fix: offset ({r["delta"][0]:+.2f}, {r["delta"][1]:+.2f}) m, applied ({dx:+.2f}, {dy:+.2f}); '
+                               f'{r["n_in"]} pts rms {r["rms"]:.3f} eig ({r["eig"][0]:.0f}, {r["eig"][1]:.0f}) at ({xn:.2f}, {yn:.2f})')
 
     def slip_cb(self, msg: SlipRatio):
         if slip_is_bad(msg.ratio, msg.traction_loss, self.slip_limit):
