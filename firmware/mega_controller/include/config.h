@@ -5,8 +5,10 @@
 // 5 V logic. Pins drive signal inputs only (BTS7960 RPWM/LPWM, servo signal, E-stop sense).
 
 // --- Motor PWM: 20 kHz on Timer3 (pins 5, 2) and Timer4 (pins 6, 7) ---
-// Open loop (no encoders): all three motors on a side get the same duty, so each side uses
-// ONE R/L PWM pair, fanned out to the three BTS7960 modules of that side (confirm wiring).
+// Open loop (no encoders: the Rhino IG32 heavy-duty motors in the 2026-12-01 quotation have none): all three motors on a side
+// get the same duty, so each side uses ONE R/L PWM pair. One BTS7960 module is ONE full H-bridge (one motor channel).
+// 4 modules bought: per side, 2 modules on the same R/L PWM pair (one drives 2 motors in parallel, one drives 1), or 1 module for
+// all 3 motors (3 x 7.5 A max load = 22.5 A, above the ~15 A continuous of an uncooled module) plus a spare. Confirm wiring.
 // Do NOT move these to pins 44-46 (Timer5 belongs to the Servo library) or 4/13 (Timer0 = millis).
 #define PIN_LEFT_PWM_R    5   // OC3A
 #define PIN_LEFT_PWM_L    2   // OC3B
@@ -18,7 +20,10 @@
 #define PIN_SERVO_WAIST     22
 #define PIN_SERVO_SHOULDER  23
 #define PIN_SERVO_ELBOW     24
-#define PIN_SERVO_WRIST     25
+#define PIN_SERVO_WRIST     25      // only used with ARM_HAS_WRIST 1
+#ifndef ARM_HAS_WRIST
+#define ARM_HAS_WRIST 0                 // the real arm is 3-DOF (waist, shoulder, elbow) + gripper servo: no wrist servo (2026-12-03)
+#endif
 #define PIN_SERVO_GRIPPER   26
 #define SERVO_MIN_US 500
 #define SERVO_MAX_US 2500
@@ -56,7 +61,7 @@
 #ifndef MICOLINK_ENABLE
 #define MICOLINK_ENABLE 1
 #endif
-// TODO-bench: UNVERIFIED baud rate. The MicoLink page does not state it; 115200 is a guess. Read the MTF-02P datasheet or scope the TX line.
+// Baud 115200, LVTTL (3.3 V) logic: from the vegadrones.in MTF-02P listing (reseller page, not the MicoAir datasheet). Scope TX to confirm.
 #ifndef MICOLINK_BAUD
 #define MICOLINK_BAUD 115200
 #endif
@@ -67,10 +72,17 @@
 // TRACK_WIDTH and WHEEL_RADIUS come from src/igvc_description/config/robot_geometry.yaml (single geometry file):
 // edit the yaml, then run tools/geometry/gen_firmware_geometry.py to regenerate geometry_gen.h.
 #include "geometry_gen.h"
-// RMCS-5030: 60 RPM no-load at 12 V -> wheel speed at 100 % duty on a nominal 12 V battery.
+// Rhino IG32 60 RPM 40 kg.cm (same rating as the RMCS-5030): 60 RPM no-load at 12 V -> wheel speed at 100 % duty on a nominal 12 V
+// battery. The 4S LiFePO4 pack is 12.8 V nominal, up to 14.6 V on charge: full duty then runs the motors above their 12 V rating.
 // The Mega does NOT compensate for battery voltage: the Pi motor model (speed_fusion.py) already
 // scales by V_batt / V_nom, compensating here too would count it twice.
 const float V_FULL_DUTY_M_S = (60.0f / 60.0f) * 2.0f * PI * WHEEL_RADIUS;  // 0.628 m/s
+// Duty slew limit (2026-12-04): duty change per second on each side. 4.0 = 0 to full in 0.25 s (about 2.5 m/s^2 = the sim drive,
+// user 2026-12-03 "more acceleration"; the planner brakes at 1.2). A stop (E-stop, watchdog) is NOT slew limited.
+#define MOTOR_SLEW_PER_S 4.0f
+// Static-friction deadband (UNMEASURED, 0 = off): the smallest duty that turns the wheels on the floor. A non-zero command is
+// mapped to MOTOR_MIN_DUTY + (1 - MOTOR_MIN_DUTY) * |d|. Measure on the bench: raise duty from 0 until the rover creeps.
+#define MOTOR_MIN_DUTY 0.0f
 
 // ============ SAFETY / PROTOCOL ============
 #define WATCHDOG_TIMEOUT_MS 500

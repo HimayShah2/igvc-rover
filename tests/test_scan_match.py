@@ -85,3 +85,16 @@ def test_pole_mode_rejects_a_large_noisy_alias():
     loose = sm.match(pts, SEGS, CIRC, sensor=sensor_true + np.array([-1.73, 0.0]), pole_max_rms=1.0, pole_max_offset_m=9.0)
     assert loose['ok'] and np.hypot(*loose['delta']) > 0.8, 'the case must be a fix the old gates accepted'
     assert not r['ok'], r
+
+
+def test_few_wall_points_get_the_strict_limits_too():
+    """S9 e00 2026-12-03 17:15: a 6-point fix mostly on WALL faces (not posts) was accepted with rms 0.058 and offset +1.71 m.
+    Every fix on fewer than min_inliers points gets the strict rms / offset limits, whatever features the points lie on."""
+    rng = np.random.default_rng(2)
+    sensor = np.array([27.0, 3.0])
+    pts = np.array([[29.25, 4.05], [29.25, 4.12], [29.25, 4.18], [29.6, 4.0], [30.0, 4.0], [30.4, 4.0], [28.0, 4.1]])
+    pts = pts + np.array([-1.0, 0.0]) + rng.normal(0, 0.045, pts.shape)
+    loose = sm.match(pts, SEGS, CIRC, sensor=sensor + np.array([-1.0, 0.0]), pole_max_rms=1.0, pole_max_offset_m=9.0)
+    assert loose['ok'], 'the case must be a fix the loose limits accept'
+    r = sm.match(pts, SEGS, CIRC, sensor=sensor + np.array([-1.0, 0.0]))
+    assert not r['ok'] and 'few-point' in r['reason'], r

@@ -34,7 +34,8 @@ def generate_launch_description():
         'gui', default_value='true', description='Set true to start Gazebo graphical GUI'
     )
     declare_sim_flow = DeclareLaunchArgument(
-        'sim_flow', default_value='false', description='Start sim_flow_sensor_node (/vo_speed from Gazebo truth); also IGVC_SIM_FLOW=1'
+        'sim_flow', default_value='true',
+        description='Start sim_flow_sensor_node (/vo_speed from Gazebo truth): the pose speed source (no wheel encoders). Off: sim_flow:=false or IGVC_SIM_FLOW=0'
     )
     declare_camera_speed = DeclareLaunchArgument(
         'use_camera_speed', default_value='false',
@@ -115,7 +116,7 @@ def generate_launch_description():
         parameters=[{'config_file': bridge_config}],
     )
 
-    # 5. Simulated Arduino Mega bridge node (/encoder_state 50 Hz, arm 10 Hz)
+    # 5. Simulated Arduino Mega bridge node (E-stop + seq 50 Hz, arm 10 Hz)
     mega_bridge = Node(
         package='igvc_simulation',
         executable='simulated_mega_bridge',
@@ -215,7 +216,8 @@ def generate_launch_description():
         condition=IfCondition(PythonExpression(["'", start_stack, "' == 'true' and '", LaunchConfiguration('use_camera_speed'), "' == 'true'"])),
     )
 
-    # SIM ONLY downward optical-flow + ToF model -> /vo_speed (StallGuard evidence). Default OFF: IGVC_SIM_FLOW=1 or sim_flow:=true.
+    # SIM ONLY downward optical-flow + ToF model -> /vo_speed: the speed input of pose_estimator_node (speed_source 'flow', no encoders).
+    # Default ON; sim_flow:=false or IGVC_SIM_FLOW=0 turns it off (the pose then runs on the motor model + IMU only).
     sim_flow = Node(
         package='igvc_simulation',
         executable='sim_flow_sensor_node',
@@ -228,7 +230,7 @@ def generate_launch_description():
                      'flow_pos_y': float(os.environ.get('IGVC_SIM_FLOW_POS_Y', '0.0')),
                      'compensate_flow': os.environ.get('IGVC_SIM_FLOW_COMP', '1') != '0'}],
         condition=IfCondition(PythonExpression(
-            ["'", LaunchConfiguration('sim_flow'), "' == 'true' or '", os.environ.get('IGVC_SIM_FLOW', '0'), "' == '1'"])),
+            ["'", LaunchConfiguration('sim_flow'), "' == 'true' and '", os.environ.get('IGVC_SIM_FLOW', '1'), "' != '0'"])),
     )
 
     checkpoint_correction = Node(

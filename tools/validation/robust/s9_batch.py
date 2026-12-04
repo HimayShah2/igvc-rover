@@ -6,7 +6,7 @@
 
 Per env (sequential, each under the Gazebo lock /tmp/claude-1000/gz.lock): start s9_shots.py (follow camera + screenshots), run
 `s9_envs.py --gui eNN`, stop the watcher, then write OUT/eNN/run.mp4 and OUT/eNN/contact.png. At the end: s9_failure_report.py OUT.
-S9_LANE_ESTIMATOR=1 is set unless --no-lane (so lane_estimator_node runs and /lane_offset_v2 reaches the planner).
+lane_estimator_node runs (harness stack) unless --no-lane (then S9_LANE_ESTIMATOR=0 skips it).
 
 run.mp4 is built from the screenshots (cv2, mp4v): the stock VideoRecorder GUI plugin has no service or topic to start it, only a
 QML button and a save dialog, so it cannot run unattended. Only PIDs started here are signalled (never pkill/killall).
@@ -83,8 +83,7 @@ def run_env(eid, out, period, fps, lane, bl):
     d = os.path.join(out, eid)
     os.makedirs(os.path.join(d, 'shots'), exist_ok=True)
     env = dict(os.environ, IGVC_SIM_GUI_CONFIG=GUI_CONFIG)
-    if lane:
-        env['S9_LANE_ESTIMATOR'] = '1'
+    env['S9_LANE_ESTIMATOR'] = '1' if lane else '0'
     with open(LOCK, 'a') as lk:
         log(bl, f'{eid}: waiting for the Gazebo lock')
         fcntl.flock(lk, fcntl.LOCK_EX)

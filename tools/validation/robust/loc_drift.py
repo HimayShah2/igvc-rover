@@ -6,7 +6,6 @@ Measures /pose vs Gazebo ground truth (/world/igvc_arena/dynamic_pose/info) acro
   2. 90 deg turn (IMU sole heading authority vs wheel-only yaw)
   3. Slow (0.20 m/s) vs Fast (0.55 m/s) 3 m runs
   4. Slick-tile zone (mu = 0.30 at (29.8, -5.0))
-  5. Checkpoint correction OFF vs ON at IGVC_CP_01 (5.0, 0.0) honoring max_gate_m = 0.5 m
 """
 
 import math
@@ -18,7 +17,7 @@ from typing import Dict, List, Tuple
 
 import rclpy
 from geometry_msgs.msg import Twist
-from igvc_msgs.msg import CheckpointCorrection, QRDetection
+from igvc_msgs.msg import CheckpointCorrection
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -166,8 +165,6 @@ def main() -> int:
             )
             for pname, pval in [
                 ("imu_yaw_bias_drift_deg_per_min", "0.5"),
-                ("wheel_scale_factor", "1.02"),
-                ("slick_slip_gain", "0.25"),
             ]:
                 subprocess.run(
                     ["ros2", "param", "set", "/simulated_mega_bridge", pname, pval],
@@ -181,7 +178,6 @@ def main() -> int:
         )
         time.sleep(2.0)
         rc = Rc(sim.gt)
-        qr_pub = rc.create_publisher(QRDetection, "/qr_detection", 10)
         rc.spin_for(2.0)
 
         results = []
@@ -257,55 +253,6 @@ def main() -> int:
                 flush=True,
             )
 
-        # 5. Checkpoint correction OFF vs ON at IGVC_CP_01 (5.0, 0.0), max_gate_m = 0.5
-        cp_results = []
-        # 5a. Checkpoint correction OFF (no checkpoint_correction_node): biased +0.35 m estimate stays biased on QR
-        rc.teleport(4.95, 0.0, 0.0, sync=True)
-        _sync_pose(rc, 4.60, 0.35)  # inject 0.49m drift from CP_01 (5.0, 0.0)
-        rc.cp_log.clear()
-        qr_msg = QRDetection()
-        qr_msg.tag_id = "IGVC_CP_01"
-        for _ in range(5):
-            qr_pub.publish(qr_msg)
-            rc.spin_for(0.08)
-        err_off = math.hypot(rc.est.pose.position.x - 4.95, rc.est.pose.position.y - 0.0)
-        off_ok = len(rc.cp_log) == 0 and err_off > 0.30
-        cp_results.append(dict(case="cp_correction_off", passed=off_ok, pose_err_m=round(err_off, 3), emitted=len(rc.cp_log)))
-        print(f"  [{'PASS' if off_ok else 'FAIL'}] cp_correction_off   | err_kept={err_off:.3f}m emitted={len(rc.cp_log)}", flush=True)
-
-        # Launch checkpoint_correction_node for 5b (outside gate) and 5c (inside 0.5m gate)
-        cp_proc = sim._spawn(
-            ["ros2", "run", "igvc_localization", "checkpoint_correction_node", "--ros-args", "-p", "use_sim_time:=true"],
-            "checkpoint_correction_node",
-        )
-        extra_procs.append(cp_proc)
-        time.sleep(2.0)
-
-        # 5b. Outside gate (gap ~1.2m > 0.5m): correction MUST be rejected
-        rc.teleport(3.8, 0.0, 0.0, sync=True)
-        _sync_pose(rc, 3.8, 0.0)
-        rc.cp_log.clear()
-        for _ in range(5):
-            qr_pub.publish(qr_msg)
-            rc.spin_for(0.1)
-        outside_ok = len(rc.cp_log) == 0 and math.hypot(rc.est.pose.position.x - 3.8, rc.est.pose.position.y) < 0.15
-        cp_results.append(dict(case="cp_outside_gate_rejected", passed=outside_ok, emitted=len(rc.cp_log)))
-        print(f"  [{'PASS' if outside_ok else 'FAIL'}] cp_outside_gate     | emitted={len(rc.cp_log)} (expected 0)", flush=True)
-
-        # 5c. Inside 0.5 m gate (pose seeded at (4.70, 0.25) -> gap=0.39m <= 0.5m): snaps to (5.0, 0.0) and preserves yaw!
-        rc.teleport(4.98, 0.02, 0.35, sync=True)
-        _sync_pose(rc, 4.70, 0.25)
-        rc.cp_log.clear()
-        for _ in range(6):
-            qr_pub.publish(qr_msg)
-            rc.spin_for(0.1)
-        err_on = math.hypot(rc.est.pose.position.x - 5.0, rc.est.pose.position.y - 0.0)
-        yaw_kept = abs(_wrap(_yaw(rc.est.pose.orientation) - 0.35)) < math.radians(5.0)
-        on_ok = len(rc.cp_log) >= 1 and err_on < 0.08 and yaw_kept
-        cp_results.append(dict(case="cp_inside_gate_snaps", passed=on_ok, post_snap_err_m=round(err_on, 4), yaw_preserved=yaw_kept))
-        print(f"  [{'PASS' if on_ok else 'FAIL'}] cp_inside_gate_on   | err_after={err_on:.4f}m yaw_preserved={yaw_kept}", flush=True)
-
-        results.extend(cp_results)
         rc.destroy_node()
 
         passed = sum(1 for r in results if r["passed"])

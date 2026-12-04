@@ -145,7 +145,7 @@ def run_variant(vname, course, biases, log_dir):
     extra = [] if (nolane or ORACLE) else [('igvc_perception', 'lane_estimator_node')]
     if log_dir:                                                      # one sub-directory per variant: node logs are not overwritten
         log_dir = os.path.join(log_dir, '%s_%s' % (course, re.sub(r'\W+', '_', vname))); os.makedirs(log_dir, exist_ok=True)
-    sim = Sim(stack=True, log_dir=log_dir, world_file=world, node_params={'local_planner_node': lane_p}, extra_nodes=extra)
+    sim = Sim(stack=True, log_dir=log_dir, world_file=world, node_params={'local_planner_node': lane_p}, extra_nodes=extra, skip=('lane_estimator_node',) if (nolane or ORACLE) else ())
     rclpy.init(); out = []
     try:
         sim.start(); time.sleep(4); n = Rc(sim.gt, world=world); n.spin_for(2)

@@ -4,7 +4,7 @@
 Runs the same cases and pass rules; only the Sim is patched so that pose_estimator_node gets speed_source:=<S1_SPEED_SOURCE>
 (default fused) and visual_odometry_node runs as well (the real stack). Results go to $ROBUST_RESULTS/s1_navigation.json
 (same file name as the plain suite, so point ROBUST_RESULTS at a separate directory).
-Env: S1_SPEED_SOURCE (fused | encoders), S1_POSE_PARAMS (extra pose_estimator_node params, e.g. icr_x:=0.0,pitch_correction:=false), plus everything s1_navigation.py / harness.py read. argv: case-name filters.
+Env: S1_SPEED_SOURCE (fused | flow), S1_POSE_PARAMS (extra pose_estimator_node params, e.g. icr_x:=0.0,pitch_correction:=false), plus everything s1_navigation.py / harness.py read. argv: case-name filters.
 """
 import os, sys
 sys.path.insert(0, os.path.dirname(__file__))
@@ -19,7 +19,7 @@ def _patched_init(self, *a, **kw):
     params.setdefault('pose_estimator_node', []).append(f'speed_source:={SOURCE}')
     params['pose_estimator_node'] += [q for q in os.environ.get('S1_POSE_PARAMS', '').split(',') if q.strip()]
     extra = list(kw.pop('extra_nodes', ()) or ())
-    if SOURCE != 'encoders' and ('igvc_perception', 'visual_odometry_node') not in extra:
+    if SOURCE == 'fused' and ('igvc_perception', 'visual_odometry_node') not in extra:
         extra.append(('igvc_perception', 'visual_odometry_node'))
     _init(self, *a, node_params=params, extra_nodes=extra, **kw)
 

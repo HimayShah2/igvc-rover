@@ -1,7 +1,7 @@
 import math
 import os
 import random
-from typing import List, Optional, Tuple
+from typing import Optional
 
 import rclpy
 from geometry_msgs.msg import PoseStamped, Twist
@@ -27,41 +27,6 @@ def quantize_step(value: float, step: float) -> float:
     if step <= 0.0:
         return value
     return round(value / step) * step
-
-
-def integrate_quantized_encoder_ticks(
-    cumulative_ticks: List[float],
-    sent_int_ticks: List[int],
-    v_left: float,
-    v_right: float,
-    dt: float,
-    ticks_per_meter: float,
-    noise_std_ticks: float = 0.0,
-    rng: Optional[random.Random] = None,
-) -> Tuple[List[int], List[float], List[int]]:
-    """Accumulate wheel phase and emit integer tick deltas at CPR resolution.
-
-    Carries fractional tick remainder across steps so quantization does not drift.
-    """
-    new_cum = list(cumulative_ticks)
-    new_sent = list(sent_int_ticks)
-    deltas = [0] * 6
-    gen = rng or random
-
-    for i in range(6):
-        v_side = v_left if i < 3 else v_right
-        expected_ticks = v_side * ticks_per_meter * dt
-        noise = (
-            gen.gauss(0.0, noise_std_ticks)
-            if (noise_std_ticks > 0.0 and abs(v_side) > 1e-4)
-            else 0.0
-        )
-        new_cum[i] += expected_ticks + noise
-        q_total = int(round(new_cum[i]))
-        deltas[i] = q_total - new_sent[i]
-        new_sent[i] = q_total
-
-    return deltas, new_cum, new_sent
 
 
 def build_derived_imu_msg(
@@ -111,10 +76,9 @@ def build_derived_imu_msg(
 
 
 class SimulatedMegaBridgeNode(Node):
-    """Simulates the Arduino Mega (motor, encoder frame, E-stop, arm, IMU, battery) in Gazebo.
+    """Simulates the Arduino Mega (motor, E-stop, arm, IMU, battery) in Gazebo.
 
-    - Integrates /model/igvc_rover/odometry into 6-channel RMCS-5030 encoder deltas
-      quantized at 39,524 CPR with configurable noise, publishing /encoder_state at 50 Hz.
+    - Publishes /encoder_state at 50 Hz as the Mega does: ticks always 0 (the rover has NO wheel encoders), seq and E-stop only.
     - Optionally derives noisy, Q14-quantized BNO085 /imu/data at 100 Hz when
       `publish_derived_imu:=true` (disabled by default when ros_gz_bridge bridges IMU).
     - Tracks /estop (std_msgs/Bool) and enforces the 500 ms /cmd_vel watchdog neutral brake.
@@ -125,8 +89,6 @@ class SimulatedMegaBridgeNode(Node):
 
         self.declare_parameter('wheel_radius', geo('wheel_radius', 0.10, self.get_logger()))          # 200 mm diameter
         self.declare_parameter('track_width', geo('track_width', 0.653, self.get_logger()))          # 653 mm
-        self.declare_parameter('encoder_cpr', 39524)          # RMCS-5030 CPR
-        self.declare_parameter('encoder_noise_std_ticks', 1.2)
         self.declare_parameter('publish_derived_imu', False)
         self.declare_parameter('imu_topic', '/imu/data')
         self.declare_parameter('imu_yaw_noise_std', 0.0025)
@@ -134,15 +96,11 @@ class SimulatedMegaBridgeNode(Node):
         self.declare_parameter('imu_accel_noise_std', 0.017)
         self.declare_parameter('enable_realistic_noise', False)
         self.declare_parameter('imu_yaw_bias_drift_deg_per_min', 0.5)
-        self.declare_parameter('wheel_scale_factor', 1.0)
-        self.declare_parameter('slick_slip_gain', 0.0)
         self.declare_parameter('watchdog_timeout_s', 0.5)
         self.declare_parameter('seed', 42)
 
         self.wheel_radius = float(self.get_parameter('wheel_radius').value)
         self.track_width = float(self.get_parameter('track_width').value)
-        self.encoder_cpr = int(self.get_parameter('encoder_cpr').value)
-        self.enc_noise_std = float(self.get_parameter('encoder_noise_std_ticks').value)
         self.publish_derived_imu = bool(self.get_parameter('publish_derived_imu').value)
         self.imu_topic = str(self.get_parameter('imu_topic').value)
         self.imu_yaw_noise_std = float(self.get_parameter('imu_yaw_noise_std').value)
@@ -154,14 +112,7 @@ class SimulatedMegaBridgeNode(Node):
         self.imu_yaw_bias_drift_deg_per_min = float(
             self.get_parameter('imu_yaw_bias_drift_deg_per_min').value
         )
-        self.wheel_scale_factor = float(
-            os.environ.get('IGVC_WHEEL_SCALE_FACTOR', self.get_parameter('wheel_scale_factor').value)
-        )
-        self.slick_slip_gain = float(
-            os.environ.get('IGVC_SLICK_SLIP_GAIN', self.get_parameter('slick_slip_gain').value)
-        )
         self.watchdog_timeout_s = float(self.get_parameter('watchdog_timeout_s').value)
-        self.ticks_per_meter = self.encoder_cpr / (2.0 * math.pi * self.wheel_radius)
         self.rng = random.Random(int(self.get_parameter('seed').value))
         self.add_on_set_parameters_callback(self._on_param_update)
 
@@ -180,16 +131,12 @@ class SimulatedMegaBridgeNode(Node):
         self.yaw_bias_rad = 0.0
         self.last_imu_bias_ns: Optional[int] = None
         self.last_odom_ns: Optional[int] = None
-        self.last_enc_ns: Optional[int] = None
 
         # Watchdog state on incoming non-zero /cmd_vel commands
         self.last_cmd_ns: Optional[int] = None
         self.cmd_active = False
         self.watchdog_tripped = False
 
-        # Sub-tick phase accumulator and quantized counter for 6 wheels
-        self.cumulative_ticks = [0.0] * 6
-        self.sent_int_ticks = [0] * 6
 
         # Arm joint positions
         self.arm_positions = [0.0, 0.0, 0.0, 0.0]
@@ -247,7 +194,7 @@ class SimulatedMegaBridgeNode(Node):
         self.plant_pub = self.create_publisher(Twist, '/cmd_vel_plant', 10) if self.plant_relay else None
         # 10 Hz Arm Loop
         self.grip_sensor = GripSensor()
-        self.finger_pos = None            # gripper_finger_1_joint from Gazebo (/joint_states): the grip current follows it, not the command
+        self.finger_pos = None            # most open gripper finger joint from Gazebo (/joint_states): the grip current follows it, not the command
         self.create_subscription(JointState, '/joint_states', self._joint_cb, 10)
         self.arm_timer = self.create_timer(0.10, self.publish_arm_feedback)
         # Optional 100 Hz Derived IMU Loop
@@ -255,7 +202,7 @@ class SimulatedMegaBridgeNode(Node):
             self.imu_timer = self.create_timer(0.01, self.publish_imu_state)
 
         self.get_logger().info(
-            f'SimulatedMegaBridgeNode active (50 Hz /encoder_state @ {self.encoder_cpr} CPR, '
+            f'SimulatedMegaBridgeNode active (50 Hz /encoder_state: E-stop + seq, no ticks, '
             f'derived_imu={self.publish_derived_imu}).'
         )
 
@@ -268,21 +215,11 @@ class SimulatedMegaBridgeNode(Node):
                 self.enable_realistic_noise = bool(p.value)
             elif p.name == 'imu_yaw_bias_drift_deg_per_min':
                 self.imu_yaw_bias_drift_deg_per_min = float(p.value)
-            elif p.name == 'wheel_scale_factor':
-                self.wheel_scale_factor = float(p.value)
-            elif p.name == 'slick_slip_gain':
-                self.slick_slip_gain = float(p.value)
         return SetParametersResult(successful=True)
 
     def pose_callback(self, msg: PoseStamped):
         self.world_x = float(msg.pose.position.x)
         self.world_y = float(msg.pose.position.y)
-
-    def _in_low_friction_zone(self) -> bool:
-        # Slick-tile test patch in igvc_arena.sdf: x in [29.5, 34.5], y in [-6.5, -3.5]
-        wx = self.world_x if self.world_x is not None else self.curr_x
-        wy = self.world_y if self.world_y is not None else self.curr_y
-        return (29.5 <= wx <= 34.5) and (-6.5 <= wy <= -3.5)
 
     def odom_callback(self, msg: Odometry):
         now_ns = self._now_ns()
@@ -354,39 +291,11 @@ class SimulatedMegaBridgeNode(Node):
                 self.cmd_brake_pub.publish(Twist())
 
     def publish_encoder_state(self):
-        now_ns = self._now_ns()
-        self._enforce_watchdog(now_ns)
-
-        if self.last_enc_ns is None or now_ns <= self.last_enc_ns:
-            dt = 0.02
-        else:
-            dt = max(0.002, min(0.20, (now_ns - self.last_enc_ns) * 1e-9))
-        self.last_enc_ns = now_ns
-
-        if self.estop:
-            deltas = [0] * 6
-        else:
-            v_left = self.curr_vx - (self.curr_wz * self.track_width) / 2.0
-            v_right = self.curr_vx + (self.curr_wz * self.track_width) / 2.0
-            scale = self.wheel_scale_factor
-            if self._in_low_friction_zone():
-                slip_gain = self.slick_slip_gain if self.slick_slip_gain > 0.0 else (
-                    0.25 if self.enable_realistic_noise else 0.0
-                )
-                scale *= (1.0 + slip_gain)
-            deltas, self.cumulative_ticks, self.sent_int_ticks = integrate_quantized_encoder_ticks(
-                self.cumulative_ticks,
-                self.sent_int_ticks,
-                v_left * scale,
-                v_right * scale,
-                dt,
-                self.ticks_per_meter,
-                noise_std_ticks=self.enc_noise_std,
-                rng=self.rng,
-            )
-
+        """/encoder_state as the Mega sends it: the rover has NO wheel encoders (2026-12-03), so the ticks are always 0.
+        The message carries only the sequence counter and the E-stop state (50 Hz)."""
+        self._enforce_watchdog(self._now_ns())
         enc_msg = EncoderState()
-        enc_msg.ticks = deltas
+        enc_msg.ticks = [0] * 6
         enc_msg.seq = self.seq_counter
         enc_msg.estop = self.estop
         self.seq_counter += 1
@@ -416,8 +325,12 @@ class SimulatedMegaBridgeNode(Node):
         self.imu_pub.publish(msg)
 
     def _joint_cb(self, msg: JointState):
-        if 'gripper_finger_1_joint' in msg.name:
-            self.finger_pos = float(msg.position[msg.name.index('gripper_finger_1_joint')])
+        # One gripper servo drives all three fingers: it stalls when ANY finger is blocked. Use the most open finger (an off-centre
+        # top-down grab closes one finger on air while the other two hold the payload: S4b 3-DOF probe 2026-12-04).
+        pos = [float(msg.position[msg.name.index(n)]) for n in ('gripper_finger_1_joint', 'gripper_finger_2_joint', 'gripper_finger_3_joint')
+               if n in msg.name]
+        if pos:
+            self.finger_pos = max(pos)
 
     def publish_arm_feedback(self):
         for i in range(4):

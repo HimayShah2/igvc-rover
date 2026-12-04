@@ -202,6 +202,10 @@ def test_python_constants_equal_the_yaml():
     assert gp.JOINT_MAX == (g['arm_waist_max'], g['arm_shoulder_max'], g['arm_elbow_max'], g['arm_wrist_max'])
     assert gp.SERVO_LIMIT_NM == g['servo_effort_nm']
     assert gp.DECK_HALF_WIDTH == g['chassis_width'] / 2 and gp.DECK_FRONT_X == g['chassis_length'] / 2
-    assert gp.STOW == tuple(math.radians(a) for a in g['arm_stow_deg'])
+    stow = tuple(math.radians(a) for a in g['arm_stow_deg'])
+    if g.get('arm_dof', 4) == 3:
+        stow = stow[:3] + (g['arm_wrist_fixed'],)     # no wrist servo: the wrist slot is the fixed gripper mount angle
+    assert gp.STOW == stow
+    assert gp.ARM_DOF == g['arm_dof'] and gp.WRIST_FIXED == g['arm_wrist_fixed']
     assert gp.HOLDING_AREA == {'x': g['holding_x'], 'y': g['holding_y'], 'phi': g['holding_phi'], 'clear_m': g['holding_clear_m'],
                                'radius_m': g['payload_radius'], 'height_m': g['payload_height']}

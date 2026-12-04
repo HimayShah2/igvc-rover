@@ -12,7 +12,7 @@ import cv2
 import rclpy
 from geometry_msgs.msg import PoseStamped, Twist
 from sensor_msgs.msg import LaserScan, Imu
-from igvc_msgs.msg import EncoderState, ObstacleList, Obstacle, QRDetection
+from igvc_msgs.msg import ObstacleList, Obstacle, QRDetection
 
 WS_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 for pkg in ["igvc_planning", "igvc_localization", "igvc_perception", "igvc_control", "igvc_bringup", "igvc_simulation"]:
@@ -85,9 +85,6 @@ def simulate_apf_nav(start, goal, obstacles_world, max_steps=450, noise_std=0.01
 
     min_clearance = 999.0
     dt = 0.05
-    cpr = 39524
-    r_wheel = 0.10
-    ticks_per_m = cpr / (2.0 * math.pi * r_wheel)
 
     for step in range(max_steps):
         # 1. LiDAR raycast -> LidarObstacleNode -> planner.obs_cb
@@ -95,16 +92,12 @@ def simulate_apf_nav(start, goal, obstacles_world, max_steps=450, noise_std=0.01
         lidar.scan_callback(scan)
         planner.obs_cb(latest_obs)
 
-        # 2. IMU + Encoder -> PoseEstimatorNode
+        # 2. IMU + ground distance -> PoseEstimatorNode (no wheel encoders: the distance is what the flow sensor would measure)
         imu = Imu()
         imu.orientation = yaw_to_quaternion(yaw + yaw_offset)
         pose_est.imu_callback(imu)
 
-        enc = EncoderState()
-        step_dist = latest_cmd.linear.x * dt
-        t_delta = int(step_dist * ticks_per_m)
-        enc.ticks = [t_delta] * 6
-        pose_est.encoder_callback(enc)
+        pose_est._advance(latest_cmd.linear.x * dt)
 
         # 3. Planner step
         planner.pose_cb(make_pose(pose_est.x, pose_est.y, pose_est.yaw))
@@ -186,9 +179,6 @@ def run_all_poc_tests():
             node.v_imu = max(0.0, v_enc_true if a_x_actual >= 0 else 0.0)
             # Test real imu_cb gravity subtraction directly:
             a_net = imu.linear_acceleration.x - 9.81 * (2.0 * (imu.orientation.w * imu.orientation.y))
-            enc = EncoderState()
-            enc.ticks = [ticks_val] * 6
-            node.enc_cb(enc)
         node.publish_slip()
         return slip_out[-1], a_net
 

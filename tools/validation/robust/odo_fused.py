@@ -3,7 +3,7 @@
 
 Runs in a STRIPPED world (ground plane only; the full arena has cone_1 at (3.2, -0.35), right on the +x line) so nothing is hit,
 plus a generated 12 deg ramp (4 m slope + plateau) at y = -4.
-Configs: encoders (baseline) | fused (motor model + camera ground speed + stand-still) | model (fused with the camera node off),
+Configs (no wheel encoders): fused (motor model + camera ground speed + stand-still) | model (fused with the camera node off),
 each on the flat-colour floor, plus *_tex = the same on a textured floor (noise albedo, ~2.5 cm grain; the ramp is textured too)
 so the camera method has features to track.
 The simulated motor plant is the relay of simulated_mega_bridge (IGVC_SIM_PLANT_RELAY=1): the Gazebo drive gets /cmd_vel scaled
@@ -38,13 +38,10 @@ RAMP_PNG = os.path.join(TEX_DIR, '_tmp_odo_ramp_%d.png' % os.getpid())
 FLAT_PCT, SPECIAL_PCT, SPEED_ERR, STOP_S = 3.0, 5.0, 0.05, 0.5
 RAMP_DEG, RAMP_X0, RAMP_Y, RAMP_L, RAMP_W = 12.0, 1.5, -4.0, 4.0, 2.0
 CONFIGS = {
-    'encoders':  dict(params={'pose_estimator_node': ['speed_source:=encoders']}, vo=False, tex=False),
     'fused':     dict(params={'pose_estimator_node': ['speed_source:=fused']}, vo=True, tex=False),
     'model':     dict(params={'pose_estimator_node': ['speed_source:=fused']}, vo=False, tex=False),
     'fused_tex': dict(params={'pose_estimator_node': ['speed_source:=fused']}, vo=True, tex=True),
     'model_tex': dict(params={'pose_estimator_node': ['speed_source:=fused']}, vo=False, tex=True),
-    # encoders + the simulated flow sensor on: the stall guard has evidence (checks it never stalls a moving rover)
-    'encoders_flow': dict(params={'pose_estimator_node': ['speed_source:=encoders']}, vo=False, tex=False, flow=True),
     # flow = no encoders: simulated downward flow sensor (sim_flow_sensor_node, IGVC_SIM_FLOW=1) + IMU + motor model
     'flow':      dict(params={'pose_estimator_node': ['speed_source:=flow'] + (['flow_scale_init:=' + os.environ['FLOW_SCALE_INIT']] if os.environ.get('FLOW_SCALE_INIT') else [])},
                       vo=False, tex=False, flow=True),    # FLOW_SCALE_INIT=<value from flow_calib.py> starts the filter at the calibrated scale

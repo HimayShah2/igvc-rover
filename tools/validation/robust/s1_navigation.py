@@ -6,6 +6,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import rclpy
 from harness import Sim, write_result
 from common import Rc
+from tape_check import check_trace
 
 # name, start(x,y,yaw[,z]), goal(x,y), tol, max_lat_dev   (z: spawn height, default 0.15 m; on the 0.36 m plateau use 0.51)
 CASES = [
@@ -39,12 +40,16 @@ def main():
             m = n.drive_to(gx, gy, timeout_s=90, tol=tol, line_from=(sx, sy))
             n.wait_sim(1.0)
             if os.environ.get('S1_TRACE'): e=n.est.pose.position if n.est else None; print('  trace(every 10s):', [(round(q['t']),round(q['x'],2),round(q['y'],2),round(q['yaw'],2)) for i,q in enumerate(n.last_trace) if i%max(1,len(n.last_trace)//18)==0], 'final /pose est:', (round(e.x,2),round(e.y,2)) if e else None)
-            ok = (m.get('reached') and m['min_clearance'] > 0.0 and m['max_abs_roll_deg'] < 25 and m['max_lat_dev'] < lat)
+            tape = check_trace(n.last_trace) if getattr(n, 'last_trace', None) else {}
+            m['tape'] = tape                  # ground truth: a footprint corner on / over the lane tape (tape_check.py)
+            ok = (m.get('reached') and m['min_clearance'] > 0.0 and m['max_abs_roll_deg'] < 25 and m['max_lat_dev'] < lat
+                  and (tape.get('max_over_m') is None or tape['max_over_m'] <= 0.0))
             e, g = n.est, n.rover()      # estimator error: /pose against Gazebo truth at the end of the case
             m['est_err'] = math.hypot(e.pose.position.x - g[0], e.pose.position.y - g[1]) if (e and g) else None
             m.update(case=name, passed=bool(ok), lat_limit=lat); res.append(m)
             print(f"[{'PASS' if ok else 'FAIL'}] {name}: reached={m.get('reached')} err={m.get('final_err',-1):.2f} lat={m.get('max_lat_dev',-1):.2f}/{lat} "
-                  f"est_err={(m.get('est_err') if m.get('est_err') is not None else -1):.2f} clr={m.get('min_clearance',-1):.2f}({m.get('clr_obstacle')}) roll={m.get('max_abs_roll_deg',0):.1f} pitch={m.get('max_abs_pitch_deg',0):.1f} t={m.get('duration_sim_s',0):.0f}s", flush=True)
+                  f"est_err={(m.get('est_err') if m.get('est_err') is not None else -1):.2f} clr={m.get('min_clearance',-1):.2f}({m.get('clr_obstacle')}) roll={m.get('max_abs_roll_deg',0):.1f} pitch={m.get('max_abs_pitch_deg',0):.1f} t={m.get('duration_sim_s',0):.0f}s "
+                  f"tape_over={tape.get('max_over_m')}m for {tape.get('over_s')}s at {tape.get('worst')}", flush=True)
         n.destroy_node()
     finally:
         rclpy.shutdown(); sim.stop()

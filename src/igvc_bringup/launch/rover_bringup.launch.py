@@ -33,12 +33,13 @@ def generate_launch_description():
         description='Single IMU source for /imu/data: serial, bno08x_driver, or i2c'
     )
 
-    # Forward-speed source of pose_estimator_node. The real rover has NO wheel encoders: 'fused' = motor model + camera ground
-    # speed (/vo_speed) + IMU stand-still; 'encoders' integrates /encoder_state (only if encoders are fitted).
+    # Forward-speed source of pose_estimator_node. The rover has NO wheel encoders: 'flow' = downward optical-flow + ToF sensor
+    # (/vo_speed) + IMU in a Kalman filter, motor model at low weight; 'fused' = motor model + camera ground speed + IMU stand-still.
+    # The MTF-02P UART driver is not written yet: until it publishes /vo_speed, 'flow' runs on the motor model + IMU only.
     speed_source_arg = DeclareLaunchArgument(
         'speed_source',
-        default_value='encoders',
-        description='pose_estimator_node speed source: fused (no encoders) or encoders'
+        default_value='flow',
+        description='pose_estimator_node speed source: flow (default) or fused; there are no wheel encoders'
     )
 
     battery_arg = DeclareLaunchArgument(

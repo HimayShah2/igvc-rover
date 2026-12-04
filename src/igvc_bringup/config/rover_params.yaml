@@ -6,8 +6,6 @@
     wheel_radius: 0.100              # meters (200 mm diameter)
     wheel_separation: 0.653          # track width (left-to-right centerline in meters)
     wheel_base: 0.720                # wheelbase (front-to-rear axle distance in meters)
-    encoder_cpr: 39524               # Counts Per Revolution (RMCS-5030 integrated encoder)
-    gear_ratio: 1.0                  # Direct encoder readout on output shaft
 
     # ----------------------------------------------------
     # Kinematic Limits

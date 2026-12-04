@@ -147,8 +147,9 @@ def match(pts, segs, circ, sensor=None, search_m=2.0, step_m=0.2, gate_m=0.15, m
     dist, _, fidx = nearest_feature(pts + d, segs, circ, None if sensor is None else sensor + d, return_idx=True)
     n_feat = len(np.unique(fidx[dist < gate_m]))
     res.update(n_in=n_in, rms=rms, eig=(float(w[0]), float(w[1])), n_feat=n_feat)
-    inl = dist < gate_m
-    pole_mode = n_in < min_inliers and bool(np.any(inl)) and float(np.mean(fidx[inl] >= len(segs))) >= 0.5   # mostly posts (circles)
+    # Any fix on fewer than min_inliers points (posts, or a few wall points) is low-evidence: the strict limits below apply to all
+    # of them, not only to post-dominated ones. S9 e00 2026-12-03 17:15: 6 points mostly on wall faces, rms 0.058, offset +1.71 m.
+    pole_mode = n_in < min_inliers
     if n_in >= min_inliers:
         eig_lim = min_eig
     elif n_feat >= pole_min_features and n_in >= pole_min_inliers:
@@ -162,10 +163,10 @@ def match(pts, segs, circ, sensor=None, search_m=2.0, step_m=0.2, gate_m=0.15, m
     # POLE mode has few points, so unrelated objects (a mover, cones, a wall edge) can line up with distant posts. S9 e00 2026-12-03:
     # 8 points, rms 0.060, offset +1.73 m while the estimate was right to 0.04 m. Real pole fixes have rms < 0.02 and offsets < 0.8 m.
     if pole_mode and rms > pole_max_rms:
-        res['reason'] = f'pole mode rms {rms:.3f} > {pole_max_rms}'
+        res['reason'] = f'few-point fix rms {rms:.3f} > {pole_max_rms}'
         return res
     if pole_mode and float(np.hypot(*d)) > pole_max_offset_m:
-        res['reason'] = f'pole mode offset {float(np.hypot(*d)):.2f} m > {pole_max_offset_m} m (a few points can alias to distant posts)'
+        res['reason'] = f'few-point fix offset {float(np.hypot(*d)):.2f} m > {pole_max_offset_m} m (a few points can alias to distant posts)'
         return res
     delta, dirs = constrained(d, H, eig_lim)
     if not dirs:
@@ -180,7 +181,7 @@ def match(pts, segs, circ, sensor=None, search_m=2.0, step_m=0.2, gate_m=0.15, m
     return res
 
 
-def scan_to_points(ranges, angle_min, angle_inc, pose_xy_yaw, lidar_x, r_min=0.15, r_max=8.0):
+def scan_to_points(ranges, angle_min, angle_inc, pose_xy_yaw, lidar_x, r_min=0.15, r_max=8.0, self_mask=None):
     """LaserScan ranges -> (N,2) odom-frame points, lidar_link lidar_x ahead of base_link, same heading."""
     r = np.asarray(ranges, dtype=float)
     a = angle_min + angle_inc * np.arange(len(r))
@@ -189,5 +190,8 @@ def scan_to_points(ranges, angle_min, angle_inc, pose_xy_yaw, lidar_x, r_min=0.1
     x, y, yaw = pose_xy_yaw
     bx = lidar_x + r * np.cos(a)
     by = r * np.sin(a)
+    if self_mask is not None:
+        keep = ~self_mask(bx - lidar_x, by)                # the rover's own wheels / rods are not landmarks
+        bx, by = bx[keep], by[keep]
     c, s = math.cos(yaw), math.sin(yaw)
     return np.stack([x + c * bx - s * by, y + s * bx + c * by], axis=1)

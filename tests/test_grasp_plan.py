@@ -111,6 +111,7 @@ def test_ik_mirror_matches_the_node():
     node = ArmIKSolverNode.__new__(ArmIKSolverNode)
     node.L1, node.L2, node.L3, node.h0 = 0.15, 0.14, 0.08, 0.12
     node.joint_min, node.joint_max = list(gp.JOINT_MIN), list(gp.JOINT_MAX)
+    node.dof, node.w0 = gp.ARM_DOF, gp.WRIST_FIXED          # the real arm: 3-DOF, gripper fixed on the forearm
     for (x, y, z, phi) in [(0.25, 0.0, 0.08, -0.92), (0.25, 0.04, 0.18, -0.92), (0.03, 0.18, 0.108, -1.1), (0.48, 0.0, 0.04, -0.92),
                            (0.12, 0.0, 0.08, -0.92), (0.30, -0.05, 0.19, -0.92)]:
         req = types.SimpleNamespace(x=x, y=y, z=z, phi=phi)
@@ -283,3 +284,26 @@ def test_pose_history_interpolates_and_drops():
     assert h.at(13.5)[0] == h.at(13.0)[0]                                        # newer than the history: nearest
     assert h.at(10.5) is None                                                    # older than the 2 s span: dropped
     assert h.at(11.05) is not None
+
+
+# ---------------------------------------------------------------- 3-DOF arm (real rover: waist, shoulder, elbow + gripper servo)
+@pytest.mark.parametrize('xyz', [(0.30, 0.0, 0.04), (0.25, 0.08, 0.15), (0.02, 0.19, 0.108), (0.20, -0.10, 0.20)])
+def test_3dof_ik_reaches_the_position_with_the_wrist_fixed(xyz):
+    q = gp.ik_solve(*xyz, phi=-1.1, dof=3)
+    assert q is not None and q[3] == gp.WRIST_FIXED
+    r, z = gp.arm_planar(q)[-1]
+    assert math.hypot(r - math.hypot(xyz[0], xyz[1]), z - xyz[2]) < 1e-9
+    assert math.atan2(xyz[1], xyz[0]) == pytest.approx(q[0], abs=1e-12)
+
+
+def test_3dof_phi_picks_the_closer_elbow_solution():
+    a = gp.ik_solve(0.22, 0.0, 0.10, phi=-1.5, dof=3)
+    b = gp.ik_solve(0.22, 0.0, 0.10, phi=0.3, dof=3)
+    assert a is not None and b is not None
+    assert gp.grasp_pitch(a) <= gp.grasp_pitch(b)
+
+
+def test_3dof_place_on_the_deck_is_reachable():
+    for name in ('hold_pre', 'place', 'retreat'):
+        assert gp.ik_solve(*gp.reach_poses((0.27, 0.0, 0.04))[name]) is not None, name
+    assert gp.holding_on_deck(gp.HOLDING_AREA['x'], gp.HOLDING_AREA['y'])

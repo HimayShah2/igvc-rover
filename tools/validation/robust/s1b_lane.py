@@ -67,7 +67,7 @@ def run_variant(vname, spec, log_dir):
         lane_p, extra = ['lane_enabled:=true', 'lane_topic:=/lane_offset_v2'], [('igvc_perception', 'lane_estimator_node')]
     else:
         lane_p, extra = ['lane_enabled:=%s' % ('false' if os.environ.get('S1B_NOLANE') else os.environ.get('S1B_LANE', 'true'))], []
-    sim = Sim(stack=True, log_dir=log_dir, world_file=world, node_params={'local_planner_node': lane_p}, extra_nodes=extra); rclpy.init(); out = []
+    sim = Sim(stack=True, log_dir=log_dir, world_file=world, node_params={'local_planner_node': lane_p}, extra_nodes=extra, skip=() if extra else ('lane_estimator_node',)); rclpy.init(); out = []
     try:
         sim.start(); time.sleep(4); n = Rc(sim.gt, world=world); n.spin_for(2)
         for leg, (a, b, lim) in LEGS.items():

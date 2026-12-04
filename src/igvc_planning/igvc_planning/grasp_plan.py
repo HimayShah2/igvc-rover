@@ -28,16 +28,20 @@ LINKS = (geo('arm_upper_arm_length', 0.15), geo('arm_forearm_length', 0.14), geo
 H0 = round(geo('arm_waist_z', 0.04) + geo('arm_shoulder_z', 0.08), 9)   # shoulder above arm_base_link (0.12)
 JOINT_MIN = (geo('arm_waist_min', -1.57), geo('arm_shoulder_min', -0.78), geo('arm_elbow_min', -2.09), geo('arm_wrist_min', -1.57))
 JOINT_MAX = (geo('arm_waist_max', 1.57), geo('arm_shoulder_max', 1.57), geo('arm_elbow_max', 0.52), geo('arm_wrist_max', 1.57))
-SERVO_LIMIT_NM = geo('servo_effort_nm', 1.10)   # MG996R, same number as the URDF joint effort
+SERVO_LIMIT_NM = geo('servo_effort_nm', 1.52)   # RKI-1248 at 6 V, same number as the URDF joint effort
 G = 9.81
 DECK_HALF_WIDTH = geo('chassis_width', 0.45) / 2      # 0.225
 DECK_FRONT_X = geo('chassis_length', 0.75) / 2        # 0.375
+ARM_DOF = int(geo('arm_dof', 3))                  # 3 = real arm: waist, shoulder, elbow (+ gripper servo); 4 = old model with a wrist
+WRIST_FIXED = geo('arm_wrist_fixed', -1.0472)        # rad: fixed gripper angle on the forearm end (3-DOF), ASSUMED
 STOW = tuple(math.radians(a) for a in geo('arm_stow_deg', [0.0, 75.0, -110.0, 35.0]))   # arm_manipulator_node POSTURE_HOME
+if ARM_DOF == 3:
+    STOW = STOW[:3] + (WRIST_FIXED,)             # no wrist servo: the wrist slot always carries the fixed mount angle
 
 # ASSUMED holding area, arm_base_link frame (x forward, y left, z up; z = 0 is the deck top). The payload centre goes here.
 # x >= 0 is forced by the waist limit. y = 0.16 is the largest r the elbow limit allows at this pitch, with a few cm to the deck edge
 # (the closing fingers push the payload about 3 cm outward along the arm, measured in simulation).
-HOLDING_AREA = {'x': geo('holding_x', 0.03), 'y': geo('holding_y', 0.16), 'phi': geo('holding_phi', -1.4),
+HOLDING_AREA = {'x': geo('holding_x', 0.02), 'y': geo('holding_y', 0.19), 'phi': geo('holding_phi', -1.4),
                 'clear_m': geo('holding_clear_m', 0.008), 'radius_m': geo('payload_radius', 0.035), 'height_m': geo('payload_height', 0.12)}
 
 
@@ -171,10 +175,38 @@ def approach_command(target_arm_xy, want_x, v_max=0.12, v_min=0.03, w_max=0.25, 
 
 
 # ------------------------------------------------------------------------------------------------- arm model
-def ik_solve(x, y, z, phi, links=LINKS, h0=H0, jmin=JOINT_MIN, jmax=JOINT_MAX):
-    """Closed form of arm_ik_solver_node (same equations). Returns [q1..q4] or None (unreachable / outside the joint limits)."""
+def ik_solve(x, y, z, phi, links=LINKS, h0=H0, jmin=JOINT_MIN, jmax=JOINT_MAX, dof=None, wrist_fixed=None):
+    """Closed form of arm_ik_solver_node (same equations). Returns [q1..q4] or None (unreachable / outside the joint limits).
+
+    dof 4: the old wrist model, the grasp centre reaches (x, y, z) at pitch phi.
+    dof 3 (the real arm): no wrist servo, the gripper is fixed at wrist_fixed on the forearm, so the forearm + gripper is ONE rigid
+    link from the elbow to the grasp centre. Only the position (x, y, z) is solved; of the two elbow solutions inside the joint
+    limits the one whose resulting pitch (q2 + q3 + wrist_fixed) is closest to `phi` is returned (phi is a preference). q4 =
+    wrist_fixed."""
+    dof = ARM_DOF if dof is None else dof
     l1, l2, l3 = links
     q1 = math.atan2(y, x)
+    if dof == 3:
+        w0 = WRIST_FIXED if wrist_fixed is None else wrist_fixed
+        ex, ey = l2 + l3 * math.cos(w0), l3 * math.sin(w0)         # elbow -> grasp centre in the forearm frame
+        le, de = math.hypot(ex, ey), math.atan2(ey, ex)
+        r, zz = math.hypot(x, y), z - h0
+        d = (r * r + zz * zz - l1 * l1 - le * le) / (2.0 * l1 * le)
+        if abs(d) > 1.0:
+            return None
+        best = None
+        for sgn in (-1.0, 1.0):                                    # elbow down first (the old convention), then elbow up
+            s3 = sgn * math.sqrt(max(0.0, 1.0 - d * d))
+            q3v = math.atan2(s3, d)                                # angle of the virtual elbow -> grasp link
+            q2 = math.atan2(zz, r) - math.atan2(le * s3, l1 + le * d)
+            q3 = q3v - de
+            q = [math.atan2(math.sin(v), math.cos(v)) for v in (q1, q2, q3)] + [w0]
+            if any(not (jmin[i] - 1e-3 <= q[i] <= jmax[i] + 1e-3) for i in range(3)):
+                continue
+            err = abs(math.atan2(math.sin(q[1] + q[2] + w0 - phi), math.cos(q[1] + q[2] + w0 - phi)))
+            if best is None or err < best[0]:
+                best = (err, q)
+        return None if best is None else best[1]
     rw = math.hypot(x, y) - l3 * math.cos(phi)
     zw = (z - h0) - l3 * math.sin(phi)
     d = (rw * rw + zw * zw - l1 * l1 - l2 * l2) / (2.0 * l1 * l2)
@@ -188,6 +220,11 @@ def ik_solve(x, y, z, phi, links=LINKS, h0=H0, jmin=JOINT_MIN, jmax=JOINT_MAX):
     if any(not (jmin[i] - 1e-3 <= q[i] <= jmax[i] + 1e-3) for i in range(4)):
         return None
     return q
+
+
+def grasp_pitch(q):
+    """Gripper pitch (rad, + = up) of joint vector q: shoulder + elbow + wrist slot (the fixed mount angle on the 3-DOF arm)."""
+    return q[1] + q[2] + q[3]
 
 
 def arm_planar(q, links=LINKS, h0=H0):

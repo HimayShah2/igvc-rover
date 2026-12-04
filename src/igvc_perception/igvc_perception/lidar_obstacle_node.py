@@ -1,6 +1,7 @@
 import math
 import numpy as np
 import rclpy
+from igvc_description.geometry import lidar_self_mask
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rcl_interfaces.msg import SetParametersResult
@@ -106,10 +107,8 @@ class LidarObstacleNode(Node):
            cannot move up out of the scan plane, filter out returns from the arm/gripper
            inside its azimuth shadow so it does not create phantom obstacles.
         """
-        # Rover chassis body footprint relative to front-mounted lidar_link (x=0.28m from base_link)
-        # Chassis spans from -0.76m (rear) to +0.10m (front face from lidar) in lidar_link frame
-        # Half-width 0.37m in y: use 0.35 to avoid eating nearby obstacles at side
-        if -0.76 < x < 0.10 and abs(y) < 0.35:
+        # The rover itself (wheels, rocker/bogie rods, chassis): any return inside the footprint (robot_geometry.yaml)
+        if lidar_self_mask(x, y):
             return True
 
         # Arm / gripper occlusion sector ONLY when arm is tilted forward into scan plane

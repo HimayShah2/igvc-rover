@@ -210,7 +210,7 @@ ENVS += [
      dict(add=S0A_SLALOM + L4_CHICANE3 + L7_CONES, moves={'cone_1': (3.5, -0.35)}, dyn2=MV_BEND, dyn=dict(y0=-1.2, y1=2.0), lanes=M_OTHER, qr='BRANCH_RIGHT', lamp=10.0, **P)),
 ]
 
-# Estimator speed source per env (optional cfg field 'speed_source': encoders (default) | flow | fused). 'flow' also starts the simulated optical-flow sensor
+# Estimator speed source per env (optional cfg field 'speed_source': flow (default) | fused). There are no wheel encoders; the simulated optical-flow sensor is always on
 # (harness: IGVC_TEST_SPEED_SOURCE). About one env in five runs on flow, two more on fused, across the levels and lane styles. An IGVC_TEST_SPEED_SOURCE
 # already set in the shell is kept for envs without the field.
 SPEED_SOURCE = {'e02': 'flow', 'e07': 'flow', 'e12': 'flow', 'e17': 'flow', 'e22': 'flow', 'e27': 'flow', 'e32': 'flow', 'e04': 'fused', 'e29': 'fused'}

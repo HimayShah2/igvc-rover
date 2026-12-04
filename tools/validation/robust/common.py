@@ -111,6 +111,47 @@ def clearance(rover_xy_yaw, obstacles, extra_circles=(), z=None):
     return best, who
 
 
+ARM_PT_R = 0.04          # m: arm link / gripper thickness used for the arm contact check
+ARM_SKIP = ('payload_pedestal',)   # the pick touches its own payload by design
+
+
+def arm_clearance(rover_xy_yaw, obstacles, joints):
+    """Smallest gap (m) between the ARM (elbow, wrist, grasp centre, finger tips) and any obstacle whose height range the arm point
+    reaches. The footprint rectangle in clearance() covers wheels, chassis and mounts; the arm can leave it (fingers about 0.05 m
+    in front of the footprint when stowed, much more while reaching). joints: sensor_msgs/JointState. -> (gap, name)."""
+    if joints is None:
+        return 1e9, None
+    try:
+        from igvc_perception.arm_view import arm_points_base
+        q = dict(zip(joints.name, joints.position))
+        q4 = [q['arm_joint_1'], q['arm_joint_2'], q['arm_joint_3'], q['arm_joint_4']]
+    except Exception:
+        return 1e9, None
+    pts = arm_points_base(q4)               # base, shoulder, elbow, wrist, grasp centre (base_link frame)
+    gx, gy, gz = pts[-1]; wx_, wy_, wz_ = pts[-2]
+    d = math.sqrt(max((gx - wx_) ** 2 + (gy - wy_) ** 2 + (gz - wz_) ** 2, 1e-12))
+    tip = (gx + (gx - wx_) / d * 0.07, gy + (gy - wy_) / d * 0.07, gz + (gz - wz_) / d * 0.07)   # finger tips beyond the grasp centre
+    x, y, yaw = rover_xy_yaw
+    c, s = math.cos(yaw), math.sin(yaw)
+    best, who = 1e9, None
+    for (bx, by, bz) in (pts[2], pts[3], pts[4], tip):
+        px, py = x + c * bx - s * by, y + s * bx + c * by
+        for o in obstacles:
+            if o['name'] in ARM_SKIP or abs(o['x'] - px) > 3 or abs(o['y'] - py) > 3:
+                continue
+            if o['zhi'] < bz - ARM_PT_R or o['zlo'] > bz + ARM_PT_R:
+                continue
+            if o['kind'] == 'circle':
+                g = max(0.0, math.hypot(px - o['x'], py - o['y']) - o['r'])
+            else:
+                cc, ss = math.cos(o['yaw']), math.sin(o['yaw'])
+                lx = (px - o['x']) * cc + (py - o['y']) * ss; ly = -(px - o['x']) * ss + (py - o['y']) * cc
+                g = math.hypot(max(abs(lx) - o['hx'], 0.0), max(abs(ly) - o['hy'], 0.0))
+            g = max(0.0, g - ARM_PT_R)
+            if g < best: best, who = g, o['name']
+    return best, who
+
+
 def rpy_of(q):
     sinr = 2 * (q.w * q.x + q.y * q.z); cosr = 1 - 2 * (q.x * q.x + q.y * q.y)
     sinp = max(-1.0, min(1.0, 2 * (q.w * q.y - q.z * q.x)))

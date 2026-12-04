@@ -24,11 +24,7 @@ BANNER = r"""
 MENU = """
 Select an Interactive Tuning Tool:
 
-  [1] Motor Velocity PID & Speed Step-Response Tuner
-      - Live Kp, Ki, Kd keyboard tuning (+/- increments)
-      - Measured speed & 6-wheel encoder deltas (50 Hz)
-      - Real-time ASCII velocity response gauge & overshoot diagnostics
-      - Save tuned gains to YAML
+  [1] (removed 2026-12-03: the motor PID tuner needed wheel encoders; the rover has none)
 
   [2] 4-DOF Manipulator Joint Jogger & Gripper Calibrator
       - Individual joint keyboard jogger (Waist, Shoulder, Elbow, Wrist)
@@ -63,8 +59,7 @@ def main():
         choice = input(MENU).strip().lower()
 
         if choice == '1':
-            target = os.path.join(SCRIPT_DIR, 'interactive_pid_tuner.py')
-            subprocess.run([sys.executable, target])
+            input('\nThe motor PID tuner was removed: the rover has no wheel encoders. Press Enter.')
         elif choice == '2':
             target = os.path.join(SCRIPT_DIR, 'interactive_arm_jogger.py')
             subprocess.run([sys.executable, target])

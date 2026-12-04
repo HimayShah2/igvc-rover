@@ -107,8 +107,8 @@ def describe_cfg(e):
         for k, v in lanes.items():
             if k != 'ground':
                 L.append(f'    - {k}: {v}')
-    L.append(f'- estimator speed source: {cfg.get("speed_source", "encoders")}')
-    feats['speed_source=' + cfg.get('speed_source', 'encoders')] = 1
+    L.append(f'- estimator speed source: {cfg.get("speed_source", "flow")}')
+    feats['speed_source=' + cfg.get('speed_source', 'flow')] = 1
     qr = cfg.get('qr', 'BRANCH_LEFT')
     L.append(f'- QR: {qr!r}   speed sign: {cfg.get("speed", 20)}   lamp offset: {cfg.get("lamp", 0.0)} s')
     feats['qr=' + (qr or 'blank')] = 1

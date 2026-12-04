@@ -22,6 +22,7 @@ from sensor_msgs.msg import LaserScan
 from geometry_msgs.msg import PoseStamped, TransformStamped, Quaternion, Point
 from nav_msgs.msg import OccupancyGrid, MapMetaData, Path
 import tf2_ros
+from igvc_description.geometry import lidar_self_mask
 
 
 def quaternion_to_yaw(q: Quaternion) -> float:
@@ -209,6 +210,8 @@ class OccupancyGridMappingNode(Node):
         angles = msg.angle_min + np.arange(len(ranges)) * msg.angle_increment
 
         valid_mask = (ranges >= max(0.12, msg.range_min)) & (ranges <= min(12.0, msg.range_max)) & ~np.isnan(ranges)
+        rr_ = np.where(np.isfinite(ranges), ranges, 0.0)
+        valid_mask &= ~lidar_self_mask(rr_ * np.cos(angles), rr_ * np.sin(angles))   # the rover's own wheels / rods
         valid_ranges = ranges[valid_mask]
         valid_angles = angles[valid_mask]
 
