@@ -17,7 +17,7 @@ except ImportError:  # geometry yaml package not installed: keep the built-in de
 class ArmManipulatorNode(Node):
     """
     IGVC Rover Manipulator Coordinator Node.
-    Coordinates 4-DOF serial arm (waist, shoulder, elbow, wrist + gripper).
+    Coordinates the serial arm: 3-DOF on the real rover (waist, shoulder, elbow + gripper servo; the wrist slot = fixed mount angle).
     - Subscribes to /arm_feedback to track actual servo joint positions and grip current.
     - Uses /solve_ik client to calculate target joint configurations.
     - Implements automated pick-and-place state sequences for the Robofest payload challenge.
@@ -28,6 +28,10 @@ class ArmManipulatorNode(Node):
     # zero = arm pointing forward. [joint_1 waist yaw, joint_2 shoulder, joint_3 elbow, joint_4 wrist]
     # Stow pose from COMPLETE_SYSTEM_GUIDE 8.2: q = (0, 75 deg, -110 deg, 35 deg)
     POSTURE_HOME = [math.radians(a) for a in geo('arm_stow_deg', [0.0, 75.0, -110.0, 35.0])]   # robot_geometry.yaml
+    ARM_DOF = int(geo('arm_dof', 3))               # 3 = real arm: no wrist servo, the gripper is fixed at arm_wrist_fixed on the forearm
+    WRIST_FIXED = geo('arm_wrist_fixed', -1.0472)
+    if ARM_DOF == 3:
+        POSTURE_HOME[3] = WRIST_FIXED
     # URDF joint limits (rad) for [j1, j2, j3, j4]
     JOINT_MIN = [geo('arm_waist_min', -1.57), geo('arm_shoulder_min', -0.78), geo('arm_elbow_min', -2.09), geo('arm_wrist_min', -1.57)]
     JOINT_MAX = [geo('arm_waist_max', 1.57), geo('arm_shoulder_max', 1.57), geo('arm_elbow_max', 0.52), geo('arm_wrist_max', 1.57)]
@@ -191,7 +195,10 @@ class ArmManipulatorNode(Node):
 
     def send_command(self, joint_angles, gripper_close: bool):
         cmd = ArmCommand()
-        cmd.joint_angles = [float(a) for a in joint_angles]
+        q = [float(a) for a in joint_angles]
+        if self.ARM_DOF == 3:
+            q[3] = float(self.WRIST_FIXED)         # no wrist servo: the slot always carries the fixed mount angle
+        cmd.joint_angles = q
         cmd.gripper_close = bool(gripper_close)
         self.cmd_pub.publish(cmd)
 

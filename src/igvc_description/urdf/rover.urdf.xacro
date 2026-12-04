@@ -386,7 +386,7 @@
     <limit lower="${geo['arm_wrist_min']}" upper="${geo['arm_wrist_max']}" effort="${servo_effort_nm}" velocity="1.0"/>
   </joint>
 
-  <!-- 3-FINGER ARTICULATED GRIPPER (MG996R Servo-Driven, 120 deg spacing) -->
+  <!-- 3-FINGER ARTICULATED GRIPPER (RKI-1248 Servo-Driven, 120 deg spacing) -->
   <xacro:macro name="gripper_finger" params="idx yaw_angle">
     <link name="gripper_finger_${idx}_link">
       <visual>
@@ -437,7 +437,7 @@
       <ray>
         <scan>
           <horizontal>
-            <samples>160</samples>
+            <samples>178</samples>  <!-- 0.9 deg: 80 % of the RPLIDAR C1M1-R2 0.72 deg (5 kHz at 10 Hz, 500 points per turn) -->
             <resolution>1</resolution>
             <min_angle>-1.39626</min_angle>
             <max_angle>1.39626</max_angle>
@@ -487,7 +487,7 @@
       <visualize>false</visualize>
       <topic>camera/image_raw</topic>
       <camera>
-        <!-- 102 deg diagonal FOV for Raspberry Pi Camera Module 3 Wide -->
+        <!-- horizontal FOV and image size come from robot_geometry.yaml -->
         <horizontal_fov>${geo['camera_hfov']}</horizontal_fov>
         <image>
           <width>${geo['camera_width_px']}</width>
@@ -523,8 +523,9 @@
       <tf_topic>model/igvc_rover/tf</tf_topic>
       <frame_id>odom</frame_id>
       <child_frame_id>base_footprint</child_frame_id>
-      <max_linear_acceleration>1.5</max_linear_acceleration>
-      <max_angular_acceleration>2.0</max_angular_acceleration>
+      <!-- 2026-12-03 user: faster response. SIM value; the real RMCS-5030 + BTS7960 acceleration is not measured yet -->
+      <max_linear_acceleration>2.5</max_linear_acceleration>
+      <max_angular_acceleration>3.0</max_angular_acceleration>
       <!-- RMCS-5030: 60 RPM x r 0.10 m = 0.628 m/s per side; in-place spin ceiling = 2 x 0.628 / 0.653 = 1.92 rad/s -->
       <max_linear_velocity>0.63</max_linear_velocity>
       <min_linear_velocity>-0.63</min_linear_velocity>

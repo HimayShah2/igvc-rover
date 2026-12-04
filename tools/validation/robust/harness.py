@@ -17,6 +17,9 @@ STACK = [
     ('igvc_perception', 'lidar_obstacle_node'), ('igvc_perception', 'dynamic_obstacle_node'),
     ('igvc_perception', 'camera_node'), ('igvc_planning', 'local_planner_node'),
     ('igvc_control', 'arm_ik_solver_node'), ('igvc_control', 'arm_manipulator_node'),
+    # the rover always runs the camera lane estimator (simulation.launch.py too): without it the planner has no lane edge and
+    # drives over the tape (2026-12-03). A lane-cue-OFF baseline passes skip=('lane_estimator_node',).
+    ('igvc_perception', 'lane_estimator_node'),
 ]
 
 
@@ -58,13 +61,13 @@ class GroundTruth:
 
 class Sim:
     def __init__(self, stack=True, log_dir=None, extra_env=None, world_file=None, node_params=None, extra_nodes=(), skip=()):
-        self.extra_nodes = list(extra_nodes)
+        self.extra_nodes = [q for q in extra_nodes if q not in STACK]      # already in the stack: start once
         self.skip = set(skip)               # executables of STACK that must not start (a test that drives /cmd_vel itself skips local_planner_node)
         self.node_params = {k: list(v) for k, v in (node_params or {}).items()}
         # the harness reseeds the estimator after every teleport (checkpoint_id 99), which the estimator only accepts in test_mode
         self.node_params.setdefault('pose_estimator_node', []).append('test_mode:=true')
-        # IGVC_TEST_SPEED_SOURCE=flow|fused|encoders switches the estimator's speed source for any suite; 'flow' also starts the
-        # simulated optical-flow sensor (simulation.launch.py reads IGVC_SIM_FLOW). Unset = the default (encoders).
+        # IGVC_TEST_SPEED_SOURCE=flow|fused switches the estimator's speed source for any suite. Unset = the default (flow).
+        # There are no wheel encoders (2026-12-03).
         ss = os.environ.get('IGVC_TEST_SPEED_SOURCE')
         if ss:
             self.node_params['pose_estimator_node'].append(f'speed_source:={ss}')
@@ -76,8 +79,7 @@ class Sim:
         self.env.update({'ROS_DOMAIN_ID': DOMAIN, 'GZ_PARTITION': PARTITION, 'LIBGL_ALWAYS_SOFTWARE': '1',
                          'GALLIUM_DRIVER': 'llvmpipe', 'MESA_GL_VERSION_OVERRIDE': '3.3'})
         self.env['IGVC_ROBUST_TAG'] = TAG
-        # The downward flow sensor (MTF-02P) is part of the rover in every speed mode: in encoder mode its /vo_speed is the
-        # stall-guard evidence (wheel spin / slide-back at a curb, S9 e00 2026-12-02: 16 m drift without it). IGVC_SIM_FLOW=0 turns it off.
+        # The downward flow sensor (MTF-02P) gives the pose its ground speed (speed_source 'flow'). IGVC_SIM_FLOW=0 turns it off.
         self.env['IGVC_SIM_FLOW'] = os.environ.get('IGVC_SIM_FLOW', '1')
         self.env.update(extra_env or {})
         os.environ['GZ_PARTITION'] = PARTITION

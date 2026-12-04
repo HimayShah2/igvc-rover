@@ -15,7 +15,6 @@ def generate_launch_description():
         output='screen',
         parameters=[{
             'wheel_radius': 0.10,
-            'encoder_cpr': 39524,
             'publish_rate': 50.0,
             'odom_frame': 'odom',
             'base_frame': 'base_link'

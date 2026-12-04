@@ -1,15 +1,15 @@
 import math
 from collections import deque
 import rclpy
+from igvc_description.geometry import lidar_self_mask
 import numpy as np
 from geometry_msgs.msg import PoseStamped
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import LaserScan, Imu
-import yaml
 import os
 from ament_index_python.packages import get_package_share_directory
-from igvc_msgs.msg import QRDetection, CheckpointCorrection, SlipRatio
+from igvc_msgs.msg import CheckpointCorrection, SlipRatio
 from igvc_localization import scan_match
 
 try:
@@ -18,7 +18,7 @@ except ImportError:  # geometry yaml package not installed: keep the built-in de
     def geo(name, default, logger=None):
         return default
 
-SCAN_FIX_ID = 200        # checkpoint_id of a LiDAR landmark fix (QR checkpoints use their map ids, tests use 99)
+SCAN_FIX_ID = 200        # checkpoint_id of a LiDAR landmark fix (tests use 99)
 
 
 def slip_is_bad(ratio, traction_loss, ratio_limit):
@@ -34,49 +34,24 @@ def slip_blocks_correction(last_bad_t, now, hold_s):
 
 class CheckpointCorrectionNode(Node):
     """
-    Subscribes to /qr_detection.
-    Looks up decoded QR tag_id in the known checkpoint_map.yaml.
-    Emits /checkpoint_correction to reset the pose estimator x, y ground truth.
+    LiDAR landmark position fix (scan_match.py): publishes /checkpoint_correction (x, y only; heading stays the IMU yaw).
+    QR codes are NOT used for pose correction (2026-12-03): the course has at most one or two QR boards, and they only
+    select the route (task_state_machine_node.qr_cb).
     """
 
     def __init__(self):
         super().__init__('checkpoint_correction_node')
 
-        self.declare_parameter('checkpoint_file', '')
-        # The map stores where the ROVER stands when it scans the tag. A QR can decode from several metres away, so a
-        # blind reset would teleport the estimate ahead of the true position. Accept only when the current estimate
-        # is already within this gate of the checkpoint (it then only removes drift).
-        self.declare_parameter('max_gate_m', 0.5)
-        self.gate = float(self.get_parameter('max_gate_m').value)
+        self.declare_parameter('checkpoint_file', '')        # unused since the QR pose correction was removed; kept so old launch files still start
         self.declare_parameter('slip_block_ratio', 0.25)     # /slip_ratio at or above this (or traction_loss) = slipping / stalled
         self.declare_parameter('slip_hold_s', 3.0)           # refuse corrections for this long after the last bad slip sample
         self.slip_limit = float(self.get_parameter('slip_block_ratio').value)
         self.slip_hold = float(self.get_parameter('slip_hold_s').value)
         self.last_slip_bad_t = None
         self.pose = None
-        cp_file = self.get_parameter('checkpoint_file').value
-
-        if not cp_file:
-            try:
-                pkg_dir = get_package_share_directory('igvc_bringup')
-                cp_file = os.path.join(pkg_dir, 'config', 'checkpoint_map.yaml')
-            except Exception:
-                cp_file = '/home/himayspc/igvc-rover-master/src/igvc_bringup/config/checkpoint_map.yaml'
-
-        self.checkpoints = {}
-        if os.path.exists(cp_file):
-            with open(cp_file, 'r') as f:
-                data = yaml.safe_load(f)
-                self.checkpoints = data.get('checkpoints', {})
-            self.get_logger().info(f'Loaded {len(self.checkpoints)} checkpoints from {cp_file}')
-        else:
-            self.get_logger().warn(f'Checkpoint file {cp_file} not found!')
-
-        self.qr_sub = self.create_subscription(QRDetection, '/qr_detection', self.qr_callback, 10)
         self.create_subscription(PoseStamped, '/pose', self.pose_cb, 10)
         self.create_subscription(SlipRatio, '/slip_ratio', self.slip_cb, 10)
         self.corr_pub = self.create_publisher(CheckpointCorrection, '/checkpoint_correction', 10)
-        self.last_corrected_id = None
 
         # LiDAR fix against static landmarks (scan_match.py): x, y only, heading stays the IMU yaw
         self.declare_parameter('scan_match_enabled', True)
@@ -92,7 +67,8 @@ class CheckpointCorrectionNode(Node):
         self.declare_parameter('scan_match_pole_min_inliers', 6)
         self.declare_parameter('scan_match_pole_min_eig', 1.5)
         self.declare_parameter('scan_match_min_step_m', 0.03)     # smaller offsets are not published
-        self.declare_parameter('scan_match_max_tilt_deg', 4.0)    # scan plane not level (ramp, bridge ends): no fix
+        self.declare_parameter('scan_match_max_tilt_deg', 2.5)    # scan plane not level (ramp, bridge ends): no fix (was 4: the plane meets the floor at ~2 m)
+        self.declare_parameter('scan_match_max_gyro', 0.3)        # rad/s: turning faster skews the ~0.1 s scan sweep: no fix (audit L2)
         gp = lambda n: self.get_parameter(n).value  # noqa: E731
         self.sm_on = bool(gp('scan_match_enabled'))
         self.sm_period, self.sm_gain = float(gp('scan_match_period_s')), float(gp('scan_match_gain'))
@@ -104,6 +80,8 @@ class CheckpointCorrectionNode(Node):
                           pole_min_eig=float(gp('scan_match_pole_min_eig')))
         self.sm_min_step, self.sm_max_tilt = float(gp('scan_match_min_step_m')), math.radians(float(gp('scan_match_max_tilt_deg')))
         self.lidar_x = geo('lidar_x', 0.425)
+        self.lidar_h = geo('wheel_radius', 0.10) + 0.05    # scan plane height above the floor (as local_planner_node)
+        self.gz = 0.0
         self.pose_hist = deque(maxlen=100)       # (t, x, y, yaw) from /pose, 2 s at 50 Hz
         self.tilt = 0.0
         self.sm_last_t = -1e9
@@ -136,6 +114,7 @@ class CheckpointCorrectionNode(Node):
         roll = math.atan2(2.0 * (q.w * q.x + q.y * q.z), 1.0 - 2.0 * (q.x * q.x + q.y * q.y))
         pitch = math.asin(max(-1.0, min(1.0, 2.0 * (q.w * q.y - q.z * q.x))))
         self.tilt = max(abs(roll), abs(pitch))
+        self.gz = float(msg.angular_velocity.z)
 
     def scan_cb(self, msg: LaserScan):
         now = self.get_clock().now().nanoseconds * 1e-9
@@ -146,12 +125,20 @@ class CheckpointCorrectionNode(Node):
         # estimate drifts most, so blocking the fix while slipping kept the error in exactly when it grew (2026-12-03).
         if self.tilt > self.sm_max_tilt:
             return
+        if abs(self.gz) > float(self.get_parameter('scan_match_max_gyro').value):
+            return
         ts = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+        if msg.scan_time > 0.0:
+            ts += 0.5 * msg.scan_time            # the pose in the MIDDLE of the sweep (audit L2)
         t, x, y, yaw = min(self.pose_hist, key=lambda p: abs(p[0] - ts))     # pose at the scan time (the rover moves 6 cm per scan)
         if abs(t - ts) > 0.1:
             return
+        r_max = min(8.0, msg.range_max)
+        if self.tilt > math.radians(1.0):        # a slightly tilted plane meets the floor: returns beyond that are ground, not landmarks (audit L4)
+            r_max = min(r_max, 0.9 * self.lidar_h / math.tan(self.tilt))
         pts = scan_match.scan_to_points(msg.ranges, msg.angle_min, msg.angle_increment, (x, y, yaw), self.lidar_x,
-                                        r_min=max(0.15, msg.range_min), r_max=min(8.0, msg.range_max))
+                                        r_min=max(0.15, msg.range_min), r_max=r_max,
+                                        self_mask=lidar_self_mask)
         sensor = np.array([x + self.lidar_x * math.cos(yaw), y + self.lidar_x * math.sin(yaw)])
         r = scan_match.match(pts, self.segs, self.circ, sensor=sensor, **self.sm_kw)
         if not r['ok']:
@@ -161,7 +148,14 @@ class CheckpointCorrectionNode(Node):
         dx, dy = (float(v) * self.sm_gain for v in r['delta'])
         if math.hypot(dx, dy) < self.sm_min_step:
             return
-        _, xn, yn, _ = self.pose_hist[-1]
+        # The estimate moved on while match() ran (the single-threaded executor could not take /pose meanwhile): the absolute x, y is
+        # the NEWEST pose plus the offset, extrapolated to now with the recent velocity (audit L1 / finding 6, 2026-12-03)
+        tn, xn, yn, _ = self.pose_hist[-1]
+        old = [p for p in self.pose_hist if tn - p[0] <= 0.25]
+        if len(old) >= 2 and tn - old[0][0] > 0.05:
+            vx, vy = (xn - old[0][1]) / (tn - old[0][0]), (yn - old[0][2]) / (tn - old[0][0])
+            lag = max(0.0, min(0.5, self.get_clock().now().nanoseconds * 1e-9 - tn + 0.02))
+            xn, yn = xn + vx * lag, yn + vy * lag
         corr = CheckpointCorrection()
         corr.checkpoint_id = SCAN_FIX_ID
         corr.x, corr.y = float(xn + dx), float(yn + dy)
@@ -173,33 +167,6 @@ class CheckpointCorrectionNode(Node):
     def slip_cb(self, msg: SlipRatio):
         if slip_is_bad(msg.ratio, msg.traction_loss, self.slip_limit):
             self.last_slip_bad_t = self.get_clock().now().nanoseconds * 1e-9
-
-    def qr_callback(self, msg: QRDetection):
-        tag = msg.tag_id.strip()
-        matched_id = None
-        target_coords = None
-
-        for cid, info in self.checkpoints.items():
-            if info.get('tag_id') == tag:
-                matched_id = cid
-                target_coords = (info['x'], info['y'])
-                break
-
-        if matched_id is not None and self.pose is not None:
-            gap = math.hypot(self.pose.x - target_coords[0], self.pose.y - target_coords[1])
-            if gap > self.gate:
-                return   # tag seen from too far away: ignore, do not teleport the estimate
-            now = self.get_clock().now().nanoseconds * 1e-9
-            if slip_blocks_correction(self.last_slip_bad_t, now, self.slip_hold):
-                self.get_logger().warn(f'Correction for Checkpoint {matched_id} ({tag}) refused: wheels slipping or stalled '
-                                       f'{now - self.last_slip_bad_t:.1f} s ago (/slip_ratio); the estimate is not trusted to be near the tag')
-                return
-            corr = CheckpointCorrection()
-            corr.checkpoint_id = int(matched_id)
-            corr.x = float(target_coords[0])
-            corr.y = float(target_coords[1])
-            self.corr_pub.publish(corr)
-            self.get_logger().info(f'Emitted correction for Checkpoint {matched_id} ({tag}) -> x={corr.x}, y={corr.y}')
 
 
 def main(args=None):

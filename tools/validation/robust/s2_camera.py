@@ -3,7 +3,7 @@
 
 Tests live Gazebo camera_node detections across 1-5 m range and +-30 deg angles:
   - Signs: left/right arrows, speed 30 & 50 (dynamically spawned PNG boards), stop
-  - QR: IGVC_CP_01
+  - QR: BRANCH_LEFT (decision signpost)
   - Traffic signal: red -> green -> amber (cycled via TrafficSignalStateMachine)
 """
 
@@ -214,10 +214,10 @@ def main() -> int:
         print("\n== S2 Camera Suite (1-5 m, +-30 deg) (tools/validation/robust/s2_camera.py) ==")
 
         cases = [
-            # QR IGVC_CP_01 across distance & yaw offset (stay clear of cone_1 at 3.2,-0.35 on negative yaw)
-            ("QR CP01 @ 1.4 m, 0 deg", (5.0, 1.0), 1.4, 0.0, ("IGVC_CP_01",)),
-            ("QR CP01 @ 2.2 m, +30 deg", (5.0, 1.0), 2.2, 30.0, ("IGVC_CP_01",)),
-            ("QR CP01 @ 2.0 m, -25 deg", (5.0, 1.0), 2.0, -25.0, ("IGVC_CP_01",)),
+            # Route QR on the decision signpost (BRANCH_LEFT, face 0.05 m in front of the post at x 28.0) across distance & yaw offset; QR is route selection only
+            ("QR route @ 1.4 m, 0 deg", (27.95, 4.1), 1.4, 0.0, ("BRANCH_LEFT",)),
+            ("QR route @ 2.2 m, +30 deg", (27.95, 4.1), 2.2, 30.0, ("BRANCH_LEFT",)),
+            ("QR route @ 2.0 m, -25 deg", (27.95, 4.1), 2.0, -25.0, ("BRANCH_LEFT",)),
             # STOP sign across 1.2 - 4.8 m and +-30 deg
             ("STOP sign @ 1.2 m, 0 deg", (23.96, 1.5), 1.2, 0.0, ("STOP_SIGN",)),
             ("STOP sign @ 3.2 m, +30 deg", (23.96, 1.5), 3.2, 30.0, ("STOP_SIGN",)),

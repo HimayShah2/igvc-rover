@@ -1,22 +1,20 @@
 #!/usr/bin/env python3
-"""Encoder & IMU data-path verification (tools/validation/robust/data_path.py).
+"""E-stop status & IMU data-path verification (tools/validation/robust/data_path.py).
 
-Verifies simulated_mega_bridge (/encoder_state @ 50 Hz, 39,524 CPR) + Gazebo/derived /imu/data (@ 100 Hz):
-  - Publish rates (50 Hz encoder, 100 Hz IMU, plus 100 Hz derived-from-odometry IMU mode)
-  - 39,524 CPR integer quantization and non-drifting phase integration
-  - Non-zero encoder & IMU noise variance during motion
-  - Sign conventions: forward, reverse, spin left (+w), spin right (-w)
-  - E-stop latching on EncoderState.estop and zero tick output
+The rover has NO wheel encoders (2026-12-03). Verifies simulated_mega_bridge /encoder_state (50 Hz, ticks always 0: seq + E-stop only)
+and Gazebo/derived /imu/data (100 Hz):
+  - Publish rates (50 Hz /encoder_state, 100 Hz IMU, plus 100 Hz derived-from-odometry IMU mode)
+  - Ticks always 0, seq increasing; non-zero IMU noise during motion
+  - IMU wz sign: spin left (+w), spin right (-w)
+  - E-stop latching on EncoderState.estop
 """
 
-import math
 import os
 import statistics
 import sys
 import time
 from typing import List
 
-import numpy as np
 import rclpy
 from geometry_msgs.msg import Twist
 from igvc_msgs.msg import EncoderState
@@ -31,7 +29,6 @@ from common import Rc  # noqa: E402
 from harness import Sim, write_result  # noqa: E402
 
 RES_DIR = os.environ.get("ROBUST_RESULTS", os.path.join(HERE, "results"))
-TICKS_PER_METER = 39524.0 / (2.0 * math.pi * 0.10)
 
 
 def _setup_sim():
@@ -133,7 +130,7 @@ def main() -> int:
             checks.append(dict(case=name, passed=bool(ok), detail=detail))
             print(f"  [{'PASS' if ok else 'FAIL'}] {name:<32} | {detail}", flush=True)
 
-        print("\n== Encoder / IMU Data-Path Suite (tools/validation/robust/data_path.py) ==")
+        print("\n== E-stop status / IMU Data-Path Suite (tools/validation/robust/data_path.py) ==")
 
         # 1. Rate checks (nominal 50 Hz /encoder_state, 100 Hz /imu/data, ~100 Hz derived IMU in sim time)
         p.clear_streams()
@@ -144,47 +141,25 @@ def main() -> int:
         chk("Rate: /imu/data (~100 Hz)", 75.0 <= imu_hz <= 125.0, f"{imu_hz:.1f} sim-Hz ({len(p.imu_msgs)} msgs)")
         chk("Derived IMU publisher active", len(p.derived_imu_msgs) >= 100, f"{len(p.derived_imu_msgs)} msgs in 2.5 sim-s")
 
-        # 2. Forward drive: quantization, CPR scale, inter-wheel noise & positive signs
+        # 2. No wheel encoders (2026-12-03): /encoder_state carries seq + E-stop only, ticks always 0. IMU noise and wz signs.
         p.teleport(-6.0, -8.5, 0.0, sync=False)
         p.spin_for(0.5)
-        gt0 = p.rover()
         _drive_sample(p, 0.50, 0.0, 3.0)
-        gt1 = p.rover()
-        gt_dist = math.hypot(gt1[0] - gt0[0], gt1[1] - gt0[1])
-        enc_dist = sum(sum(int(t) for t in m.ticks) / 6.0 for m in p.enc_msgs) / TICKS_PER_METER
-        all_ints = bool(p.enc_msgs) and all(
-            np.issubdtype(np.asarray(m.ticks).dtype, np.integer) and len(m.ticks) == 6
-            for m in p.enc_msgs
-        )
-        left_spreads = [max(m.ticks[:3]) - min(m.ticks[:3]) for m in p.enc_msgs if abs(sum(m.ticks[:3])) > 30]
+        zero_ticks = bool(p.enc_msgs) and all(t == 0 for m in p.enc_msgs for t in m.ticks)
+        seqs = [m.seq for m in p.enc_msgs]
+        seq_ok = len(seqs) > 2 and all(b2 > a2 for a2, b2 in zip(seqs, seqs[1:]))
         imu_ax_std = statistics.pstdev([m.linear_acceleration.x for m in p.imu_msgs]) if len(p.imu_msgs) > 5 else 0.0
-        mean_l = statistics.mean(sum(m.ticks[:3]) / 3.0 for m in p.enc_msgs)
-        mean_r = statistics.mean(sum(m.ticks[3:]) / 3.0 for m in p.enc_msgs)
+        chk("/encoder_state: ticks always 0, seq increasing", zero_ticks and seq_ok, f"zero_ticks={zero_ticks}, seq_ok={seq_ok} ({len(seqs)} msgs)")
+        chk("Noise present on IMU", imu_ax_std > 1e-3, f"imu_ax_std={imu_ax_std:.4f}")
 
-        chk("39,524 CPR scale & int quantization", all_ints and abs(enc_dist - gt_dist) <= 0.12, f"enc={enc_dist:.3f}m vs gt={gt_dist:.3f}m (ints={all_ints})")
-        chk("Noise present on encoders & IMU", (max(left_spreads) > 0 if left_spreads else False) and imu_ax_std > 1e-3, f"max_wheel_spread={max(left_spreads) if left_spreads else 0}, imu_ax_std={imu_ax_std:.4f}")
-        chk("Sign forward (+vx -> L>0, R>0)", mean_l > 5.0 and mean_r > 5.0, f"L_avg={mean_l:.1f}, R_avg={mean_r:.1f} ticks/step")
-
-        # 3. Reverse sign convention
-        p.teleport(-6.0, -8.5, 0.0, sync=False)
-        _drive_sample(p, -0.35, 0.0, 2.0)
-        rev_l = statistics.mean(sum(m.ticks[:3]) / 3.0 for m in p.enc_msgs)
-        rev_r = statistics.mean(sum(m.ticks[3:]) / 3.0 for m in p.enc_msgs)
-        chk("Sign reverse (-vx -> L<0, R<0)", rev_l < -5.0 and rev_r < -5.0, f"L_avg={rev_l:.1f}, R_avg={rev_r:.1f} ticks/step")
-
-        # 4. Spin LEFT (+wz) & Spin RIGHT (-wz) sign conventions on encoders + IMU wz
+        # 3. Spin LEFT (+wz) & Spin RIGHT (-wz) sign conventions on IMU wz
         p.teleport(-6.0, -8.5, 0.0, sync=False)
         _drive_sample(p, 0.0, 0.9, 2.0)
-        sp_l = statistics.mean(sum(m.ticks[:3]) / 3.0 for m in p.enc_msgs)
-        sp_r = statistics.mean(sum(m.ticks[3:]) / 3.0 for m in p.enc_msgs)
         wz_left = statistics.mean(m.angular_velocity.z for m in p.imu_msgs)
-        chk("Sign spin left (+wz -> L<0, R>0, wz>0)", sp_l < -5.0 and sp_r > 5.0 and wz_left > 0.2, f"L={sp_l:.1f}, R={sp_r:.1f}, imu_wz={wz_left:+.2f}")
-
+        chk("Sign spin left (+wz -> imu wz>0)", wz_left > 0.2, f"imu_wz={wz_left:+.2f}")
         _drive_sample(p, 0.0, -0.9, 2.0)
-        sr_l = statistics.mean(sum(m.ticks[:3]) / 3.0 for m in p.enc_msgs)
-        sr_r = statistics.mean(sum(m.ticks[3:]) / 3.0 for m in p.enc_msgs)
         wz_right = statistics.mean(m.angular_velocity.z for m in p.imu_msgs)
-        chk("Sign spin right (-wz -> L>0, R<0, wz<0)", sr_l > 5.0 and sr_r < -5.0 and wz_right < -0.2, f"L={sr_l:.1f}, R={sr_r:.1f}, imu_wz={wz_right:+.2f}")
+        chk("Sign spin right (-wz -> imu wz<0)", wz_right < -0.2, f"imu_wz={wz_right:+.2f}")
 
         # 5. E-stop handling in EncoderState
         p.estop_pub.publish(Bool(data=True))
@@ -193,7 +168,7 @@ def main() -> int:
         p.estop_pub.publish(Bool(data=False))
         p.spin_for(0.4)
         estop_cleared = not p.enc_msgs[-1].estop
-        chk("E-stop latches estop=True & zeros ticks", estop_true and estop_cleared, f"estop_held={estop_true}, cleared={estop_cleared}")
+        chk("E-stop latches estop=True", estop_true and estop_cleared, f"estop_held={estop_true}, cleared={estop_cleared}")
 
         p.destroy_node()
         passed = sum(1 for c in checks if c["passed"])

@@ -6,7 +6,6 @@ Simulates:
 2. Synthetic Sensor Suite:
    - 2D LiDAR Raycaster (360 beams, 12m range, noise model)
    - BNO085 9-DOF IMU (accelerometer, gyroscope, fusion quaternion with noise)
-   - 6x Wheel Encoders (RMCS-5030, 39,524 CPR with slip physics)
    - Front Camera (Color stream with synthetic signs, QR codes, obstacles)
 3. Competition Obstacle Course per document.pdf:
    - 12m x 8m + expanded 50m arena
@@ -44,7 +43,7 @@ from igvc_perception.lidar_obstacle_node import LidarObstacleNode
 from igvc_planning.task_state_machine_node import TaskStateMachineNode, CompetitionState
 from igvc_control.arm_ik_solver_node import ArmIKSolverNode
 from igvc_msgs.msg import (
-    EncoderState, SlipRatio, ObstacleList, Obstacle,
+    SlipRatio, ObstacleList, Obstacle,
     QRDetection, CheckpointCorrection, ArmCommand, ArmFeedback
 )
 from geometry_msgs.msg import Twist, PoseStamped, Quaternion
@@ -67,7 +66,6 @@ class StandaloneSimulator:
         # Physical Parameters (per document.pdf)
         self.wheel_radius = 0.10   # 200 mm diameter
         self.track_width = 0.58    # 580 mm
-        self.encoder_cpr = 39524
 
         # Arena World Geometry
         self.static_obstacles = [
@@ -155,14 +153,8 @@ class StandaloneSimulator:
         imu.orientation = yaw_to_quaternion(self.yaw)
         self.pose_node.imu_callback(imu)
 
-        # 3. Simulate Encoders (RMCS-5030)
-        enc = EncoderState()
-        v_l = self.vx - (self.wz * self.track_width / 2.0)
-        v_r = self.vx + (self.wz * self.track_width / 2.0)
-        dtick_l = int((v_l * self.dt) * (self.encoder_cpr / (2.0 * math.pi * self.wheel_radius)))
-        dtick_r = int((v_r * self.dt) * (self.encoder_cpr / (2.0 * math.pi * self.wheel_radius)))
-        enc.encoder_ticks = [dtick_l, dtick_l, dtick_l, dtick_r, dtick_r, dtick_r]
-        self.pose_node.encoder_callback(enc)
+        # 3. Ground distance (the rover has NO wheel encoders: in the real stack the flow sensor measures it)
+        self.pose_node._advance(self.vx * self.dt)
 
         # 4. Step dynamic obstacle
         self.dynamic_obstacle["y"] += self.dynamic_obstacle["vy"] * self.dt
@@ -339,7 +331,6 @@ class StandaloneSimulator:
         cv2.putText(self.canvas, "SENSORS & ACTUATORS", (830, 285), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (0, 220, 255), 1)
         cv2.putText(self.canvas, f"RPLiDAR 360: Active (10Hz)", (830, 315), cv2.FONT_HERSHEY_SIMPLEX, 0.36, (200, 200, 200), 1)
         cv2.putText(self.canvas, f"BNO085 IMU: 100Hz Stable", (830, 345), cv2.FONT_HERSHEY_SIMPLEX, 0.36, (200, 200, 200), 1)
-        cv2.putText(self.canvas, f"Encoders: 39524 CPR (50Hz)", (830, 375), cv2.FONT_HERSHEY_SIMPLEX, 0.36, (200, 200, 200), 1)
         cv2.putText(self.canvas, f"Slip Ratio: s < 0.05 (Good)", (830, 405), cv2.FONT_HERSHEY_SIMPLEX, 0.36, (80, 255, 80), 1)
 
         cv2.line(self.canvas, (830, 425), (1070, 425), (60, 68, 80), 1)

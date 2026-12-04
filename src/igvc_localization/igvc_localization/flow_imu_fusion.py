@@ -57,6 +57,7 @@ class FlowImuFusion:
         self._hist = []                                 # (t, flow v, _cum_a) of arrived flow samples
         self._repeat, self._last_z = 0, None
         self._run = []                                  # (t, z) of the last 0.6 s of arrived usable flow samples
+        self._agree_since = None                        # start of the current run of IMU-consistent, self-agreeing flow samples
         self.v, self.b = 0.0, 0.0
         self.P = [[0.05, 0.0], [0.0, 0.05]]            # [[Pvv, Pvb], [Pvb, Pbb]]
         self.flow_healthy = True
@@ -170,6 +171,14 @@ class FlowImuFusion:
             r = (self.flow_sigma / max(q, 1e-3)) ** 2
             consistent = self._imu_consistent(t, z)
             self._z_last_ok = consistent              # only an IMU-consistent sample may say 'moving' (audit 2026-12-04)
+            # PX4 EKF2 pattern: flow that keeps failing the innovation gate but agrees with itself and the IMU resets the velocity to the flow.
+            # Without it an unhealthy flow could heal only by agreeing with the model-driven estimate: during a stall it never did (S9 e12: 18 m).
+            # Only a NEAR-ZERO run (a stall) may do this while unhealthy: a sensor frozen at a cruise speed also agrees with itself.
+            if consistent and self._window_full(t) and self._run_agrees() and abs(sum(zz for _, zz in self._run) / len(self._run)) < self.still_flow:
+                if self._agree_since is None:
+                    self._agree_since = t
+            else:
+                self._agree_since = None
             if not consistent:                          # frozen / not following the IMU: strong evidence, no debounce
                 self.flow_healthy = False
             if consistent and self._innovation_ok(z, r):
@@ -181,7 +190,8 @@ class FlowImuFusion:
                 self.flow_healthy = True
                 self._update(z, r)
                 self._last_flow_t = t
-            elif consistent and self.flow_healthy and self._window_full(t) and self._run_agrees():
+            elif consistent and self._window_full(t) and self._run_agrees() and (
+                    self.flow_healthy or (self._agree_since is not None and t - self._agree_since >= self.heal_s)):
                 # A run of consistent flow samples that the gate rejects means the ESTIMATE is wrong, not the flow (the motor model drove it away
                 # while the wheels pushed against an obstacle: stall). Consistent flow wins: re-anchor on it.
                 zr = sum(zz for _, zz in self._run) / len(self._run)
@@ -226,9 +236,9 @@ class FlowImuFusion:
             self._update(self.model.v_model, r_m)       # model at low weight; skipped only while a fresh flow contradicts it
         self.src = 'flow' if fresh else 'model'
         # stand-still update only while no fresh flow says the rover moves (pushed / coasting with a zero command)
-        # Any freshly ARRIVED, IMU-consistent flow sample counts, healthy or not (2026-12-03, S3 'crosses close to start'): a brake right
-        # after a start flagged the flow unhealthy, the zero command then forced v = 0 while the rover was still rolling, every later
-        # flow sample disagreed with that 0 and was rejected, and the flow never healed (75 rejections, 0.5 m along-track error).
+        # Any freshly ARRIVED flow sample counts, healthy or not (2026-12-03, S3 'crosses close to start'): a brake right after a
+        # start flagged the flow unhealthy, the zero command then forced v = 0 while the rover was still rolling, every later flow
+        # sample disagreed with that 0 and was rejected, and the flow never healed (75 rejections, 0.5 m along-track error).
         arrived = self._last_seen_t is not None and t - self._last_seen_t <= self.flow_timeout
         flow_moving = (arrived and self._z_last is not None and getattr(self, '_z_last_ok', False)
                        and abs(self._z_last) > self.still_flow)

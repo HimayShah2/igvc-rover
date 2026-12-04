@@ -21,7 +21,7 @@ def test_payload_on_the_holding_area():
 
 
 def test_arm_at_reset():
-    stow = [0.0, math.radians(75), math.radians(-110), math.radians(35)]
+    stow = list(gc.STOW)          # 3-DOF arm: the wrist slot is the fixed gripper mount angle (robot_geometry.yaml arm_wrist_fixed)
     assert gc.arm_at_reset(stow)
     assert not gc.arm_at_reset([0.0, 0.0, 0.0, 0.0])
     assert not gc.arm_at_reset(None)

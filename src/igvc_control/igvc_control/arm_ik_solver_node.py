@@ -34,23 +34,39 @@ class ArmIKSolverNode(Node):
         self.declare_parameter('link_3', geo('arm_wrist_to_grasp', 0.08))  # Wrist-to-grasp-centre
         self.declare_parameter('waist_height', round(geo('arm_waist_z', 0.04) + geo('arm_shoulder_z', 0.08), 9))  # h0: shoulder height above arm_base_link (0.04 + 0.08 in URDF)
 
+        # 3 = the real arm (waist, shoulder, elbow + gripper servo, no wrist): the gripper is fixed on the forearm at wrist_fixed, so only
+        # the grasp POSITION is solved and the pitch follows (phi in the request is a preference between the two elbow solutions)
+        self.declare_parameter('arm_dof', int(geo('arm_dof', 3)))
+        self.declare_parameter('wrist_fixed', geo('arm_wrist_fixed', -1.0472))
+        self.dof = int(self.get_parameter('arm_dof').value)
+        self.w0 = float(self.get_parameter('wrist_fixed').value)
         self.L1 = self.get_parameter('link_1').value
         self.L2 = self.get_parameter('link_2').value
         self.L3 = self.get_parameter('link_3').value
         self.h0 = self.get_parameter('waist_height').value
         # URDF joint limits (rad): [waist, shoulder, elbow, wrist]
-        self.joint_min = [-1.57, -0.78, -2.09, -1.57]
-        self.joint_max = [1.57, 1.57, 0.52, 1.57]
+        self.joint_min = [geo('arm_waist_min', -1.57), geo('arm_shoulder_min', -0.78), geo('arm_elbow_min', -2.09), geo('arm_wrist_min', -1.57)]
+        self.joint_max = [geo('arm_waist_max', 1.57), geo('arm_shoulder_max', 1.57), geo('arm_elbow_max', 0.52), geo('arm_wrist_max', 1.57)]
 
         self.get_logger().info(
             f'ArmIKSolverNode service ready (L1={self.L1}m, L2={self.L2}m, L3={self.L3}m, h0={self.h0}m).'
         )
+
+    def _solve_3dof(self, x, y, z, phi, response):
+        q, msg = solve_3dof(x, y, z, phi, self.L1, self.L2, self.L3, self.h0, self.w0, self.joint_min, self.joint_max)
+        response.success = q is not None
+        if q is not None:
+            response.joint_angles = [float(v) for v in q]
+        response.message = msg
+        return response
 
     def solve_ik_callback(self, request, response):
         x_t = float(request.x)
         y_t = float(request.y)
         z_t = float(request.z)
         phi_t = float(request.phi)
+        if self.dof == 3:
+            return self._solve_3dof(x_t, y_t, z_t, phi_t, response)
 
         # 1. Waist yaw angle
         theta1 = math.atan2(y_t, x_t)
@@ -117,6 +133,35 @@ class ArmIKSolverNode(Node):
             f'j3={math.degrees(theta3):.1f}°, j4={math.degrees(theta4):.1f}°'
         )
         return response
+
+
+def solve_3dof(x, y, z, phi, L1, L2, L3, h0, w0, jmin, jmax):
+    """3-DOF arm (no wrist servo; gripper fixed at w0 on the forearm): forearm + gripper = one rigid link from the elbow to the grasp
+    centre. Returns (joints [q1, q2, q3, w0], message) or (None, reason). Of the two elbow solutions inside the limits, the one whose
+    pitch q2 + q3 + w0 is closest to phi. Same maths as igvc_planning.grasp_plan.ik_solve(dof=3)."""
+    q1 = math.atan2(y, x)
+    ex, ey = L2 + L3 * math.cos(w0), L3 * math.sin(w0)
+    le, de = math.hypot(ex, ey), math.atan2(ey, ex)
+    r, zz = math.hypot(x, y), z - h0
+    D = (r * r + zz * zz - L1 * L1 - le * le) / (2.0 * L1 * le)
+    if abs(D) > 1.0:
+        return None, f'Target out of reach for the 3-DOF arm (|D|={abs(D):.3f} > 1, reach {L1 + le:.3f} m, asked {math.hypot(r, zz):.3f} m)'
+    best, why = None, 'both elbow solutions outside the joint limits'
+    for sgn in (-1.0, 1.0):
+        s3 = sgn * math.sqrt(max(0.0, 1.0 - D * D))
+        q2 = math.atan2(zz, r) - math.atan2(le * s3, L1 + le * D)
+        q3 = math.atan2(s3, D) - de
+        q = [math.atan2(math.sin(v), math.cos(v)) for v in (q1, q2, q3)] + [w0]
+        if any(not (jmin[i] - 1e-3 <= q[i] <= jmax[i] + 1e-3) for i in range(3)):
+            continue
+        err = abs(math.atan2(math.sin(q[1] + q[2] + w0 - phi), math.cos(q[1] + q[2] + w0 - phi)))
+        if best is None or err < best[0]:
+            best = (err, q)
+    if best is None:
+        return None, why
+    q = best[1]
+    return q, (f'IK solved (3-DOF): j1={math.degrees(q[0]):.1f}°, j2={math.degrees(q[1]):.1f}°, j3={math.degrees(q[2]):.1f}°, '
+               f'fixed gripper {math.degrees(w0):.1f}°, pitch {math.degrees(q[1] + q[2] + w0):.1f}° (asked {math.degrees(phi):.1f}°)')
 
 
 def main(args=None):

@@ -237,3 +237,20 @@ def test_flow_gap_of_three_seconds_no_jump_when_it_returns():
     before = r.log[-1][2]
     r.run(0.5)
     assert max(abs(e - before) for _, _, e in r.log[-25:]) < 0.06
+
+
+def test_stall_after_flow_was_marked_unhealthy_still_recovers():
+    """S9 e12: a bump marked the flow unhealthy, then the rover stalled on the bridge with the command at 0.5 m/s. The unhealthy flow
+    (~0, consistent with the quiet IMU) must re-anchor the estimate (PX4 EKF2 style velocity reset), not leave the motor model in charge."""
+    f = FlowImuFusion()
+    moving = lambda t: 0.5 if 1.0 < t < 6.0 else 0.0
+    cmd = lambda t: 0.5 if t > 1.0 else 0.0
+
+    def flow(t, v, rng):                                    # 5.5-6.5 s: the bump, flow off the IMU -> unhealthy
+        if 5.5 <= t < 6.5:
+            return (1.2 + rng.gauss(0, 0.05), 0.8)
+        return (v + rng.gauss(0, 0.02), 0.8)
+
+    r = Rover(f, lambda t: moving(t), cmd, flow=flow).run(20.0)
+    assert max(abs(e) for t, v, e in r.log if t >= 10.0) < 0.08, [round(e, 3) for t, v, e in r.log[-5:]]
+    assert f.flow_healthy

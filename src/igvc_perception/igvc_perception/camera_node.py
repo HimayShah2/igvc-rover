@@ -104,6 +104,13 @@ ARM_STOWED = tuple(math.radians(a) for a in geo('arm_stow_deg', [0.0, 75.0, -110
 CAMERA_HFOV = geo('camera_hfov', 1.2290)   # rad, used only when camera_focal_length_px is not set
 
 
+def qr_range_bearing(h_px, cx_norm, img_w, focal_px, side_m):
+    """QR code range (m, optical axis) and left offset (m) from its pixel height and centre (cx_norm in [-1, 1], + = right).
+    Pinhole model: range from the code's pixel height, left offset from its pixel column."""
+    fwd = side_m * float(focal_px) / max(float(h_px), 1.0)
+    return fwd, -float(cx_norm) * (img_w / 2.0) * fwd / float(focal_px)
+
+
 def payload_mode(planner_paused):
     return 'ARMED' if planner_paused else 'IDLE'
 
@@ -159,6 +166,8 @@ class CameraPerceptionNode(Node):
         self.declare_parameter('enable_consensus_filter', True)
         self.declare_parameter('consensus_window_size', 5)
         self.declare_parameter('enable_homography_warp', True)
+        self.declare_parameter('qr_code_side_m', 0.221)   # ASSUMED printed QR code side (no quiet zone): sim board texture 324/512 of 0.35 m
+        self.qr_code_side_m = float(self.get_parameter('qr_code_side_m').value)
         self.declare_parameter('camera_focal_length_px', geo('camera_focal_px', 453.4))  # 640px @ hfov=1.2290 rad (78 deg diagonal, ASSUMED)
         # Payload (grasp target). Size and colour are NOT in any rulebook document: sim assumes a 0.12 m tall red cylinder.
         # Hue ranges are OpenCV HSV (H 0-179), flat list [h_lo, h_hi, ...]; red wraps round 0, so it needs two ranges.
@@ -345,7 +354,16 @@ class CameraPerceptionNode(Node):
             proc_gray, width, height, cv_image if self.enable_homography else None
         )
         for tag_str, norm_x, norm_y, bbox_pts in qr_hits:
-            self.publish_detection(msg.header, tag_str, norm_x, norm_y)
+            qx, qy = norm_x, norm_y
+            if bbox_pts is not None:
+                # QR range from the code's pixel HEIGHT (a side view squashes only the width) and bearing from its column:
+                # x forward, y left, metres, camera frame (QRDetection.msg). apriltag_ros-style fixed tag size.
+                pts_h = np.asarray(bbox_pts, dtype=np.float64).reshape(-1, 2)
+                h_px = float(pts_h[:, 1].max() - pts_h[:, 1].min())
+                fx_q = float(self.focal_length) if self.focal_length > 1.0 else (width / 2.0) / math.tan(CAMERA_HFOV / 2.0)
+                if h_px >= 8.0:
+                    qx, qy = qr_range_bearing(h_px, norm_x, width, fx_q, self.qr_code_side_m)
+            self.publish_detection(msg.header, tag_str, qx, qy)
             detected_any = True
             if annotated is not None and bbox_pts is not None:
                 pts_2d = np.asarray(bbox_pts, dtype=np.int32).reshape(-1, 2)
@@ -1435,7 +1453,7 @@ class CameraPerceptionNode(Node):
             qr_msg.checkpoint_id = 0
 
         self.qr_pub.publish(qr_msg)
-        self.get_logger().info(f'Perception Event: "{tag_id}" (x={x:.2f}, y={y:.2f}; QR: image norm_x/norm_y, sign: dist_m/lat_m)')
+        self.get_logger().info(f'Perception Event: "{tag_id}" (x={x:.2f}, y={y:.2f}; QR: forward/left m in the camera frame, sign: dist_m/lat_m)')
 
 
 def main(args=None):

@@ -29,6 +29,7 @@ robot_geometry:
   # ---------------------------------------------------------------- sensor mounts (in base_link)
   lidar_x: 0.425            # lidar_link ahead of base_link (= chassis_length/2 + 0.05)
   lidar_z: 0.15             # lidar_link height (was: wheel_radius + 0.05)
+  lidar_self_margin: 0.03   # LiDAR returns inside the footprint grown by this are the rover itself (wheels, rocker/bogie rods): dropped
   imu_x: 0.0                # imu_link (BNO085) position
   imu_y: 0.0
   imu_z: 0.20               # (was: wheel_radius + 0.10)
@@ -53,6 +54,14 @@ robot_geometry:
   arm_upper_arm_length: 0.15  # shoulder to elbow
   arm_forearm_length: 0.14    # elbow to wrist
   arm_wrist_to_grasp: 0.08    # wrist joint to the grasp centre between the fingers (IK only; not a URDF joint)
+  # The REAL arm is 3-DOF (waist, shoulder, elbow) + one gripper servo, links of metal extrusion rod (user, 2026-12-03): no wrist
+  # servo. The gripper is fixed on the forearm end at arm_wrist_fixed (rad, + = tilted up; 0 = in line with the forearm), so the
+  # gripper pitch is shoulder + elbow + arm_wrist_fixed and cannot be chosen. ASSUMED -60 deg (bent down: a near top-down grab) and
+  # the link lengths above are ASSUMED until the rod lengths and the mount angle are measured (user: "not built yet, I'll measure").
+  # With these numbers an in-line gripper (0) cannot reach any spot on the deck; -60 deg can (holding area below). The sim keeps its
+  # wrist joint but holds it at arm_wrist_fixed.
+  arm_dof: 3
+  arm_wrist_fixed: -1.0472
   # joint limits (rad), angles measured UP from horizontal, zero = arm pointing forward
   arm_waist_min: -1.57
   arm_waist_max: 1.57
@@ -62,7 +71,8 @@ robot_geometry:
   arm_elbow_max: 0.52
   arm_wrist_min: -1.57
   arm_wrist_max: 1.57
-  servo_effort_nm: 1.1      # MG996R torque limit of each arm joint (URDF effort, grasp torque check)
+  servo_effort_nm: 1.52     # RKI-1248 stall torque 15.5 kg.cm at 6 V (datasheet; 19.5 at 8.4 V): URDF effort, grasp torque check.
+                            # 6 V value = floor for a servo rail set anywhere from 6 to 8.4 V (was 1.1, MG996R)
   arm_stow_deg: [0.0, 75.0, -110.0, 35.0]   # stow pose [waist, shoulder, elbow, wrist] in DEGREES (above the camera view)
 
   # ---------------------------------------------------------------- gripper fingers (3 fingers, 120 deg apart)
@@ -77,8 +87,8 @@ robot_geometry:
   gripper_finger_effort_nm: 1.0
 
   # ---------------------------------------------------------------- holding area on the deck (ASSUMED, in arm_base_link, z 0 = deck top)
-  holding_x: 0.03           # payload centre
-  holding_y: 0.16
+  holding_x: 0.02           # payload centre (3-DOF arm, mount -60 deg: one of the few deck spots it reaches; recheck with the real lengths)
+  holding_y: 0.19
   holding_phi: -1.4         # rad, gripper pitch at the place
   holding_clear_m: 0.008    # payload bottom above the deck at release
 

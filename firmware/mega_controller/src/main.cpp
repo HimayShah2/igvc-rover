@@ -98,13 +98,29 @@ static void setMotors(float duty_left, float duty_right) {
     setSide(&OCR4A, &OCR4B, duty_right);
 }
 
-static void stopMotors() { setMotors(0.0f, 0.0f); }
+static float duty_l = 0.0f, duty_r = 0.0f;       // slew-limited side duties (zeroed by every stop)
+static void stopMotors() { duty_l = 0.0f; duty_r = 0.0f; setMotors(0.0f, 0.0f); }
 
-static float clampDuty(float v_wheel) {
-    float d = v_wheel / V_FULL_DUTY_M_S;   // open loop, nominal 12 V, no battery compensation (see config.h)
-    if (d > 1.0f) d = 1.0f;
-    if (d < -1.0f) d = -1.0f;
-    return d;
+// Both side duties from (v, w): open loop, nominal 12 V, no battery compensation (see config.h). When one side exceeds full duty
+// BOTH are scaled by the same factor, so the turn radius v/w is kept (a per-side clamp bent the commanded curve).
+static void sideDuties(float v, float w, float* dl, float* dr) {
+    float l = (v - w * TRACK_WIDTH * 0.5f) / V_FULL_DUTY_M_S;
+    float r = (v + w * TRACK_WIDTH * 0.5f) / V_FULL_DUTY_M_S;
+    float m = fmaxf(fabsf(l), fabsf(r));
+    if (m > 1.0f) { l /= m; r /= m; }
+    *dl = l; *dr = r;
+}
+
+static float applyDeadband(float d) {
+    if (MOTOR_MIN_DUTY <= 0.0f || fabsf(d) < 0.005f) return d;
+    float a = MOTOR_MIN_DUTY + (1.0f - MOTOR_MIN_DUTY) * fabsf(d);
+    return d > 0.0f ? a : -a;
+}
+
+static float slewToward(float cur, float target, float max_step) {
+    if (target > cur + max_step) return cur + max_step;
+    if (target < cur - max_step) return cur - max_step;
+    return target;
 }
 
 // ================= ARM =================
@@ -119,7 +135,9 @@ static void armWriteServos() {
     servo_joint[0].writeMicroseconds(angleToMicroseconds(arm_current[0], -PI / 2, PI / 2));
     servo_joint[1].writeMicroseconds(angleToMicroseconds(arm_current[1], -PI / 2, PI / 2));
     servo_joint[2].writeMicroseconds(angleToMicroseconds(arm_current[2], -2.0f, 2.0f));
+#if ARM_HAS_WRIST
     servo_joint[3].writeMicroseconds(angleToMicroseconds(arm_current[3], -PI / 2, PI / 2));
+#endif
     servo_gripper.writeMicroseconds(grip_current_closed ? 2200 : 1000);
 }
 
@@ -213,7 +231,9 @@ void setup() {
     Serial1.begin(MICOLINK_BAUD);                    // MTF-02P, 8N1 assumed (UNVERIFIED, see config.h)
 #endif
 
-    for (uint8_t i = 0; i < 4; i++) servo_joint[i].attach(i == 0 ? PIN_SERVO_WAIST : i == 1 ? PIN_SERVO_SHOULDER :
+    // 3-DOF arm: waist, shoulder, elbow (+ the gripper below). The wrist slot of 0x11 / 0x02 stays in the frame (fixed gripper mount
+    // angle, echoed back as commanded) so the UART protocol is unchanged.
+    for (uint8_t i = 0; i < (ARM_HAS_WRIST ? 4 : 3); i++) servo_joint[i].attach(i == 0 ? PIN_SERVO_WAIST : i == 1 ? PIN_SERVO_SHOULDER :
                                                            i == 2 ? PIN_SERVO_ELBOW : PIN_SERVO_WRIST, SERVO_MIN_US, SERVO_MAX_US);
     servo_gripper.attach(PIN_SERVO_GRIPPER, SERVO_MIN_US, SERVO_MAX_US);
     armWriteServos();
@@ -271,12 +291,19 @@ void loop() {
 
     // 2. 500 ms command watchdog on 0x10, and no motion before the first valid command.
     bool cmd_fresh = have_cmd && (uint32_t)(now - last_cmd_ms) <= WATCHDOG_TIMEOUT_MS;
+    static uint32_t t_motor = 0;
+    float dt_m = (float)(uint32_t)(now - t_motor) * 0.001f;
+    t_motor = now;
+    if (dt_m > 0.05f) dt_m = 0.05f;                  // a long pass (IMU re-init) must not allow a big jump
     if (estop_active || !cmd_fresh) {
-        stopMotors();
+        stopMotors();                                // stops are immediate, never slew limited
     } else {
-        float v_left  = target_v - target_w * TRACK_WIDTH * 0.5f;
-        float v_right = target_v + target_w * TRACK_WIDTH * 0.5f;
-        setMotors(clampDuty(v_left), clampDuty(v_right));
+        float tl, tr;
+        sideDuties(target_v, target_w, &tl, &tr);
+        float step = MOTOR_SLEW_PER_S * dt_m;
+        duty_l = slewToward(duty_l, tl, step);
+        duty_r = slewToward(duty_r, tr, step);
+        setMotors(applyDeadband(duty_l), applyDeadband(duty_r));
     }
 
     // 3. Arm: frozen in place (servos keep holding the last pose) on E-stop or if the 0x11 stream stops for 500 ms; slew-limit at 50 Hz.

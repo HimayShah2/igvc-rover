@@ -18,7 +18,7 @@ Reported: state sequence with sim-time stamps, per-leg time, stages entered, min
 Movers: the arena's TrajectoryFollower (25 N) never moves its 5 kg cylinder (static friction 44 N, it tips at 31 N), so the harness removes that plugin
 from a temporary copy of the world, makes the cylinder kinematic and moves it with set_pose along its own waypoints at S9_MOVER_SPEED (default 0.4 m/s;
 a second mover dynamic_obstacle_2 at 0.75 x that). The trace carries their ground-truth x, y (mv1_*, mv2_*) and the payload ground truth (pl1_* .. pl3_*).
-Env: IGVC_TEST_DOMAIN / IGVC_GZ_PARTITION (harness), S9_LOGS=<dir>, ROBUST_RESULTS, S9_TIMEOUT_S, S9_CONTACT_CLR (default 0.02 m), S9_WORLD (arena variant SDF), S9_LAMP_OFFSET (s into the lamp cycle at start), S9_LANE_ESTIMATOR=1 (also start lane_estimator_node, so /lane_offset_v2 exists; off by default: the S9 stack has no lane estimator).
+Env: IGVC_TEST_DOMAIN / IGVC_GZ_PARTITION (harness), S9_LOGS=<dir>, ROBUST_RESULTS, S9_TIMEOUT_S, S9_CONTACT_CLR (default 0.02 m), S9_WORLD (arena variant SDF), S9_LAMP_OFFSET (s into the lamp cycle at start), S9_LANE_ESTIMATOR=0 (skip lane_estimator_node; by default it runs: it is part of the harness stack since 2026-12-03).
 Outputs next to s9_mission.json: trace.csv (10 Hz, whole run) and events.csv (state changes, waypoints, log lines, fault start/end); see s9_failure_report.py.
 """
 import csv, glob, math, os, re, subprocess, sys, tempfile, threading, time
@@ -31,7 +31,7 @@ from geometry_msgs.msg import PoseStamped, PointStamped, Twist, Vector3
 from std_msgs.msg import Bool, Float32
 from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy, qos_profile_sensor_data
 from harness import Sim, write_result
-from common import Rc, clearance, rpy_of, SDF as ARENA_SDF
+from common import Rc, clearance, arm_clearance, rpy_of, SDF as ARENA_SDF
 from s3_dynamic import Mover
 from grasp_checks import payload_in_arm_frame, on_holding_area, ARM_BASE_X
 from igvc_msgs.msg import ObstacleList
@@ -211,8 +211,8 @@ def run_mission():
     src_world = os.environ.get('S9_WORLD') or ARENA_SDF
     payload_names, mover_defs = world_info(src_world)
     kin_world = make_kinematic_world(src_world)
-    res.update(speed_source=os.environ.get('IGVC_TEST_SPEED_SOURCE') or 'encoders', payload_total=len(payload_names), payload_names=payload_names, mover_names=sorted(mover_defs))
-    sim = Sim(stack=True, log_dir=log_dir, extra_nodes=[('igvc_planning', 'task_state_machine_node')] + ([('igvc_perception', 'lane_estimator_node')] if os.environ.get('S9_LANE_ESTIMATOR') == '1' else []),
+    res.update(speed_source=os.environ.get('IGVC_TEST_SPEED_SOURCE') or 'flow', payload_total=len(payload_names), payload_names=payload_names, mover_names=sorted(mover_defs))
+    sim = Sim(stack=True, log_dir=log_dir, extra_nodes=[('igvc_planning', 'task_state_machine_node')], skip=('lane_estimator_node',) if os.environ.get('S9_LANE_ESTIMATOR') == '0' else (),
               world_file=kin_world,        # S9_WORLD: an arena variant (s9_envs.py); unset = igvc_arena.sdf. Always a kinematic-mover copy (make_kinematic_world)
               node_params={'local_planner_node': ['traversable_zones:=[17.3,-3.2,23.8,-1.8]']})   # same climbable-ramp declaration as S1
     lamp = None; mover = None
@@ -295,6 +295,8 @@ def run_mission():
             p = n.rover()
             if p is None: continue
             cl, who = clearance((p[0], p[1], p[3]), n.obstacles, n.dyn_circle())
+            acl, awho = arm_clearance((p[0], p[1], p[3]), n.obstacles, n.joints)   # arm links (the footprint covers wheels, chassis, mounts)
+            if acl < cl: cl, who = acl, 'arm:' + str(awho)
             roll, pitch = rpy_of(p[4])
             e = n.est
             pe = (e.pose.position.x - p[0], e.pose.position.y - p[1]) if e is not None else None   # estimator /pose minus ground truth
