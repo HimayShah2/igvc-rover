@@ -54,7 +54,7 @@ CASES = [
  ('avoid: parked left (static)',    [('dynamic_obstacle', [(7, 0.55)], 0.4)],                      (0, 0, 0), (14, 0), 120),
  # --- stress: back-and-forth patrols, judged on faults only ---
  ('stress: patrol 0.4 m/s (3.4 m leg)', [('dynamic_obstacle', [(6, 2.0), (6, -1.4)], 0.4)],     (0, 0, 0), (14, 0), 150),
- ('stress: patrol 0.8 m/s (3.4 m leg)', [('dynamic_obstacle', [(6, 2.0), (6, -1.4)], 0.8)],     (0, 0, 0), (14, 0), 150),
+ # 'stress: patrol 0.8 m/s' removed (user decision 2026-12-04): a mover faster than the rover's 0.6 m/s top speed is out of scope
 ]
 
 

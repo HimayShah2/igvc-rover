@@ -102,7 +102,7 @@ def sections(rng):
         ('curve left + cone', [('S', 2.0), ('A', 6.0, math.pi / 2), ('S', 3.0)], [(6.0, 0.30, 0.15)], [], 80, 0.0),
         ('curve right + crossing mover', [('S', 2.0), ('A', 5.0, -math.pi / 2), ('S', 3.0)], [],
          [dict(wps=[(6.0, 2.0), (6.0, -2.5)], v=vs(0.4), loop=False, r=0.25)], 80, 0.0),
-        ('patrol 0.8 m/s', [('S', 12.0)], [], [dict(wps=[(6.0, 2.0), (6.0, -1.4)], v=vs(0.8), loop=True, r=0.25)], 120, 0.0),
+        # patrol 0.8 m/s removed (user 2026-12-04): faster than the rover's 0.6 m/s, out of scope
     ]
 
 
