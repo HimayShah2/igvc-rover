@@ -4,7 +4,7 @@ Next-Level Visual Simulation Launcher for the IGVC Autonomous Rover.
 Starts:
 1. Gazebo Harmonic 3D World (with Obstacles, Ramp, Tunnel, Signs, Pedestal, Ground Lanes)
 2. Robot State Publisher & 3D Rover Spawner
-3. Simulated ESP32 Hardware Bridge (Encoders, Watchdog, Arm Feedback)
+3. Simulated Arduino Mega bridge (E-stop, Watchdog, Arm Feedback)
 4. Full Autonomy Stack (Pose Estimation, Obstacle Clustering, APF Planner, Vision, Task FSM)
 5. Visual Telemetry Node (Historical Path Trail + 3D APF Force Vectors + Floating Text HUD)
 6. RViz2 Visual Cockpit (with LaserScan Rainbow, Model, Markers, Camera Overlay)
@@ -102,11 +102,11 @@ def generate_launch_description():
         parameters=[{'config_file': bridge_config}],
     )
 
-    # 5. Simulated ESP32 Hardware Bridge
-    esp32_bridge = Node(
+    # 5. Simulated Arduino Mega bridge
+    mega_bridge = Node(
         package='igvc_simulation',
-        executable='simulated_esp32_bridge',
-        name='simulated_esp32_bridge',
+        executable='simulated_mega_bridge',
+        name='simulated_mega_bridge',
         output='screen',
         parameters=[{'use_sim_time': True}],
     )
@@ -240,7 +240,7 @@ def generate_launch_description():
         robot_state_publisher,
         spawn_rover,
         bridge,
-        esp32_bridge,
+        mega_bridge,
         pose_estimator,
         lidar_obstacle,
         dynamic_obstacle,

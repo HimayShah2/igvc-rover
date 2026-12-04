@@ -91,7 +91,7 @@ def generate_launch_description():
 
     # 4. ROS-Gazebo Parameter Bridge
     # Opt-in motor plant relay for the odometry tests (IGVC_SIM_PLANT_RELAY=1): the Gazebo drive then takes /cmd_vel_plant,
-    # which simulated_esp32_bridge fills from /cmd_vel scaled by battery voltage and wheel slip. Default: unchanged.
+    # which simulated_mega_bridge fills from /cmd_vel scaled by battery voltage and wheel slip. Default: unchanged.
     if os.environ.get('IGVC_SIM_PLANT_RELAY', '0') == '1':
         import tempfile
         import yaml
@@ -115,11 +115,11 @@ def generate_launch_description():
         parameters=[{'config_file': bridge_config}],
     )
 
-    # 5. Simulated ESP32 Hardware Bridge Node (Encoder 50Hz, Arm 10Hz)
-    esp32_bridge = Node(
+    # 5. Simulated Arduino Mega bridge node (/encoder_state 50 Hz, arm 10 Hz)
+    mega_bridge = Node(
         package='igvc_simulation',
-        executable='simulated_esp32_bridge',
-        name='simulated_esp32_bridge',
+        executable='simulated_mega_bridge',
+        name='simulated_mega_bridge',
         output='screen',
         parameters=[{'use_sim_time': True}],
     )
@@ -271,7 +271,7 @@ def generate_launch_description():
         robot_state_publisher,
         spawn_rover,
         bridge,
-        esp32_bridge,
+        mega_bridge,
         pose_estimator,
         checkpoint_correction,
         slip_detector,

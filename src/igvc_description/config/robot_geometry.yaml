@@ -10,7 +10,7 @@
 #
 # Read by: urdf/rover.urdf.xacro (xacro.load_yaml), and through igvc_description.geometry.geo() as the DEFAULT of a constant or of a
 # ROS parameter (a parameter set explicitly still wins) in pose_estimator_node, slip_detector_node, local_planner_node,
-# simulated_esp32_bridge, grasp_plan, task_state_machine_node, arm_view, camera_node, arm_ik_solver_node and arm_manipulator_node.
+# simulated_mega_bridge, grasp_plan, task_state_machine_node, arm_view, camera_node, arm_ik_solver_node and arm_manipulator_node.
 # The Mega firmware gets wheel_radius and track_width from firmware/mega_controller/include/geometry_gen.h (generated).
 # tests/test_geometry_consistency.py checks every consumer against this file.
 # Every value is a plain number (no formulas). "was:" gives the formula the number came from before it moved here.

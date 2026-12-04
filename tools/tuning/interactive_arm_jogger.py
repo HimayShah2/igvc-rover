@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Interactive 4-DOF Manipulator Arm Jogger & Posture Calibrator for IGVC Rover
-Compatible with ROS 2 Jazzy Jalisco | Works with Gazebo Sim & Physical ESP32
+Compatible with ROS 2 Jazzy Jalisco | Works with Gazebo Sim & the physical Arduino Mega
 
 Controls:
   Joint 1 (Waist Yaw):     [1] / [q] (±0.05 rad)  |  [!] / [Q] (±0.20 rad)
@@ -44,7 +44,7 @@ class ArmJoggerNode(Node):
         self.target_angles = [0.0, 1.20, -1.30, 0.10]  # Default: Stowed
         self.target_gripper = False
 
-        # Measured telemetry from ESP32 or simulation
+        # Measured telemetry from the Mega or simulation
         self.actual_angles = [0.0, 1.20, -1.30, 0.10]
         self.actual_gripper = False
         self.actual_current = 0.0

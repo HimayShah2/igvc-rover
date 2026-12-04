@@ -28,7 +28,7 @@ def verify_power_rails():
             "min_v": 4.90,
             "nom_v": 5.10,
             "max_v": 5.25,
-            "consumers": ["Raspberry Pi 5 (USB-C)", "3× ESP32 Microcontrollers"],
+            "consumers": ["Raspberry Pi 5 (USB-C)", "Arduino Mega 2560"],
             "max_draw_amps": 4.0,
             "protection": "Independent Isolated Ground & 2200uF Bulk Cap"
         },

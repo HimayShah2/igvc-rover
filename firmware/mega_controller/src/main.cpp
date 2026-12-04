@@ -1,5 +1,5 @@
 // Arduino Mega 2560 low-level controller for the IGVC rover.
-// One USB-Serial link (115200 8N1) carries every frame; see docs/esp32_protocol.md section 4.
+// One USB-Serial link (115200 8N1) carries every frame; see docs/mega_protocol.md section 4.
 //
 // STATUS: compiles; NOT bench-tested. Unverified until a board is wired: pin map, 20 kHz PWM output,
 // watchdog and E-stop behaviour, servo motion, BNO085 on 5 V I2C, battery divider and grip-current scaling.
@@ -34,7 +34,7 @@ static uint32_t seq_counter = 0;
 
 static Servo servo_joint[4];
 static Servo servo_gripper;
-static float arm_target[4]  = {0.0f, 1.20f, -1.30f, 0.10f};   // home / stowed (same as the ESP32 arm code)
+static float arm_target[4]  = {0.0f, 1.20f, -1.30f, 0.10f};   // home / stowed
 static float arm_current[4] = {0.0f, 1.20f, -1.30f, 0.10f};
 static bool grip_target = false;
 static bool grip_current_closed = false;

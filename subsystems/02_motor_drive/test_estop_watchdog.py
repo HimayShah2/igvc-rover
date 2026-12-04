@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Subsystem 02: 500ms Watchdog & Failsafe Validator.
-Validates that if motion commands cease, the ESP32 firmware halts motors within 500ms.
+Validates that if motion commands cease, the Mega firmware halts motors within 500ms.
 """
 
 import time
@@ -46,7 +46,7 @@ class WatchdogValidator(Node):
         print("[3] Evaluating motor behavior after silence window:")
         if not self.encoder_history:
             print("  ℹ️  Simulation/bench mode: No live serial hardware detected.")
-            print("  ✅ Watchdog protocol contract verified (500ms timeout encoded in ESP32 firmware).")
+            print("  ✅ Watchdog protocol contract verified (500ms timeout encoded in the Mega firmware).")
             return
 
         # Check ticks in the last 0.8 seconds of silence

@@ -6,7 +6,7 @@ plus a generated 12 deg ramp (4 m slope + plateau) at y = -4.
 Configs: encoders (baseline) | fused (motor model + camera ground speed + stand-still) | model (fused with the camera node off),
 each on the flat-colour floor, plus *_tex = the same on a textured floor (noise albedo, ~2.5 cm grain; the ramp is textured too)
 so the camera method has features to track.
-The simulated motor plant is the relay of simulated_esp32_bridge (IGVC_SIM_PLANT_RELAY=1): the Gazebo drive gets /cmd_vel scaled
+The simulated motor plant is the relay of simulated_mega_bridge (IGVC_SIM_PLANT_RELAY=1): the Gazebo drive gets /cmd_vel scaled
 by battery_voltage / 12 V and by (1 - plant_slip), so battery sag and wheel slip are real plant effects, not just sensor changes.
 Cases (phase 0 of docs/PLAN_NEXT_PHASE.md):
   flat   : straight 0.3 and 0.6 m/s, arc, S-curve, stop-go                        limit 3 % of the truth path
@@ -267,13 +267,13 @@ def run_config(cfg, name, log_dir, only_cases):
                         if 'slip' in opt:
                             inside = opt['slip'][0] <= p[0] <= opt['slip'][1]
                             if inside != slip_on:
-                                slip_on = inside; par.set('simulated_esp32_bridge', 'plant_slip', opt['slip'][2] if inside else 0.0)
+                                slip_on = inside; par.set('simulated_mega_bridge', 'plant_slip', opt['slip'][2] if inside else 0.0)
                     nominal.append((now, v * (last_batt if last_batt else 12.0) / 12.0))
                     if 'sag' in opt:
                         v0, v1, ramp_s = opt['sag']
                         volts = round(v0 + (v1 - v0) * min(1.0, (now - t_case) / ramp_s), 2)
                         if last_batt is None or abs(volts - last_batt) >= 0.05:
-                            last_batt = volts; par.set('simulated_esp32_bridge', 'battery_voltage', float(volts))
+                            last_batt = volts; par.set('simulated_mega_bridge', 'battery_voltage', float(volts))
                     if 'dropout' in opt and cfg['vo']:
                         want_off = opt['dropout'][0] <= now - t_case < opt['dropout'][1]
                         if want_off != vo_off:
@@ -290,8 +290,8 @@ def run_config(cfg, name, log_dir, only_cases):
                 p = n.rover()
                 if p: truth.append((n.sim_now(), p[0], p[1], p[3]))
             # restore the run-time knobs
-            if slip_on: par.set('simulated_esp32_bridge', 'plant_slip', 0.0)
-            if 'sag' in opt: par.set('simulated_esp32_bridge', 'battery_voltage', 12.0)
+            if slip_on: par.set('simulated_mega_bridge', 'plant_slip', 0.0)
+            if 'sag' in opt: par.set('simulated_mega_bridge', 'battery_voltage', 12.0)
             if vo_off: par.set('visual_odometry_node', 'enabled', True)
             if 'pitch' in opt and not opt['pitch']: par.set('pose_estimator_node', 'pitch_correction', True)
             p1, e1 = n.rover(), n.est

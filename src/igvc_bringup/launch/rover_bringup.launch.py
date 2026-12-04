@@ -62,7 +62,7 @@ def generate_launch_description():
         launch_arguments={'rviz': 'false'}.items()
     )
 
-    # 2. Hardware Bridge Node (ESP32 USB Serial)
+    # 2. Hardware Bridge Node (Arduino Mega, one USB-Serial link)
     serial_bridge_node = Node(
         package='igvc_control',
         executable='serial_bridge_node',
@@ -71,7 +71,6 @@ def generate_launch_description():
         parameters=[
             LaunchConfiguration('params_file'),
             {
-                'single_port': True,
                 'port': find_mega_port(),   # /dev/ttyMEGA, else an Arduino/CH340 in /dev/serial/by-id (never the CP2102 RPLiDAR)
                 'enable_imu_serial': PythonExpression(["'", LaunchConfiguration('imu_source'), "' == 'serial'"]),
             }

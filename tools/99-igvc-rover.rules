@@ -1,11 +1,8 @@
 # RPLiDAR 2D Laser Scanner (Slamtec C1 / A1 / A2 / S1)
 KERNEL=="ttyUSB*", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", MODE:="0777", SYMLINK+="rplidar ttyRPLIDAR"
 
-# Arduino Mega 2560 clone with a CH340 USB-serial chip (the retired ESP32 motor board used the same chip: only one is fitted)
+# Arduino Mega 2560 clone with a CH340 USB-serial chip
 KERNEL=="ttyUSB*", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="7523", MODE:="0777", SYMLINK+="ttyMEGA"
-
-# ESP32 IMU Bridge
-KERNEL=="ttyACM*", ATTRS{idVendor}=="303a", ATTRS{idProduct}=="1001", MODE:="0777", SYMLINK+="ttyESP32_IMU"
 
 # Arduino Mega 2560 (single low-level controller: motors, arm servos, BNO085, battery voltage)
 SUBSYSTEM=="tty", ATTRS{idVendor}=="2341", ATTRS{idProduct}=="0042", MODE:="0777", SYMLINK+="ttyMEGA"

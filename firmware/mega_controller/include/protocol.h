@@ -1,5 +1,5 @@
 // 0xAA frame layer shared by the firmware and the host-side test (no Arduino dependencies, no dynamic allocation).
-// Frame: [0xAA] [MSG_ID] [LEN] [PAYLOAD x LEN] [CHECKSUM = MSG_ID ^ LEN ^ payload bytes]. Same rules as docs/esp32_protocol.md.
+// Frame: [0xAA] [MSG_ID] [LEN] [PAYLOAD x LEN] [CHECKSUM = MSG_ID ^ LEN ^ payload bytes]. Same rules as docs/mega_protocol.md.
 #pragma once
 #include <stdint.h>
 #include <string.h>

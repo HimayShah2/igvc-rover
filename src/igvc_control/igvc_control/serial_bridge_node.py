@@ -31,53 +31,36 @@ def compute_checksum(msg_id: int, length: int, payload: bytes) -> int:
 
 class SerialBridgeNode(Node):
     """
-    Bidirectional USB-Serial bridge connecting RPi 5 to ESP32 boards:
-    - Transmits /cmd_vel as Message 0x10 (v, omega) to Motor ESP32 at 10-20 Hz
-    - Transmits /arm_cmd as Message 0x11 (joint targets + gripper) to Arm ESP32
-    - Receives Message 0x01 from Motor ESP32 -> publishes /encoder_state (50 Hz)
-    - Receives Message 0x02 from Arm ESP32 -> publishes /arm_feedback (10 Hz)
-    - Receives Message 0x20 from IMU Bridge -> publishes /imu/data (100 Hz)
+    Bidirectional USB-Serial bridge between the RPi 5 and the Arduino Mega 2560 (ONE link, `port`, default /dev/ttyMEGA).
+    Every frame travels on that link in both directions; frames are told apart by MSG_ID (docs/mega_protocol.md):
+    - Transmits /cmd_vel as Message 0x10 (v, omega) at 10-20 Hz
+    - Transmits /arm_cmd as Message 0x11 (joint targets + gripper)
+    - Transmits /estop as Message 0x12 (software E-stop latch / clear)
+    - Receives Message 0x01 -> publishes /encoder_state (50 Hz; no encoders: E-stop + seq)
+    - Receives Message 0x02 -> publishes /arm_feedback (10 Hz)
+    - Receives Message 0x20 -> publishes /imu/data (100 Hz) when enable_imu_serial is true
     - Receives Message 0x03 (battery voltage, `<f`) -> publishes /battery_voltage (5 Hz)
     - Receives Message 0x04 (MTF-02P optical flow + ToF, 12 bytes) -> /vo_speed (Vector3Stamped, base_link) ONLY when
       enable_flow_vo:=true (default false, so the sim flow sensor / visual_odometry_node stay the only /vo_speed publishers)
 
-    single_port:=true is the Arduino Mega mode: ONE USB-Serial link carries every frame in both directions (frames are told
-    apart by MSG_ID), `port` is that link. The three-port mode (motor/arm/imu ports) is kept for the retired ESP32 boards.
+    The retired three-board ESP32 mode (motor/arm/imu ports) was removed on 2026-12-04; it is archived in archive/esp32/.
     """
 
     def __init__(self):
         super().__init__('serial_bridge_node')
 
-        self.declare_parameter('motor_port', '/dev/ttyESP32_MOTOR')
-        self.declare_parameter('arm_port', '/dev/ttyESP32_ARM')
-        self.declare_parameter('imu_port', '/dev/ttyESP32_IMU')
         self.declare_parameter('enable_imu_serial', True)
         self.declare_parameter('baud_rate', 115200)
-        self.declare_parameter('single_port', False)
         self.declare_parameter('port', '/dev/ttyMEGA')
 
-        motor_port = self.get_parameter('motor_port').value
-        arm_port = self.get_parameter('arm_port').value
-        imu_port = self.get_parameter('imu_port').value
         self.enable_imu_serial = bool(self.get_parameter('enable_imu_serial').value)
         baud = self.get_parameter('baud_rate').value
 
         self.baud = baud
         self._warned = set()                  # log each port fault once until it recovers
-        self.single_port = bool(self.get_parameter('single_port').value)
-        # attr name -> (label, port); every link is (re)opened by _reopen_timer_cb every REOPEN_PERIOD_S
-        self._links = {}
-        if self.single_port:
-            self._links['ser_main'] = ('Arduino Mega', self.get_parameter('port').value)
-        else:
-            self._links['ser_motor'] = ('Motor ESP32', motor_port)
-            self._links['ser_arm'] = ('Arm ESP32', arm_port)
-            if self.enable_imu_serial:
-                self._links['ser_imu'] = ('IMU ESP32', imu_port)
-        self.ser_main = self.ser_motor = self.ser_arm = self.ser_imu = None
-        for attr, (label, port) in self._links.items():
-            setattr(self, attr, self._open_serial(label, port, baud))
-        self._sync_single_port_aliases()
+        # the one Mega link; _reopen_timer_cb (re)opens it every REOPEN_PERIOD_S
+        self.label, self.port = 'Arduino Mega', self.get_parameter('port').value
+        self.ser_main = self._open_serial(self.label, self.port, baud)
 
         # Publishers
         self.enc_pub = self.create_publisher(EncoderState, '/encoder_state', 10)
@@ -116,7 +99,7 @@ class SerialBridgeNode(Node):
         # Subscribers
         self.cmd_sub = self.create_subscription(Twist, '/cmd_vel', self.cmd_vel_callback, 10)
         self.arm_sub = self.create_subscription(ArmCommand, '/arm_cmd', self.arm_cmd_callback, 10)
-        # /estop: same QoS as simulated_esp32_bridge (reliable, volatile, depth 10); a transient_local subscriber would not match its publishers.
+        # /estop: same QoS as simulated_mega_bridge (reliable, volatile, depth 10); a transient_local subscriber would not match its publishers.
         self.estop_sub = self.create_subscription(Bool, '/estop', self.estop_callback, 10)
         self.estop_clear_left = 0             # remaining repeats of the one-off 0x12 = 0 after a True->False edge
         self.estop_state = None               # None until the first /estop message: nothing is sent before then
@@ -127,9 +110,6 @@ class SerialBridgeNode(Node):
         self.estop_timer = self.create_timer(ESTOP_RESEND_PERIOD_S, self._send_estop)
         self.estop_clear_timer = self.create_timer(ESTOP_CLEAR_REPEAT_S, self._send_estop_clear_repeat)
 
-        self.motor_rx_buffer = bytearray()
-        self.arm_rx_buffer = bytearray()
-        self.imu_rx_buffer = bytearray()
         self.main_rx_buffer = bytearray()
 
     def _warn_once(self, key: str, text: str):
@@ -148,65 +128,42 @@ class SerialBridgeNode(Node):
         self.get_logger().info(f'Connected to {label} on {port}')
         return ser
 
-    def _sync_single_port_aliases(self):
-        if self.single_port:
-            self.ser_motor = self.ser_arm = self.ser_main    # commands for every subsystem leave on the one link
-            self.ser_imu = None                              # nothing is read from here: ser_main carries IMU frames too
-
     def _reopen_timer_cb(self):
-        for attr, (label, port) in self._links.items():
-            ser = getattr(self, attr)
-            if ser is not None and not ser.is_open:
-                self._link_failed(attr, 'port closed')
-            if getattr(self, attr) is None:
-                setattr(self, attr, self._open_serial(label, port, self.baud))
-        self._sync_single_port_aliases()
+        if self.ser_main is not None and not self.ser_main.is_open:
+            self._link_failed('port closed')
+        if self.ser_main is None:
+            self.ser_main = self._open_serial(self.label, self.port, self.baud)
 
-    def _link_failed(self, attr: str, exc: Exception):
-        """Close a broken link (once logged); _reopen_timer_cb retries it. Never raises."""
-        label, port = self._links[attr]
-        self._warn_once(f'io:{port}', f'{label} port {port} failed: {exc}; closing, will retry every {REOPEN_PERIOD_S:.0f} s')
-        ser = getattr(self, attr)
-        setattr(self, attr, None)
+    def _link_failed(self, exc):
+        """Close the broken link (once logged); _reopen_timer_cb retries it. Never raises."""
+        self._warn_once(f'io:{self.port}', f'{self.label} port {self.port} failed: {exc}; closing, will retry every {REOPEN_PERIOD_S:.0f} s')
+        ser, self.ser_main = self.ser_main, None
         try:
             if ser is not None:
                 ser.close()
         except Exception:
             pass
-        self._rx_buffer_for(attr).clear()
-        self._sync_single_port_aliases()
+        self.main_rx_buffer.clear()
 
-    def _rx_buffer_for(self, attr: str) -> bytearray:
-        return {'ser_main': self.main_rx_buffer, 'ser_motor': self.motor_rx_buffer,
-                'ser_arm': self.arm_rx_buffer, 'ser_imu': self.imu_rx_buffer}[attr]
-
-    def _write(self, attr: str, packet: bytes):
-        ser = getattr(self, attr)
+    def _write(self, packet: bytes):
+        ser = self.ser_main
         if ser is None:
             return
         try:
             if ser.is_open:
                 ser.write(packet)
         except (SerialException, OSError) as e:
-            self._link_failed(attr, e)
-
-    def _link_attr_of(self, ser):
-        if ser is None:
-            return None
-        for attr in self._links:
-            if getattr(self, attr) is ser:
-                return attr
-        return None
+            self._link_failed(e)
 
     def cmd_vel_callback(self, msg: Twist):
         payload = struct.pack('<ff', float(msg.linear.x), float(msg.angular.z))
-        self._write(self._link_attr_of(self.ser_motor) or 'ser_motor', self._pack(0x10, payload))
+        self._write(self._pack(0x10, payload))
 
     def arm_cmd_callback(self, msg: ArmCommand):
         payload = struct.pack('<ffffB', msg.joint_angles[0], msg.joint_angles[1],
                               msg.joint_angles[2], msg.joint_angles[3],
                               1 if msg.gripper_close else 0)
-        self._write(self._link_attr_of(self.ser_arm) or 'ser_arm', self._pack(0x11, payload))
+        self._write(self._pack(0x11, payload))
 
     def estop_callback(self, msg: Bool):
         new = bool(msg.data)
@@ -222,8 +179,7 @@ class SerialBridgeNode(Node):
             self.estop_clear_left = ESTOP_CLEAR_FRAMES - 1
 
     def _write_estop(self, value: int):
-        self._write(self._link_attr_of(self.ser_motor) or 'ser_motor',
-                    self._pack(MSG_ESTOP_SW, bytes([value])))
+        self._write(self._pack(MSG_ESTOP_SW, bytes([value])))
 
     def _send_estop(self):
         """Re-send 0x12 = 1 at 2 Hz while /estop is True. Never re-sends 0 (an explicit operator clear is required)."""
@@ -241,31 +197,20 @@ class SerialBridgeNode(Node):
     def _pack(msg_id: int, payload: bytes) -> bytes:
         return bytes([START_BYTE, msg_id, len(payload)]) + payload + bytes([compute_checksum(msg_id, len(payload), payload)])
 
-    def _read_link(self, attr: str, buf: bytearray) -> bool:
-        """Read pending bytes of one link into buf. Returns True when new data was added; never raises."""
-        ser = getattr(self, attr)
-        if ser is None:
-            return False
-        try:
-            if ser.is_open and ser.in_waiting:
-                buf.extend(ser.read(ser.in_waiting))
-                return True
-        except (SerialException, OSError) as e:
-            self._link_failed(attr, e)
-        return False
-
     def read_serial(self):
-        if self.single_port:
-            if self._read_link('ser_main', self.main_rx_buffer):
-                for msg_id, length, payload in self._drain_frames(self.main_rx_buffer):
-                    self._dispatch(msg_id, length, payload)
+        """Read pending bytes of the Mega link and dispatch every complete frame; never raises."""
+        ser = self.ser_main
+        if ser is None:
             return
-        if self._read_link('ser_motor', self.motor_rx_buffer):
-            self.process_motor_buffer()
-        if self._read_link('ser_arm', self.arm_rx_buffer):
-            self.process_arm_buffer()
-        if self._read_link('ser_imu', self.imu_rx_buffer):
-            self.process_imu_buffer()
+        try:
+            if not (ser.is_open and ser.in_waiting):
+                return
+            self.main_rx_buffer.extend(ser.read(ser.in_waiting))
+        except (SerialException, OSError) as e:
+            self._link_failed(e)
+            return
+        for msg_id, length, payload in self._drain_frames(self.main_rx_buffer):
+            self._dispatch(msg_id, length, payload)
 
     def _drain_frames(self, rx_buffer: bytearray):
         frames = []
@@ -359,21 +304,6 @@ class SerialBridgeNode(Node):
             self._handle_flow(payload)
         elif msg_id == 0x20 and length == 40 and self.imu_pub is not None:
             self._handle_imu(payload)
-
-    def process_motor_buffer(self):
-        for msg_id, length, payload in self._drain_frames(self.motor_rx_buffer):
-            if msg_id in (0x01, 0x02, 0x03):
-                self._dispatch(msg_id, length, payload)
-
-    def process_arm_buffer(self):
-        for msg_id, length, payload in self._drain_frames(self.arm_rx_buffer):
-            if msg_id == 0x02:
-                self._dispatch(msg_id, length, payload)
-
-    def process_imu_buffer(self):
-        for msg_id, length, payload in self._drain_frames(self.imu_rx_buffer):
-            if msg_id == 0x20:
-                self._dispatch(msg_id, length, payload)
 
 
 def main(args=None):

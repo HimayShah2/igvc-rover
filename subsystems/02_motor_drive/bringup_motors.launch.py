@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Subsystem 02: Motor Drive Isolated Bringup Launch File.
-Launches ONLY the serial_bridge_node configured for motor communication.
+Launches ONLY the serial_bridge_node on the Arduino Mega link (motors, IMU frames off).
 """
 
 from launch import LaunchDescription
@@ -10,10 +10,10 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 def generate_launch_description():
-    motor_port_arg = DeclareLaunchArgument(
-        'motor_port',
-        default_value='/dev/esp32_motors',
-        description='Serial port for ESP32 Motor Controller'
+    port_arg = DeclareLaunchArgument(
+        'port',
+        default_value='/dev/ttyMEGA',
+        description='Serial port of the Arduino Mega'
     )
     
     baud_rate_arg = DeclareLaunchArgument(
@@ -28,14 +28,14 @@ def generate_launch_description():
         name='motor_bridge_node',
         output='screen',
         parameters=[{
-            'motor_port': LaunchConfiguration('motor_port'),
-            'imu_port': '/dev/null',  # Isolated: do not open IMU port in this stage
+            'port': LaunchConfiguration('port'),
+            'enable_imu_serial': False,  # Isolated: do not publish /imu/data in this stage
             'baud_rate': LaunchConfiguration('baud_rate')
         }]
     )
 
     return LaunchDescription([
-        motor_port_arg,
+        port_arg,
         baud_rate_arg,
         motor_bridge_node
     ])

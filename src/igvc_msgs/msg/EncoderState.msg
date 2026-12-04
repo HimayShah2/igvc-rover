@@ -4,7 +4,7 @@
 # 3: Front-Right, 4: Middle-Right, 5: Rear-Right
 int32[6] ticks
 
-# Message sequence counter from ESP32 hardware timer
+# Message sequence counter from the Arduino Mega
 uint32 seq
 
 # Hardware Emergency Stop switch status (True = E-STOP triggered / motors disarmed)

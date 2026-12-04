@@ -14,16 +14,16 @@ def generate_launch_description():
     imu_source_arg = DeclareLaunchArgument(
         'imu_source',
         default_value='serial',
-        description='IMU transport: serial (ESP32 bridge), bno08x_driver (C++ SH2 I2C), or i2c (Python direct I2C)'
+        description='IMU transport: serial (Arduino Mega via serial_bridge_node), bno08x_driver (C++ SH2 I2C), or i2c (Python direct I2C)'
     )
 
     port_arg = DeclareLaunchArgument(
         'port',
-        default_value='/dev/esp32_imu',
-        description='Serial port for ESP32 IMU Bridge'
+        default_value='/dev/ttyMEGA',
+        description='Serial port of the Arduino Mega (it carries the BNO085 frames)'
     )
 
-    # 1. ESP32 Serial IMU Bridge (Default recommended)
+    # 1. BNO085 on the Arduino Mega, read through serial_bridge_node (default)
     serial_imu_node = Node(
         package='igvc_control',
         executable='serial_bridge_node',
@@ -31,8 +31,7 @@ def generate_launch_description():
         output='screen',
         condition=LaunchConfigurationEquals('imu_source', 'serial'),
         parameters=[{
-            'motor_port': '/dev/null',
-            'imu_port': LaunchConfiguration('port'),
+            'port': LaunchConfiguration('port'),
             'baud_rate': 115200
         }]
     )

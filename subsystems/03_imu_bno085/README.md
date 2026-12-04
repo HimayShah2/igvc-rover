@@ -2,7 +2,7 @@
 
 ## 1. Subsystem Scope
 In the IGVC Rover rocker-bogie skid-steer architecture, **the IMU is the sole authority on heading ($\theta$)**. Wheel encoders slip and scrub laterally, meaning wheel odometry cannot be trusted for yaw. This bringup stage validates:
-- BNO085 9-DOF sensor communication over I2C (`0x4A` or `0x4B`) or ESP32 IMU Bridge (`/dev/esp32_imu`).
+- BNO085 9-DOF sensor communication over I2C (`0x4A` or `0x4B`) or through the Arduino Mega (`/dev/ttyMEGA`, frame `0x20`).
 - Sensor Hub onboard fusion outputting stable quaternions at 100 Hz.
 - REP 103 / REP 105 coordinate compliance ($X$ forward, $Y$ left, $Z$ up).
 - Stationary drift measurement ($< 0.5^\circ$/min) and vibration damping.
@@ -14,10 +14,10 @@ In the IGVC Rover rocker-bogie skid-steer architecture, **the IMU is the sole au
 | :--- | :--- | :--- |
 | **VCC** | 3.3V (Clean LDO rail) | Logic Power Supply |
 | **GND** | Clean Signal Ground | Common Ground |
-| **SCL** | ESP32 GPIO22 / RPi Pin 5 | I2C Clock (requires 2.2k–4.7k pull-up to 3.3V) |
-| **SDA** | ESP32 GPIO21 / RPi Pin 3 | I2C Data (requires 2.2k–4.7k pull-up to 3.3V) |
-| **DI0 / RST** | ESP32 GPIO4 / RPi Pin 11 | Active-low Hardware Reset |
-| **INT** | ESP32 GPIO15 / RPi Pin 13 | Active-low Data Ready Interrupt |
+| **SCL** | Mega pin 21 (SCL) / RPi Pin 5 | I2C Clock (requires 2.2k–4.7k pull-up to 3.3V) |
+| **SDA** | Mega pin 20 (SDA) / RPi Pin 3 | I2C Data (requires 2.2k–4.7k pull-up to 3.3V) |
+| **DI0 / RST** | not wired on the Mega (re-init over I2C) / RPi Pin 11 | Active-low Hardware Reset |
+| **INT** | not wired on the Mega (polled) / RPi Pin 13 | Active-low Data Ready Interrupt |
 
 > [!IMPORTANT]
 > **Vibration Isolation**: Mount the BNO085 breakout board on a dedicated 3D-printed mounting plate with silicone / sorbothane isolation grommets at the geometric center of rotation of the chassis. Do not hard-bolt the IMU PCB to the aluminum chassis frame!

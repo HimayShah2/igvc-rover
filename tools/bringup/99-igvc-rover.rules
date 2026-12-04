@@ -9,26 +9,8 @@
 # Slamtec RPLiDAR C1/M1/R2 (CP2102 USB-UART)
 SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", ATTRS{serial}=="REPLACE_WITH_RPLIDAR_SERIAL", SYMLINK+="ttyRPLIDAR", MODE="0666", GROUP="dialout"
 
-# Board 1: Motor + Encoder Controller A (Primary / Left)
-SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", ATTRS{serial}=="REPLACE_WITH_ESP32_MOTOR_A_SERIAL", SYMLINK+="esp32_motor_a ttyESP32_MOTOR", MODE="0666", GROUP="dialout"
-
-# Board 2: Arm + Gripper Servo Controller
-SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", ATTRS{serial}=="REPLACE_WITH_ESP32_ARM_SERIAL", SYMLINK+="esp32_arm ttyESP32_ARM", MODE="0666", GROUP="dialout"
-
-# Board 3: BNO085 I2C-to-UART IMU Bridge
-SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", ATTRS{serial}=="REPLACE_WITH_ESP32_IMU_SERIAL", SYMLINK+="esp32_imu ttyESP32_IMU", MODE="0666", GROUP="dialout"
-
-# Board 4: Motor Controller B (if 6WD split across 2 motor boards - open question)
-SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", ATTRS{serial}=="REPLACE_WITH_ESP32_MOTOR_B_SERIAL", SYMLINK+="esp32_motor_b", MODE="0666", GROUP="dialout"
-
-# Board 5: Power / Hardware E-Stop Monitor (open question)
-SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", ATTRS{serial}=="REPLACE_WITH_ESP32_SAFETY_SERIAL", SYMLINK+="esp32_safety", MODE="0666", GROUP="dialout"
-
-# Board 6: Auxiliary / Bench Spare (open question)
-SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", ATTRS{serial}=="REPLACE_WITH_ESP32_AUX_SERIAL", SYMLINK+="esp32_aux", MODE="0666", GROUP="dialout"
-
-# Arduino Mega 2560 R3 (official, ATmega16U2 USB bridge): the ONE low-level controller replacing both ESP32 boards.
-# Motors + arm servos + BNO085 + battery voltage all travel over this single link (serial_bridge_node single_port:=true).
+# Arduino Mega 2560 R3 (official, ATmega16U2 USB bridge): the ONE low-level controller.
+# Motors + arm servos + BNO085 + battery voltage all travel over this single link (serial_bridge_node port:=/dev/ttyMEGA).
 SUBSYSTEM=="tty", ATTRS{idVendor}=="2341", ATTRS{idProduct}=="0042", SYMLINK+="ttyMEGA", MODE="0666", GROUP="dialout"
 # A clone with a CH340 USB bridge shows up as 1a86:7523 with no serial number: pin it by USB port instead, e.g.
 #   SUBSYSTEM=="tty", KERNELS=="<usb-port-path from udevadm info -a -n /dev/ttyUSB0>", SYMLINK+="ttyMEGA", MODE="0666", GROUP="dialout"

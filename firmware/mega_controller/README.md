@@ -1,7 +1,7 @@
 # Arduino Mega 2560 low-level controller
 
-One Mega replaces both ESP32 boards (decision 2026-11-27): motors, arm servos, BNO085 IMU and battery voltage over ONE USB-Serial link
-(`/dev/ttyMEGA`, 115200 8N1). Protocol: `docs/esp32_protocol.md` section 4. Pi side: `serial_bridge_node` with `single_port:=true`.
+One Mega is the only low-level board (decision 2026-11-27; the old ESP32 code is in `archive/esp32/`): motors, arm servos, BNO085 IMU and battery voltage over ONE USB-Serial link
+(`/dev/ttyMEGA`, 115200 8N1). Protocol: `docs/mega_protocol.md` section 4. Pi side: `serial_bridge_node` (`port:=/dev/ttyMEGA`).
 
 ## Build and flash
 ```bash
@@ -13,7 +13,7 @@ pio run -t upload                                      # flash the board on USB
 * Compiles without warnings for `megaatmega2560`.
 * `include/protocol.h` (the frame layer: build, checksum, resynchronising parser) is compiled with g++ and tested against the Python
   bridge in `tests/test_mega_firmware_protocol.py`: identical bytes both ways, and a good frame behind noise is never lost.
-* The Pi side (`serial_bridge_node` single-port mode) is tested with a pseudo-terminal in `tests/test_serial_bridge_single_port.py`.
+* The Pi side (`serial_bridge_node`) is tested with a pseudo-terminal in `tests/test_serial_bridge_single_port.py`.
 
 * `include/micolink.h` (MicoLink parser for the MTF-02P, forwarded as frame `0x04` from USART1 / Serial1 pin 19) is compiled with g++ and tested in `tests/test_micolink_flow.py`.
 
