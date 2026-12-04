@@ -208,7 +208,7 @@ def plot(out):
         ax.plot(*zip(*gct.leg_polyline(leg)), color='#444444', lw=0.5, ls=':')
         mid = leg.pts[len(leg.pts) // 2]
         ax.text(mid[0], mid[1], leg.name, fontsize=9, color='#000099', ha='center')
-    ax.plot([16.5, 16.5], [2.0, -1.4], color='m', lw=3, label='mover patrol x 16.5, y 2.0..-1.4')
+    ax.plot([20.0, 20.0], [-10.0, -13.4], color='m', lw=3, label='mover patrol x 20.0, y -10.0..-13.4 (L8 straight)')
     wps, left, right = read_waypoints()
     for k, (x, y, d) in enumerate(wps, 1):
         ax.plot(x, y, 'o', color='#d62728', ms=6)

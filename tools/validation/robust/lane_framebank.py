@@ -30,7 +30,7 @@ def truth(course, x, y, yaw):
 def main():
     out = sys.argv[1]; os.makedirs(out, exist_ok=True)
     s = open(ARENA).read()
-    s = s.replace('<pose>16.5 2.0 0.4 0 0 0</pose>', '<pose>16.5 40.0 0.4 0 0 0</pose>', 1)
+    s = s.replace('<pose>20.0 -10.0 0.4 0 0 0</pose>', '<pose>20.0 40.0 0.4 0 0 0</pose>', 1)
     s = re.sub(r'<plugin filename="gz-sim-trajectory-follower-system".*?</plugin>', '', s, count=1, flags=re.S)
     world = os.path.join(os.path.dirname(os.path.abspath(ARENA)), '_variant_framebank.sdf'); open(world, 'w').write(s)
     sim = Sim(stack=False, world_file=world); rclpy.init(); bank = []

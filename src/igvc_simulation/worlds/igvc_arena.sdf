@@ -676,9 +676,10 @@
     </model>
 
     <!-- ================= STAGE 5: DYNAMIC OBSTACLE ================= -->
-    <!-- Moving obstacle cylinder patrolling across path (16.5, 2.0) <-> (16.5, -1.4); end kept clear of the bridge curb (outer edge y=-1.90) -->
+    <!-- Moving obstacle cylinder patrolling across the L8 return STRAIGHT (20.0, -10.0) <-> (20.0, -13.4) (user 2026-12-04: dynamic obstacles on straight
+         sections only; it crossed the L2 U-turn before). Lane y -12.38..-10.62: both ends clear of the tape -->
     <model name="dynamic_obstacle">
-      <pose>16.5 2.0 0.4 0 0 0</pose>
+      <pose>20.0 -10.0 0.4 0 0 0</pose>
       <link name="link">
         <inertial>
           <mass>5.0</mass>
@@ -700,8 +701,8 @@
         <force>25.0</force>
         <torque>10.0</torque>
         <waypoints>
-          <waypoint>16.5 2.0</waypoint>
-          <waypoint>16.5 -1.4</waypoint>
+          <waypoint>20.0 -10.0</waypoint>
+          <waypoint>20.0 -13.4</waypoint>
         </waypoints>
       </plugin>
     </model>
