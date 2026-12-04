@@ -167,7 +167,7 @@ def run_mode(cue, only, log_dir, world):
     ld = None
     if log_dir:
         ld = os.path.join(log_dir, 'cue_%s' % ('on' if cue else 'off')); os.makedirs(ld, exist_ok=True)
-    sim = Sim(stack=True, log_dir=ld, world_file=world, node_params={'local_planner_node': lane_p}, extra_nodes=extra)
+    sim = Sim(stack=True, log_dir=ld, world_file=world, node_params={'local_planner_node': lane_p, 'pose_estimator_node': ['flow_scale_init:=1.03']}, extra_nodes=extra, skip=() if cue else ('lane_estimator_node',))
     rclpy.init(); out = []
     try:
         sim.start(); time.sleep(4); n = Rc(sim.gt, world=world); n.spin_for(2)

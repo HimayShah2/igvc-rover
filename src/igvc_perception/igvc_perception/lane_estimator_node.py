@@ -17,9 +17,11 @@ import rclpy
 from geometry_msgs.msg import PoseStamped, Vector3
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
-from sensor_msgs.msg import Image, LaserScan
+from sensor_msgs.msg import Image, LaserScan, PointCloud2
+from sensor_msgs_py import point_cloud2
+from std_msgs.msg import Header
 
-from igvc_description.geometry import geo
+from igvc_description.geometry import geo, lidar_self_mask
 
 try:
     import cv2
@@ -160,6 +162,8 @@ class LaneEstimatorNode(Node):
         self.memory = BoundaryMemory() if cv2 is not None else None   # boundary pixels of recent frames, moved with /pose
         self.last_t = -1e9
         self.pub = self.create_publisher(Vector3, self.get_parameter('output_topic').value, 10)
+        # tape boundary points that agree with the fitted tape (base_link, at the image stamp): the planner keeps them as a tape map
+        self.tape_pub = self.create_publisher(PointCloud2, '/lane_tape_points', 10)
         self.create_subscription(Image, self.get_parameter('image_topic').value, self.image_cb, qos_profile_sensor_data)
         self.create_subscription(PoseStamped, '/pose', self.pose_cb, 10)
         if self.get_parameter('use_scan').value:
@@ -200,7 +204,9 @@ class LaneEstimatorNode(Node):
         a = msg.angle_min + np.arange(r.size) * msg.angle_increment
         ok = np.isfinite(r) & (r > max(0.15, msg.range_min)) & (r < min(4.0, msg.range_max))
         lx = float(self.get_parameter('lidar_x').value)
-        self.obstacles = list(zip(lx + r[ok] * np.cos(a[ok]), r[ok] * np.sin(a[ok])))[::2]
+        px, py = r[ok] * np.cos(a[ok]), r[ok] * np.sin(a[ok])
+        own = lidar_self_mask(px, py)                      # the rover's own wheels / rods
+        self.obstacles = list(zip(lx + px[~own], py[~own]))[::2]
         self.scan_t = self.get_clock().now().nanoseconds * 1e-9
 
     def _build(self, w, h):
@@ -230,6 +236,10 @@ class LaneEstimatorNode(Node):
         self.memory.clear(o.get('stale', ()))
         if pose_img is not None and o['conf'] >= 0.35:
             self.memory.add(o['sel'], pose_img)
+        if o['conf'] >= 0.35 and o.get('sel'):
+            pts = [(float(px), float(py), 0.0) for k in ('L', 'R') if k in o['sel'] and len(o['sel'][k]) for px, py in o['sel'][k]]
+            if pts:
+                self.tape_pub.publish(point_cloud2.create_cloud_xyz32(Header(stamp=msg.header.stamp, frame_id='base_link'), pts))
         is_pair = bool(o.get('pair', o['left'] is not None and o['right'] is not None))
         lat, hdg, conf = self.tracker.update(t, o['lat'], o['hdg'], o['conf'], is_pair, pose_img, o.get('kappa', 0.0), bool(o.get('curved')))
         if conf > 0.0 and fresh:

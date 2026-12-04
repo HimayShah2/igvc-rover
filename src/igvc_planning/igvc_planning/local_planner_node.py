@@ -8,6 +8,9 @@ from rcl_interfaces.msg import SetParametersResult
 from geometry_msgs.msg import Twist, PoseStamped, Vector3
 from std_msgs.msg import Bool, Float32
 from igvc_msgs.msg import ObstacleList
+from sensor_msgs.msg import PointCloud2
+from sensor_msgs_py import point_cloud2
+import os, time
 from sensor_msgs.msg import LaserScan, Imu
 from rclpy.qos import qos_profile_sensor_data
 try:
@@ -15,6 +18,12 @@ try:
 except ImportError:  # geometry yaml package not installed: keep the built-in defaults
     def geo(name, default, logger=None):
         return default
+try:
+    from igvc_description.geometry import lidar_self_mask
+except ImportError:
+    def lidar_self_mask(x, y, margin=None):
+        return (np.abs(np.asarray(x) + 0.425) < 0.507) & (np.abs(np.asarray(y)) < 0.3965)
+from igvc_planning.mover_model import Mover, motion_from_history, on_straight_wall, ray_state, door_open, timed_clearance, band_clearance, MOVER_KEEP_S
 
 
 def parse_boundary(values):
@@ -76,14 +85,30 @@ def points_outside_zones(P, rx, ry, yaw, zones):
     return P[~inside]
 
 
-def pitch_range_gate(pitch, lidar_h, gate_deg, r_min=0.8):
+def pitch_range_gate(pitch, lidar_h, gate_deg, r_min=0.8, max_r=5.0):
     """Range (m from the LiDAR) beyond which a return is not trusted while the nose points down (REP 103: pitch > 0 = nose down).
     The scan plane is rigid with the body. Pitched down by `pitch` on a ramp end or crest, it meets the floor `lidar_h / tan(pitch)` ahead
     (more where the floor is lower than the ramp): a straight 'wall' that is no obstacle, and, as the rover moves, a 'mover'. Inactive
     (inf) below `gate_deg` or when gate_deg <= 0; otherwise 0.9 * lidar_h / tan(pitch), never below r_min."""
     if gate_deg <= 0.0 or pitch < math.radians(gate_deg):
         return math.inf
-    return max(r_min, 0.9 * lidar_h / math.tan(min(pitch, 1.2)))
+    r = 0.9 * lidar_h / math.tan(min(pitch, 1.2))
+    return math.inf if r >= max_r else max(r_min, r)    # floor hit beyond the used range: nothing to gate
+
+
+def lane_edge_gap(x, y, th, line, half_lane, half_l, half_w):
+    """Gap (m) from the footprint (world centre x, y, heading th; arrays) to the nearer lane tape. line = (px, py, a, kappa): a point
+    on the lane centre line, its direction a and its curvature kappa (1/m, + = bends left). The lane centre is modelled as a circle arc
+    from (px, py): at along-distance s its lateral offset is kappa s^2 / 2 and its direction a + kappa s. Positive = inside the tapes."""
+    px, py, a, k = line
+    ca, sa = math.cos(a), math.sin(a)
+    dx, dy = np.asarray(x) - px, np.asarray(y) - py
+    s_ = dx * ca + dy * sa
+    sc = np.clip(s_, -2.5, 2.5)          # the arc model is fitted to ~2 m of view: no curvature extrapolation beyond 2.5 m (audit 2026-12-04)
+    d = -dx * sa + dy * ca - 0.5 * k * sc * sc - k * sc * (s_ - sc)
+    rel = np.asarray(th) - (a + k * sc)
+    ext = half_l * np.abs(np.sin(rel)) + half_w * np.abs(np.cos(rel))
+    return half_lane - (np.abs(d) + ext)
 
 
 def lane_end_cost(lat, hdg, xe, ye, te, lat_ref=0.8):
@@ -93,6 +118,20 @@ def lane_end_cost(lat, hdg, xe, ye, te, lat_ref=0.8):
     h_e = math.atan2(math.sin(hdg + te), math.cos(hdg + te))
     return min(abs(lat_e) / lat_ref, 1.0), abs(h_e) / math.pi
 
+
+
+TURN_SWING_M = 0.10   # m: a body corner swings out this much while the rover turns toward the lane centre
+
+
+def lane_leg_ok(wx, wy, wth, pose, line, half_lane, half_l, half_w, margin=0.0):
+    """(steps,) bool: the footprint at world poses (wx, wy, wth) stays inside the taped path by `margin`, or at least does not
+    go further out than it is at `pose` (so a rover already over the tape may come back in). Same rule as the rollout cut."""
+    g0 = float(lane_edge_gap(pose[0], pose[1], pose[2], line, half_lane, half_l, half_w))
+    lg = np.atleast_1d(lane_edge_gap(wx, wy, wth, line, half_lane, half_l, half_w))
+    ok = (lg >= margin) | (lg >= g0 - 0.01)
+    if g0 < margin and lg[-1] > g0 + 0.01:
+        ok |= lg >= g0 - TURN_SWING_M       # already over the tape and the leg ends further in: allow the corner swing of the turn
+    return ok
 
 class LocalPlannerNode(Node):
     """
@@ -128,10 +167,10 @@ class LocalPlannerNode(Node):
         self.declare_parameter('goal_tolerance', 0.15)     # m
         self.declare_parameter('horizon_s', 3.0)
         self.declare_parameter('safety_margin', 0.07)      # m of free space kept around the footprint
-        self.declare_parameter('max_decel', 0.8)           # m/s^2 used for the stoppability check
+        self.declare_parameter('max_decel', 1.2)           # m/s^2 used for the stoppability check
         self.declare_parameter('max_accel', 100.0)         # m/s^2 ramp-up limit (100 = OFF: the 0.8 window starved the rollouts beside obstacles, S9 e00 2026-12-03) on the published forward speed (braking is not limited)
         self.declare_parameter('speed_change_w', 0.0)      # 0 = OFF; rollout score weight of |v - last v| / max_v: holds a steady speed (cmd jumped 0.1<->0.5 each cycle)
-        self.declare_parameter('obstacle_memory_s', 30.0)
+        self.declare_parameter('obstacle_memory_s', 1e9)    # whole run (user 2026-12-03): a point goes only when the LiDAR sees its spot empty, or on a pose jump
         self.declare_parameter('pose_jump_reset_m', 1.5)   # pose step between two ticks above this = teleport: drop all world-frame state
         # A 2D LiDAR cannot tell a climbable ramp from a wall. Rectangles [xmin, ymin, xmax, ymax, ...] (world frame)
         # where LiDAR returns are NOT treated as obstacles. Empty by default: nothing about the field layout is assumed.
@@ -151,10 +190,46 @@ class LocalPlannerNode(Node):
         # boundary_margin_m of an edge, or leaves the polygon, is cut at that point like an obstacle hit; escape waypoints must lie inside.
         self.declare_parameter('boundary_polygon', Parameter.Type.DOUBLE_ARRAY)
         self.declare_parameter('boundary_margin_m', 0.10)
+        # APF-style repulsion inside the rollout score (user 2026-12-03). Hard vetoes stay; this only ranks the safe arcs. Obstacles
+        # BEHIND / beside push harder than obstacles in front, so the net push always has a forward part: the rover is pushed past an
+        # obstacle instead of balancing in front of it (the classic APF local minimum).
+        self.declare_parameter('apf_enabled', True)
+        self.declare_parameter('apf_w', 0.6)               # score weight of the repulsion
+        self.declare_parameter('apf_range_m', 1.5)         # obstacles farther than this from the arc end do not push
+        self.declare_parameter('apf_front_gain', 0.5)      # obstacle straight ahead of the rover
+        self.declare_parameter('apf_rear_gain', 2.0)       # obstacle straight behind (beside = the mean)
+        # steering limit: an arc whose turn rate differs from the last one by more than w_slew pays steeply, so it is used only when
+        # no gentler safe arc exists (never a hard filter: that could leave no safe arc). Not applied while evading a mover.
+        self.declare_parameter('early_detour', True)       # overtake / parked lean without waiting for the 6 s stall (2026-12-03)
+        self.declare_parameter('w_slew', 0.5)              # rad/s per planner cycle
         self.declare_parameter('evade_hold_s', 2.5)        # s the evade stays latched (mover predicted from its last measured state) after the measured track is lost
         self.declare_parameter('lane_score_w', 1.0)        # rollout score weight of the arc END offset from the lane centre (0 = off); needs the lane cue
         self.declare_parameter('lane_score_hw', 0.5)       # same for the arc end heading versus the lane direction
         self.declare_parameter('lane_max_abs_lat', 0.9)    # m: a reported offset beyond this would put the rover outside the lane: ignore
+        # Lane edge = HARD path constraint (2026-12-03: the rover must stay on the path while it avoids). From the camera lane cue a lane
+        # centre line is kept in the world frame (held lane_edge_hold_s after the cue drops: an obstacle being passed hides the tape).
+        # A rollout whose swept footprint comes closer than lane_edge_margin_m to a tape CENTRE line is cut there like an obstacle hit,
+        # unless it is already that close at the start (then it may only get better). 0.05 = just off the tape (half width 0.045): with 0.0 the
+        # footprint could reach the tape centre (S9 e00 2026-12-03); 0.08 left no room to pass cone_2 in the 1.76 m two-tape lane.
+        self.declare_parameter('lane_edge_enabled', True)
+        self.declare_parameter('lane_half_width', 0.88)    # m: tape centre lines from the lane centre (ASSUMED arena, tools/sim/gen_course_tape.py)
+        self.declare_parameter('lane_edge_margin_m', 0.05)
+        self.declare_parameter('lane_edge_hold_s', 8.0)    # a cone being passed hides the tape for several seconds
+        # Soft wall (user 2026-12-04): while an obstacle sits in the lane ahead (x 0..lane_soft_ahead_m, |y| < lane_half_width), the
+        # rover may cross the tape by at most lane_soft_cap_m past the normal margin, paying lane_soft_w per m of excursion. The lane
+        # can be narrower than rover + cone (S11 cone on the centre line), so a hard wall leaves only standing still.
+        self.declare_parameter('lane_soft_cap_m', 0.15)
+        self.declare_parameter('lane_soft_ahead_m', 2.5)
+        self.declare_parameter('lane_soft_w', 4.0)
+        # Standing still is not free (2026-12-04, S11 cone livelock measured): with the goal > 1 m away a v=0 candidate pays this, else
+        # its clearance/APF terms (it does not approach anything) beat every slow forward arc and the rover waits forever.
+        self.declare_parameter('stand_still_pen', 0.4)
+        # Cross a mover band fast (user 2026-12-04): an arc whose crossing enters a band with the door OPEN, or any arc while the
+        # rover is inside a band, earns cross_speed_w * v / max_v, so the time spent in the mover's path is short.
+        self.declare_parameter('cross_speed_w', 1.0)
+        self.declare_parameter('lane_cue_timeout_s', 0.5)
+        self.declare_parameter('scan_timeout_s', 0.6)
+        self.declare_parameter('corridor_mode', True)      # tunnel: two parallel walls -> centre between them and drive straight      # s without /scan -> hold still  # s: an older /lane_offset_v2 sample is stale (the estimator stopped): not used
 
         self.max_v = self.get_parameter('max_v').value
         self.max_w = self.get_parameter('max_w').value
@@ -190,7 +265,15 @@ class LocalPlannerNode(Node):
         self.evade_last_t = -1e9           # last time a MEASURED intruder was seen
         self.unmeasured_ok_after = 0.0     # until this time an UNMEASURED track cannot start a stop (it already timed out once: a wall edge)
         self.cl_hist = []                  # (t, wx, wy, cx, cy): nearest scan point straight ahead + centroid of its cluster
+        self.far_clear_w = 0.4
+        self.dyn_rejects = 0
+        self.unc_off_until = 0.0           # ladder step 1: until then unmeasured tracks get no 'could move' region
+        self.hold = None                   # (t0, cause) of the current stop
         self.dyn_pad = 0.20                # m extra radius around a moving obstacle (prediction error)
+        self.yield_resume_t = -1e9
+        self.movers = []                   # mover_model.Mover: band (where it has been seen) + bounce prediction, kept 25 s
+        self.in_band = False               # rover footprint inside a mover band this tick
+        self.declare_parameter('yield_fsm', False)   # old stop-wait-resume FSM (replaced by the band + door model)
 
         self.dt = 0.15
         self.steps = int(round(self.T / self.dt))
@@ -204,16 +287,25 @@ class LocalPlannerNode(Node):
         self.obstacles = []
         self.mem = {}                      # cell -> (wx, wy, t_last_seen): raw LiDAR points in the world frame
         self.scan_pts = np.zeros((0, 2))   # latest scan in base_link
+        self.scan_raw = None               # (angle_min, angle_increment, ranges) of the latest scan, lidar frame
+        self.scan_t = None                 # node-clock time of the latest scan
+        self.scan_pose = None              # /pose (x, y, yaw) when the latest scan arrived
+        self.scan_new = False              # the latest scan has not been put into the world memory yet
         self.CELL = 0.06
         self.PT_R = 0.04                   # radius given to every LiDAR point
 
         self.lane_lat_err = 0.0
         self.lane_hdg_err = 0.0
         self.lane_conf = 0.0
+        self.lane_t = -1e9                 # node-clock time of the last /lane_offset_v2 sample
         self.lane_hist = []               # recent (lat, hdg) samples: the camera is only trusted while it is self-consistent
 
         self.lane_shift = 0.0              # m, low-passed lateral goal correction from the camera
         self.lane_cost_cue = None          # (lat, hdg) while the lane cue is in use this cycle, else None
+        self.lane_line = None              # (px, py, a, kappa, t) lane centre in the world frame from the camera cue
+        self.lane_line_hist = []           # (s travelled, a) samples for the curvature estimate
+        self.odo_s = 0.0                   # m travelled (pose steps), for the curvature estimate
+        self.odo_last = None
         self.lane_int = 0.0                # m*s, integral of the camera lateral offset (leaks away while the camera is not usable)
         self.last_plan_t = None
         self.prev_w = 0.0
@@ -234,10 +326,20 @@ class LocalPlannerNode(Node):
         self.detour = None                 # (side, expiry): lean the goal bearing to one side to pass an obstacle that sits on the goal line
 
         self.create_subscription(PoseStamped, '/pose', self.pose_cb, 10)
+        # Tape map (user 2026-12-03): every confirmed tape point the camera saw is kept in the world frame for the whole run and is a
+        # WALL for the footprint, also behind and beside the rover where the camera cannot see.
+        self.declare_parameter('tape_map_enabled', True)
+        self.declare_parameter('tape_confirm_hits', 3)        # frames that must see a cell before it is a wall (2 = a 70-130 ms glare artefact, audit)
+        self.declare_parameter('tape_view_x', [0.8, 2.2])      # m ahead: band the camera reliably sees (cells there that stay unseen fade)
+        self.declare_parameter('tape_view_hfov', 1.229)        # rad, camera horizontal FOV (camera_node 16:9 stub)
+        self.declare_parameter('map_save_dir', '~/.ros/igvc_maps')   # after the run: map saved here (kept, never read back)
+        self.tape = {}                     # cell -> [x, y, hits, last seen]
+        self.pose_hist = []                # (stamp, x, y, yaw) for placing tape points at their image time
+        self.create_subscription(PointCloud2, '/lane_tape_points', self.tape_cb, 10)
         self.create_subscription(PoseStamped, '/target_waypoint', self.wp_cb, 10)
         self.create_subscription(ObstacleList, '/obstacle_list', self.obs_cb, 10)
         self.create_subscription(LaserScan, '/scan', self.scan_cb, qos_profile_sensor_data)
-        self.declare_parameter('pitch_gate_deg', 4.0)      # nose down by more than this: ignore LiDAR returns beyond pitch_range_gate (floor hits); 0 = off
+        self.declare_parameter('pitch_gate_deg', 1.0)      # (was 4.0: at 3.9 deg the 0.15 m-high scan plane meets the floor 2.2 m ahead, S1 ramp exit phantoms) nose down by more than this: ignore LiDAR returns beyond pitch_range_gate (floor hits); 0 = off
         self.pitch_gate_deg = float(self.get_parameter('pitch_gate_deg').value)
         self.lidar_h = geo('wheel_radius', 0.10) + 0.05    # scan plane height above the support plane (URDF lidar_joint)
         self.gate_r = math.inf                             # current range gate (from /imu/data pitch)
@@ -284,12 +386,36 @@ class LocalPlannerNode(Node):
         c, s = math.cos(pose[2]), math.sin(pose[2])
         return footprint_polygon_gap(self.boundary, pose[0] + c * x - s * y, pose[1] + s * x + c * y, pose[2] + th, self.HALF_L, self.HALF_W)
 
-    def _escape_in_bounds(self, rx, ry, ang):
-        """True when a straight 1.5 m escape leg at world bearing `ang` keeps the footprint inside the boundary by the margin."""
+    def _lane_ok(self, wx, wy, wth, pose):
+        """(steps,) bool: the footprint at world poses (wx, wy, wth) stays inside the taped path (or does not go further out than it is
+        at `pose`). All True when no lane is known. Same rule as the rollout cut, so a recovery move never aims out of the path."""
+        if self.lane_line is None or not self.get_parameter('lane_edge_enabled').value:
+            return np.ones(np.shape(wx), dtype=bool)
+        return lane_leg_ok(wx, wy, wth, pose, self.lane_line[:4], float(self.get_parameter('lane_half_width').value),
+                           self.HALF_L, self.HALF_W, float(self.get_parameter('lane_edge_margin_m').value))
+
+    def _escape_in_bounds(self, rx, ry, ang, yaw=None):
+        """True when a straight 1.5 m escape leg at world bearing `ang` keeps the footprint inside the boundary by the margin and
+        inside the taped path."""
+        st = np.arange(1, 16) * 0.1
+        wx, wy, wth = rx + st * math.cos(ang), ry + st * math.sin(ang), np.full(st.shape, ang)
+        now = self.get_clock().now().nanoseconds * 1e-9
+        if (self.lane_line is None and self.get_parameter('lane_edge_enabled').value and self.lane_conf >= 0.5
+                and now - self.lane_t < 10.0):
+            return False      # on a taped path whose edge is not known right now: no sideways escape leg (S9 e00: one crossed the tape)
+        if not bool(np.all(self._lane_ok(wx, wy, wth, (rx, ry, ang if yaw is None else yaw)))):
+            return False
+        yaw0 = ang if yaw is None else yaw
+        tape = self._tape_pts(rx, ry, yaw0)
+        if tape.shape[0]:
+            rel = ang - yaw0
+            g = self._clearance(st * math.cos(rel), st * math.sin(rel), np.full(st.shape, rel), tape)
+            g0 = float(self._clearance(np.zeros(1), np.zeros(1), np.full(1, rel), tape)[0])    # same heading as the leg (audit)
+            if bool(np.any((g < float(self.get_parameter('lane_edge_margin_m').value)) & (g < g0 - 0.01))):
+                return False                                 # the leg would cross remembered tape
         if self.boundary is None:
             return True
-        st = np.arange(1, 16) * 0.1
-        gap = footprint_polygon_gap(self.boundary, rx + st * math.cos(ang), ry + st * math.sin(ang), np.full(st.shape, ang), self.HALF_L, self.HALF_W)
+        gap = footprint_polygon_gap(self.boundary, wx, wy, wth, self.HALF_L, self.HALF_W)
         return bool(gap.min() >= self.boundary_margin)
 
     def pause_cb(self, msg):
@@ -300,6 +426,83 @@ class LocalPlannerNode(Node):
 
     def pose_cb(self, msg):
         self.current_pose = msg
+        q = msg.pose.orientation
+        self.pose_hist = (self.pose_hist + [(msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9, msg.pose.position.x, msg.pose.position.y,
+                                             math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z)))])[-100:]
+
+    TAPE_CELL = 0.05
+
+    def tape_cb(self, msg):
+        if not self.get_parameter('tape_map_enabled').value or not self.pose_hist:
+            return
+        st = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+        t_, px, py, pyaw = min(self.pose_hist, key=lambda e: abs(e[0] - st))
+        if abs(t_ - st) > 0.15:
+            return                                         # no pose at the image time: placing the points would smear them
+        P = point_cloud2.read_points_numpy(msg, field_names=('x', 'y'))
+        now = self.get_clock().now().nanoseconds * 1e-9
+        c, s = math.cos(pyaw), math.sin(pyaw)
+        seen = set()
+        for bx, by in P:
+            wx, wy = px + c * bx - s * by, py + s * bx + c * by
+            key = (int(wx // self.TAPE_CELL), int(wy // self.TAPE_CELL))
+            if key in seen:
+                continue
+            seen.add(key)
+            e = self.tape.get(key)
+            if e is None:
+                self.tape[key] = [float(wx), float(wy), 1, now]
+            else:
+                e[0] += 0.3 * (wx - e[0]); e[1] += 0.3 * (wy - e[1]); e[2] = min(e[2] + 1, 10); e[3] = now
+        # A cell inside the band the camera sees well that this frame did NOT confirm loses a hit (a false tape fades). A cell next
+        # to a LiDAR obstacle is skipped: the lane estimator drops tape hidden behind obstacles, so 'not seen' there is no evidence.
+        x0, x1 = self.get_parameter('tape_view_x').value
+        th = math.tan(0.45 * float(self.get_parameter('tape_view_hfov').value))
+        mem = np.array([m[:2] for m in self.mem.values()]) if self.mem else np.zeros((0, 2))
+        for key, e in list(self.tape.items()):
+            if key in seen or now - e[3] < 1.0:
+                continue
+            dx, dy = e[0] - px, e[1] - py
+            bx, by = dx * c + dy * s, -dx * s + dy * c
+            if not (x0 <= bx <= x1 and abs(by) <= bx * th):
+                continue
+            if mem.shape[0] and float(np.min(np.hypot(mem[:, 0] - e[0], mem[:, 1] - e[1]))) < 0.5:
+                continue
+            e[2] -= 1
+            if e[2] <= 0:
+                del self.tape[key]
+
+    def _tape_pts(self, rx, ry, yaw, radius=3.5):
+        """Confirmed tape cells within radius, in base_link as (n, 3) discs of radius 0 (the _clearance format)."""
+        if not self.tape or not self.get_parameter('tape_map_enabled').value:
+            return np.zeros((0, 3))
+        k = int(self.get_parameter('tape_confirm_hits').value)
+        arr = np.array([e[:2] for e in self.tape.values() if e[2] >= k])
+        if arr.shape[0] == 0:
+            return np.zeros((0, 3))
+        c, s = math.cos(yaw), math.sin(yaw)
+        dx, dy = arr[:, 0] - rx, arr[:, 1] - ry
+        bx, by = dx * c + dy * s, -dx * s + dy * c
+        sel = np.hypot(bx, by) < radius
+        return np.stack([bx[sel], by[sel], np.zeros(int(sel.sum()))], axis=1)
+
+    def save_map(self):
+        """After the run: obstacle memory and tape map to <map_save_dir>/map_<time>.csv (kind,x,y in odom). Kept, never read back."""
+        try:
+            d = os.path.expanduser(str(self.get_parameter('map_save_dir').value))
+            os.makedirs(d, exist_ok=True)
+            path = os.path.join(d, time.strftime('map_%Y%m%d_%H%M%S.csv'))
+            with open(path, 'w') as f:
+                f.write('# local_planner_node map, odom frame. kind: obstacle (LiDAR memory) / tape (confirmed tape cells)\nkind,x,y\n')
+                for m in self.mem.values():
+                    f.write('obstacle,%.3f,%.3f\n' % (m[0], m[1]))
+                k = int(self.get_parameter('tape_confirm_hits').value)
+                for e in self.tape.values():
+                    if e[2] >= k:
+                        f.write('tape,%.3f,%.3f\n' % (e[0], e[1]))
+            print(f'local_planner_node: map saved to {path} ({len(self.mem)} obstacle cells, {len(self.tape)} tape cells)', flush=True)
+        except Exception as ex:
+            print(f'local_planner_node: map not saved: {ex}', flush=True)
 
     def wp_cb(self, msg):
         if self.target_waypoint is None or math.hypot(
@@ -342,6 +545,8 @@ class LocalPlannerNode(Node):
                 if math.hypot(ox, oy) > self.gate_r:
                     continue                 # nose down: floor beyond the ramp end, not an object
                 bx = ox + self.LIDAR_X
+                if on_straight_wall(self.scan_pts, bx, oy):
+                    continue                 # piece of a long straight wall: its centroid slides with the rover, not a mover
                 wx, wy = rx + c * bx - s * oy, ry + s * bx + c * oy
                 if any(z[0] <= wx <= z[2] and z[1] <= wy <= z[3] for z in self.zones):
                     continue                 # ramp / bridge edge seen by the LiDAR: not a mover
@@ -351,7 +556,7 @@ class LocalPlannerNode(Node):
                     if d < bd and tr['t'] != now:
                         best, bd = tr, d
                 if best is None:
-                    self.dyn_tracks.append(dict(x=wx, y=wy, vx=0.0, vy=0.0, r=max(orad, 0.2), t=now, n=1, ns=0, vok=False, ref=(wx, wy, now)))
+                    self.dyn_tracks.append(dict(x=wx, y=wy, vx=0.0, vy=0.0, r=max(orad, 0.2), t=now, n=1, ns=0, vok=False, ref=(wx, wy, now), a0=(wx, wy, now), stat=False))
                 else:
                     if still:
                         m0 = best.setdefault('m0', (wx, wy, now))   # first still sample: net displacement check below
@@ -369,6 +574,7 @@ class LocalPlannerNode(Node):
                             best['vx'] += a * (vx - best['vx']); best['vy'] += a * (vy - best['vy'])
                             best['ns'] += 1
                             best['ref'] = (wx, wy, now)
+                            best['vt'] = now
                             # Net displacement must agree with the velocity: a wall fragment whose centroid jitters between
                             # neighbouring fragments gets 0.2 m/s from 0.4 s baselines but does not go anywhere (S1 tunnel 2026-12-01).
                             mspan = now - m0[2]
@@ -384,8 +590,142 @@ class LocalPlannerNode(Node):
                         best.pop('m0', None)
                         best['ref'] = (wx, wy, now)             # moving rover: restart the baseline, keep the old velocity
                     best.update(x=wx, y=wy, r=max(orad, 0.2), t=now, n=best['n'] + 1)
+                    # Static while DRIVING (2026-12-03, S1 cones+barrels: 7 unmeasured cone/barrel tracks kept 'could move' regions
+                    # and stopped the rover 16 s): velocity is learned only while the rover stands still, so a cone seen while driving
+                    # never got measured. A track that stays within STATIC_TRACK_R of where it was first seen for STATIC_TRACK_S
+                    # (world frame, so rover motion does not matter) is static: the LiDAR memory points describe it.
+                    a0 = best.setdefault('a0', (wx, wy, now))
+                    if math.hypot(wx - a0[0], wy - a0[1]) > self.STATIC_TRACK_R:
+                        best['a0'], best['stat'] = (wx, wy, now), False
+                    elif now - a0[2] >= self.STATIC_TRACK_S and best['n'] >= 6:
+                        best['stat'] = True
             self.dyn_pending = None
         self.dyn_tracks = [t for t in self.dyn_tracks if now - t['t'] < 3.0]
+        self._update_movers(now, rx, ry, yaw)
+
+    DYN_MEM_S = 30.0         # s: memory life of points that arrived near a moving track
+    STATIC_TRACK_R = 0.25    # m: a track staying this close to its first sighting ...
+    STATIC_TRACK_S = 1.5     # s: ... for this long (and >= 6 sightings) is static, also while the rover drives
+    MOVER_MIN_V = 0.15       # m/s: a measured track this fast (and seen >= 6 times) is a mover
+    MOVER_ASSOC_M = 0.8      # m: a detection this close to a mover's predicted position belongs to it
+
+    def _spot_ray(self, wx, wy, rx, ry, yaw):
+        """ray_state of the world spot (wx, wy) in the latest raw scan ('unseen' outside the 6 m / +-75 deg view)."""
+        c, s = math.cos(yaw), math.sin(yaw)
+        bx, by = c * (wx - rx) + s * (wy - ry) - self.LIDAR_X, -s * (wx - rx) + c * (wy - ry)
+        rng, brg = math.hypot(bx, by), math.atan2(by, bx)
+        if abs(brg) > 1.3 or not 0.3 <= rng <= 6.0 or self.scan_raw is None:
+            return 'unseen'
+        return ray_state(self.scan_raw[2], self.scan_raw[0], self.scan_raw[1], brg, rng)
+
+    def _vacated(self, wx, wy, rx, ry, yaw):
+        """True when the LiDAR beams pass clearly THROUGH (wx, wy): the spot is empty now. A gap between the sparse points of a wall
+        seen at a shallow angle is not 'through' (1 deg beams are ~0.3 m apart along such a wall: S9 e00 tunnel wall became a mover)."""
+        return self._spot_ray(wx, wy, rx, ry, yaw) == 'through'
+
+    def _occupied(self, wx, wy, rx, ry, yaw):
+        """True when a LiDAR beam returns at (wx, wy)."""
+        return self._spot_ray(wx, wy, rx, ry, yaw) == 'hit'
+
+    def _update_movers(self, now, rx=0.0, ry=0.0, yaw=0.0):
+        """Feed the mover models. A track becomes a mover when its velocity was measured with the rover still, OR (rover driving)
+        when it moved a net >= 0.45 m along a straight line over >= 1.2 s and the scan shows nothing at its old spot
+        (motion_from_history + _vacated). Any other fresh detection close to a mover's predicted position updates that mover's
+        position only: the mover stays tracked while the rover drives (its direction then follows its positions: turns are seen)."""
+        for tr in self.dyn_tracks:
+            if tr.get('syn') or tr['t'] != now:
+                continue
+            wh = tr.setdefault('wh', [])
+            wh.append((now, tr['x'], tr['y']))
+            while wh and now - wh[0][0] > 2.5:
+                wh.pop(0)
+            sp = math.hypot(tr['vx'], tr['vy'])
+            measured = tr['vok'] and sp >= self.MOVER_MIN_V and tr['n'] >= 6 and not self._static_at(tr['x'], tr['y'], now)
+            if measured and tr.get('mover') is None:
+                ox, oy = wh[0][1], wh[0][2]
+                if math.hypot(tr['x'] - ox, tr['y'] - oy) >= 0.3 and self._occupied(ox, oy, rx, ry, yaw):
+                    measured = False         # its old spot still returns: a wall fragment whose centroid hops, not a mover
+            if not measured and tr.get('mover') is None:
+                mv_ = motion_from_history(wh)
+                if (mv_ is not None and self._vacated(wh[0][1], wh[0][2], rx, ry, yaw)
+                        and not self._static_at(tr['x'], tr['y'], now)):
+                    tr['vx'], tr['vy'] = mv_
+                    tr['vt'] = now
+                    measured = True
+            m = tr.get('mover')
+            if m is None or m not in self.movers:
+                m, bd = None, self.MOVER_ASSOC_M
+                for mv in self.movers:
+                    px, py, _ = mv.predict(now, np.zeros(1))
+                    d = math.hypot(tr['x'] - px[0], tr['y'] - py[0])
+                    if d < bd:
+                        m, bd = mv, d
+            if m is None and measured:
+                m = Mover(now, tr['x'], tr['y'], tr['vx'], tr['vy'], tr['r'])
+                self.movers.append(m)
+                self.get_logger().info(f'mover: new at ({tr["x"]:.2f},{tr["y"]:.2f}) v=({tr["vx"]:.2f},{tr["vy"]:.2f})')
+            elif m is not None:
+                fresh_v = measured and tr.get('vt') == now
+                m.update(now, tr['x'], tr['y'], tr['vx'] if fresh_v else None, tr['vy'] if fresh_v else None, tr['r'])
+            if m is not None:
+                tr['mover'] = m
+        for m in self.movers:
+            p_ = m.period()
+            if p_ is not None and not getattr(m, 'period_logged', False):
+                m.period_logged = True
+                self.get_logger().info(f'mover: periodic patrol, period {p_:.1f} s near ({m.x:.2f},{m.y:.2f}): band kept while unseen')
+        # a periodic patrol returns: its band is kept up to 3 periods unseen (mapped), others MOVER_KEEP_S
+        self.movers = [m for m in self.movers if now - m.t < max(MOVER_KEEP_S, 3.0 * (m.period() or 0.0))]
+
+    POSE_STEP_M = 0.05       # m: a pose step between two planner ticks above this (and above 1.5x max-speed travel) is a position fix, not driving. Was 0.25: LiDAR fixes of 3-25 cm left the obstacle memory misplaced against the rover
+    STATIC_AGE_S = 3.0
+    STATIC_CELLS = 3
+
+    def _static_at(self, wx, wy, now):
+        """True when the LiDAR memory holds cells within 0.35 m of (wx, wy) that have been occupied for STATIC_AGE_S or more
+        without a gap (a cell is dropped as soon as the LiDAR sees its spot empty): a wall, post or parked object, not a mover."""
+        c = self.CELL
+        n, k = 0, int(math.ceil(0.35 / c))
+        cx, cy = int(wx // c), int(wy // c)
+        for i in range(cx - k, cx + k + 1):
+            for j in range(cy - k, cy + k + 1):
+                m = self.mem.get((i, j))
+                if m is not None and len(m) > 3 and now - m[3] >= self.STATIC_AGE_S and math.hypot(m[0] - wx, m[1] - wy) < 0.35:
+                    n += 1
+        return n >= self.STATIC_CELLS
+
+    def _shift_world(self, dx, dy):
+        """The pose estimate stepped by (dx, dy) (a position fix): everything stored in the world frame moves with it. Headings are
+        never reset, so this is a pure translation."""
+        self.mem = {k: (m[0] + dx, m[1] + dy) + tuple(m[2:]) for k, m in self.mem.items()}
+        for e in self.tape.values():
+            e[0] += dx; e[1] += dy
+        # audit 2026-12-04: the held lane line, the pose history (tape placement) and the scan pose live in the world frame too
+        if self.lane_line is not None:
+            self.lane_line = (self.lane_line[0] + dx, self.lane_line[1] + dy) + tuple(self.lane_line[2:])
+        self.pose_hist = [(t_, x_ + dx, y_ + dy, a_) for t_, x_, y_, a_ in self.pose_hist]
+        if self.scan_pose is not None:
+            self.scan_pose = (self.scan_pose[0] + dx, self.scan_pose[1] + dy, self.scan_pose[2])
+        for tr in self.dyn_tracks:
+            tr['x'] += dx; tr['y'] += dy
+            for key in ('ref', 'm0', 'y0', 'a0'):
+                if key in tr:
+                    a = tr[key]
+                    tr[key] = (a[0] + dx, a[1] + dy) + tuple(a[2:])
+            if 'wh' in tr:
+                tr['wh'] = [(t_, a + dx, b + dy) for t_, a, b in tr['wh']]
+        for m in self.movers:
+            m.hist = [(a + dx, b + dy) for a, b in m.hist]
+            m.turns = [(a + dx, b + dy) for a, b in m.turns]
+            m.far = (m.far[0] + dx, m.far[1] + dy)
+            m.x += dx; m.y += dy
+        if self.evade_ghost is not None:
+            self.evade_ghost = dict(self.evade_ghost, x=self.evade_ghost['x'] + dx, y=self.evade_ghost['y'] + dy)
+        self.cl_hist = [(t, a + dx, b + dy, c + dx, d + dy) for t, a, b, c, d in self.cl_hist]
+        if self.escape_goal is not None:
+            self.escape_goal = (self.escape_goal[0] + dx, self.escape_goal[1] + dy, self.escape_goal[2])
+        if self.progress_ref is not None:
+            self.progress_ref = None
 
     def _track_base(self, tr, rx, ry, yaw):
         """Track position and velocity in the base frame."""
@@ -395,6 +735,7 @@ class LocalPlannerNode(Node):
 
     VOK_MIN_DISP = 0.10      # m: a track must move this far (rover still) before its velocity counts
     VOK_DISP_FRAC = 0.5      # net displacement >= this x speed x time since the first still sample
+    EVADE_MAX_HOLD_S = 10.0  # s: longest evade latch without a new measurement (while the predicted mover still approaches)
     EVADE_T = 10.0
     PROBE_CLUSTER_R = 0.5    # m: scan points this close to the probe's nearest point form its cluster (centroid direction check)
     YIELD_STILL_S = 6.0      # s: a yield track that moved less than YIELD_STILL_M in this time is not a mover
@@ -477,30 +818,76 @@ class LocalPlannerNode(Node):
         g = self.evade_ghost
         if g is None:
             return False
-        if now - self.evade_last_t > self.evade_hold_s:
+        lag = min(now - g['t'], self.EVADE_MAX_HOLD_S)
+        dx, dy = g['x'] + g['vx'] * lag - rx, g['y'] + g['vy'] * lag - ry
+        # The hold lasts while the predicted mover still APPROACHES (2026-12-03, S3 head-on: evading moved the mover out of the probe
+        # cone, it was not re-measured, the 2.5 s hold ran out with the mover still 1.5 m ahead and closing, the rover drove into it).
+        approaching = dx * g['vx'] + dy * g['vy'] < 0.0
+        since = now - self.evade_last_t
+        if since > self.EVADE_MAX_HOLD_S or (since > self.evade_hold_s and not approaching):
             self.evade_ghost = None
             return False
-        lag = min(now - g['t'], 3.0)
-        dx, dy = g['x'] + g['vx'] * lag - rx, g['y'] + g['vy'] * lag - ry
         bx = dx * math.cos(yaw) + dy * math.sin(yaw)
         if bx < -1.0 or (dx * g['vx'] + dy * g['vy'] > 0.0 and math.hypot(dx, dy) > 1.0):
             self.evade_ghost = None
             return False
         return True
 
-    def _yield_hold(self, rx, ry, yaw, now):
-        """Stop -> wait -> resume for moving obstacles. True = hold still this tick.
-        GO -> YIELD: a moving obstacle is ahead of the nose, close, and we can still stop before it. A mover already beside the body
-        (blind, past the nose) never triggers a stop: keep going out of its way.
-        YIELD -> GO: nothing seen for 1.5 s, or every mover has a measured velocity (rover standing still) and is outside the
-        corridor and either moving away from it or too far from it to arrive before we have crossed."""
+    HOLD_RELAX_S, HOLD_BACKOFF_S, HOLD_ESCAPE_S = 5.0, 9.0, 14.0
+
+    def _hold_account(self, v, w, dist_goal, now, cause, gx=0.0, gy=0.0):
+        """Every stop has a cause and a time limit. Logged when it ends ('stop: cause, duration'). Ladder, same for every cause:
+        wait (< HOLD_RELAX_S) -> drop the 'could move' regions of unmeasured tracks and plan the best arc around -> back off
+        (reverse arcs) -> escape waypoint (stall detector)."""
+        stopped = v < 0.03 and abs(w) < 0.05 and dist_goal > self.goal_tol
+        if stopped:
+            if self.hold is None:
+                self.hold = (now, cause, 0)
+                return
+            t0, c0, step = self.hold
+            d = now - t0
+            if step < 1 and d > self.HOLD_RELAX_S:
+                self.unc_off_until = now + 8.0
+                self.hold = (t0, c0, 1)
+                self.get_logger().info(f'stop: {c0} for {d:.1f} s: ladder 1, no could-move regions for 8 s')
+            elif step < 2 and d > self.HOLD_BACKOFF_S:
+                self.backout_until = now + 2.5
+                self.hold = (t0, c0, 2)
+                self.get_logger().info(f'stop: {c0} for {d:.1f} s: ladder 2, backing off')
+            elif step < 3 and d > self.HOLD_ESCAPE_S:
+                self.progress_ref = (dist_goal, now - 7.0, gx, gy)
+                self.hold = (t0, c0, 3)
+                self.get_logger().info(f'stop: {c0} for {d:.1f} s: ladder 3, escape waypoint')
+        elif self.hold is not None:
+            t0, c0, _ = self.hold
+            if now - t0 >= 1.0:
+                self.get_logger().info(f'stop ended: {c0}, {now - t0:.1f} s')
+            self.hold = None
+
+    def _update_evade(self, rx, ry, yaw, now):
+        """Evade mode: a measured mover is coming for the spot the rover stands on. Latched (ghost) until it has passed."""
         was_evading = self.evading
         self.evading = self._intruder(rx, ry, now) or self._ghost_active(rx, ry, yaw, now)
+        if self.evading and not was_evading:
+            # side commitment (research 2026-12-03: hysteresis, as Nav2/social-nav planners): latch the side AWAY from the mover
+            # when the evade starts and keep it until the evade ends, so the rover does not swap sides mid-pass
+            g = self.evade_ghost
+            my = (-(g['x'] - rx) * math.sin(yaw) + (g['y'] - ry) * math.cos(yaw)) if g else 0.0
+            self.evade_side = 1.0 if my <= 0.0 else -1.0
+        elif not self.evading:
+            self.evade_side = 0.0
         if self.evading != was_evading:
             g = self.evade_ghost
             self.get_logger().info('evade: ' + (f'mover at ({g["x"]:.2f},{g["y"]:.2f}) v=({g["vx"]:.2f},{g["vy"]:.2f}) '
                                                 f'{"closing probe" if g.get("syn") else "tracker"} -> get out of its way'
                                                 if self.evading and g else 'ended'))
+
+    def _yield_hold(self, rx, ry, yaw, now):
+        """(OFF by default, parameter yield_fsm.) Stop -> wait -> resume for moving obstacles. True = hold still this tick.
+        GO -> YIELD: a moving obstacle is ahead of the nose, close, and we can still stop before it. A mover already beside the body
+        (blind, past the nose) never triggers a stop: keep going out of its way.
+        YIELD -> GO: nothing seen for 1.5 s, or every mover has a measured velocity (rover standing still) and is outside the
+        corridor and either moving away from it or too far from it to arrive before we have crossed."""
         if self.evading:
             if self.yield_state != 'GO':
                 self.yield_state = 'GO'
@@ -516,9 +903,11 @@ class LocalPlannerNode(Node):
                 if tr['vok'] and math.hypot(tr['vx'], tr['vy']) < 0.10:
                     continue                                # measured stationary: not a mover
                 gap = bx - tr['r'] - self.HALF_L
-                if not tr['vok'] and (now < self.unmeasured_ok_after or self.tilted):
-                    continue                                # an unmeasured track already failed to show any motion: wall edge, not a mover
-                if tr['n'] >= 6 and now - tr['t'] < 0.6 and 0.0 < gap < 3.5 and abs(by) < 2.5:   # n>=6: wall edges give 1-3 sighting flickers
+                if not tr['vok'] or self.tilted:
+                    continue                                # unmeasured: wall edge or static object (S9 e00 2026-12-03: 11 pointless 5 s stops)
+                if now - self.yield_resume_t < 1.5:
+                    continue                                # just resumed: no stop/go flicker
+                if tr['n'] >= 6 and now - tr['t'] < 0.6 and 0.0 < gap < 3.5 and abs(by) < self.HALF_W + tr['r'] + 1.0:   # n>=6: wall edges give 1-3 sighting flickers
                     stop_d = self.meas_speed ** 2 / (2.0 * self.a_dec) + 0.25
                     if gap > stop_d or abs(by) < self.HALF_W + tr['r']:
                         self.yield_state, self.yield_t0 = 'YIELD', now
@@ -529,12 +918,18 @@ class LocalPlannerNode(Node):
                         break
             if self.yield_state == 'GO':
                 return False
-        # YIELD
+        # YIELD (bounded)
+        if now - self.yield_t0 > 6.0:
+            self.yield_state = 'GO'
+            self.yield_resume_t = now + 3.0                 # no new stop for 4.5 s: the arcs steer around it
+            self.get_logger().info('yield: 6 s limit, going around')
+            return False
         fresh = [a for a in ahead if now - a[0]['t'] <= 1.5]
         if fresh:
             self.yield_seen_t = now
         elif now - self.yield_seen_t > 1.5:
             self.yield_state = 'GO'
+            self.yield_resume_t = now
             self.get_logger().info('yield: nothing seen for 1.5 s, resuming')
             return False
         else:
@@ -554,16 +949,7 @@ class LocalPlannerNode(Node):
                                            f'{now - t0:.1f} s: not a mover, ignored')
                 continue                                  # 'velocity' from wall-fragment jitter: it has not moved (S9 2026-12-01: 24 s hold)
             if not tr['vok']:
-                if now - self.yield_t0 < 5.0:
-                    return True                            # not measured yet: give the stop 5 s to learn its velocity
-                # it has visibly moved and sits in or near the corridor: a real mover the tracker could not measure (patrol across the
-                # lane, S9 e00 2026-12-02: crossed after 5 s and was rammed). Keep holding, at most YIELD_UNMEASURED_MAX_S.
-                moved = math.hypot(tr['x'] - x0, tr['y'] - y0) >= self.YIELD_STILL_M
-                if moved and abs(by) - tr['r'] - half_w < 0.5 and now - self.yield_t0 < self.YIELD_UNMEASURED_MAX_S:
-                    return True
-                self.unmeasured_ok_after = now + 15.0      # still no velocity: it is not behaving like a mover, stop stopping for it
-                self.get_logger().info('yield: no velocity after 5 s, treating it as static')
-                continue
+                continue                                   # unmeasured: never a reason to hold
             edge = abs(by) - tr['r'] - half_w              # lateral distance from the corridor edge to the mover
             if edge <= 0.0:
                 return True                                # inside the corridor: wait
@@ -574,8 +960,53 @@ class LocalPlannerNode(Node):
                 if t_enter < t_cross + 1.0:
                     return True                            # it would arrive before we are across: keep waiting
         self.yield_state = 'GO'
+        self.yield_resume_t = now
         self.get_logger().info('yield: mover is clear of the corridor, crossing')
         return False
+
+    COULD_MOVE_V = 0.35      # m/s: how fast a detection of unknown velocity may have moved (a walking-pace mover is 0.4)
+    COULD_MOVE_MAX = 0.9     # m: cap of that growth
+    UNSEEN_V = 0.25          # m/s: extra uncertainty growth per second a track has not been seen
+
+    def _track_clearance(self, x, y, th, rx, ry, yaw, now):
+        """ONE model for everything that is not a LiDAR memory point: every dyn track has a position, a velocity (measured, or none)
+        and an uncertainty that grows with look-ahead time t and with the time since it was last seen. Rollout step i (time t_i) is
+        compared with the track's predicted position at t_i: footprint distance minus (radius + dyn_pad + sigma(t_i)).
+        - measured mover: constant velocity, sigma 0.15 + 0.12 t
+        - no velocity yet: it stays where it was seen, but may have moved up to COULD_MOVE_V * t (capped): a bounded 'could move'
+          region, not a stop. Tracks standing on long-occupied memory cells (walls, posts) are left to the memory points.
+        -> (steps,) or None."""
+        if not self.dyn_tracks:
+            return None
+        c, s = math.cos(yaw), math.sin(yaw)
+        out = np.full(x.shape, 9.0)
+        cc, ss = np.cos(th), np.sin(th)
+        tt = self.dt * np.arange(1, x.shape[0] + 1)
+        used = False
+        for tr in self.dyn_tracks:
+            if tr.get('mover') is not None and tr['mover'] in self.movers:
+                continue                                  # the mover model (band + door) handles it
+            age = min(now - tr['t'], 3.0)
+            sp = math.hypot(tr['vx'], tr['vy'])
+            if tr['vok'] and sp >= 0.10:
+                px, py = tr['x'] + tr['vx'] * (tt + age), tr['y'] + tr['vy'] * (tt + age)
+                sig = 0.15 + 0.12 * (tt + age)
+            elif tr['vok']:
+                continue                                  # measured stationary: the memory points describe it
+            else:
+                if (self.tilted or tr['n'] < 3 or now < self.unc_off_until or tr.get('stat')
+                        or self._static_at(tr['x'], tr['y'], now)):
+                    continue
+                px, py = np.full(tt.shape, tr['x']), np.full(tt.shape, tr['y'])
+                sig = np.minimum(self.COULD_MOVE_V * tt, self.COULD_MOVE_MAX) + self.UNSEEN_V * age
+            bx = (px - rx) * c + (py - ry) * s
+            by = -(px - rx) * s + (py - ry) * c
+            dx, dy = bx - x, by - y
+            lx, ly = dx * cc + dy * ss, -dx * ss + dy * cc
+            d = np.hypot(np.maximum(np.abs(lx) - self.HALF_L, 0.0), np.maximum(np.abs(ly) - self.HALF_W, 0.0)) - (tr['r'] + self.dyn_pad + sig)
+            out = np.minimum(out, d)
+            used = True
+        return out if used else None
 
     def _dyn_clearance(self, x, y, th, rx, ry, yaw, now):
         """Clearance between the rollout footprint and the WHOLE stretch of path every moving obstacle will cover in the next
@@ -646,6 +1077,7 @@ class LocalPlannerNode(Node):
         return res
 
     def lane_cb(self, msg):
+        self.lane_t = self.get_clock().now().nanoseconds * 1e-9
         self.lane_lat_err = float(msg.x)
         self.lane_hdg_err = float(msg.y)
         self.lane_conf = float(msg.z)
@@ -662,19 +1094,34 @@ class LocalPlannerNode(Node):
 
     def scan_cb(self, msg):
         r = np.asarray(msg.ranges, dtype=float)
+        self.scan_raw = (float(msg.angle_min), float(msg.angle_increment), r)
         ang = msg.angle_min + msg.angle_increment * np.arange(r.size)
         ok = np.isfinite(r) & (r > max(msg.range_min, 0.05)) & (r < min(msg.range_max, 5.0, self.gate_r))
-        self.scan_pts = np.stack([r[ok] * np.cos(ang[ok]) + self.LIDAR_X, r[ok] * np.sin(ang[ok])], axis=1)
+        lx_, ly_ = r[ok] * np.cos(ang[ok]), r[ok] * np.sin(ang[ok])
+        own = lidar_self_mask(lx_, ly_)                     # wheels / rocker-bogie rods / chassis: the rover itself
+        self.scan_pts = np.stack([lx_[~own] + self.LIDAR_X, ly_[~own]], axis=1)
+        # the scan goes into the world memory ONCE, with the pose at its arrival (audit B1 / B7, 2026-12-03): re-inserting the last scan
+        # every tick with the current pose made a frozen LiDAR's points follow the rover, and a turning rover smeared them
+        self.scan_t = self.get_clock().now().nanoseconds * 1e-9
+        cp = self.current_pose
+        if cp is not None:
+            q = cp.pose.orientation
+            self.scan_pose = (cp.pose.position.x, cp.pose.position.y,
+                              math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z)))
+            self.scan_new = True
 
     def _update_memory(self, rx, ry, yaw, now):
         """World-frame memory of raw LiDAR points (30 s). The 160 deg LiDAR cannot see beside the body, so points
         are kept; a remembered point is dropped only when the LiDAR can see its location now and returns nothing
         near it (moving obstacles leave no ghosts). Points inside `traversable_zones` (ramps) are ignored."""
         c, s = math.cos(yaw), math.sin(yaw)
-        P = self.scan_pts
+        P = self.scan_pts if (self.scan_new and self.scan_pose is not None) else np.zeros((0, 2))
+        self.scan_new = False
+        sx, sy, syaw = self.scan_pose if self.scan_pose is not None else (rx, ry, yaw)
+        sc, ss = math.cos(syaw), math.sin(syaw)
         if P.shape[0]:
-            wx = rx + c * P[:, 0] - s * P[:, 1]
-            wy = ry + s * P[:, 0] + c * P[:, 1]
+            wx = sx + sc * P[:, 0] - ss * P[:, 1]
+            wy = sy + ss * P[:, 0] + sc * P[:, 1]
             keep = np.ones(wx.shape, dtype=bool)
             for z in self.zones:
                 keep &= ~((wx >= z[0]) & (wx <= z[2]) & (wy >= z[1]) & (wy <= z[3]))
@@ -686,21 +1133,33 @@ class LocalPlannerNode(Node):
         if self.mem:
             keys = list(self.mem.keys())
             arr = np.array([self.mem[k] for k in keys])
-            lx = (arr[:, 0] - rx) * c + (arr[:, 1] - ry) * s - self.LIDAR_X
-            ly = -(arr[:, 0] - rx) * s + (arr[:, 1] - ry) * c
+            lx = (arr[:, 0] - sx) * sc + (arr[:, 1] - sy) * ss - self.LIDAR_X        # in the lidar frame of the scan being inserted
+            ly = -(arr[:, 0] - sx) * ss + (arr[:, 1] - sy) * sc
             rng, brg = np.hypot(lx, ly), np.arctan2(ly, lx)
             visible = (rng > 0.4) & (rng < min(4.0, self.gate_r)) & (np.abs(brg) < math.radians(70))
-            alive = (now - arr[:, 2]) <= self.mem_s
-            if wx.size == 0:
-                pass                       # an empty scan is no evidence that anything is gone (dropout): keep the memory, expire by age only
+            # whole run for static points; a point that arrived near a moving track keeps DYN_MEM_S (2026-12-03, S3 patrol 0.8:
+            # the mover hid its own old positions from the ray check and they became a permanent 3.4 m wall across its path)
+            dynp = np.array([len(m) > 4 and bool(m[4]) for m in self.mem.values()]) if arr.shape[1] > 4 else np.zeros(arr.shape[0], bool)
+            alive = (now - arr[:, 2]) <= np.where(dynp, self.DYN_MEM_S, self.mem_s)
+            if wx.size == 0 or self.scan_raw is None:
+                pass                       # no new scan / an empty scan is no evidence that anything is gone: expire by age only
             elif visible.any():
-                near = np.zeros(arr.shape[0], dtype=bool)
+                # drop a remembered point only when the beams clearly pass THROUGH its spot; a point hidden behind something nearer
+                # ('blocked') or a sparse return stays (audit B6, 2026-12-03: a wall behind a pole was deleted)
+                a0, inc, rr = self.scan_raw
+                gone = np.zeros(arr.shape[0], dtype=bool)
                 for k in np.nonzero(visible)[0]:
-                    near[k] = bool(np.any((wx - arr[k, 0]) ** 2 + (wy - arr[k, 1]) ** 2 < 0.15 ** 2))
-                alive &= ~(visible & ~near)
+                    gone[k] = ray_state(rr, a0, inc, float(brg[k]), float(rng[k])) == 'through'
+                alive &= ~gone
             self.mem = {k: tuple(a) for k, a, ok_ in zip(keys, arr, alive) if ok_}
+        mv = [(t['x'], t['y']) for t in self.dyn_tracks if not t.get('stat')] + [(m.x, m.y) for m in self.movers]
+        mv = np.array(mv) if mv else np.zeros((0, 2))
         for x_, y_ in zip(wx, wy):
-            self.mem[(int(x_ // cell), int(y_ // cell))] = (float(x_), float(y_), now)
+            key = (int(x_ // cell), int(y_ // cell))
+            old = self.mem.get(key)
+            near_mv = bool(mv.shape[0]) and float(np.min(np.hypot(mv[:, 0] - x_, mv[:, 1] - y_))) < 0.6
+            dyn_flag = near_mv or (old is not None and len(old) > 4 and bool(old[4]) and now - old[2] < 2.0)   # old[2] = LAST seen (audit 2026-12-04: was old[3], first seen)
+            self.mem[key] = (float(x_), float(y_), now, old[3] if old is not None and len(old) > 3 else now, dyn_flag)   # (x, y, last seen, first seen, near a mover)
         if not self.mem:
             return np.zeros((0, 3))
         arr = np.array(list(self.mem.values()))
@@ -734,7 +1193,30 @@ class LocalPlannerNode(Node):
         d = np.hypot(ex, ey) - obs[None, :, 2]
         return d.min(axis=1)
 
+    def _arc_world(self, x, y, th, pose):
+        c, s = math.cos(pose[2]), math.sin(pose[2])
+        return pose[0] + c * x - s * y, pose[1] + s * x + c * y, pose[2] + th
+
+    def _mover_band_clr(self, movers, x, y, th, pose, now):
+        wx, wy, wth = self._arc_world(x, y, th, pose)
+        return band_clearance(movers, now, wx, wy, wth, self.HALF_L, self.HALF_W, self.dyn_pad)
+
+    def _mover_door(self, movers, x, y, th, pose, now):
+        wx, wy, wth = self._arc_world(x, y, th, pose)
+        return door_open(movers, now, wx, wy, wth, self.dt, self.HALF_L, self.HALF_W, self.dyn_pad, self.margin)
+
     def _best_arc(self, goal_b, obs, heading_bias, pose=None, now=0.0):
+        # Soft wall only as a FALLBACK (2026-12-04, S3 'same direction ahead' crossed the tape by 0.08 with a legal 1.1 m gap):
+        # hard tape first; only when that leaves no forward arc, the soft wall (capped, penalised) is tried.
+        r = self._best_arc_once(goal_b, obs, heading_bias, pose, now, False)
+        if r[0] <= 0.0 and self.get_parameter('lane_soft_cap_m').value > 0.0:
+            r2 = self._best_arc_once(goal_b, obs, heading_bias, pose, now, True)
+            if r2[0] > 0.0:
+                return r2
+        return r
+
+    def _best_arc_once(self, goal_b, obs, heading_bias, pose=None, now=0.0, soft=False):
+        self._soft_pass = soft
         """Score all arcs. goal_b = goal in base_link frame. Returns (v, w, found)"""
         gdist0 = math.hypot(goal_b[0], goal_b[1])
         v_cap = min(self.max_v, max(self.approach_v_min, self.approach_gain * gdist0))
@@ -748,40 +1230,111 @@ class LocalPlannerNode(Node):
             cands += [(float(v_cap), float(w)) for w in self.w_samples]
         evading = self.evading and pose is not None
         backing = pose is not None and now < self.backout_until
-        if evading or backing:
+        movers = self.movers if pose is not None else []
+        self.in_band = False
+        if movers:
+            x0 = np.zeros(1)
+            self.in_band = bool(self._mover_band_clr(movers, x0, x0, x0, pose, now)[0] < self.margin)
+        if (evading or backing or self.in_band) and not self._rear_unsafe(pose, now):
             cands += [(self.rev_v, float(w)) for w in self.w_samples]
         # lane-centre cost only once nothing sits in front of the nose: while an obstacle is being dodged the rover must be free to
         # leave the lane (the cost then made it stop before the cone and stall into the detour); it pulls the rover back after the pass
         lane_cue = self.lane_cost_cue
         if lane_cue is not None and obs.shape[0] and np.any((obs[:, 0] > self.HALF_L) & (obs[:, 0] < self.HALF_L + 1.5) & (np.abs(obs[:, 1]) < self.HALF_W + 0.3)):
             lane_cue = None
+        lane_edge = None
+        if pose is not None and self.lane_line is not None and self.get_parameter('lane_edge_enabled').value:
+            lane_edge = self.lane_line[:4]
+            self.lane_half = float(self.get_parameter('lane_half_width').value)
+            self.lane_edge_margin = float(self.get_parameter('lane_edge_margin_m').value)
+            lane_gap0 = float(lane_edge_gap(pose[0], pose[1], pose[2], lane_edge, self.lane_half, self.HALF_L, self.HALF_W))
+        # tape map near the rover: the wall the footprint must not cross. The fitted lane arc (lane_edge) is only the fallback when
+        # the map holds no tape around the rover (start of the run, untaped ground).
+        tape = self._tape_pts(pose[0], pose[1], pose[2]) if pose is not None else np.zeros((0, 3))
+        self.tape_margin = float(self.get_parameter('lane_edge_margin_m').value)
+        tape_gap0 = float(self._clearance(np.zeros(1), np.zeros(1), np.zeros(1), tape)[0]) if tape.shape[0] else 9.0
+        soft_cap, soft_w = 0.0, 0.0
+        if obs.shape[0] and getattr(self, '_soft_pass', False):
+            ahead_ = (obs[:, 0] > 0.0) & (obs[:, 0] < float(self.get_parameter('lane_soft_ahead_m').value)) & (np.abs(obs[:, 1]) < float(self.get_parameter('lane_half_width').value))
+            if bool(np.any(ahead_)):
+                soft_cap = float(self.get_parameter('lane_soft_cap_m').value)
+                soft_w = float(self.get_parameter('lane_soft_w').value)
+        apf = None
+        if self.get_parameter('apf_enabled').value and obs.shape[0]:
+            rng_ = float(self.get_parameter('apf_range_m').value)
+            near_ = obs[np.hypot(obs[:, 0], obs[:, 1]) < rng_ + max(self.max_v * self.T, 0.3) + self.HALF_L]
+            gf, gr = float(self.get_parameter('apf_front_gain').value), float(self.get_parameter('apf_rear_gain').value)
+            cosb = near_[:, 0] / np.maximum(np.hypot(near_[:, 0], near_[:, 1]), 1e-6)     # bearing from the rover NOW: 1 ahead, -1 behind
+            apf = (near_[:, :2], gf + (gr - gf) * (1.0 - cosb) / 2.0, rng_, float(self.get_parameter('apf_w').value))
+        w_slew = float(self.get_parameter('w_slew').value)
         best, best_score = None, -1e9
+        best_rev, best_rev_score = None, -1e9
+        self.dyn_rejects = 0
         horizon_len = max(self.max_v * self.T, 0.3)
+        _dbg = [] if os.environ.get('IGVC_ARC_DEBUG') else None
         for v, w in cands:
             x, y, th = self._rollout(v, w)
             clr = self._clearance(x, y, th, obs)
+            if _dbg is not None:
+                _c = [float(clr.min())]
             dc = None
+            cross_bonus = 0.0
+            evade_pen = 0.0
             if evading:
+                # evade: get as far out of the mover's way as possible. An arc that still meets the predicted mover is NOT dropped
+                # (head-on in a lane every arc may meet it: dropping all of them left the rover standing in its path); it pays for
+                # how deep it meets it, so the arc that leaves its path fastest wins. Static obstacles still cut the arc.
                 xe_, ye_, te_ = self._extend_arc(v, x, y, th)
                 dc = self._dyn_clearance_timed(xe_, ye_, te_, pose[0], pose[1], pose[2], now)
-                if np.any(dc < self.margin + 0.30):
-                    continue                      # evade: this arc still meets the mover (within EVADE_LOOK_T)
-                clr = np.minimum(clr, dc[:self.steps])
+                dmin = float(dc.min())
+                if dmin < self.margin + 0.30:
+                    evade_pen = 3.0 + 6.0 * (self.margin + 0.30 - dmin)
             elif pose is not None:
-                dc = self._dyn_clearance(x, y, th, pose[0], pose[1], pose[2], now)
-                if dc is not None:
-                    clr = np.minimum(clr, dc)
-            if not evading and pose is not None and dc is not None and v > 0.0 and np.any(dc < self.margin):
-                continue                          # yield: never drive into the predicted path of a moving obstacle
+                du = self._track_clearance(x, y, th, pose[0], pose[1], pose[2], now)
+                if du is not None:
+                    clr = np.minimum(clr, du)     # unmeasured detections: bounded 'could move' regions
+                if movers:
+                    # mover band + door: an arc may enter a band (the floor a mover sweeps) only while the time-indexed check of the
+                    # whole crossing (arc continued straight to EVADE_LOOK_T) stays clear of the predicted mover. Door shut: the band
+                    # is an obstacle, so the stop-before rule makes the rover wait OUTSIDE it, never in the mover's path.
+                    xe_, ye_, te_ = self._extend_arc(v, x, y, th)
+                    door, tc, bc = self._mover_door(movers, xe_, ye_, te_, pose, now)
+                    clr = np.minimum(clr, tc[:self.steps])
+                    if door and (self.in_band or float(bc.min()) < self.margin):
+                        cross_bonus = float(self.get_parameter('cross_speed_w').value) * v / self.max_v
+                    if not door:
+                        self.dyn_rejects += 1
+                        if not self.in_band:
+                            clr = np.minimum(clr, bc[:self.steps])
             bad = clr < self.margin
             if self.boundary is not None and pose is not None:
                 bad = bad | (self._boundary_gap(x, y, th, pose) < self.boundary_margin)   # leaving / hugging the arena edge cuts the arc
+            exc = None                         # (steps,) m past the normal tape margin (soft wall)
+            if tape.shape[0]:
+                tg = self._clearance(x, y, th, tape)
+                worse = tg < tape_gap0 - 0.01
+                bad = bad | ((tg < self.tape_margin - soft_cap) & worse)   # crossing remembered tape cuts the arc (never a way back in)
+                exc = np.where(worse, np.maximum(self.tape_margin - tg, 0.0), 0.0)
+            if lane_edge is not None:          # both cuts: the map may not yet hold the tape on one side (S3 'two movers': lane_out 0.80)
+                wx_, wy_, wth_ = self._arc_world(x, y, th, pose)
+                lg = lane_edge_gap(wx_, wy_, wth_, lane_edge, self.lane_half, self.HALF_L, self.HALF_W)
+                worse = lg < lane_gap0 - 0.01
+                bad = bad | ((lg < self.lane_edge_margin - soft_cap) & worse)   # crossing the tape cuts the arc (never blocks a way back in)
+                e2 = np.where(worse, np.maximum(self.lane_edge_margin - lg, 0.0), 0.0)
+                exc = e2 if exc is None else np.maximum(exc, e2)
             hit = np.nonzero(bad)[0]
             n_ok = len(clr) if hit.size == 0 else int(hit[0])
+            if _dbg is not None and v > 0.0:
+                _why = ('obs' if (clr < self.margin).any() else '') + ('tape' if tape.shape[0] and ((tg < self.tape_margin - soft_cap) & (tg < tape_gap0 - 0.01)).any() else '') \
+                    + ('edge' if lane_edge is not None and ((lg < self.lane_edge_margin - soft_cap) & (lg < lane_gap0 - 0.01)).any() else '')
+                _dbg.append((round(v, 2), round(w, 2), n_ok, _why, round(_c[0], 2)))
             if hit.size:
                 travelled = v * self.dt * n_ok
-                if v > 0.0 and travelled < v * v / (2.0 * self.a_dec) + 0.05:
+                v_stop = max(v, self.meas_speed)  # the rover still moves at its MEASURED speed while it slows to v (audit B2)
+                if v > 0.0 and travelled < v_stop * v_stop / (2.0 * self.a_dec) + 0.05:
                     continue                      # cannot stop in time
+                if v < 0.0 and n_ok < 3:
+                    continue                      # reversing into something within 0.3 s (audit B3)
                 if v == 0.0 and n_ok == 0:
                     continue                      # rotating in place would sweep into something
             if n_ok == 0:
@@ -792,32 +1345,61 @@ class LocalPlannerNode(Node):
             bearing = math.atan2(goal_b[1] - ye, goal_b[0] - xe) + heading_bias
             herr = abs(math.atan2(math.sin(bearing - te), math.cos(bearing - te))) / math.pi
             min_clr = float(clr[:n_ok].min())
-            score = (1.6 * progress - 1.1 * herr + 0.7 * min(min_clr, 0.8) / 0.8
+            far_clr = min(min_clr, 2.0) / 2.0     # clearance cost from the sensing range (2 m), for static and moving alike: bend away early
+            score = (1.6 * progress - 1.1 * herr + 0.7 * min(min_clr, 0.8) / 0.8 + self.far_clear_w * far_clr
                      + self.speed_score_w * v / self.max_v - 0.12 * abs(w - self.prev_w) / self.max_w
                      - self.speed_change_w * abs(v - self.prev_v) / self.max_v)
             if lane_cue is not None:
                 cl_, ch_ = lane_end_cost(lane_cue[0], lane_cue[1], xe, ye, te)
                 score -= self.lane_w * cl_ + self.lane_hw * ch_
+            score -= evade_pen
+            score += cross_bonus
+            if evading and getattr(self, 'evade_side', 0.0) and ye * self.evade_side < -0.05:
+                score -= 1.5                      # arc ends on the side the rover did not commit to
+            if apf is not None and apf[0].shape[0]:
+                d = np.maximum(np.hypot(apf[0][:, 0] - xe, apf[0][:, 1] - ye) - self.HALF_W, 0.05)
+                u = float(np.sum(apf[1] * np.where(d < apf[2], (1.0 / d - 1.0 / apf[2]) ** 2, 0.0)))
+                score -= apf[3] * math.tanh(u / 5.0)
+            if not evading:
+                score -= 2.0 * max(0.0, abs(w - self.prev_w) - w_slew)
             if hit.size:
                 score -= 0.8                      # truncated arc: obstacle ahead
-            if backing and v < 0.0:
-                score += 1.5                      # stall back-out: reversing must beat a tiny in-place rotation
+            if v == 0.0 and gdist0 > 1.0 and not evading:
+                score -= float(self.get_parameter('stand_still_pen').value)
+            if exc is not None and soft_cap > 0.0:
+                ex_ = float(exc[:n_ok].max())
+                if ex_ > 0.0:
+                    score -= 0.3 + soft_w * ex_   # soft wall: over the tape only as the last forward choice, by the least amount
+            if _dbg is not None and (v > 0.0 or (v == 0.0 and abs(w) < 0.2)):
+                _dbg.append((round(v, 2), round(w, 2), n_ok, 'S', round(score, 2), round(progress, 2), round(herr, 2), round(min_clr, 2),
+                             0.0 if apf is None or not apf[0].shape[0] else round(apf[3] * math.tanh(u / 5.0), 2), bool(hit.size)))
+            if v < 0.0:
+                # reverse is the LAST resort (user, 2026-12-03): it is kept apart and used only when no forward arc and no turn on the
+                # spot is admissible at all, whatever its score
+                if score > best_rev_score:
+                    best_rev, best_rev_score = (v, w), score
+                continue
             if score > best_score:
                 best, best_score = (v, w), score
+        if _dbg is not None and now - getattr(self, '_dbg_t', -9) > 3.0:
+            self._dbg_t = now
+            self.get_logger().info('ARCDBG g0_tape=%.2f g0_edge=%s soft=%.2f best=%s %s' % (tape_gap0, None if lane_edge is None else round(lane_gap0, 2), soft_cap, best, sorted([q for q in _dbg if q[3] == 'S'], key=lambda q: -q[4])[:10]))
+        if best is None and best_rev is not None:
+            best = best_rev
         if best is not None:
             return best[0], best[1], True
-        # nothing forward is admissible. If a mover is the reason, stop and WAIT for it to pass (competition rule: stop, wait, resume)
-        if pose is not None and self.dyn_tracks:
+        # nothing forward is admissible. Outside every mover band and no predicted mover reaches this spot: stop and wait
+        if pose is not None and (self.movers or self.dyn_tracks) and not self.in_band:
             x, y, th = self._rollout(0.0, 0.0)
-            dcs = self._dyn_clearance(x, y, th, pose[0], pose[1], pose[2], now)
-            if dcs is None or dcs.min() >= self.margin * 0.5:
+            tcs = (self._mover_door(self.movers, x, y, th, pose, now)[1] if self.movers else np.full(x.shape, 9.0))
+            if tcs.min() >= self.margin * 0.5:
                 return 0.0, 0.0, True
         # otherwise back out slowly
-        if self.rev_cycles > 10:
-            return 0.0, 0.0, False                 # reversed for 1 s already: let the stall escape take over
+        if self.rev_cycles > 10 or self._rear_unsafe(pose, now):
+            return 0.0, 0.0, False                 # reversed for 1 s already, or a mover may be in the blind zone behind
         for w in (0.0, 0.7, -0.7):
             x, y, th = self._rollout(self.rev_v, w)
-            if self._clearance(x, y, th, obs).min() >= self.margin * 0.5:
+            if self._clearance(x, y, th, obs).min() >= self.margin * 0.5 and (pose is None or self._recovery_ok(x, y, th, pose)):
                 return self.rev_v, w, True
         return 0.0, 0.0, False
 
@@ -847,22 +1429,51 @@ class LocalPlannerNode(Node):
             return False
         return bool(np.any((obs[:, 0] > 0.0) & (obs[:, 0] < self.HALF_L + self.BOXED_IN_GAP) & (np.abs(obs[:, 1]) < self.HALF_W + 0.1)))
 
-    def _detour_side(self, goal_b, obs):
-        """Side (+1 left, -1 right) to pass the obstacle that blocks the goal line: the side with more free sweep, ties to the left."""
-        best, best_n = 1.0, -1
+    DETOUR_MIN_FREE_M = 0.6
+
+    def _detour_side(self, goal_b, obs, pose=None):
+        """Side (+1 left, -1 right) to pass the obstacle that blocks the goal line: the side with more free sweep (clear of obstacles
+        AND inside the taped path), ties to the left. None when neither side has DETOUR_MIN_FREE_M of free sweep (a corridor, a
+        tunnel, a narrow lane): a detour there only drives into the wall or out of the path."""
+        best, best_n = None, int(round(self.DETOUR_MIN_FREE_M / 0.1)) - 1
         b0 = math.atan2(goal_b[1], goal_b[0])
         for side in (1.0, -1.0):
             ang = b0 + side * self.DETOUR_LEAN
             st = np.arange(1, 13) * 0.1
-            clr = self._clearance(st * math.cos(ang), st * math.sin(ang), np.full(st.shape, ang), obs)
-            n_ok = int(np.sum(np.cumprod(clr >= self.margin)))
+            bx, by, bth = st * math.cos(ang), st * math.sin(ang), np.full(st.shape, ang)
+            ok = self._clearance(bx, by, bth, obs) >= self.margin
+            if pose is not None:
+                c, s_ = math.cos(pose[2]), math.sin(pose[2])
+                ok &= self._lane_ok(pose[0] + c * bx - s_ * by, pose[1] + s_ * bx + c * by, pose[2] + bth, pose)
+            n_ok = int(np.sum(np.cumprod(ok)))
             if n_ok > best_n:
                 best, best_n = side, n_ok
         return best
 
+    def _free_sides(self, blk, obs, rx, ry, yaw):
+        """(free_left, free_right) m: lateral gap beside the nearest blocking obstacle up to the next wall (remembered tape or
+        another obstacle) at the same distance ahead, base_link. 2026-12-04 S11 'two cones': the side from the mean of the blocking
+        points chose the side pressed against the tape."""
+        if not blk.shape[0]:
+            return None
+        x0 = float(blk[np.argmin(blk[:, 0]), 0])
+        near = blk[np.abs(blk[:, 0] - x0) < 0.4]
+        ylo, yhi = float(near[:, 1].min()), float(near[:, 1].max())
+        walls = [obs[:, :2]]
+        tp = self._tape_pts(rx, ry, yaw)
+        if tp.shape[0]:
+            walls.append(tp[:, :2])
+        wl = np.vstack(walls)
+        wl = wl[np.abs(wl[:, 0] - x0) < 0.6]
+        left = wl[wl[:, 1] > yhi + 0.05, 1]
+        right = wl[wl[:, 1] < ylo - 0.05, 1]
+        fl = (float(left.min()) if left.size else 3.0) - yhi
+        fr = ylo - (float(right.max()) if right.size else -3.0)
+        return fl, fr
+
     CREEP_V = 0.06
 
-    def _final_creep(self, goal_b, obs):
+    def _final_creep(self, goal_b, obs, pose=None):
         """Final approach: the rollout planner may pick v = 0 a few decimetres short of the goal. Offer a slow arc
         straight at the goal, checked against the same LiDAR memory (clearance and stop distance). -> (v, w)"""
         b = math.atan2(goal_b[1], goal_b[0])
@@ -875,8 +1486,84 @@ class LocalPlannerNode(Node):
             hit = np.nonzero(clr < self.margin)[0]
             if hit.size and v * self.dt * int(hit[0]) < v * v / (2.0 * self.a_dec) + 0.05:
                 continue
+            if pose is not None and not self._recovery_ok(x, y, th, pose):
+                continue                           # the creep starts exactly when the lane / boundary cut stopped the rollouts
             return v, w
         return 0.0, 0.0
+
+    def _corridor_cmd(self, goal_real_b):
+        """Corridor (tunnel) driving from the CURRENT scan (base_link). Two walls: >= 8 returns on each side, |y| < 1.0 m, 0.6 < x < 2.5 m
+        ahead; straight-line fits that are parallel (slopes within 0.15) and a gap 0.9-1.8 m wide; the real goal lies ahead along the walls.
+        -> (v, w, centre offset, wall angle, width) or None. Steering: w = 1.5 * offset + 1.2 * wall angle (both + = left). Something in
+        front of the nose inside the footprint width -> v = 0 (wait, never squeeze)."""
+        P = self.scan_pts
+        if self.scan_t is None or P.shape[0] < 16 or goal_real_b[0] < 0.3:
+            return None
+        gb = math.atan2(goal_real_b[1], goal_real_b[0])
+        if abs(gb) > 1.2:
+            return None                            # goal not ahead (up to ~70 deg: a rover turned at the tunnel mouth must still line up)
+        cg, sg = math.cos(gb), math.sin(gb)
+        u = P[:, 0] * cg + P[:, 1] * sg            # along the goal bearing (the corridor axis when the goal lies along it)
+        q = -P[:, 0] * sg + P[:, 1] * cg           # left of that axis
+        sel = (u > 0.6) & (u < 2.5) & (np.abs(q) < 1.0)
+        L, R = sel & (q > 0.3), sel & (q < -0.3)   # wall returns lie beside the body: something in front of the nose is not a wall
+        if L.sum() < 8 or R.sum() < 8 or np.ptp(u[L]) < 0.6 or np.ptp(u[R]) < 0.6:
+            return None                            # each side must be a wall along the travel direction, not a post
+        bL, aL = np.polyfit(u[L], q[L], 1)
+        bR, aR = np.polyfit(u[R], q[R], 1)
+        if abs(bL - bR) > 0.15:
+            return None
+        if np.abs(q[L] - (aL + bL * u[L])).max() > 0.08 or np.abs(q[R] - (aR + bR * u[R])).max() > 0.08:
+            return None                            # not straight walls (cones, a crate, a curve)
+        a_rel = math.atan(0.5 * (bL + bR))         # walls relative to the goal bearing
+        if abs(a_rel) > 0.6:
+            return None                            # the goal is not along the corridor
+        ang = gb + a_rel                           # wall direction relative to the rover heading (+ = walls turn left)
+        width = (aL - aR) * math.cos(a_rel)
+        if not 0.9 <= width <= 1.8:
+            return None
+        # corridor centre line q = 0.5 (aL + aR) + b u: its signed distance from base_link (origin), + = centre to the left
+        off = 0.5 * (aL + aR) * math.cos(a_rel)
+        w = max(-0.6, min(0.6, 1.5 * off + 1.2 * ang))
+        v = min(0.3, self.max_v)
+        if self.speed_limit > 0.0:
+            v = min(v, self.speed_limit)
+        if abs(ang) > 0.35:
+            v = 0.0                                # turned well off the walls: line up on the spot first
+        front = P[(P[:, 0] > self.HALF_L) & (P[:, 0] < self.HALF_L + 0.6) & (np.abs(P[:, 1]) < self.HALF_W + 0.03)]
+        if front.shape[0]:
+            v = 0.0
+        return v, w, off, ang, width
+
+    REAR_BLIND_S = 5.0       # s: no reversing this long after a moving obstacle was within REAR_BLIND_R
+    REAR_BLIND_R = 2.5
+
+    def _rear_unsafe(self, pose, now):
+        """True while a mover seen near the rover may have moved into the blind zone beside / behind the body (the LiDAR sees
+        160 deg forward only). 2026-12-03, S3 'head-on': the mover passed on the right, parked behind-right, its track expired
+        out of view, and a back-out reversed into it (clearance 0.02 m). Side / rear ToF sensors would replace this rule."""
+        if pose is not None:
+            near = [math.hypot(t['x'] - pose[0], t['y'] - pose[1]) for t in self.dyn_tracks
+                    if t['vok'] and math.hypot(t['vx'], t['vy']) >= 0.10]
+            near += [math.hypot(m.x - pose[0], m.y - pose[1]) for m in self.movers]
+            if near and min(near) < self.REAR_BLIND_R:
+                self.rear_mover_t = now
+        return now - getattr(self, 'rear_mover_t', -1e9) < self.REAR_BLIND_S
+
+    def _recovery_ok(self, x, y, th, pose):
+        """A creep / back-out arc (base_link x, y, th) keeps inside the taped path and the boundary, like the rollouts."""
+        if not bool(np.all(self._lane_ok(*self._arc_world(x, y, th, pose), pose))):
+            return False
+        # the tape map too (user 2026-12-03: "map to be used when reverse"): backing out must not cross tape remembered behind the rover
+        tape = self._tape_pts(pose[0], pose[1], pose[2])
+        if tape.shape[0]:
+            g = self._clearance(x, y, th, tape)
+            g0 = float(self._clearance(np.zeros(1), np.zeros(1), np.zeros(1), tape)[0])
+            if bool(np.any((g < float(self.get_parameter('lane_edge_margin_m').value)) & (g < g0 - 0.01))):
+                return False
+        if self.boundary is not None and float(self._boundary_gap(x, y, th, pose).min()) < self.boundary_margin:
+            return False
+        return True
 
     def _creep_progress(self, dist_goal, now):
         """True while the final creep is active and closes the distance by > 1 cm per second."""
@@ -916,7 +1603,9 @@ class LocalPlannerNode(Node):
         # pose jump (test teleport): world-frame state belongs to the old place. The pose is stored on every tick that reads it.
         if self.prev_pose_t is not None and math.hypot(rx - self.prev_pose_t[0], ry - self.prev_pose_t[1]) > self.pose_jump_m:
             self.mem = {}
+            self.tape = {}
             self.dyn_tracks = []
+            self.movers = []
             self.dyn_pending = None
             self.cl_hist = []
             self.escape_goal = None
@@ -930,6 +1619,11 @@ class LocalPlannerNode(Node):
             self.unmeasured_ok_after = 0.0
             self.meas_speed = 0.0
             self.get_logger().info(f'Pose jump > {self.pose_jump_m:.2f} m: planner memory and tracks cleared.')
+        elif (self.prev_pose_t is not None and now - self.prev_pose_t[2] < 0.5
+              and math.hypot(rx - self.prev_pose_t[0], ry - self.prev_pose_t[1]) > max(self.POSE_STEP_M, 1.5 * self.max_v * (now - self.prev_pose_t[2]))):
+            dx_, dy_ = rx - self.prev_pose_t[0], ry - self.prev_pose_t[1]
+            self._shift_world(dx_, dy_)
+            self.get_logger().info(f'Pose step ({dx_:+.2f}, {dy_:+.2f}) m (position fix): world-frame memory and tracks moved with it.')
         elif self.prev_pose_t is not None and 0.02 < now - self.prev_pose_t[2] < 0.5:
             inst = math.hypot(rx - self.prev_pose_t[0], ry - self.prev_pose_t[1]) / (now - self.prev_pose_t[2])
             self.meas_speed += 0.4 * (inst - self.meas_speed)
@@ -948,7 +1642,8 @@ class LocalPlannerNode(Node):
             if abs(err) > math.radians(6.0):                  # close to the waypoint: turn on the spot to the requested heading
                 w = math.copysign(max(0.25, min(0.8, 1.5 * abs(err))), err)
                 x, y, th = self._rollout(0.0, w)
-                if self._clearance(x, y, th, self._update_memory(rx, ry, yaw, now)).min() >= self.margin * 0.5:
+                if (self._clearance(x, y, th, self._update_memory(rx, ry, yaw, now)).min() >= self.margin * 0.5
+                        and bool(np.all(self._lane_ok(*self._arc_world(x, y, th, (rx, ry, yaw)), (rx, ry, yaw))))):   # a turning body swings wider
                     cmd = Twist()
                     cmd.angular.z = float(max(-self.max_w, min(self.max_w, w / self.yaw_gain)))
                     self.cmd_pub.publish(cmd)
@@ -963,6 +1658,14 @@ class LocalPlannerNode(Node):
             self.last_cmd = (0.0, 0.0)
             return
 
+        if self.scan_t is None or now - self.scan_t > self.get_parameter('scan_timeout_s').value:
+            # no LiDAR: the memory cannot show anything new in front of the rover (audit B1, 2026-12-03)
+            self.get_logger().warn('No /scan for %.1f s: holding still.' % (now - self.scan_t if self.scan_t is not None else -1.0),
+                                   throttle_duration_sec=2.0)
+            self.cmd_pub.publish(Twist())
+            self.prev_w = self.prev_v = 0.0
+            self.last_cmd = (0.0, 0.0)
+            return
         obs = self._update_memory(rx, ry, yaw, now)
         self._update_dyn(rx, ry, yaw, now)
         self._closing_probe(rx, ry, yaw, now)
@@ -974,8 +1677,14 @@ class LocalPlannerNode(Node):
                 self.yaw_gain += 0.05 * (ratio - self.yaw_gain)
         self.last_yaw = (yaw, now)
 
-        if self.yield_state != 'GO':
-            self.progress_ref = (dist_goal, now, gx, gy)      # waiting for a mover is not a stall
+        mover_near = (any(math.hypot(m.x - rx, m.y - ry) < 3.0 for m in self.movers)
+                      or any(math.hypot(t['x'] - rx, t['y'] - ry) < 3.0 for t in self.dyn_tracks if not t.get('stat')))
+        if self.yield_state != 'GO' or mover_near:
+            # waiting for a mover (measured or not yet measured) is not a stall: no escape waypoint while one is within 3 m
+            # (S9 e00 2026-12-03: four escapes in 35 s while the U-turn mover crossed threw the rover around)
+            self.progress_ref = (dist_goal, now, gx, gy)
+            if mover_near and self.escape_goal is not None:
+                self.escape_goal = None
         # stall detector -> escape waypoint (local minima, report 4.4)
         # Progress is measured against the goal that was current when the reference was taken: a goal that keeps
         # moving (a carrot fed every tick in small steps) is a new goal, not a stall, even though no single step
@@ -988,9 +1697,10 @@ class LocalPlannerNode(Node):
         elif now - self.progress_ref[1] > 6.0 and self._creep_progress(dist_goal, now):
             self.progress_ref = (dist_goal, now, gx, gy)      # final creep is closing the last centimetres: not a stall
         elif (now - self.progress_ref[1] > 6.0 and dist_goal > 0.8 and not self._boxed_in(obs)
-              and not self._corridor_clear(self._to_base(gx, gy, rx, ry, yaw), obs)):
+              and not self._corridor_clear(self._to_base(gx, gy, rx, ry, yaw), obs)
+              and self._detour_side(self._to_base(gx, gy, rx, ry, yaw), obs, (rx, ry, yaw)) is not None):
             gb0 = self._to_base(gx, gy, rx, ry, yaw)
-            side = self._detour_side(gb0, obs)
+            side = self._detour_side(gb0, obs, (rx, ry, yaw))
             self.detour = (side, now + self.DETOUR_HOLD_S)
             self.progress_ref = (dist_goal, now, gx, gy)
             self.get_logger().info(f'No progress for 6 s with the goal line blocked: detour to the {"left" if side > 0 else "right"}.')
@@ -1007,19 +1717,48 @@ class LocalPlannerNode(Node):
                 rel = ang - yaw
                 st = np.arange(1, 16) * 0.1
                 clr = self._clearance(st * math.cos(rel), st * math.sin(rel), np.full(st.shape, rel), obs)
-                if float(clr.min()) >= self.margin and self._escape_in_bounds(rx, ry, ang):
+                if float(clr.min()) >= self.margin and self._escape_in_bounds(rx, ry, ang, yaw):
                     break
                 sign = -sign
             else:
-                self.get_logger().info('Escape waypoint: no clear candidate in 6 tries, using the last one.')
-                if not self._escape_in_bounds(rx, ry, ang):
-                    ang = None                      # never aim outside the arena boundary: back out only
+                ang = None                          # no clear leg inside the boundary and the path (corridor, tunnel): back out only
             if ang is not None:
                 self.escape_goal = (rx + 1.5 * math.cos(ang), ry + 1.5 * math.sin(ang), now + 3.5)
             self.backout_until = now + 3.0
             self.progress_ref = (dist_goal, now, gx, gy)
             self.get_logger().info(f'No progress for 6 s: escape waypoint at {math.degrees(ang):.0f} deg.' if ang is not None
-                                   else 'No progress for 6 s: no escape direction stays inside the boundary, backing out.')
+                                   else 'No progress for 6 s: no clear escape leg inside the boundary and the path, backing out.')
+        # EARLY detour (research 2026-12-03 + user): do not wait 6 s for the stall detector.
+        #  overtake: a measured mover ahead in our corridor, going our way, >= 0.1 m/s slower than we can drive -> pass it now
+        #  parked lean: a static obstacle within 2 m ahead blocks the straight corridor and no mover is near -> lean now
+        if (self.get_parameter('early_detour').value and self.detour is None and self.escape_goal is None and dist_goal > 0.8):
+            gb0 = self._to_base(gx, gy, rx, ry, yaw)
+            why = None
+            for tr in self.dyn_tracks:
+                if not tr['vok'] or tr.get('stat'):
+                    continue
+                bx, by, vbx, vby = self._track_base(tr, rx, ry, yaw)
+                if (self.HALF_L < bx < self.HALF_L + 3.0 and abs(by) < self.HALF_W + tr['r'] + 0.3
+                        and 0.05 < vbx < self.max_v - 0.1 and abs(vby) < 0.2):
+                    why = f'overtake a slow mover ahead ({vbx:.2f} m/s)'
+                    break
+            if (why is None and not mover_near and obs.shape[0]
+                    and bool(np.any((obs[:, 0] > self.HALF_L) & (obs[:, 0] < self.HALF_L + 2.0) & (np.abs(obs[:, 1]) < self.HALF_W + 0.1)))
+                    and not self._corridor_clear(gb0, obs)):
+                why = 'static obstacle ahead: lean past it'
+            if why is not None:
+                # side AWAY from what blocks (mean lateral offset of the blocking points / the mover), gentle lean (0.4 x DETOUR_LEAN
+                # = 0.52 rad). _detour_side tests a 74 deg leg for 0.6 m inside the lane: in a 1.76 m lane it never finds one.
+                blk = obs[(obs[:, 0] > 0.0) & (obs[:, 0] < self.HALF_L + 3.0) & (np.abs(obs[:, 1]) < self.HALF_W + 0.6)] if obs.shape[0] else obs
+                my = float(np.mean(blk[:, 1])) if blk.shape[0] else 0.0
+                side = (-0.4 if my > 0.0 else 0.4)
+                fs = self._free_sides(blk, obs, rx, ry, yaw)
+                if fs is not None and abs(fs[0] - fs[1]) > 0.1:
+                    side = 0.4 if fs[0] > fs[1] else -0.4      # the side with the wider gap (tape and other obstacles counted)
+                if True:
+                    self.detour = (side, now + self.DETOUR_HOLD_S)
+                    self.progress_ref = (dist_goal, now, gx, gy)
+                    self.get_logger().info(f'{why}: detour to the {"left" if side > 0 else "right"} now.')
         tx, ty = gx, gy
         if self.escape_goal is not None:
             if now < self.escape_goal[2]:
@@ -1035,12 +1774,39 @@ class LocalPlannerNode(Node):
         dt = 0.1 if self.last_plan_t is None else max(0.0, min(0.5, now - self.last_plan_t))
         self.last_plan_t = now
         use = False
-        if (self.get_parameter('lane_enabled').value and self.lane_conf >= 0.5 and self.escape_goal is None and self._lane_consistent()
+        fresh = now - self.lane_t < self.get_parameter('lane_cue_timeout_s').value
+        # the HARD lane edge is refreshed whenever the cue is good, also in a sharp turn, an escape or a detour (the soft goal shift below
+        # is not): S9 e00 2026-12-03 dropped the edge in the right U-turn (goal off the lane axis) and the escape leg crossed the tape
+        edge_ok = (self.get_parameter('lane_enabled').value and fresh and self.lane_conf >= 0.5 and self._lane_consistent()
+                   and abs(self.lane_lat_err) <= self.get_parameter('lane_max_abs_lat').value)
+        if (self.get_parameter('lane_enabled').value and fresh and self.lane_conf >= 0.5 and self.escape_goal is None and self._lane_consistent()
                 and abs(self.lane_lat_err) <= self.get_parameter('lane_max_abs_lat').value):
             h = self.lane_hdg_err
             gbear = math.atan2(goal_b[1], goal_b[0])
             use = abs(math.atan2(math.sin(gbear + h), math.cos(gbear + h))) < self.get_parameter('lane_goal_cone').value
+            # Same rule as the arc lane cost: no lane pull while dodging (2026-12-03, S3 'head-on in lane': the shift sat at -0.80 m
+            # towards the mover's side through the whole encounter and helped pin the rover against it). The hard lane edge stays on.
+            dodging = (self.evading or mover_near
+                       or (obs.shape[0] and bool(np.any((obs[:, 0] > self.HALF_L) & (obs[:, 0] < self.HALF_L + 1.5)
+                                                        & (np.abs(obs[:, 1]) < self.HALF_W + 0.3)))))
+            use = use and not dodging
         self.lane_cost_cue = (self.lane_lat_err, self.lane_hdg_err) if use else None
+        if self.odo_last is not None:
+            self.odo_s += min(0.3, math.hypot(rx - self.odo_last[0], ry - self.odo_last[1]))
+        self.odo_last = (rx, ry)
+        if use or edge_ok:
+            h, lat = self.lane_hdg_err, self.lane_lat_err
+            bx_, by_ = -lat * math.sin(h), -lat * math.cos(h)          # lane centre under the rover (base_link)
+            a = yaw - h
+            self.lane_line_hist = [q for q in self.lane_line_hist + [(self.odo_s, a)] if self.odo_s - q[0] <= 1.5]
+            k = 0.0
+            q0 = self.lane_line_hist[0]
+            if self.odo_s - q0[0] >= 0.5:                            # curvature from the lane direction change over the last metres
+                k = math.atan2(math.sin(a - q0[1]), math.cos(a - q0[1])) / (self.odo_s - q0[0])
+                k = max(-0.5, min(0.5, k))
+            self.lane_line = (rx + c * bx_ - s * by_, ry + s * bx_ + c * by_, a, k, now)
+        elif self.lane_line is not None and now - self.lane_line[4] > self.get_parameter('lane_edge_hold_s').value:
+            self.lane_line, self.lane_line_hist = None, []
         lim = self.get_parameter('lane_max_shift').value
         ki = self.get_parameter('lane_ki').value
         if use:
@@ -1061,7 +1827,9 @@ class LocalPlannerNode(Node):
             h = self.lane_hdg_err
             goal_b = (goal_b[0] + self.lane_shift * math.sin(h), goal_b[1] + self.lane_shift * math.cos(h))   # lane left normal in base_link
 
-        if self._yield_hold(rx, ry, yaw, now):
+        self._update_evade(rx, ry, yaw, now)
+        if self.get_parameter('yield_fsm').value and self.detour is None and self._yield_hold(rx, ry, yaw, now):
+            self._hold_account(0.0, 0.0, dist_goal, now, 'yield to a measured mover ahead', gx, gy)
             self.rev_cycles = 0
             self.prev_w = 0.0
             self.prev_v = 0.0
@@ -1076,8 +1844,18 @@ class LocalPlannerNode(Node):
             elif obs.shape[0] and np.any((obs[:, 0] > 0.2) & (obs[:, 0] < self.HALF_L + 1.2) & (np.abs(obs[:, 1]) < self.HALF_W + 0.15)):
                 bias = self.detour[0] * self.DETOUR_LEAN      # something still sits in front of the nose: keep leaning past it
         v, w, ok = self._best_arc(goal_b, obs, bias, (rx, ry, yaw), now)
+        cor = self._corridor_cmd(self._to_base(gx, gy, rx, ry, yaw)) if self.get_parameter('corridor_mode').value else None
+        if cor is not None:
+            # tunnel / corridor: two parallel walls and the goal along them -> stay centred and drive straight (user, 2026-12-03:
+            # "a tunnel means just go straight without hitting anything"). No rollouts, lane cue, escape or detour in here.
+            v, w, ok = cor[0], cor[1], True
+            self.progress_ref = (dist_goal, now, gx, gy)
+            self.escape_goal = None
+            self.detour = None
+            self.get_logger().info(f'corridor: centre offset {cor[2]:+.2f} m, wall angle {math.degrees(cor[3]):+.1f} deg, '
+                                   f'width {cor[4]:.2f} m -> v={v:.2f} w={w:+.2f}', throttle_duration_sec=1.0)
         if v < 0.02 and self.goal_tol < dist_goal < 0.6 and self.escape_goal is None:
-            cv, cw = self._final_creep(goal_b, obs)
+            cv, cw = self._final_creep(goal_b, obs, (rx, ry, yaw))
             if cv > 0.0:
                 v, w, ok = cv, cw, True
                 self.creep_t = now
@@ -1086,6 +1864,24 @@ class LocalPlannerNode(Node):
         if self.creep_t < now - 0.5:
             self.creep_ref = None
         self.rev_cycles = self.rev_cycles + 1 if v < 0.0 else 0
+        self._hold_account(v, w, dist_goal, now, ('mover band door shut or a detection reaches every forward arc' if self.dyn_rejects
+                                                  else 'no forward arc is clear of the obstacles'), gx, gy)
+        # Closing reflex (2026-12-04, S3 patrol 0.4 m/s: rover stood 0.6 m from a patrol it never measured and was hit 2600 times):
+        # the rover is still and the nearest obstacle comes >= 0.15 m closer within 1 s while within 0.7 m -> back off 1.2 s, if
+        # the rear is clear. Generic: it needs no track, velocity or mover model.
+        near_ = self._nearest(obs) if obs.shape[0] else 9.0
+        hist_ = [q for q in getattr(self, 'near_hist', []) if now - q[0] <= 1.0] + [(now, near_, abs(self.meas_speed) < 0.05)]
+        self.near_hist = hist_
+        if (hist_[0][2] and all(q[2] for q in hist_) and now - hist_[0][0] >= 0.6 and hist_[0][1] - near_ >= 0.15
+                and near_ < 0.7 and not self._rear_unsafe((rx, ry, yaw), now)):
+            self.closing_until = now + 1.2
+            self.get_logger().info(f'closing: obstacle approached {hist_[0][1] - near_:.2f} m in {now - hist_[0][0]:.1f} s while still: backing off')
+        if now < getattr(self, 'closing_until', -1.0):
+            xr, yr, thr = self._rollout(self.rev_v, 0.0)
+            if self._clearance(xr, yr, thr, obs).min() >= self.margin * 0.5 and self._recovery_ok(xr, yr, thr, (rx, ry, yaw)):
+                v, w, ok = self.rev_v, 0.0, True
+            else:
+                self.closing_until = -1.0
         blk = ''
         if v < 0.02 and obs.shape[0]:
             front = obs[(obs[:, 0] > 0.0) & (obs[:, 0] < self.HALF_L + 2.0) & (np.abs(obs[:, 1]) < self.HALF_W + 0.15)]
@@ -1125,6 +1921,7 @@ def main(args=None):
     except KeyboardInterrupt:
         pass
     finally:
+        node.save_map()
         node.destroy_node()
         rclpy.shutdown()
 
