@@ -11,7 +11,7 @@ Validates:
 5. Electrical Power Rail Budget & Current Draw Sizing:
    - 12.8V Main Traction Rail (6x RMCS-5030 via 3x BTS7960)
    - 5.1V Compute Rail (Raspberry Pi 5 16GB Cortex-A76 @ 5A peak)
-   - 5.0V MCU & Sensor Rail (ESP32s, RPLiDAR C1, BNO085)
+   - 5.0V MCU & Sensor Rail (Arduino Mega 2560, RPLiDAR C1, BNO085)
    - 6.0V Manipulator Servo Rail (5x MG996R @ 5A buck)
 6. Battery Capacity, Continuous C-Rating & Usable Runtime Calculation (20Ah 4S LiFePO4)
 7. Wiring Harness Wire Gauge (AWG) & I2R Copper Thermal Loss Analysis
@@ -147,10 +147,10 @@ class PhysicsAndElectricalAuditor:
         # dtick = 2*pi*r / CPR
         tick_dist_mm = (2.0 * math.pi * self.r_wheel / self.cpr_encoder) * 1000.0 # mm/tick
         max_tick_freq = (self.motor_rpm_rated / 60.0) * self.cpr_encoder # ticks/sec
-        # ESP32 hardware pulse counter (PCNT) handles up to 40 MHz
+        # Reference only: no wheel encoders are fitted (removed 2026-12-03); the old ESP32 counted them in hardware
         c5 = (tick_dist_mm < 0.02) and (max_tick_freq < 50000.0)
         self.check(cat, "1.5 Encoder Distance Precision & Pulse Frequency", c5,
-                   f"Resolution: {tick_dist_mm:.4f} mm/tick | Max frequency: {max_tick_freq:.1f} ticks/s (well within ESP32 PCNT limit)")
+                   f"Resolution: {tick_dist_mm:.4f} mm/tick | Max frequency: {max_tick_freq:.1f} ticks/s (reference only: no encoders fitted)")
 
         # 1.6 Gripper Clamping Force & Form Closure Form Factor
         # F_finger = (tau_servo / r_finger) * eff
@@ -211,12 +211,12 @@ class PhysicsAndElectricalAuditor:
                    f"Peak compute power: {p_rpi5_peak:.1f} W (4.9 A @ 5.1V) | 12.8V bus draw: {i_rpi5_avg_12v:.2f} A avg, {i_rpi5_from_12v:.2f} A peak")
 
         # 2.4 MCU & Sensor Rail (5.0V Buck)
-        # ESP32s (2x 0.20A), RPLiDAR C1 (0.45A), BNO085 (0.05A)
+        # Arduino Mega 2560 (0.40 A budget, ASSUMED upper bound, not measured), RPLiDAR C1 (0.45A), BNO085 (0.05A)
         p_sensors_5v = (0.40 + 0.45 + 0.05) * 5.0 # 4.5 W
         i_sensors_from_12v = p_sensors_5v / (self.bat_v_nom * self.buck_eff) # ~0.39 A
         c4 = (p_sensors_5v <= 15.0)
         self.check(cat, "2.4 MCU & Sensor Power Rail (5.0V Buck)", c4,
-                   f"ESP32s + RPLiDAR C1 + BNO085 draw {p_sensors_5v:.1f} W (0.90 A @ 5V) | 12.8V bus draw: {i_sensors_from_12v:.2f} A")
+                   f"Mega + RPLiDAR C1 + BNO085 draw {p_sensors_5v:.1f} W (0.90 A @ 5V) | 12.8V bus draw: {i_sensors_from_12v:.2f} A")
 
         # 2.5 Manipulator Servos Rail (6.0V Buck)
         # 5x MG996R: idle 0.1A, moving 1.8A, peak stall 3.5A

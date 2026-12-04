@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Encoder & IMU data-path verification (tools/validation/robust/data_path.py).
 
-Verifies simulated_esp32_bridge (/encoder_state @ 50 Hz, 39,524 CPR) + Gazebo/derived /imu/data (@ 100 Hz):
+Verifies simulated_mega_bridge (/encoder_state @ 50 Hz, 39,524 CPR) + Gazebo/derived /imu/data (@ 100 Hz):
   - Publish rates (50 Hz encoder, 100 Hz IMU, plus 100 Hz derived-from-odometry IMU mode)
   - 39,524 CPR integer quantization and non-drifting phase integration
   - Non-zero encoder & IMU noise variance during motion
@@ -106,7 +106,7 @@ def main() -> int:
                 "ros2",
                 "run",
                 "igvc_simulation",
-                "simulated_esp32_bridge",
+                "simulated_mega_bridge",
                 "--ros-args",
                 "-r",
                 "__node:=derived_imu_probe",

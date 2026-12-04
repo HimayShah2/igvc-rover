@@ -21,7 +21,7 @@ class ArmManipulatorNode(Node):
     - Subscribes to /arm_feedback to track actual servo joint positions and grip current.
     - Uses /solve_ik client to calculate target joint configurations.
     - Implements automated pick-and-place state sequences for the Robofest payload challenge.
-    - Publishes /arm_cmd to serial bridge (or simulated ESP32 bridge).
+    - Publishes /arm_cmd to serial bridge (or simulated_mega_bridge in Gazebo).
     """
 
     # Joint angle convention (matches arm_ik_solver_node and the URDF): measured UP from horizontal,

@@ -28,7 +28,7 @@
 #define PIN_BATTERY_ADC      A1
 // Placeholder divider: 30 k top / 10 k bottom -> ratio 4.0 (14.6 V -> 3.65 V). SET TO THE REAL DIVIDER.
 #define BATTERY_DIVIDER_RATIO 4.0f
-// ACS712-style / shunt amp scaling used by the ESP32 arm code: amps = volts / 0.5 (UNVERIFIED for the real sensor).
+// ACS712-style / shunt amp scaling: amps = volts / 0.5 (UNVERIFIED for the real sensor).
 #define GRIP_AMPS_PER_VOLT    2.0f
 
 // --- E-stop input (I2C on 20/21 and USART1 on 18/19 are left free) ---

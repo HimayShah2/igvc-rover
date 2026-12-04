@@ -1,0 +1,23 @@
+# ESP32 udev rules removed from tools/99-igvc-rover.rules and tools/bringup/99-igvc-rover.rules on 2026-12-04 (Mega only).
+# from tools/99-igvc-rover.rules
+# ESP32 IMU Bridge
+KERNEL=="ttyACM*", ATTRS{idVendor}=="303a", ATTRS{idProduct}=="1001", MODE:="0777", SYMLINK+="ttyESP32_IMU"
+
+# from tools/bringup/99-igvc-rover.rules
+# Board 1: Motor + Encoder Controller A (Primary / Left)
+SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", ATTRS{serial}=="REPLACE_WITH_ESP32_MOTOR_A_SERIAL", SYMLINK+="esp32_motor_a ttyESP32_MOTOR", MODE="0666", GROUP="dialout"
+
+# Board 2: Arm + Gripper Servo Controller
+SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", ATTRS{serial}=="REPLACE_WITH_ESP32_ARM_SERIAL", SYMLINK+="esp32_arm ttyESP32_ARM", MODE="0666", GROUP="dialout"
+
+# Board 3: BNO085 I2C-to-UART IMU Bridge
+SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", ATTRS{serial}=="REPLACE_WITH_ESP32_IMU_SERIAL", SYMLINK+="esp32_imu ttyESP32_IMU", MODE="0666", GROUP="dialout"
+
+# Board 4: Motor Controller B (if 6WD split across 2 motor boards - open question)
+SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", ATTRS{serial}=="REPLACE_WITH_ESP32_MOTOR_B_SERIAL", SYMLINK+="esp32_motor_b", MODE="0666", GROUP="dialout"
+
+# Board 5: Power / Hardware E-Stop Monitor (open question)
+SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", ATTRS{serial}=="REPLACE_WITH_ESP32_SAFETY_SERIAL", SYMLINK+="esp32_safety", MODE="0666", GROUP="dialout"
+
+# Board 6: Auxiliary / Bench Spare (open question)
+SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", ATTRS{serial}=="REPLACE_WITH_ESP32_AUX_SERIAL", SYMLINK+="esp32_aux", MODE="0666", GROUP="dialout"

@@ -159,7 +159,7 @@ def main() -> int:
         if realistic:
             subprocess.run(
                 [
-                    "ros2", "param", "set", "/simulated_esp32_bridge",
+                    "ros2", "param", "set", "/simulated_mega_bridge",
                     "enable_realistic_noise", "true",
                 ],
                 env=sim.env, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -170,7 +170,7 @@ def main() -> int:
                 ("slick_slip_gain", "0.25"),
             ]:
                 subprocess.run(
-                    ["ros2", "param", "set", "/simulated_esp32_bridge", pname, pval],
+                    ["ros2", "param", "set", "/simulated_mega_bridge", pname, pval],
                     env=sim.env, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 )
         extra_procs.append(

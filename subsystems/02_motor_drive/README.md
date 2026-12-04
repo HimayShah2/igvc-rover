@@ -2,7 +2,7 @@
 
 ## 1. Subsystem Scope
 This stage brings up and calibrates the 6-wheel rocker-bogie skid-steer drive system in total isolation from perception and navigation. It verifies:
-- 3× BTS7960 Dual H-Bridge motor drivers (20 kHz PWM via ESP32 LEDC).
+- 3× BTS7960 Dual H-Bridge motor drivers (20 kHz timer PWM from the Arduino Mega).
 - 6× RMCS-5030 planetary geared DC motors (12V, 60 RPM, 39,524 CPR encoders).
 - Skid-steer kinematics: $v_L = v - \frac{\omega W}{2}, \quad v_R = v + \frac{\omega W}{2}$.
 - 500ms heartbeat watchdog failsafe.
@@ -10,17 +10,15 @@ This stage brings up and calibrates the 6-wheel rocker-bogie skid-steer drive sy
 ---
 
 ## 2. Hardware Wiring Checklist
-| ESP32 Pin | Function | BTS7960 Pin / Sensor | Notes |
+Pin map source: `firmware/mega_controller/include/config.h` (it wins if this table differs). No wheel encoders are fitted.
+
+| Mega Pin | Function | BTS7960 Pin / Sensor | Notes |
 | :--- | :--- | :--- | :--- |
-| **GPIO18** | Left PWM Forward (RPWM) | Driver 1, 2, 3 RPWM | 20 kHz LEDC PWM channel |
-| **GPIO19** | Left PWM Reverse (LPWM) | Driver 1, 2, 3 LPWM | 20 kHz LEDC PWM channel |
-| **GPIO22** | Right PWM Forward (RPWM)| Driver 1, 2, 3 RPWM | 20 kHz LEDC PWM channel |
-| **GPIO23** | Right PWM Reverse (LPWM)| Driver 1, 2, 3 LPWM | 20 kHz LEDC PWM channel |
-| **GPIO34** | Left Motor Encoder A | RMCS-5030 Encoder A | **INPUT-ONLY (no internal pull-up)** |
-| **GPIO35** | Left Motor Encoder B | RMCS-5030 Encoder B | **INPUT-ONLY (no internal pull-up)** |
-| **GPIO36** | Right Motor Encoder A | RMCS-5030 Encoder A | **INPUT-ONLY (no internal pull-up)** |
-| **GPIO39** | Right Motor Encoder B | RMCS-5030 Encoder B | **INPUT-ONLY (no internal pull-up)** |
-| **GPIO21** | E-Stop Hardware Pin | Normally-Closed switch | Low = Emergency Stop Triggered |
+| **D5** | Left PWM Forward (RPWM) | Left drivers RPWM | Timer3 OC3A, 20 kHz |
+| **D2** | Left PWM Reverse (LPWM) | Left drivers LPWM | Timer3 OC3B, 20 kHz |
+| **D6** | Right PWM Forward (RPWM)| Right drivers RPWM | Timer4 OC4A, 20 kHz |
+| **D7** | Right PWM Reverse (LPWM)| Right drivers LPWM | Timer4 OC4B, 20 kHz |
+| **D30** | E-Stop Hardware Pin | Normally-closed switch to GND | Internal pull-up; open circuit = E-stop latched |
 
 > [!CAUTION]
 > Put the rover on a mechanical test bench with wheels elevated off the ground before executing any motor commands.
@@ -34,7 +32,7 @@ Launch **only** the motor bridge node:
 ```bash
 ros2 launch subsystems/02_motor_drive/bringup_motors.launch.py
 ```
-This starts `serial_bridge_node` communicating over `/dev/esp32_motors` (or fallback `/dev/ttyUSB0`) listening on `/cmd_vel` and publishing `/encoder_state` at 50 Hz.
+This starts `serial_bridge_node` on the Mega link `/dev/ttyMEGA` (argument `port:=`), listening on `/cmd_vel` and publishing `/encoder_state` (E-stop + seq, no ticks) at 50 Hz.
 
 ### Step 2: Interactive Individual Wheel & Direction Test
 In a second terminal:
@@ -51,7 +49,7 @@ This tests:
 ```bash
 python3 subsystems/02_motor_drive/test_estop_watchdog.py
 ```
-Validates that sending `/cmd_vel` followed by a 600ms silence causes the ESP32 to drop all motor PWM to 0.
+Validates that sending `/cmd_vel` followed by a 600ms silence causes the Mega to drop all motor PWM to 0.
 
 ---
 

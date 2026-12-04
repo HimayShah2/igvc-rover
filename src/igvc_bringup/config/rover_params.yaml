@@ -18,20 +18,10 @@
     max_angular_acceleration: 1.5    # rad/s^2
 
     # ----------------------------------------------------
-    # Motor Closed-Loop Velocity PID (ESP32 Onboard)
-    # ----------------------------------------------------
-    pid_kp: 1.85
-    pid_ki: 0.22
-    pid_kd: 0.05
-    pid_windup_limit: 50.0
-
-    # ----------------------------------------------------
     # Serial Bridge & IMU Hardware Interfaces
     # ----------------------------------------------------
-    motor_port: "/dev/ttyESP32_MOTOR"
+    port: "/dev/ttyMEGA"               # the one Arduino Mega link (serial_bridge_node); every frame travels on it
     baud_rate: 115200
-    imu_port: "/dev/ttyESP32_IMU"
-    imu_baud_rate: 115200
     serial_timeout_ms: 20
     bno085_i2c_bus: "/dev/i2c-1"      # RPi 5 Hardware I2C bus 1 (Pin 3 SDA, Pin 5 SCL)
     bno085_i2c_address: "0x4A"       # BNO085 standard address (ALT: 0x4B)

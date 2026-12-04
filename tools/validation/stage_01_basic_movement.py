@@ -16,7 +16,7 @@ Verifies:
    - Mode 4: Pivot In-Place Turn Right (v = 0.0 m/s, w = -1.0 rad/s)
    - Mode 5: Neutral Electronic Brake (v = 0.0 m/s, w = 0.0 rad/s)
 4. Velocity Saturation & Deadband Enforcement (max_v = 0.8 m/s, max_w = 1.4 rad/s)
-5. ESP32 UART Binary Packet Encoding for /cmd_vel (MSG_ID: 0x10, XOR Checksum)
+5. Arduino Mega UART Binary Packet Encoding for /cmd_vel (MSG_ID: 0x10, XOR Checksum)
 """
 
 import sys
@@ -46,8 +46,8 @@ class BasicMovementVerifier(Node):
         w_r = v_r / self.r
         return v_l, v_r, w_l, w_r
 
-    def encode_esp32_cmd_vel(self, v: float, w: float) -> bytes:
-        """Encodes /cmd_vel into byte-accurate ESP32 UART packet per AGENTS.md Section 5."""
+    def encode_mega_cmd_vel(self, v: float, w: float) -> bytes:
+        """Encodes /cmd_vel into the byte-accurate Mega UART packet (docs/mega_protocol.md)."""
         # Frame: [0xAA] [MSG_ID=0x10] [LEN=8] [v: float32, w: float32] [CHECKSUM]
         msg_id = 0x10
         payload = struct.pack('<ff', float(v), float(w))
@@ -121,8 +121,8 @@ def run_checks():
     record("6. Velocity Limiting & Saturation", c6,
            f"Clamped {test_v} m/s -> {clamped_v} m/s, {test_w} rad/s -> {clamped_w} rad/s")
 
-    # 7. ESP32 UART Packet Construction & Checksum Verification
-    packet = node.encode_esp32_cmd_vel(0.5, -0.8)
+    # 7. Mega UART Packet Construction & Checksum Verification
+    packet = node.encode_mega_cmd_vel(0.5, -0.8)
     # Check packet header
     is_header = (packet[0] == 0xAA) and (packet[1] == 0x10) and (packet[2] == 8)
     # Recompute XOR checksum
@@ -130,7 +130,7 @@ def run_checks():
     for b in packet[3:11]:
         calc_chk ^= b
     c7 = is_header and (calc_chk == packet[11])
-    record("7. ESP32 UART 0x10 Motion Frame", c7,
+    record("7. Mega UART 0x10 Motion Frame", c7,
            f"Packet length: {len(packet)} bytes, Start=0x{packet[0]:02X}, ID=0x{packet[1]:02X}, Checksum=0x{packet[11]:02X} verified")
 
     # 8. Live ROS 2 Topic Dispatch Check

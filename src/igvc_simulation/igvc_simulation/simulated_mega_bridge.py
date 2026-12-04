@@ -110,8 +110,8 @@ def build_derived_imu_msg(
     return msg
 
 
-class SimulatedESP32BridgeNode(Node):
-    """Simulates low-level ESP32 motor/encoder/arm/IMU bridge behavior in Gazebo.
+class SimulatedMegaBridgeNode(Node):
+    """Simulates the Arduino Mega (motor, encoder frame, E-stop, arm, IMU, battery) in Gazebo.
 
     - Integrates /model/igvc_rover/odometry into 6-channel RMCS-5030 encoder deltas
       quantized at 39,524 CPR with configurable noise, publishing /encoder_state at 50 Hz.
@@ -121,7 +121,7 @@ class SimulatedESP32BridgeNode(Node):
     """
 
     def __init__(self):
-        super().__init__('simulated_esp32_bridge_node')
+        super().__init__('simulated_mega_bridge_node')
 
         self.declare_parameter('wheel_radius', geo('wheel_radius', 0.10, self.get_logger()))          # 200 mm diameter
         self.declare_parameter('track_width', geo('track_width', 0.653, self.get_logger()))          # 653 mm
@@ -231,7 +231,7 @@ class SimulatedESP32BridgeNode(Node):
 
         # 50 Hz Encoder + Watchdog Loop
         self.enc_timer = self.create_timer(0.02, self.publish_encoder_state)
-        # BMS voltage stand-in (the real value comes from the BMS / ESP32 ADC): constant, with an optional sag for tests
+        # BMS voltage stand-in (the real value comes from the Mega ADC divider, frame 0x03): constant, with an optional sag for tests
         # (tests change the `battery_voltage` parameter at run time)
         self.declare_parameter('battery_voltage', 12.0)
         self.batt_pub = self.create_publisher(Float32, '/battery_voltage', 10)
@@ -255,7 +255,7 @@ class SimulatedESP32BridgeNode(Node):
             self.imu_timer = self.create_timer(0.01, self.publish_imu_state)
 
         self.get_logger().info(
-            f'SimulatedESP32BridgeNode active (50 Hz /encoder_state @ {self.encoder_cpr} CPR, '
+            f'SimulatedMegaBridgeNode active (50 Hz /encoder_state @ {self.encoder_cpr} CPR, '
             f'derived_imu={self.publish_derived_imu}).'
         )
 
@@ -456,7 +456,7 @@ class SimulatedESP32BridgeNode(Node):
 
 def main(args=None):
     rclpy.init(args=args)
-    node = SimulatedESP32BridgeNode()
+    node = SimulatedMegaBridgeNode()
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:

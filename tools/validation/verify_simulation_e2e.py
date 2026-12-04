@@ -4,7 +4,7 @@ IGVC Autonomous Rover — End-to-End Simulation Headless Verification Suite
 Robofest Gujarat 6.0 | ROS 2 Jazzy Jalisco | Gazebo Harmonic 8.15.0
 
 Verifies:
-1. Simulation & Bridge Bringup: Gazebo Harmonic, ros_gz_bridge, simulated ESP32 bridge.
+1. Simulation & Bridge Bringup: Gazebo Harmonic, ros_gz_bridge, simulated Mega bridge.
 2. Sensor Publishing Rates:
    - /scan (RPLiDAR 2D range scan, target: 10 Hz)
    - /imu/data (BNO085 IMU fusion, target: 100 Hz)

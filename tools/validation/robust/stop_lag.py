@@ -2,7 +2,7 @@
 """Stop-lag probe: does /pose keep adding distance after the rover has stopped in Gazebo?
 
 Drives open loop (v, w) for a few seconds, then commands 0 and records for 4 s: Gazebo truth speed, the Gazebo DiffDrive odometry
-twist (what simulated_esp32_bridge turns into encoder ticks), the encoder-derived /pose speed, and the extra distance /pose adds
+twist (what simulated_mega_bridge turns into encoder ticks), the encoder-derived /pose speed, and the extra distance /pose adds
 after the truth speed fell below 0.01 m/s. Env: IGVC_TEST_DOMAIN / IGVC_GZ_PARTITION (harness), STOP_LOGS=<dir>.
 argv: none. Cases are (v, w, seconds).
 """

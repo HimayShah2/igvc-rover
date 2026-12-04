@@ -6,7 +6,7 @@ protocol.h has no Arduino dependency, so the REAL firmware code is compiled with
   * frames the bridge SENDS (0x10, 0x11) are accepted by the firmware parser;
   * the firmware parser survives garbage, a bad checksum, a stray start byte, an impossible length and a truncated frame without losing
     the next good frame.
-What this does NOT prove: timing, PWM, watchdog, E-stop, servos, I2C or anything that needs the board (see docs/esp32_protocol.md 4.4).
+What this does NOT prove: timing, PWM, watchdog, E-stop, servos, I2C or anything that needs the board (see docs/mega_protocol.md 4.4).
 Skipped when g++ or the ROS environment is missing.
 """
 import os

@@ -45,7 +45,7 @@ def radii():
         'urdf': xacro_prop('wheel_radius'),
         'rover_params.yaml': first_float(r'^\s*wheel_radius:\s*([0-9.]+)', read('src/igvc_bringup/config/rover_params.yaml'), 'wheel_radius'),
         'mega geometry_gen.h': first_float(r'WHEEL_RADIUS\s*=\s*([0-9.]+)f', read('firmware/mega_controller/include/geometry_gen.h'), 'WHEEL_RADIUS'),
-        'simulated bridge': param_default('src/igvc_simulation/igvc_simulation/simulated_esp32_bridge.py', 'wheel_radius'),
+        'simulated bridge': param_default('src/igvc_simulation/igvc_simulation/simulated_mega_bridge.py', 'wheel_radius'),
         'slip detector': param_default('src/igvc_localization/igvc_localization/slip_detector_node.py', 'wheel_radius'),
         'pose estimator': param_default('src/igvc_localization/igvc_localization/pose_estimator_node.py', 'wheel_radius'),
     }
@@ -56,7 +56,7 @@ def tracks():
         'urdf': xacro_prop('track_width'),
         'rover_params.yaml': first_float(r'^\s*wheel_separation:\s*([0-9.]+)', read('src/igvc_bringup/config/rover_params.yaml'), 'wheel_separation'),
         'mega geometry_gen.h': first_float(r'TRACK_WIDTH\s*=\s*([0-9.]+)f', read('firmware/mega_controller/include/geometry_gen.h'), 'TRACK_WIDTH'),
-        'simulated bridge': param_default('src/igvc_simulation/igvc_simulation/simulated_esp32_bridge.py', 'track_width'),
+        'simulated bridge': param_default('src/igvc_simulation/igvc_simulation/simulated_mega_bridge.py', 'track_width'),
     }
 
 
@@ -124,7 +124,7 @@ GEO_CONSUMERS = [
     'src/igvc_control/igvc_control/arm_manipulator_node.py',
     'src/igvc_localization/igvc_localization/pose_estimator_node.py',
     'src/igvc_localization/igvc_localization/slip_detector_node.py',
-    'src/igvc_simulation/igvc_simulation/simulated_esp32_bridge.py',
+    'src/igvc_simulation/igvc_simulation/simulated_mega_bridge.py',
 ]
 XACRO = 'src/igvc_description/urdf/rover.urdf.xacro'
 

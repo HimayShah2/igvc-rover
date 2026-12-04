@@ -42,7 +42,7 @@ Comprehensive Stage-by-Stage Testing for PoC Round (100 Marks):
 6. System Integration & Innovation [10 Marks]
    - Test 6.1: Concurrent multi-sensor stream rates & jitter under full load
    - Test 6.2: Event-triggered checkpoint coordinate reset (drift recovery)
-   - Test 6.3: ESP32 500ms motion watchdog & hardware E-stop protocol verification
+   - Test 6.3: Arduino Mega 500ms motion watchdog & hardware E-stop protocol verification
 """
 
 import os
@@ -905,7 +905,7 @@ class PoCVerificationRunner:
     def run_task_6_system_integration(self):
         print("\n" + "=" * 75)
         print("▶ RUNNING PoC TASK 6: SYSTEM INTEGRATION & INNOVATION")
-        print("  Evaluating sensor streaming rates, checkpoint drift reset, & ESP32 watchdog protocol")
+        print("  Evaluating sensor streaming rates, checkpoint drift reset, & Mega watchdog protocol")
         print("=" * 75)
         cat = "System Integration & Innovation (10 Marks)"
 
@@ -952,10 +952,10 @@ class PoCVerificationRunner:
         self.record_result(cat, "Test 6.2: Event-Triggered Checkpoint Position Reset (Drift Correction)", t6_2_pass,
                            f"Reset position (3.8, 0.6) -> (5.0, 0.0) perfectly while preserving IMU heading (0.15 rad)")
 
-        # Test 6.3: ESP32 500ms Motion Watchdog & E-Stop Protocol
-        # Check firmware/esp32_motor_controller/include/config.h and main.cpp parameters
-        config_path = "/home/himayspc/igvc-rover-master/firmware/esp32_motor_controller/include/config.h"
-        main_cpp_path = "/home/himayspc/igvc-rover-master/firmware/esp32_motor_controller/src/main.cpp"
+        # Test 6.3: Arduino Mega 500ms Motion Watchdog & E-Stop Protocol
+        # Check firmware/mega_controller/include/config.h and main.cpp parameters
+        config_path = "/home/himayspc/igvc-rover-master/firmware/mega_controller/include/config.h"
+        main_cpp_path = "/home/himayspc/igvc-rover-master/firmware/mega_controller/src/main.cpp"
 
         has_watchdog = False
         has_estop = False
@@ -972,8 +972,8 @@ class PoCVerificationRunner:
                 has_watchdog = True
 
         t6_3_pass = has_watchdog and has_estop
-        self.record_result(cat, "Test 6.3: ESP32 500ms Watchdog & Active-Low Hardware E-Stop", t6_3_pass,
-                           f"WATCHDOG_TIMEOUT_MS=500ms failsafe and PIN_ESTOP=GPIO34 active-low hardware brake verified")
+        self.record_result(cat, "Test 6.3: Mega 500ms Watchdog & Hardware E-Stop", t6_3_pass,
+                           f"WATCHDOG_TIMEOUT_MS=500ms failsafe and PIN_ESTOP (pin 30, NC switch) hardware brake found in the Mega config")
 
         cp_node.destroy_node()
         pose_node.destroy_node()

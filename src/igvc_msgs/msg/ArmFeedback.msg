@@ -1,4 +1,4 @@
-# Actual joint positions in radians reported by ESP32 arm controller
+# Actual joint positions in radians reported by the Arduino Mega
 # [base_yaw, shoulder_pitch, elbow_pitch, wrist_pitch]
 float32[4] joint_positions
 

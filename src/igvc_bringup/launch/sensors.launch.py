@@ -25,7 +25,7 @@ def generate_launch_description():
     imu_source_arg = DeclareLaunchArgument(
         'imu_source',
         default_value='serial',
-        description='Source of IMU data: serial (ESP32 bridge), bno08x_driver (C++ SH2 I2C driver), or i2c (Python direct I2C)'
+        description='Source of IMU data: serial (Arduino Mega via serial_bridge_node), bno08x_driver (C++ SH2 I2C driver), or i2c (Python direct I2C)'
     )
 
     enable_lidar_arg = DeclareLaunchArgument(

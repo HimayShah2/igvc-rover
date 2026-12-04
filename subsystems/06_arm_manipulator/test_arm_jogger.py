@@ -41,7 +41,7 @@ class ArmJogger(Node):
             print(f"     Actual Joints: {list(self.latest_feedback.joint_angles)}")
             print(f"     Grip Current:  {self.latest_feedback.gripper_current:.2f} A")
         else:
-            print("  ℹ️  Command published. (No live ESP32 feedback on bench).")
+            print("  ℹ️  Command published. (No live Mega feedback on bench).")
 
 def main():
     rclpy.init()

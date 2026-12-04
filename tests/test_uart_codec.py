@@ -1,6 +1,6 @@
-"""Pure-Python unit tests for the 0xAA ESP32 binary UART protocol.
+"""Pure-Python unit tests for the 0xAA Arduino Mega binary UART protocol.
 
-Vectors and payload layouts follow docs/esp32_protocol.md verbatim and execute
+Vectors and payload layouts follow docs/mega_protocol.md verbatim and execute
 completely outside the ROS 2 runtime (no rclpy or ROS message dependencies).
 """
 
@@ -121,7 +121,7 @@ def parse_stream(buffer: bytearray) -> Tuple[List[ParsedFrame], int]:
     return frames, rejected
 
 
-# ── Exact documented vectors from docs/esp32_protocol.md ─────────────────────
+# ── Exact documented vectors from docs/mega_protocol.md ─────────────────────
 
 VECTOR_CASES = [
     pytest.param(

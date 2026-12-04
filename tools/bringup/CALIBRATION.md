@@ -9,7 +9,7 @@
    ```bash
    python3 tools/bringup/calibrate_kinematics.py wheel-radius --ticks <AVG_TICKS> --distance 10.0
    ```
-4. Update `wheel_radius` in `src/igvc_bringup/config/rover_params.yaml` and `WHEEL_RADIUS` in `firmware/esp32_motor_controller/include/config.h`.
+4. Update `wheel_radius` in `src/igvc_bringup/config/rover_params.yaml` and `wheel_radius` in `src/igvc_description/config/robot_geometry.yaml` (the Mega firmware takes `WHEEL_RADIUS` from it).
 
 ## 2. Effective Track Width (`W`) — 10-Turn In-Place Spin
 1. Place rover on competition surface; mark initial heading on floor.
@@ -19,7 +19,7 @@
    python3 tools/bringup/calibrate_kinematics.py track-width \
      --left-ticks <L_TICKS> --right-ticks <R_TICKS> --turns 10 --wheel-radius <R>
    ```
-4. Update `track_width` in `rover_params.yaml` and `TRACK_WIDTH` in `firmware/esp32_motor_controller/include/config.h`.
+4. Update `track_width` in `rover_params.yaml` and `track_width` in `src/igvc_description/config/robot_geometry.yaml` (the Mega firmware takes `TRACK_WIDTH` from it).
 
 ## 3. Camera Intrinsics & Extrinsics (RPi Camera Module 3 Wide)
 1. Print a 9x6 checkerboard (`25 mm` squares) and run `ros2 run camera_calibration cameracalibrator --size 8x5 --square 0.025 --ros-args -r image:=/camera/image_raw`.

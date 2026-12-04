@@ -18,9 +18,7 @@ def scan_ports():
     print(f"Detected physical serial ports: {ports if ports else 'None found'}")
     
     symlinks = {
-        "ESP32 Motor Controller": "/dev/esp32_motors",
-        "ESP32 IMU Bridge": "/dev/esp32_imu",
-        "ESP32 Arm Controller": "/dev/esp32_arm",
+        "Arduino Mega 2560": "/dev/ttyMEGA",
         "RPLiDAR C1/M1/R2": "/dev/rplidar"
     }
     

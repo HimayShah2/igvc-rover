@@ -16,7 +16,7 @@ The source of truth is section 1 of [CLAUDE.md](CLAUDE.md) (= [AGENTS.md](AGENTS
 | :--- | :--- | :--- |
 | Compute | Raspberry Pi 5, 16 GB, aarch64 | **No GPU, no CUDA.** All vision on CPU (optional Hailo-8L NPU). |
 | OS / middleware | Ubuntu 24.04.5 LTS, ROS 2 Jazzy | Python 3.12 (no `distutils`), `ament_python` / `ament_cmake`. |
-| Low-level MCU | **One Arduino Mega 2560** (ATmega2560, USB serial `/dev/ttyMEGA`, 115200 baud) | Replaces both ESP32 boards (decision 2026-11-27). Drives the motors, the 5 servos, the E-stop, the battery divider and (planned) the BNO085. Firmware: [firmware/mega_controller](firmware/mega_controller). The `firmware/esp32_*` folders are **retired** and kept only for reference. |
+| Low-level MCU | **One Arduino Mega 2560** (ATmega2560, USB serial `/dev/ttyMEGA`, 115200 baud) | Replaces both ESP32 boards (decision 2026-11-27). Drives the motors, the 5 servos, the E-stop, the battery divider and (planned) the BNO085. Firmware: [firmware/mega_controller](firmware/mega_controller). The retired ESP32 firmware is archived in [archive/esp32](archive/esp32) (not built, not maintained). |
 | Drive motors | 6x RMCS-5030 planetary geared DC, 12 V, 60 RPM | **No encoders are fitted.** The drive is open loop: PWM duty = wheel speed / 0.628 m/s. Forward speed comes from a motor model and/or a flow sensor (section 3). |
 | Motor drivers | 3x BTS7960 | One PWM pair per side, fanned out to the three wheels of that side. 20 kHz target on Timer3/Timer4. |
 | Heading sensor | BNO085 9-DOF IMU | **Sole heading authority.** Planned on the Mega I2C (pins 20/21, `0x4A`); `imu_source:=i2c` or `bno08x_driver` can read it on the Pi instead. 5 V I2C tolerance not yet checked. |
@@ -138,7 +138,7 @@ Full rules: [CLAUDE.md](CLAUDE.md) section 4D.
 
 ## 6. Pi <-> Mega serial protocol
 
-One USB serial link, `/dev/ttyMEGA`, 115200 baud. `serial_bridge_node` runs with `single_port:=true`. Full byte layout: [docs/esp32_protocol.md](docs/esp32_protocol.md) section 4 (the file name is historical).
+One USB serial link, `/dev/ttyMEGA`, 115200 baud. `serial_bridge_node` opens that one port. Full byte layout: [docs/mega_protocol.md](docs/mega_protocol.md) section 4.
 
 ```text
 [0xAA] [MSG_ID] [LEN] [PAYLOAD: LEN bytes, little-endian] [CHECKSUM = MSG_ID ^ LEN ^ PAYLOAD...]
@@ -175,7 +175,7 @@ igvc-rover-master/
 │   └── sllidar_ros2/       # RPLiDAR driver
 ├── firmware/
 │   ├── mega_controller/    # ACTIVE: PlatformIO firmware for the Arduino Mega 2560
-│   └── esp32_*/            # RETIRED (motor, arm, IMU bridge); reference only
+│   └── (ESP32 firmware archived in archive/esp32/)
 ├── tools/
 │   ├── validation/         # validate_workspace.py, robust/ Gazebo suites (s0-s12, loc_drift, vo_probe, ...)
 │   ├── tuning/             # keyboard tuners (arm jogger, IK tuner; the PID and APF tuners are historical)

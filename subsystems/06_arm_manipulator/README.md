@@ -2,7 +2,7 @@
 
 ## 1. Subsystem Scope
 This stage brings up and calibrates the 4-DOF serial articulated robotic arm and 3-finger gripper:
-- 5× MG996R metal-gear digital servos driven via 50 Hz PWM from the dedicated ESP32 Arm Controller (`/dev/esp32_arm`).
+- 5× MG996R metal-gear digital servos driven via 50 Hz PWM from the Arduino Mega (Servo library, pins 22-26; `/dev/ttyMEGA`).
 - Analytical Inverse Kinematics (`arm_ik_solver_node`) providing 3D Cartesian positioning $(x, y, z)$.
 - High-level pick-and-place sequencer (`arm_manipulator_node`).
 - Safe posture transitions: `POSTURE_HOME`, `POSTURE_READY`, `POSTURE_LOW_REACH`.
