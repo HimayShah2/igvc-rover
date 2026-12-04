@@ -1287,10 +1287,20 @@ class LocalPlannerNode(Node):
                     dx_, dy_ = wx_ - px_, wy_ - py_
                     sl_ = np.clip(dx_ * math.cos(a_) + dy_ * math.sin(a_), -2.5, 2.5)
                     lat_ = -dx_ * math.sin(a_) + dy_ * math.cos(a_) - 0.5 * k_ * sl_ * sl_
+                    alg_ = dx_ * math.cos(a_) + dy_ * math.sin(a_)
                 else:
-                    lat_ = oa[:, 1]
+                    lat_, alg_ = oa[:, 1], oa[:, 0]
                 need_ = 2.0 * self.HALF_W + self.margin + self.tape_margin
-                if lane_widest_gap(lat_, oa[:, 2], float(self.get_parameter('lane_half_width').value)) < need_:
+                hl_ = float(self.get_parameter('lane_half_width').value)
+                # one cross-section per obstacle: only obstacles the body can be beside AT THE SAME TIME (along-lane distance below the
+                # footprint length plus both radii) close the gap together; a slalom (cones 1.6 m apart) is not a blocked lane
+                blocked_ = False
+                for i_ in range(oa.shape[0]):
+                    grp_ = np.abs(alg_ - alg_[i_]) < 2.0 * self.HALF_L + oa[:, 2] + oa[i_, 2]
+                    if lane_widest_gap(lat_[grp_], oa[grp_, 2], hl_) < need_:
+                        blocked_ = True
+                        break
+                if blocked_:
                     soft_cap = float(self.get_parameter('lane_soft_cap_m').value)
                     soft_w = float(self.get_parameter('lane_soft_w').value)
         apf = None
@@ -1431,7 +1441,10 @@ class LocalPlannerNode(Node):
         if _dbg is not None and now - getattr(self, '_dbg_t%d' % soft, -9) > 3.0:
             setattr(self, '_dbg_t%d' % soft, now)
             self.get_logger().info('ARCDBG g0_tape=%.2f g0_edge=%s soft=%.2f best=%s %s' % (tape_gap0, None if lane_edge is None else round(lane_gap0, 2), soft_cap, best, sorted([q for q in _dbg if q[3] == 'S'], key=lambda q: -q[4])[:10]))
-        if best is None and best_rev is not None:
+        if best_rev is not None and (best is None or (backing and best[0] <= 0.0)):
+            # ladder 2 (back off): reverse beats standing still / turning on the spot. Standing still, arc (0, 0), is always admissible,
+            # so without this the back-off never happened and the rover stood wedged until the mission timed out
+            # (2026-12-04 S9 e36 slalom + course sim 'slalom e36': nose 0.17 m behind cone 2, no turn clear of the margin)
             best = best_rev
         if best is not None:
             return best[0], best[1], True

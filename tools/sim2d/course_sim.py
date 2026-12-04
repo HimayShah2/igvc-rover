@@ -95,6 +95,8 @@ def sections(rng):
         # The rover must pass without touching the tape (lane_limit 0).
         ('tight gap: cone 0.2 m left', [('S', 10.0)], [(4.0, 0.20 + j(0.02), 0.15)], [], 60, 0.0),
         ('tight gap: cone 0.2 m right', [('S', 10.0)], [(4.0, -0.20 + j(0.02), 0.15)], [], 60, 0.0),
+        # S9 e36 (2026-12-04 Gazebo: wedged at the 2nd cone): 3-cone weave, +-0.35 m, 1.6 m apart, free side 1.08 m each
+        ('slalom e36', [('S', 10.0)], [(2.4, 0.35, 0.15), (4.0, -0.35, 0.15), (5.6, 0.35, 0.15)], [], 70, 0.0),
         ('cone 0.3 m left', [('S', 10.0)], [(4.0, 0.30 + j(0.05), 0.15)], [], 60, 0.0),
         ('two cones alternate', [('S', 12.0)], [(4.0, 0.30, 0.15), (7.5, -0.30, 0.15)], [], 70, 0.0),
         ('parked right in lane', [('S', 10.0)], [(5.0, -0.55 + j(0.05), 0.25)], [], 60, 0.0),
