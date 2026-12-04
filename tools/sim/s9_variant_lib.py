@@ -275,7 +275,7 @@ def build_variant(cfg, env_id):
     d = cfg.get('dyn')
     if d and 'dynamic_obstacle' not in cfg.get('remove', []):
         def fn(b):
-            x, y0, y1 = d.get('x', 16.5), d.get('y0', 2.0), d.get('y1', -1.2)
+            x, y0, y1 = d.get('x', 20.0), d.get('y0', -10.0), d.get('y1', -13.2)   # L8 straight (user 2026-12-04: movers on straights)
             b = _mover(b, 'dynamic_obstacle', x, y0, x, y1, d.get('force', 25.0), d.get('r', 0.25), d.get('h', 0.8), d.get('color'))
             return b
         s = _edit(s, 'dynamic_obstacle', fn)
@@ -725,14 +725,14 @@ def check_variant(world, cfg, text=None):
     # ---- movers
     for n in sorted(mv_changed):
         m = mv[n]
-        x_ok = all(16.0 <= x <= 17.0 for x, _ in m['wp']) if n == 'dynamic_obstacle' else True
+        x_ok = all(19.0 <= x <= 21.0 for x, _ in m['wp']) if n == 'dynamic_obstacle' else True
         if not x_ok:
-            err.append(f'{n} patrol x outside 16.0..17.0')
+            err.append(f'{n} patrol x outside 19.0..21.0 (L8 straight)')
         if not (0.20 <= m['r'] <= 0.30 and 0.6 <= m['h'] <= 1.0):
             err.append(f'{n} size r {m["r"]} h {m["h"]} outside 0.20..0.30 / 0.6..1.0')
         if not in_ground(m['hull']):
             err.append(f'{n} outside the ground')
-        skip = ('L2',) if n == 'dynamic_obstacle' else ()
+        skip = ('L8',) if n == 'dynamic_obstacle' else ()
         if cfg.get('path_env') and n == 'dynamic_obstacle_2':
             skip = tuple(cfg['dyn2'].get('cross', ()))       # path envs: the slow mover may cross these lanes (a bend)
         ld = lane_dists(m['hull'], skip=skip)

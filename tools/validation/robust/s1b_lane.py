@@ -42,7 +42,7 @@ def make_world(name, ground, carpet, tapes, out_dir):
     if carpet:
         s = s.replace('<diffuse>0.12 0.12 0.14 1</diffuse>', f'<diffuse>{c3(carpet)}</diffuse>')
     # path-keeping is not the moving-obstacle test (that is S3): park the patrol cylinder, which crosses the right-turn lane
-    s = s.replace('<pose>16.5 2.0 0.4 0 0 0</pose>', '<pose>16.5 40.0 0.4 0 0 0</pose>', 1)
+    s = s.replace('<pose>20.0 -10.0 0.4 0 0 0</pose>', '<pose>20.0 40.0 0.4 0 0 0</pose>', 1)
     # cone_2 sits 0.35 m off the centre of the two-tape lane, where a 0.8 m-biased waypoint wants the rover: that is an obstacle-in-lane test (S1/S3), not lane keeping
     s = s.replace('<pose>14.2 3.55 0.3 0 0 0</pose>', '<pose>14.2 7.5 0.3 0 0 0</pose>', 1)
     s = re.sub(r'<plugin filename="gz-sim-trajectory-follower-system".*?</plugin>', '', s, count=1, flags=re.S)

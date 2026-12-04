@@ -94,7 +94,7 @@ OB_GREEN, OB_BROWN, OB_GREY, OB_PURPLE, OB_TEAL, OB_BLACK, OB_ORANGE = ((0.15, 0
                                                                          (0.10, 0.55, 0.50), (0.10, 0.10, 0.10), (1.0, 0.55, 0.0))
 
 # id, level, group, description, cfg.  cfg keys: see s9_variant_lib.build_variant.  Defaults: cone_1 (3.2,-0.35) cone_2 (14.2,3.55) barrel_1 (12.0,1.2)
-# crate_1 (15.0,-1.0) speed sign (8.0,-1.2) stop sign (24.0,1.5) payload (35.0,0.0) mover x 16.5 y 2.0..-1.4 force 25, QR LEFT, speed 20, lamp 0.
+# crate_1 (15.0,-1.0) speed sign (8.0,-1.2) stop sign (24.0,1.5) payload (35.0,0.0) mover x 20.0 y -10.0..-13.4 (L8 straight) force 25, QR LEFT, speed 20, lamp 0.
 ENVS = [
     # ---------------- easy
     ('e00', 'easy', 'base', 'unchanged arena (default tape, QR LEFT, speed 20)', {}),
@@ -113,8 +113,8 @@ ENVS = [
     ('e12', 'medium', 'obst', 'barrel r 0.25 h 1.0 at (11.7, 1.0), brown; orange/white tape on dark ground; QR RIGHT, lamp 15 s',
      dict(sizes={'barrel_1': ('cyl', 0.25, 1.0)}, moves={'barrel_1': (11.7, 1.0)}, colors={'barrel_1': OB_BROWN}, lanes=T_OW, qr='BRANCH_RIGHT', lamp=15.0)),
     ('e13', 'medium', 'payload', 'payload (34.9, 0.12), pedestal grey; light carpet on dark ground; speed sign 50', dict(payload=(34.9, 0.12), colors={'payload_pedestal': OB_GREY}, lanes=C_LD, speed=50)),
-    ('e14', 'medium', 'dyn', 'mover force 15, patrol x 16.0 y 1.8..-1.2; pink/pink tape on dark ground; QR RIGHT', dict(dyn=dict(force=15.0, x=16.0, y0=1.8, y1=-1.2), lanes=T_PK, qr='BRANCH_RIGHT')),
-    ('e15', 'medium', 'dyn', 'mover force 35, r 0.20 purple; sand carpet on dark brown; lamp offset 27 s', dict(dyn=dict(force=35.0, r=0.20, h=0.7, y1=-1.2, color=OB_PURPLE), lanes=C_SD, lamp=27.0)),
+    ('e14', 'medium', 'dyn', 'mover force 15, patrol x 19.5 y -10.2..-13.2; pink/pink tape on dark ground; QR RIGHT', dict(dyn=dict(force=15.0, x=19.5, y0=-10.2, y1=-13.2), lanes=T_PK, qr='BRANCH_RIGHT')),
+    ('e15', 'medium', 'dyn', 'mover force 35, r 0.20 purple; sand carpet on dark brown; lamp offset 27 s', dict(dyn=dict(force=35.0, r=0.20, h=0.7, y1=-13.2, color=OB_PURPLE), lanes=C_SD, lamp=27.0)),
     ('e16', 'medium', 'terrain', 'bridge 1.1 m, ramp 1.4 m; white/yellow tape; QR RIGHT', dict(bridge_w=1.1, ramp_w=1.4, lanes=T_WY, qr='BRANCH_RIGHT')),
     ('e17', 'medium', 'terrain', 'tunnel 1.12 m; brown carpet with a white right tape; speed sign 30', dict(tunnel_w=1.12, lanes=C_BT, speed=30)),
     ('e18', 'medium', 'sign', 'stop sign (24.0, 1.7), speed sign (8.3, -1.4); payload (35.1, -0.10); tape half carpet half; QR RIGHT', dict(moves={'stop_sign': (24.0, 1.7), 'speed_limit_sign': (8.3, -1.4)}, payload=(35.1, -0.10), lanes=M_HALF, qr='BRANCH_RIGHT')),
@@ -128,18 +128,18 @@ ENVS = [
           payload=(35.12, 0.10), lanes=C_GLL, speed=50)),
     ('e22', 'hard', 'complex', 'second slow mover beside the return leg; colours changed; black/black tape on light ground; QR RIGHT',
      dict(dyn2=dict(x0=22.0, y0=-9.6, x1=27.0, y1=-9.6, force=12.0, r=0.2, h=0.7, color=OB_TEAL), colors={'cone_1': OB_GREEN, 'crate_1': OB_BLACK}, lanes=T_BK, qr='BRANCH_RIGHT')),
-    ('e23', 'hard', 'dyn', 'mover r 0.30 force 40 x 17.0; crate removed; tape and carpet mixed per leg; lamp offset 27 s', dict(dyn=dict(force=40.0, x=17.0, r=0.30, h=0.9, y1=-1.1), remove=['crate_1'], lanes=M_BACK, lamp=27.0)),
+    ('e23', 'hard', 'dyn', 'mover r 0.30 force 40 x 20.5; crate removed; tape and carpet mixed per leg; lamp offset 27 s', dict(dyn=dict(force=40.0, x=20.5, r=0.30, h=0.9, y1=-13.1), remove=['crate_1'], lanes=M_BACK, lamp=27.0)),
     ('e24', 'hard', 'terrain', 'pedestal 0.35 high, payload (34.9, -0.10); ramp 1.6, tunnel 1.1; green on grey-green low contrast; QR RIGHT',
      dict(ped_h=0.35, payload=(34.9, -0.10), ramp_w=1.6, tunnel_w=1.10, lanes=C_GRL, qr='BRANCH_RIGHT')),
-    ('e25', 'hard', 'qr', 'blank QR board (default RIGHT after 20 s); mover force 40; speed sign 30; carpet colour per leg', dict(qr='', dyn=dict(force=40.0, y1=-1.2), speed=30, lanes=M_COLS)),
+    ('e25', 'hard', 'qr', 'blank QR board (default RIGHT after 20 s); mover force 40; speed sign 30; carpet colour per leg', dict(qr='', dyn=dict(force=40.0, y1=-13.2), speed=30, lanes=M_COLS)),
     ('e26', 'hard', 'complex', 'second mover, barrel moved and resized, extra cone; several lane styles in one run; lamp offset 10 s',
      dict(dyn2=dict(x0=10.0, y0=-9.6, x1=15.0, y1=-9.6, force=10.0, r=0.25, h=0.8, color=OB_BROWN), moves={'barrel_1': (11.7, 1.0)}, sizes={'barrel_1': ('cyl', 0.30, 1.1)},
           add=[dict(name='extra_cone_1', kind='cyl', x=8.0, y=2.5, r=0.15, h=0.6, color=OB_ORANGE)], lanes=M_OTHER, lamp=10.0)),
     ('e27', 'hard', 'mixed', 'all obstacles shifted and resized, colours, payload (35.12, 0.10), bridge 1.05; sand carpet on dark brown; QR RIGHT; speed sign 50',
      dict(moves={'cone_1': (2.8, -0.45), 'cone_2': (14.6, 3.65), 'barrel_1': (11.7, 1.0), 'crate_1': (15.3, -1.2)}, sizes={'cone_2': ('cyl', 0.15, 0.7), 'crate_1': ('box', 0.5, 0.5, 0.5)},
           colors={'barrel_1': OB_BROWN, 'cone_1': OB_GREEN}, payload=(35.12, 0.10), bridge_w=1.05, lanes=C_SD, qr='BRANCH_RIGHT', speed=50)),
-    ('e28', 'hard', 'mixed', 'bridge 1.05, tunnel 1.1, ramp 1.35; mover x 16.2; cone_1 (3.7, -0.38); low-contrast carpet mixed with tape; lamp offset 15 s; speed sign 30',
-     dict(bridge_w=1.05, tunnel_w=1.10, ramp_w=1.35, dyn=dict(x=16.2, y0=1.6, y1=-1.2, force=30.0), moves={'cone_1': (3.7, -0.38)}, lanes=M_LOWMIX, lamp=15.0, speed=30)),
+    ('e28', 'hard', 'mixed', 'bridge 1.05, tunnel 1.1, ramp 1.35; mover x 19.7; cone_1 (3.7, -0.38); low-contrast carpet mixed with tape; lamp offset 15 s; speed sign 30',
+     dict(bridge_w=1.05, tunnel_w=1.10, ramp_w=1.35, dyn=dict(x=19.7, y0=-10.4, y1=-13.2, force=30.0), moves={'cone_1': (3.7, -0.38)}, lanes=M_LOWMIX, lamp=15.0, speed=30)),
     ('e29', 'hard', 'mixed', 'second mover, extra cone and box, payload (35.0, 0.13), resized obstacles, colours; light carpet on dark; QR RIGHT; lamp offset 5 s; speed sign 50',
      dict(dyn2=dict(x0=22.0, y0=-9.6, x1=27.0, y1=-9.6, force=12.0, r=0.2, h=0.7, color=OB_TEAL), sizes={'cone_2': ('cyl', 0.18, 0.6), 'crate_1': ('box', 0.5, 0.5, 0.5)},
           moves={'crate_1': (15.2, -1.2), 'cone_2': (14.5, 3.65)}, colors={'crate_1': OB_BLACK, 'dynamic_obstacle': OB_PURPLE},
@@ -181,7 +181,7 @@ BEND_PAIR = [_cone(8, 17.05, 3.05, OB_ORANGE), _barrel(1, 30.5, 0.4)]           
 T1_GATE = [_cone(9, 14.2, 2.56, OB_GREEN, 0.12)]                                                    # with cone_2 moved to (14.2, 3.82), r 0.12
 L7_CONES = [_cone(10, 37.4, -4.64, OB_ORANGE), _cone(11, 38.9, -5.36, OB_TEAL)]                     # after the payload, before the parking bay
 L8_BARREL = [_barrel(2, 46.6, -5.2, OB_BROWN)]
-MV_BEND = dict(x0=19.4, y0=2.15, x1=22.3, y1=2.15, force=12.0, r=0.2, h=0.7, color=OB_TEAL, cross=('L4',))        # slow mover crossing the L4 right U-turn west apex (Turn H)
+MV_L8 = dict(x0=8.0, y0=-10.0, x1=8.0, y1=-13.0, force=12.0, r=0.2, h=0.7, color=OB_TEAL, cross=('L8',))          # slow mover crossing the L8 straight (was MV_BEND on the L4 U-turn; user 2026-12-04: movers on straights only)
 MV_STRAIGHT = dict(x0=26.0, y0=1.25, x1=26.0, y1=-0.85, force=12.0, r=0.2, h=0.7, color=OB_PURPLE, cross=('L4',))   # crossing the L4 straight
 ENVS += [
     ('e36', 'medium', 'path', '[path] slalom on S0a: cone_1 moved to (3.5,-0.35) + extra cones (1.9,0.35) and (5.1,0.35): weave left, right, left', dict(add=S0A_SLALOM, moves={'cone_1': (3.5, -0.35)}, **P)),
@@ -191,8 +191,8 @@ ENVS += [
      dict(add=BEND_PAIR, lanes=T_WW, **P)),
     ('e39', 'medium', 'path', '[path] S-chicane on the L4 north straight: low boxes (25.9, 0.70) and (27.4, -0.30); grey carpet on green',
      dict(add=L4_CHICANE2, lanes=C_GG, **P)),
-    ('e40', 'medium', 'path', '[path] slow mover crosses the L4 right U-turn west apex (x 19.4..22.3 at y 2.15); mover 1 starts at the south end (opposite phase); dark carpet on light ground',
-     dict(dyn2=MV_BEND, dyn=dict(y0=-1.2, y1=2.0), lanes=C_DL, **P)),
+    ('e40', 'medium', 'path', '[path] slow mover crosses the L4 straight at x 26.0 (was the L4 U-turn apex: movers on straights only, 2026-12-04); mover 1 starts at the south end (opposite phase); dark carpet on light ground',
+     dict(dyn2=MV_STRAIGHT, dyn=dict(y0=-13.2, y1=-10.0), lanes=C_DL, **P)),
     ('e41', 'medium', 'path', '[path] pocket of 3 boxes north of L5_right (x 33.9..35.5) and a barrel in the lane at (34.6, 1.62): the detour lean (freer side) leads into the pocket; QR RIGHT',
      dict(add=[_barrel(3, 34.6, 1.62, OB_GREEN), _box(6, 33.9, 3.45, c=OB_GREY), _box(7, 35.5, 3.45, c=OB_GREY), _box(8, 34.7, 4.2, 0.6, 0.4, 0.5, OB_GREY)], qr='BRANCH_RIGHT', **P)),
     # ---- wave 3
@@ -200,14 +200,14 @@ ENVS += [
      dict(add=L4_CHICANE3, lanes=C_GG, speed=30, qr='BRANCH_RIGHT', **P)),
     ('e43', 'hard', 'path', '[path] 3-cone slalom along the S0b diagonal + barrel moved to (11.7, 1.0); brown carpet on green; QR RIGHT',
      dict(add=S0B_SLALOM, moves={'barrel_1': (11.7, 1.0)}, lanes=C_BG, qr='BRANCH_RIGHT', **P)),
-    ('e44', 'hard', 'path', '[path] cone gate on T1 (cone_2 moved to (14.2, 3.82) r 0.12 + extra cone, 1.02 m between) and the L2 mover starting at the south end; yellow/yellow tape; speed sign 50; lamp offset 5 s',
-     dict(add=T1_GATE, moves={'cone_2': (14.2, 3.82)}, sizes={'cone_2': ('cyl', 0.12, 0.6)}, dyn=dict(y0=-1.2, y1=2.0), lanes=T_YY, speed=50, lamp=5.0, **P)),
+    ('e44', 'hard', 'path', '[path] cone gate on T1 (cone_2 moved to (14.2, 3.82) r 0.12 + extra cone, 1.02 m between) and the L8 mover starting at the south end; yellow/yellow tape; speed sign 50; lamp offset 5 s',
+     dict(add=T1_GATE, moves={'cone_2': (14.2, 3.82)}, sizes={'cone_2': ('cyl', 0.12, 0.6)}, dyn=dict(y0=-13.2, y1=-10.0), lanes=T_YY, speed=50, lamp=5.0, **P)),
     ('e45', 'hard', 'path', '[path] bend squeeze (L2 entry cone, L4 exit barrel) + slow mover crossing the L4 straight at x 26.0 + tunnel 1.1; carpet and tape per leg',
      dict(add=BEND_PAIR, dyn2=MV_STRAIGHT, tunnel_w=1.10, lanes=M_BACK, **P)),
     ('e46', 'hard', 'path', '[path] after the payload: 2 cones in the L7 straight east of x 37, barrel at the L8 curve; payload (35.0, 0.10); different carpet per leg; speed sign 30',
      dict(add=L7_CONES + L8_BARREL, payload=(35.0, 0.10), lanes=M_COLS, speed=30, **P)),
-    ('e47', 'hard', 'path', '[path] S0a slalom + 3-box L4 chicane + L7 cones + slow mover over the L4 west U-turn + L2 mover from the south end; tape and carpet mixed; QR RIGHT; lamp offset 10 s',
-     dict(add=S0A_SLALOM + L4_CHICANE3 + L7_CONES, moves={'cone_1': (3.5, -0.35)}, dyn2=MV_BEND, dyn=dict(y0=-1.2, y1=2.0), lanes=M_OTHER, qr='BRANCH_RIGHT', lamp=10.0, **P)),
+    ('e47', 'hard', 'path', '[path] S0a slalom + 3-box L4 chicane + L7 cones + slow mover crossing the L8 straight at x 8.0 + L8 mover from the south end; tape and carpet mixed; QR RIGHT; lamp offset 10 s',
+     dict(add=S0A_SLALOM + L4_CHICANE3 + L7_CONES, moves={'cone_1': (3.5, -0.35)}, dyn2=MV_L8, dyn=dict(y0=-13.2, y1=-10.0), lanes=M_OTHER, qr='BRANCH_RIGHT', lamp=10.0, **P)),
 ]
 
 # Estimator speed source per env (optional cfg field 'speed_source': flow (default) | fused). There are no wheel encoders; the simulated optical-flow sensor is always on
