@@ -90,8 +90,11 @@ def sections(rng):
     vs = lambda v: v * rng.uniform(0.85, 1.15)
     return [
         ('warmup straight', [('S', 6.0)], [], [], 30, 0.0),
-        # S11: the lane is narrower than rover + centre cone: the minimum excursion is ~0.12 m (soft wall)
-        ('cone on centre line', [('S', 10.0)], [(4.0, j(0.03), 0.15)], [], 60, 0.15),
+        # Cone on the centre line removed (user 2026-12-04): no legal gap (rover + margin wider than either side), out of scope.
+        # Tight gaps instead: the free side is HALF_LANE + d - r = 0.93 m (+-0.02) for a 0.873 m need (0.733 m + 2 x 0.07 m margin).
+        # The rover must pass without touching the tape (lane_limit 0).
+        ('tight gap: cone 0.2 m left', [('S', 10.0)], [(4.0, 0.20 + j(0.02), 0.15)], [], 60, 0.0),
+        ('tight gap: cone 0.2 m right', [('S', 10.0)], [(4.0, -0.20 + j(0.02), 0.15)], [], 60, 0.0),
         ('cone 0.3 m left', [('S', 10.0)], [(4.0, 0.30 + j(0.05), 0.15)], [], 60, 0.0),
         ('two cones alternate', [('S', 12.0)], [(4.0, 0.30, 0.15), (7.5, -0.30, 0.15)], [], 70, 0.0),
         ('parked right in lane', [('S', 10.0)], [(5.0, -0.55 + j(0.05), 0.25)], [], 60, 0.0),

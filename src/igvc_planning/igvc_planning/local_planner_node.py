@@ -111,6 +111,18 @@ def lane_edge_gap(x, y, th, line, half_lane, half_l, half_w):
     return half_lane - (np.abs(d) + ext)
 
 
+def lane_widest_gap(lat, rad, half_lane):
+    """Widest free stretch (m) across the lane between the tapes at +-half_lane, given obstacle discs at lateral offsets lat
+    (m from the lane centre, + = left) with radii rad. Used to allow the soft wall only when no legal gap exists."""
+    iv = sorted((max(float(d) - float(r), -half_lane), min(float(d) + float(r), half_lane)) for d, r in zip(lat, rad)
+                if float(d) + float(r) > -half_lane and float(d) - float(r) < half_lane)
+    best, edge = 0.0, -half_lane
+    for lo, hi in iv:
+        best = max(best, lo - edge)
+        edge = max(edge, hi)
+    return max(best, half_lane - edge)
+
+
 def lane_end_cost(lat, hdg, xe, ye, te, lat_ref=0.8):
     """Lane-keeping cost of an arc end pose (xe, ye, te in base_link). lat / hdg = camera lane cue (rover offset left of the
     lane centre in m, rover heading left of the lane in rad). Returns (|lateral offset of the end|/lat_ref capped at 1, |end heading error|/pi)."""
@@ -214,6 +226,7 @@ class LocalPlannerNode(Node):
         self.declare_parameter('lane_edge_enabled', True)
         self.declare_parameter('lane_half_width', 0.88)    # m: tape centre lines from the lane centre (ASSUMED arena, tools/sim/gen_course_tape.py)
         self.declare_parameter('lane_edge_margin_m', 0.05)
+        self.declare_parameter('squeeze_pad_use_m', 0.03)  # m of the LiDAR cluster pad (0.05) the cone side may use in a cone-vs-tape squeeze
         self.declare_parameter('lane_edge_hold_s', 60.0)   # cap only: the hold is by DISTANCE (lane_edge_hold_m)
         # 2026-12-04: an 8 s TIME hold expired while the rover stood waiting for a mover / dodging, then nothing kept it in the
         # lane (S3 lane_out 1.15-1.46 m). The held edge now lasts until the rover drove lane_edge_hold_m past the last sighting.
@@ -1263,8 +1276,23 @@ class LocalPlannerNode(Node):
         if obs.shape[0] and getattr(self, '_soft_pass', False):
             ahead_ = (obs[:, 0] > 0.0) & (obs[:, 0] < float(self.get_parameter('lane_soft_ahead_m').value)) & (np.abs(obs[:, 1]) < float(self.get_parameter('lane_half_width').value))
             if bool(np.any(ahead_)):
-                soft_cap = float(self.get_parameter('lane_soft_cap_m').value)
-                soft_w = float(self.get_parameter('lane_soft_w').value)
+                # user rule 2026-12-04: the tape may be crossed only when NO legal gap exists. Widest free stretch across the lane
+                # beside the obstacles ahead (lane frame when the lane arc is known, else the rover frame); a gap the footprint
+                # fits with both margins keeps the hard wall (course sim 'tight gap': soft pass crossed the tape by 1-2 cm)
+                oa = obs[ahead_]
+                if lane_edge is not None:
+                    c_, s_ = math.cos(pose[2]), math.sin(pose[2])
+                    wx_, wy_ = pose[0] + c_ * oa[:, 0] - s_ * oa[:, 1], pose[1] + s_ * oa[:, 0] + c_ * oa[:, 1]
+                    px_, py_, a_, k_ = lane_edge
+                    dx_, dy_ = wx_ - px_, wy_ - py_
+                    sl_ = np.clip(dx_ * math.cos(a_) + dy_ * math.sin(a_), -2.5, 2.5)
+                    lat_ = -dx_ * math.sin(a_) + dy_ * math.cos(a_) - 0.5 * k_ * sl_ * sl_
+                else:
+                    lat_ = oa[:, 1]
+                need_ = 2.0 * self.HALF_W + self.margin + self.tape_margin
+                if lane_widest_gap(lat_, oa[:, 2], float(self.get_parameter('lane_half_width').value)) < need_:
+                    soft_cap = float(self.get_parameter('lane_soft_cap_m').value)
+                    soft_w = float(self.get_parameter('lane_soft_w').value)
         apf = None
         if self.get_parameter('apf_enabled').value and obs.shape[0]:
             rng_ = float(self.get_parameter('apf_range_m').value)
@@ -1279,6 +1307,12 @@ class LocalPlannerNode(Node):
         horizon_len = max(self.max_v * self.T, 0.3)
         _dbg = [] if os.environ.get('IGVC_ARC_DEBUG') else None
         clr0_static = float(self._clearance(np.zeros(1), np.zeros(1), np.zeros(1), obs)[0]) if obs.shape[0] else 9.0
+        # two-sided squeeze (cone on one side, tape on the other, both at their margins): the cone side may use part of the 0.05 m pad
+        # lidar_obstacle_node adds to every cluster radius. The tape rule is unchanged. (2026-12-04 course sim 'tight gap' 0.98 m:
+        # every arc, reverse too, lost 1 cm on one side and the rover froze in a gap 0.25 m wider than its body)
+        obs_margin = self.margin
+        if clr0_static < self.margin + 0.02 and min(tape_gap0, lane_gap0 if lane_edge is not None else 9.0) < self.tape_margin + 0.03:
+            obs_margin = self.margin - float(self.get_parameter('squeeze_pad_use_m').value)
         for v, w in cands:
             if soft and v <= 0.0:
                 continue                          # the soft pass exists only to find a FORWARD way past (stand/reverse: hard pass)
@@ -1315,7 +1349,7 @@ class LocalPlannerNode(Node):
                         self.dyn_rejects += 1
                         if not self.in_band:
                             clr = np.minimum(clr, bc[:self.steps])
-            bad = clr < self.margin
+            bad = clr < obs_margin
             if clr0_static < self.margin:
                 # already inside the margin (squeezed past a cone): an arc that never gets closer than now is allowed, as for the
                 # tape; it lets the rover slide past and away instead of freezing (2026-12-04 course sim, curve + cone)
