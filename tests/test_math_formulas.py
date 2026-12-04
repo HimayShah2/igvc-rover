@@ -15,7 +15,6 @@ import pytest
 
 DEFAULT_TRACK_WIDTH = 0.58   # W (m)
 DEFAULT_WHEEL_RADIUS = 0.10  # r (m)
-DEFAULT_ENCODER_CPR = 39524  # ticks / shaft revolution
 
 
 def ref_skid_steer_ik(
@@ -93,13 +92,13 @@ def test_skid_steer_ik_reference(v, w, exp_vl, exp_vr, exp_wl, exp_wr):
 
 
 def test_dead_reckoning_step_uses_imu_heading_only():
-    # Pure rotation on encoders with equal opposite speeds has zero net linear translation
+    # Pure rotation with equal opposite wheel speeds has zero net linear translation
     x1, y1, th1 = ref_dead_reckoning_step(1.0, 2.0, v_left=-0.3, v_right=0.3, theta_imu=0.75, dt=0.02)
     assert x1 == pytest.approx(1.0)
     assert y1 == pytest.approx(2.0)
     assert th1 == pytest.approx(0.75)
 
-    # Asymmetric wheel speeds (scrub) propagate along theta_imu, never encoder omega
+    # Asymmetric wheel speeds (scrub) propagate along theta_imu, never wheel omega
     theta = math.radians(60.0)
     x2, y2, th2 = ref_dead_reckoning_step(0.0, 0.0, v_left=0.4, v_right=0.6, theta_imu=theta, dt=0.5)
     assert x2 == pytest.approx(0.5 * 0.5 * math.cos(theta))
@@ -148,28 +147,22 @@ def _ensure_rclpy_initialized():
 def test_pose_estimator_node_matches_dead_reckoning_and_checkpoint_law():
     _ensure_rclpy_initialized()
     from igvc_localization.pose_estimator_node import PoseEstimatorNode, yaw_to_quaternion
-    from igvc_msgs.msg import CheckpointCorrection, EncoderState
+    from igvc_msgs.msg import CheckpointCorrection
     from sensor_msgs.msg import Imu
 
-    node = PoseEstimatorNode()
+    node = PoseEstimatorNode()     # speed_source 'flow' (default): there are no wheel encoders
+    from rclpy.parameter import Parameter
+    node.set_parameters([Parameter('yaw_tare_at_start', Parameter.Type.BOOL, False)])     # raw IMU yaw for this formula check
     try:
         theta = math.radians(37.0)
         imu_msg = Imu()
         imu_msg.orientation = yaw_to_quaternion(theta)
         node.imu_callback(imu_msg)
 
-        # Equal left/right tick delta over dt = 0.02 s -> distance = ticks * 2*pi*r / CPR
-        ticks_l, ticks_r = 200, 400
-        enc = EncoderState()
-        enc.ticks = [ticks_l, ticks_l, ticks_l, ticks_r, ticks_r, ticks_r]
-        enc.estop = False
-        node.encoder_callback(enc)
-
-        meters_per_tick = (2.0 * math.pi * DEFAULT_WHEEL_RADIUS) / DEFAULT_ENCODER_CPR
-        dt = 0.02
-        vl = (ticks_l * meters_per_tick) / dt
-        vr = (ticks_r * meters_per_tick) / dt
-        exp_x, exp_y, exp_th = ref_dead_reckoning_step(0.0, 0.0, vl, vr, theta, dt)
+        # §4.B.1: a ground distance d moves the pose along the IMU heading (no turn: the side-slip term is zero)
+        v, dt = 0.45, 0.02
+        node._advance(v * dt)
+        exp_x, exp_y, exp_th = ref_dead_reckoning_step(0.0, 0.0, v, v, theta, dt)
 
         assert node.x == pytest.approx(exp_x, abs=1e-9)
         assert node.y == pytest.approx(exp_y, abs=1e-9)
@@ -189,23 +182,18 @@ def test_pose_estimator_node_matches_dead_reckoning_and_checkpoint_law():
 
 
 def test_slip_detector_node_matches_slip_ratio_formula():
-    """Encoder-less design: slip = |v_wheel - v_camera| / (|v_wheel| + eps), low-pass filtered, from /vo_speed samples.
-    Here the wheel speed comes from encoder ticks (wheel_source 'encoders', the optional path) so the formula can be checked exactly."""
+    """slip = |v_wheel - v_camera| / (|v_wheel| + eps), low-pass filtered, from /vo_speed samples. The wheel speed (motor model)
+    is fixed at 0.60 m/s here so the formula can be checked exactly."""
     _ensure_rclpy_initialized()
     from igvc_localization.slip_detector_node import SlipDetectorNode
-    from igvc_msgs.msg import EncoderState
     from geometry_msgs.msg import Vector3Stamped
 
     node = SlipDetectorNode()
-    node.wheel_source = 'encoders'
+    v_wheel = 0.60
+    node._wheel_at = lambda t: v_wheel
     published = []
     node.slip_pub.publish = lambda m: published.append(m)
     try:
-        enc = EncoderState()
-        # Choose ticks so v_enc ~ 0.60 m/s over 0.02s
-        target_ticks = int(round(0.60 * 0.02 * DEFAULT_ENCODER_CPR / (2.0 * math.pi * DEFAULT_WHEEL_RADIUS)))
-        enc.ticks = [target_ticks] * 6
-        node.enc_cb(enc)
         vo = Vector3Stamped()
         vo.vector.x = 0.10                 # the camera sees only 0.10 m/s while the wheels turn at ~0.60 m/s
         vo.vector.z = 1.0                  # full quality; stamp 0 = "use now"
@@ -214,7 +202,7 @@ def test_slip_detector_node_matches_slip_ratio_formula():
         node.publish_slip()
 
         assert len(published) == 1
-        expected = min(1.0, ref_slip_ratio(node.v_enc, 0.10, eps=0.1))
+        expected = min(1.0, ref_slip_ratio(v_wheel, 0.10, eps=0.1))
         assert published[0].ratio == pytest.approx(expected, abs=1e-3)
         assert bool(published[0].traction_loss) == bool(expected > 0.35)
     finally:
@@ -266,5 +254,54 @@ def test_local_planner_rollout_drives_clear_and_avoids_obstacle():
         hit = np.nonzero(node._clearance(x, y, th, obs) < node.margin)[0]
         if hit.size:
             assert v * node.dt * int(hit[0]) >= v * v / (2.0 * node.a_dec)
+    finally:
+        node.destroy_node()
+
+
+def test_pose_estimator_aligns_the_start_heading_once():
+    """The first yaw_tare_samples IMU yaws define the start heading (course yaw start_yaw = 0): odom yaw = IMU yaw - start heading.
+    Later IMU yaws are only offset by that constant (the heading is never reset)."""
+    _ensure_rclpy_initialized()
+    from igvc_localization.pose_estimator_node import PoseEstimatorNode, yaw_to_quaternion
+    from sensor_msgs.msg import Imu
+
+    node = PoseEstimatorNode()
+    try:
+        start = math.radians(140.0)                     # magnetic heading at the start line
+        for _ in range(25):
+            m = Imu(); m.orientation = yaw_to_quaternion(start); node.imu_callback(m)
+        assert node.yaw == pytest.approx(0.0, abs=1e-9)
+        m = Imu(); m.orientation = yaw_to_quaternion(start + 0.5); node.imu_callback(m)
+        assert node.yaw == pytest.approx(0.5, abs=1e-9)
+        m = Imu(); m.orientation = yaw_to_quaternion(start + math.pi - 0.1); node.imu_callback(m)   # wraps through +-pi
+        assert node.yaw == pytest.approx(math.pi - 0.1, abs=1e-9)
+    finally:
+        node.destroy_node()
+
+
+def test_mover_period_from_turns():
+    from igvc_planning.mover_model import Mover
+    m = Mover(0.0, 0.0, 0.0, 0.5, 0.0, 0.2)
+    assert m.period() is None
+    for k in range(5):                     # turns every 4 s -> same-end period 8 s
+        m.t = 4.0 * (k + 1)
+        m._turn(1.0, 0.0)
+    assert abs(m.period() - 8.0) < 1e-6
+    m.t = 40.0; m._turn(1.0, 0.0)          # irregular gap -> unknown
+    assert m.period() is None
+
+
+def test_mover_band_kept_for_periodic_patrol():
+    _ensure_rclpy_initialized()
+    from igvc_planning.local_planner_node import LocalPlannerNode
+    from igvc_planning.mover_model import Mover, MOVER_KEEP_S
+    node = LocalPlannerNode()
+    try:
+        m = Mover(0.0, 2.0, 0.0, 0.5, 0.0, 0.2)
+        m.turn_t = [0.0, 10.0, 20.0, 30.0]  # period 20 s
+        m.t = 30.0
+        node.movers = [m]
+        node._update_movers(30.0 + MOVER_KEEP_S + 5.0)
+        assert m in node.movers
     finally:
         node.destroy_node()

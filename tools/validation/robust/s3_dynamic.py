@@ -11,8 +11,12 @@ Case families (see docs/PLAN_NEXT_PHASE.md phase 1 for the feasibility arithmeti
   stress: a mover patrols back and forth forever (the arena's own Stage 5 behaviour). Waiting alone may be infeasible, so these are
           reported but judged only on FAULTS: contact while the rover itself is moving (> 0.05 m/s). Contact by a mover that rams a
           stationary rover is reported as 'rammed' and does not count as a fault.
+Every case runs on a taped straight path (white tape right, yellow tape left, centres at y = +-LANE_HALF, as the arena course tape) and
+the lane estimator runs, as on the rover. The rover must stay on the path while it avoids: lane_out = how far the footprint went past
+a tape centre line; any lane_out > 0 is a FAIL in every family. Avoid-family obstacles sit near one tape so a pass inside the tape
+exists on the other side (lane 1.76 m, rover 0.733 m: a centred 0.5 m obstacle leaves no pass; decision 2026-12-03).
 Pass (yield and avoid) = reached goal AND min clearance to every cylinder >= MIN_CLR (cylinder surface to the rover footprint)
-AND roll < 25 deg. Pass (stress) = reached goal AND no fault AND roll < 25 deg. The limits are never relaxed to make a case pass.
+AND roll < 25 deg AND lane_out == 0. Static cases also need waited <= STATIC_MAX_WAIT_S (a static object is passed, not stared at). Pass (stress) = reached goal AND no fault AND roll < 25 deg. The limits are never relaxed to make a case pass.
 Reported (not gated): time the rover waited (speed < 0.05 m/s while a cylinder was within 3 m) and whether it moved again afterwards.
 
 Env: IGVC_TEST_DOMAIN / IGVC_GZ_PARTITION (harness), S3_LOGS=<dir>, argv = substrings of case names to run.
@@ -23,10 +27,12 @@ sys.path.insert(0, os.path.dirname(__file__))
 import rclpy
 from geometry_msgs.msg import PoseStamped
 from harness import Sim, write_result
-from common import Rc, clearance, rpy_of
+from common import Rc, clearance, rpy_of, ROVER_HX, ROVER_HY
 
 ARENA = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'src', 'igvc_simulation', 'worlds', 'igvc_arena.sdf')
 MIN_CLR = 0.10
+LANE_HALF = 0.88          # m: tape centre lines (ASSUMED arena lane, tools/sim/gen_course_tape.py HALF_LANE)
+STATIC_MAX_WAIT_S = 2.0
 R = 0.25
 # The stock arena patrol (TrajectoryFollower, 25 N) never moves: ground friction is mu 0.9 * 5 kg * g = 44 N, and raising the thrust
 # makes the cylinder tumble and fly off. So the test moves each cylinder kinematically along its waypoints at an exact speed (set_pose).
@@ -41,10 +47,11 @@ CASES = [
  ('yield: crosses at 45 deg',       [('dynamic_obstacle', [(5, 2), (9, -3)], 0.5, False)],      (0, 0, 0), (14, 0), 120),
  ('yield: two movers in sequence',  [('dynamic_obstacle', [(5, 1.5), (5, -2.5)], 0.5, False), ('dynamic_obstacle_2', [(9, -2.5), (9, 1.5)], 0.5, False)],
                                                                                               (0, 0, 0), (14, 0), 180),
- # --- avoid: the mover ends in (or stays in) the lane ---
- ('avoid: head-on in lane',         [('dynamic_obstacle', [(11, 0), (5, 0)], 0.4, False)],      (0, 0, 0), (14, 0), 150),
- ('avoid: same direction ahead',    [('dynamic_obstacle', [(4, 0), (12, 0)], 0.3, False)],      (0, 0, 0), (14, 0), 150),
- ('avoid: parked in lane (static)', [('dynamic_obstacle', [(7, 0)], 0.4)],                      (0, 0, 0), (14, 0), 120),
+ # --- avoid: the mover ends in (or stays in) the lane, near one tape: a pass INSIDE the tape exists on the other side ---
+ ('avoid: head-on in lane',         [('dynamic_obstacle', [(11, -0.55), (5, -0.55)], 0.4, False)], (0, 0, 0), (14, 0), 150),
+ ('avoid: same direction ahead',    [('dynamic_obstacle', [(4, 0.55), (12, 0.55)], 0.3, False)],   (0, 0, 0), (14, 0), 150),
+ ('avoid: parked in lane (static)', [('dynamic_obstacle', [(7, -0.55)], 0.4)],                     (0, 0, 0), (14, 0), 120),
+ ('avoid: parked left (static)',    [('dynamic_obstacle', [(7, 0.55)], 0.4)],                      (0, 0, 0), (14, 0), 120),
  # --- stress: back-and-forth patrols, judged on faults only ---
  ('stress: patrol 0.4 m/s (3.4 m leg)', [('dynamic_obstacle', [(6, 2.0), (6, -1.4)], 0.4)],     (0, 0, 0), (14, 0), 150),
  ('stress: patrol 0.8 m/s (3.4 m leg)', [('dynamic_obstacle', [(6, 2.0), (6, -1.4)], 0.8)],     (0, 0, 0), (14, 0), 150),
@@ -69,6 +76,12 @@ def make_world(patrols, tag):
             '<collision name="c"><geometry><cylinder><radius>%.2f</radius><length>0.8</length></cylinder></geometry></collision>'
             '<visual name="v"><geometry><cylinder><radius>%.2f</radius><length>0.8</length></cylinder></geometry>'
             '<material><diffuse>0.9 0.1 0.8 1</diffuse></material></visual></link>%s</model>' % (name, x0, y0, R, R, plug)))
+    world.append(ET.fromstring(
+        '<model name="s3_lane_tape"><static>true</static><pose>7 0 0.004 0 0 0</pose><link name="link">'
+        '<visual name="tape_l"><pose>0 %.3f 0 0 0 0</pose><geometry><box><size>20 0.09 0.005</size></box></geometry>'
+        '<material><diffuse>0.98 0.85 0.05 1</diffuse></material></visual>'
+        '<visual name="tape_r"><pose>0 %.3f 0 0 0 0</pose><geometry><box><size>20 0.09 0.005</size></box></geometry>'
+        '<material><diffuse>0.98 0.98 0.98 1</diffuse></material></visual></link></model>' % (LANE_HALF, -LANE_HALF)))
     path = os.path.join(os.path.dirname(os.path.abspath(ARENA)), '_variant_s3_%s_%d.sdf' % (re.sub(r'\W+', '_', tag), os.getpid()))
     tree.write(path)
     return path
@@ -128,7 +141,10 @@ def run_case(name, patrols, start, goal, timeout_s, idx=0):
     if log_dir:
         log_dir = os.path.join(log_dir, '%02d_%s' % (idx, re.sub(r'[^a-z0-9]+', '_', name.lower()).strip('_')))
         os.makedirs(log_dir, exist_ok=True)
-    sim = Sim(stack=True, log_dir=log_dir, world_file=world)
+    sim = Sim(stack=True, log_dir=log_dir, world_file=world, extra_nodes=[('igvc_perception', 'lane_estimator_node')],
+              # obstacle suite: the estimator starts calibrated to the sim flow sensor (sim_flow_sensor_node flow_scale_err 0.03), so a
+              # miss is avoidance, not the deliberate sensor error (user 2026-12-03). Test-only: the rover config is unchanged.
+              node_params={'pose_estimator_node': ['flow_scale_init:=1.03']})
     res = None
     try:
         rclpy.init()
@@ -148,25 +164,37 @@ def run_case(name, patrols, start, goal, timeout_s, idx=0):
             cl, who = clearance((p[0], p[1], p[3]), [], circles)
             roll, _ = rpy_of(p[4])
             dmin = min([math.hypot(c[1][0] - p[0], c[1][1] - p[1]) for c in circles] or [99])
-            tr.append(dict(cyl=[round(circles[0][1][0],2), round(circles[0][1][1],2)] if circles else None, t=n.sim_now() - t0, x=p[0], y=p[1], clr=cl, who=who, roll=roll, dmin=dmin))
+            cy_, sy_ = math.cos(p[3]), math.sin(p[3])
+            lane_out = max(abs(p[1] + ax * ROVER_HX * sy_ + ay * ROVER_HY * cy_) for ax in (-1, 1) for ay in (-1, 1)) - LANE_HALF
+            tr.append(dict(lane_out=lane_out, cyl=[round(circles[0][1][0],2), round(circles[0][1][1],2)] if circles else None, t=n.sim_now() - t0, x=p[0], y=p[1], clr=cl, who=who, roll=roll, dmin=dmin))
             if math.hypot(goal[0] - p[0], goal[1] - p[1]) < 0.45: reached = True; break
         mover.stop()
+        _e = n.est.pose.position if getattr(n, 'est', None) is not None else None
+        _g = n.rover()
+        est_err = math.hypot(_e.x - _g[0], _e.y - _g[1]) if (_e is not None and _g is not None) else -1.0
         n.cmd_pub.publish(__import__('geometry_msgs.msg', fromlist=['Twist']).Twist())
         # speed from ground-truth positions over 0.5 s windows
         waited = 0.0; last_wait_t = None
         for i in range(1, len(tr)):
             dt = tr[i]['t'] - tr[i - 1]['t']
             if dt <= 0: continue
-            v = math.hypot(tr[i]['x'] - tr[i - 1]['x'], tr[i]['y'] - tr[i - 1]['y']) / dt
+            # 0.5 s window (as the fault counter): the ground-truth pose updates slower than this loop samples it, so consecutive
+            # samples often repeat a position and a per-sample speed read 0 while the rover drove (2026-12-03: 'waited 14 s' in a
+            # 31 s run that needs 23 s of driving). The limit is unchanged; only the measurement is fixed.
+            j = i
+            while j > 0 and tr[i]['t'] - tr[j]['t'] < 0.5: j -= 1
+            dtw = tr[i]['t'] - tr[j]['t']
+            v = math.hypot(tr[i]['x'] - tr[j]['x'], tr[i]['y'] - tr[j]['y']) / dtw if dtw > 0.2 else 1.0
             if v < 0.05 and tr[i]['dmin'] < 3.0:
                 waited += dt; last_wait_t = tr[i]['t']
         moved_after = bool(reached and tr and last_wait_t is not None and tr[-1]['t'] - last_wait_t > 0.5)
         last = tr[-1] if tr else None
-        res = dict(case=name, reached=reached, final_err=math.hypot(goal[0] - last['x'], goal[1] - last['y']) if last else -1,
+        res = dict(est_err=est_err, case=name, reached=reached, final_err=math.hypot(goal[0] - last['x'], goal[1] - last['y']) if last else -1,
                    min_clearance=min(q['clr'] for q in tr) if tr else -1, clr_obstacle=min(tr, key=lambda q: q['clr'])['who'] if tr else None,
                    max_abs_roll_deg=math.degrees(max(abs(q['roll']) for q in tr)) if tr else 0,
                    waited_s=waited, resumed=bool(moved_after) if last_wait_t is not None else None,
-                   duration_sim_s=last['t'] if last else 0)
+                   duration_sim_s=last['t'] if last else 0,
+                   lane_out=max([q['lane_out'] for q in tr] + [0.0]) if tr else 0.0)
         if tr:
             w = min(tr, key=lambda q: q['clr']); i = tr.index(w)
             res['worst'] = [dict(t=round(q['t'], 2), x=round(q['x'], 2), y=round(q['y'], 2), clr=round(q['clr'], 3), dmin=round(q['dmin'], 2), cyl=q.get('cyl')) for q in tr[max(0, i - 12):i + 3]]
@@ -182,9 +210,10 @@ def run_case(name, patrols, start, goal, timeout_s, idx=0):
                 else: rammed += 1
         res['faults'] = faults; res['rammed'] = rammed
         if name.startswith('stress'):
-            res['passed'] = bool(reached and faults == 0 and res['max_abs_roll_deg'] < 25)
+            res['passed'] = bool(reached and faults == 0 and res['max_abs_roll_deg'] < 25 and res['lane_out'] <= 0.0)
         else:
-            res['passed'] = bool(reached and res['min_clearance'] >= MIN_CLR and res['max_abs_roll_deg'] < 25)
+            res['passed'] = bool(reached and res['min_clearance'] >= MIN_CLR and res['max_abs_roll_deg'] < 25 and res['lane_out'] <= 0.0
+                                 and not ('static' in name and waited > STATIC_MAX_WAIT_S))
         n.destroy_node()
     finally:
         try: rclpy.shutdown()
@@ -203,7 +232,7 @@ def main():
         out.append(r)
         print(f"[{'PASS' if r['passed'] else 'FAIL'}] {name}: reached={r['reached']} err={r['final_err']:.2f} "
               f"clr={r['min_clearance']:.2f}({r['clr_obstacle']}) waited={r['waited_s']:.1f}s resumed={r['resumed']} "
-              f"faults={r['faults']} rammed={r['rammed']} roll={r['max_abs_roll_deg']:.1f} t={r['duration_sim_s']:.0f}s", flush=True)
+              f"est_err={r['est_err']:.2f} lane_out={r['lane_out']:.2f} faults={r['faults']} rammed={r['rammed']} roll={r['max_abs_roll_deg']:.1f} t={r['duration_sim_s']:.0f}s", flush=True)
     write_result(os.path.join(os.environ.get('ROBUST_RESULTS', os.path.join(os.path.dirname(__file__), 'results')), 's3_dynamic.json'), out)
     for fam in ('yield', 'avoid', 'stress'):
         rr = [r for r in out if r['case'].startswith(fam)]
