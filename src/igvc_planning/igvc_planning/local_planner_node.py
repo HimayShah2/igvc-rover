@@ -214,11 +214,17 @@ class LocalPlannerNode(Node):
         self.declare_parameter('lane_edge_enabled', True)
         self.declare_parameter('lane_half_width', 0.88)    # m: tape centre lines from the lane centre (ASSUMED arena, tools/sim/gen_course_tape.py)
         self.declare_parameter('lane_edge_margin_m', 0.05)
-        self.declare_parameter('lane_edge_hold_s', 8.0)    # a cone being passed hides the tape for several seconds
+        self.declare_parameter('lane_edge_hold_s', 60.0)   # cap only: the hold is by DISTANCE (lane_edge_hold_m)
+        # 2026-12-04: an 8 s TIME hold expired while the rover stood waiting for a mover / dodging, then nothing kept it in the
+        # lane (S3 lane_out 1.15-1.46 m). The held edge now lasts until the rover drove lane_edge_hold_m past the last sighting.
+        self.declare_parameter('lane_edge_hold_m', 3.0)
+        # Lane tracing (senior's advice 2026-12-04): with a known lane and a far goal, aim at the lane centre lane_carrot_m ahead along
+        # the lane arc instead of straight at the goal (a far waypoint around a curve pulled the rover to the inside, into a cone).
+        self.declare_parameter('lane_carrot_m', 2.5)     # 0 = off
         # Soft wall (user 2026-12-04): while an obstacle sits in the lane ahead (x 0..lane_soft_ahead_m, |y| < lane_half_width), the
         # rover may cross the tape by at most lane_soft_cap_m past the normal margin, paying lane_soft_w per m of excursion. The lane
         # can be narrower than rover + cone (S11 cone on the centre line), so a hard wall leaves only standing still.
-        self.declare_parameter('lane_soft_cap_m', 0.15)
+        self.declare_parameter('lane_soft_cap_m', 0.25)   # 0.15 left no forward arc past a centre cone (planner cone ~5 cm wider than true); the excursion penalty keeps the real crossing near the minimum (0.12 m in the course sim)
         self.declare_parameter('lane_soft_ahead_m', 2.5)
         self.declare_parameter('lane_soft_w', 4.0)
         # Standing still is not free (2026-12-04, S11 cone livelock measured): with the goal > 1 m away a v=0 candidate pays this, else
@@ -1272,7 +1278,10 @@ class LocalPlannerNode(Node):
         self.dyn_rejects = 0
         horizon_len = max(self.max_v * self.T, 0.3)
         _dbg = [] if os.environ.get('IGVC_ARC_DEBUG') else None
+        clr0_static = float(self._clearance(np.zeros(1), np.zeros(1), np.zeros(1), obs)[0]) if obs.shape[0] else 9.0
         for v, w in cands:
+            if soft and v <= 0.0:
+                continue                          # the soft pass exists only to find a FORWARD way past (stand/reverse: hard pass)
             x, y, th = self._rollout(v, w)
             clr = self._clearance(x, y, th, obs)
             if _dbg is not None:
@@ -1307,6 +1316,10 @@ class LocalPlannerNode(Node):
                         if not self.in_band:
                             clr = np.minimum(clr, bc[:self.steps])
             bad = clr < self.margin
+            if clr0_static < self.margin:
+                # already inside the margin (squeezed past a cone): an arc that never gets closer than now is allowed, as for the
+                # tape; it lets the rover slide past and away instead of freezing (2026-12-04 course sim, curve + cone)
+                bad = bad & (clr < clr0_static - 0.01)
             if self.boundary is not None and pose is not None:
                 bad = bad | (self._boundary_gap(x, y, th, pose) < self.boundary_margin)   # leaving / hugging the arena edge cuts the arc
             exc = None                         # (steps,) m past the normal tape margin (soft wall)
@@ -1381,8 +1394,8 @@ class LocalPlannerNode(Node):
                 continue
             if score > best_score:
                 best, best_score = (v, w), score
-        if _dbg is not None and now - getattr(self, '_dbg_t', -9) > 3.0:
-            self._dbg_t = now
+        if _dbg is not None and now - getattr(self, '_dbg_t%d' % soft, -9) > 3.0:
+            setattr(self, '_dbg_t%d' % soft, now)
             self.get_logger().info('ARCDBG g0_tape=%.2f g0_edge=%s soft=%.2f best=%s %s' % (tape_gap0, None if lane_edge is None else round(lane_gap0, 2), soft_cap, best, sorted([q for q in _dbg if q[3] == 'S'], key=lambda q: -q[4])[:10]))
         if best is None and best_rev is not None:
             best = best_rev
@@ -1760,6 +1773,17 @@ class LocalPlannerNode(Node):
                     self.progress_ref = (dist_goal, now, gx, gy)
                     self.get_logger().info(f'{why}: detour to the {"left" if side > 0 else "right"} now.')
         tx, ty = gx, gy
+        L_ = float(self.get_parameter('lane_carrot_m').value)
+        if L_ > 0.0 and self.lane_line is not None and dist_goal > L_ + 1.0:
+            px_, py_, a_, k_ = self.lane_line[:4]
+            gb_ = math.atan2(gy - ry, gx - rx)
+            if abs(math.atan2(math.sin(gb_ - a_), math.cos(gb_ - a_))) < 1.75:      # goal is ahead along the lane
+                sc_ = (rx - px_) * math.cos(a_) + (ry - py_) * math.sin(a_) + L_
+                if abs(k_) < 1e-3:
+                    tx, ty = px_ + sc_ * math.cos(a_), py_ + sc_ * math.sin(a_)
+                else:
+                    tx = px_ + (math.sin(a_ + k_ * sc_) - math.sin(a_)) / k_
+                    ty = py_ - (math.cos(a_ + k_ * sc_) - math.cos(a_)) / k_
         if self.escape_goal is not None:
             if now < self.escape_goal[2]:
                 tx, ty = self.escape_goal[0], self.escape_goal[1]
@@ -1804,8 +1828,9 @@ class LocalPlannerNode(Node):
             if self.odo_s - q0[0] >= 0.5:                            # curvature from the lane direction change over the last metres
                 k = math.atan2(math.sin(a - q0[1]), math.cos(a - q0[1])) / (self.odo_s - q0[0])
                 k = max(-0.5, min(0.5, k))
-            self.lane_line = (rx + c * bx_ - s * by_, ry + s * bx_ + c * by_, a, k, now)
-        elif self.lane_line is not None and now - self.lane_line[4] > self.get_parameter('lane_edge_hold_s').value:
+            self.lane_line = (rx + c * bx_ - s * by_, ry + s * bx_ + c * by_, a, k, now, self.odo_s)
+        elif self.lane_line is not None and (now - self.lane_line[4] > self.get_parameter('lane_edge_hold_s').value
+                                             or self.odo_s - self.lane_line[5] > self.get_parameter('lane_edge_hold_m').value):
             self.lane_line, self.lane_line_hist = None, []
         lim = self.get_parameter('lane_max_shift').value
         ki = self.get_parameter('lane_ki').value
