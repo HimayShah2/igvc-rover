@@ -3,7 +3,7 @@ from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.conditions import IfCondition, LaunchConfigurationEquals
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 
 def generate_launch_description():
@@ -14,6 +14,11 @@ def generate_launch_description():
         'params_file',
         default_value=default_params_file,
         description='Full path to the ROS 2 parameters YAML file'
+    )
+
+    arm_enabled_arg = DeclareLaunchArgument(
+        'arm_enabled', default_value='false',
+        description='true = the manipulator is fitted: start the arm nodes and use the payload stage. Default false (PoC round, no arm)'
     )
 
     use_sim_time_arg = DeclareLaunchArgument(
@@ -118,7 +123,7 @@ def generate_launch_description():
         executable='camera_node',
         name='camera_node',
         output='screen',
-        parameters=[LaunchConfiguration('params_file')],
+        parameters=[LaunchConfiguration('params_file'), {'arm_enabled': PythonExpression(["'", LaunchConfiguration('arm_enabled'), "' == 'true'"])}],
         respawn=True,
         respawn_delay=2.0
     )
@@ -142,6 +147,7 @@ def generate_launch_description():
     )
 
     return LaunchDescription([
+        arm_enabled_arg,
         params_arg,
         use_sim_time_arg,
         imu_source_arg,

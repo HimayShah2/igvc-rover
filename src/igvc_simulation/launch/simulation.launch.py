@@ -26,9 +26,16 @@ def generate_launch_description():
     robot_description = {'robot_description': doc.toxml(), 'use_sim_time': True}
 
     # Launch Arguments
+    arm_enabled = LaunchConfiguration('arm_enabled')
+    arm_on = PythonExpression(["'", LaunchConfiguration('arm_enabled'), "' == 'true'"])
     use_gui = LaunchConfiguration('gui')
     start_stack = LaunchConfiguration('start_stack')
     use_rviz = LaunchConfiguration('rviz')
+
+    arm_enabled_arg = DeclareLaunchArgument(
+        'arm_enabled', default_value='false',
+        description='true = the manipulator is fitted: start the arm nodes and use the payload stage. Default false (PoC round, no arm)'
+    )
 
     declare_gui = DeclareLaunchArgument(
         'gui', default_value='true', description='Set true to start Gazebo graphical GUI'
@@ -53,7 +60,6 @@ def generate_launch_description():
     )
 
     # 1. Start Gazebo Sim (Harmonic)
-    from launch.substitutions import PythonExpression
     world_arg = LaunchConfiguration('world_file')
     gz_args = PythonExpression([
         "'-s -r ' + '", world_arg, "' if '", use_gui, "' == 'false' else '-r ' + '", world_arg, "'"
@@ -122,7 +128,7 @@ def generate_launch_description():
         executable='simulated_mega_bridge',
         name='simulated_mega_bridge',
         output='screen',
-        parameters=[{'use_sim_time': True}],
+        parameters=[{'use_sim_time': True, 'arm_enabled': arm_on}],
     )
 
     # 6. Autonomy Stack Nodes (Localization, Perception, Planning, Arm IK)
@@ -167,7 +173,7 @@ def generate_launch_description():
         executable='task_state_machine_node',
         name='task_state_machine_node',
         output='screen',
-        parameters=[{'use_sim_time': True}],
+        parameters=[{'use_sim_time': True, 'arm_enabled': arm_on}],
         condition=IfCondition(start_stack),
     )
 
@@ -177,7 +183,7 @@ def generate_launch_description():
         name='arm_ik_solver_node',
         output='screen',
         parameters=[{'use_sim_time': True}],
-        condition=IfCondition(start_stack),
+        condition=IfCondition(PythonExpression(["'", start_stack, "' == 'true' and '", arm_enabled, "' == 'true'"])),
     )
 
     arm_manipulator = Node(
@@ -186,7 +192,7 @@ def generate_launch_description():
         name='arm_manipulator_node',
         output='screen',
         parameters=[{'use_sim_time': True}],
-        condition=IfCondition(start_stack),
+        condition=IfCondition(PythonExpression(["'", start_stack, "' == 'true' and '", arm_enabled, "' == 'true'"])),
     )
 
     camera_node = Node(
@@ -194,7 +200,7 @@ def generate_launch_description():
         executable='camera_node',
         name='camera_node',
         output='screen',
-        parameters=[{'use_sim_time': True}],
+        parameters=[{'use_sim_time': True, 'arm_enabled': arm_on}],
         condition=IfCondition(start_stack),
     )
 
@@ -263,6 +269,7 @@ def generate_launch_description():
     )
 
     return LaunchDescription([
+        arm_enabled_arg,
         declare_camera_speed,
         declare_gui,
         declare_stack,

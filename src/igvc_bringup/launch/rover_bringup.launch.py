@@ -15,6 +15,11 @@ def generate_launch_description():
     default_params = os.path.join(pkg_bringup, 'config', 'rover_params.yaml')
     default_checkpoint_map = os.path.join(pkg_bringup, 'config', 'checkpoint_map.yaml')
 
+    arm_enabled_arg = DeclareLaunchArgument(
+        'arm_enabled', default_value='false',
+        description='true = the manipulator is fitted: start the arm nodes and use the payload stage. Default false (PoC round, no arm)'
+    )
+
     params_arg = DeclareLaunchArgument(
         'params_file',
         default_value=default_params,
@@ -74,6 +79,7 @@ def generate_launch_description():
             {
                 'port': find_mega_port(),   # /dev/ttyMEGA, else an Arduino/CH340 in /dev/serial/by-id (never the CP2102 RPLiDAR)
                 'enable_imu_serial': PythonExpression(["'", LaunchConfiguration('imu_source'), "' == 'serial'"]),
+                'arm_enabled': PythonExpression(["'", LaunchConfiguration('arm_enabled'), "' == 'true'"]),
             }
         ],
         respawn=True,
@@ -86,7 +92,8 @@ def generate_launch_description():
         executable='arm_ik_solver_node',
         name='arm_ik_solver_node',
         output='screen',
-        parameters=[LaunchConfiguration('params_file')]
+        parameters=[LaunchConfiguration('params_file')],
+        condition=IfCondition(LaunchConfiguration('arm_enabled')),
     )
 
     # 4. Sensor Pipeline
@@ -97,6 +104,7 @@ def generate_launch_description():
         launch_arguments={
             'params_file': LaunchConfiguration('params_file'),
             'imu_source': LaunchConfiguration('imu_source'),
+            'arm_enabled': LaunchConfiguration('arm_enabled'),
         }.items()
     )
 
@@ -163,7 +171,7 @@ def generate_launch_description():
         output='screen',
         parameters=[
             LaunchConfiguration('params_file'),
-            {'checkpoint_file': LaunchConfiguration('checkpoint_file')}
+            {'checkpoint_file': LaunchConfiguration('checkpoint_file'), 'arm_enabled': PythonExpression(["'", LaunchConfiguration('arm_enabled'), "' == 'true'"])}
         ]
     )
 
@@ -176,6 +184,7 @@ def generate_launch_description():
     )
 
     return LaunchDescription([
+        arm_enabled_arg,
         params_arg,
         speed_source_arg,
         battery_arg,

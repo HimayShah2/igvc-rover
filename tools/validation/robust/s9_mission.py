@@ -42,6 +42,8 @@ CONTACT_CLR = float(os.environ.get('S9_CONTACT_CLR', '0.02'))
 MOVING = 0.05
 MEAN_SPEED = 0.3
 EXPECTED_STAGES = ['NAVIGATE', 'DECISION_ZONE', 'PAYLOAD_GRASP', 'PARKING', 'COMPLETED']
+if os.environ.get('IGVC_ARM', '0') != '1':      # PoC round: no arm, the payload stage is skipped (not failed). IGVC_ARM=1 = arm fitted
+    EXPECTED_STAGES = [s for s in EXPECTED_STAGES if s != 'PAYLOAD_GRASP']
 WP_RE = re.compile(r'\(\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*,\s*"([^"]+)"\s*\)')
 # (log substring, state). Order matters only for lines that carry several patterns (none do today).
 # A QR read before CP4 applies the branch at once with no 'Entering DECISION_ZONE' line: the 'Tag Scanned' line marks the stage.
@@ -420,14 +422,15 @@ def run_mission():
             smlog = ''
         fallback = FALLBACK_TXT in smlog
         secured = sum(1 for st in pst if st['on_rover'])
-        pick_ok = (not payload_names or secured == len(payload_names)) and not fallback
+        arm_off = os.environ.get('IGVC_ARM', '0') != '1'
+        pick_ok = arm_off or ((not payload_names or secured == len(payload_names)) and not fallback)   # arm off: payload checks SKIP
         mv_range = {}
         for nm in sorted(mover_defs):
             g = gt_ext.get(nm) or []
             if g:
                 mv_range[nm] = dict(y_min=round(min(q[2] for q in g), 2), y_max=round(max(q[2] for q in g), 2), x_min=round(min(q[1] for q in g), 2), x_max=round(max(q[1] for q in g), 2),
                                     range_y=round(max(q[2] for q in g) - min(q[2] for q in g), 2), speed_cmd=round(MOVER_SPEED * (0.75 if nm != 'dynamic_obstacle' else 1.0), 2))
-        res.update(payload_secured=secured, payload_status=pst, fallback_seen=fallback, pick_ok=bool(pick_ok), payload_line=f'payload {secured}/{len(payload_names)} secured',
+        res.update(payload_secured=secured, payload_status=pst, fallback_seen=fallback, pick_ok=bool(pick_ok), payload_line=('payload SKIPPED (arm off)' if arm_off else f'payload {secured}/{len(payload_names)} secured'),
                    vision_picks=smlog.count('Vision grasp: aligned'), released_on_holding=smlog.count('payload released on the holding area'),
                    log_secured=smlog.count('Payload secured!'), log_not_secured=smlog.count('Payload NOT secured'),
                    mover_range=mv_range, dyn_msgs_nonempty=dyn_seen['msgs'])

@@ -64,6 +64,7 @@ class SerialBridgeNode(Node):
 
         # Publishers
         self.enc_pub = self.create_publisher(EncoderState, '/encoder_state', 10)
+        self.arm_enabled = bool(self.declare_parameter('arm_enabled', False).value)   # False (PoC round): no ArmCmd frames sent, 0x02 frames ignored
         self.arm_fb_pub = self.create_publisher(ArmFeedback, '/arm_feedback', 10)
         self.imu_pub = (
             self.create_publisher(Imu, '/imu/data', qos_profile_sensor_data)
@@ -160,6 +161,8 @@ class SerialBridgeNode(Node):
         self._write(self._pack(0x10, payload))
 
     def arm_cmd_callback(self, msg: ArmCommand):
+        if not self.arm_enabled:
+            return
         payload = struct.pack('<ffffB', msg.joint_angles[0], msg.joint_angles[1],
                               msg.joint_angles[2], msg.joint_angles[3],
                               1 if msg.gripper_close else 0)
@@ -296,7 +299,8 @@ class SerialBridgeNode(Node):
         if msg_id == 0x01 and length == 29:
             self._handle_encoder(payload)
         elif msg_id == 0x02 and length == 21:
-            self._handle_arm_feedback(payload)
+            if self.arm_enabled:
+                self._handle_arm_feedback(payload)
         elif msg_id == 0x03 and length == 4:
             volts, = struct.unpack('<f', payload)
             self.battery_pub.publish(Float32(data=float(volts)))
