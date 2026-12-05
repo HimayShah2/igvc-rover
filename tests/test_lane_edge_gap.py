@@ -25,10 +25,10 @@ def test_offset_and_yaw_reduce_the_gap():
 def test_left_curve_follows_the_lane():
     k = 1.0 / 2.5
     s_ = 1.5
-    # a point on the curved centre line, heading along it, is centred: full gap
-    x, y = s_, 0.5 * k * s_ * s_
+    # a point on the curved centre line (exact circle arc, R 2.5), heading along it, is centred: full gap
+    x, y = math.sin(k * s_) / k, (1.0 - math.cos(k * s_)) / k
     g = lane_edge_gap(x, y, k * s_, (0.0, 0.0, 0.0, k), HALF, HL, HW)
-    assert g > HALF - HW - 0.05
+    assert g > HALF - HW - 0.01
     # the same point on a straight-lane model is off-centre
     assert lane_edge_gap(x, y, k * s_, (0.0, 0.0, 0.0, 0.0), HALF, HL, HW) < g - 0.2
 
@@ -52,3 +52,15 @@ def test_recovery_leg_must_stay_in_the_lane():
     back = lane_leg_ok(st * c, 0.6 - st * s_, np.full(st.shape, -0.25), pose, line, HALF, HL, HW)
     out = lane_leg_ok(st * c, 0.6 + st * s_, np.full(st.shape, 0.25), pose, line, HALF, HL, HW)
     assert bool(np.all(back)) and not bool(np.all(out))
+
+
+def test_tight_bend_arc_is_exact():
+    # R 1.5 left bend, point 2.4 m along the centre line: the old parabola put the centre line 0.5 m off here
+    R = 1.5
+    th = 1.6
+    x, y = R * math.sin(th), R * (1.0 - math.cos(th))
+    g = lane_edge_gap(x, y, th, (0.0, 0.0, 0.0, 1.0 / R), HALF, 0.0, 0.0)
+    assert abs(g - HALF) < 1e-9
+    # 0.3 m toward the inner tape (left) loses 0.3 m of gap
+    g2 = lane_edge_gap(x - 0.3 * math.sin(th), y + 0.3 * math.cos(th), th, (0.0, 0.0, 0.0, 1.0 / R), HALF, 0.0, 0.0)
+    assert abs(g2 - (HALF - 0.3)) < 1e-9

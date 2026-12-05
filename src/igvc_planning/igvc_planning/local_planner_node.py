@@ -171,17 +171,54 @@ def pitch_range_gate(pitch, lidar_h, gate_deg, r_min=0.8, max_r=5.0):
     return math.inf if r >= max_r else max(r_min, r)    # floor hit beyond the used range: nothing to gate
 
 
+def lane_lat_along(x, y, line):
+    """Lane-frame offset (m, + = left of the centre line) and along-lane distance of world points (arrays) for line = (px, py, a, kappa),
+    the lane centre as an exact circle arc (same model as lane_edge_gap; the old parabola was 0.5 m off at R 1.5 and 2.5 m along)."""
+    px, py, a, k = line
+    ca, sa = math.cos(a), math.sin(a)
+    dx, dy = np.asarray(x, dtype=float) - px, np.asarray(y, dtype=float) - py
+    if abs(k) < 1e-3:
+        return -dx * sa + dy * ca, dx * ca + dy * sa
+    R, sg = 1.0 / abs(k), (1.0 if k > 0 else -1.0)
+    cx, cy = px - sg * R * sa, py + sg * R * ca
+    vx, vy = dx - (cx - px), dy - (cy - py)
+    rho = np.hypot(vx, vy)
+    u0x, u0y = sg * sa, -sg * ca
+    sig = R * sg * np.arctan2(u0x * vy - u0y * vx, u0x * vx + u0y * vy)
+    return sg * (R - rho), sig
+
+
 def lane_edge_gap(x, y, th, line, half_lane, half_l, half_w):
     """Gap (m) from the footprint (world centre x, y, heading th; arrays) to the nearer lane tape. line = (px, py, a, kappa): a point
     on the lane centre line, its direction a and its curvature kappa (1/m, + = bends left). The lane centre is modelled as a circle arc
-    from (px, py): at along-distance s its lateral offset is kappa s^2 / 2 and its direction a + kappa s. Positive = inside the tapes."""
+    from (px, py) (exact circle, not a parabola: at R 1.5 and 2.5 m along the parabola is 0.5 m off). At along-distance s the lateral
+    offset is the circle distance and the direction is a + kappa s. Beyond 2.5 m along there is no curvature extrapolation: the arc end
+    is continued along its tangent (the arc model is fitted to ~2 m of view, audit 2026-12-04). Positive = inside the tapes."""
     px, py, a, k = line
     ca, sa = math.cos(a), math.sin(a)
-    dx, dy = np.asarray(x) - px, np.asarray(y) - py
-    s_ = dx * ca + dy * sa
-    sc = np.clip(s_, -2.5, 2.5)          # the arc model is fitted to ~2 m of view: no curvature extrapolation beyond 2.5 m (audit 2026-12-04)
-    d = -dx * sa + dy * ca - 0.5 * k * sc * sc - k * sc * (s_ - sc)
-    rel = np.asarray(th) - (a + k * sc)
+    xa, ya = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
+    dx, dy = xa - px, ya - py
+    if abs(k) < 1e-3:
+        s_ = dx * ca + dy * sa
+        sc = np.clip(s_, -2.5, 2.5)
+        d = -dx * sa + dy * ca - 0.5 * k * sc * sc - k * sc * (s_ - sc)
+        dirn = a + k * sc
+    else:
+        R, sg = 1.0 / abs(k), (1.0 if k > 0 else -1.0)
+        cx, cy = px - sg * R * sa, py + sg * R * ca            # centre: left of the line for a left bend
+        vx, vy = xa - cx, ya - cy
+        rho = np.hypot(vx, vy)
+        u0x, u0y = -sg * (-sa), -sg * ca                       # unit vector centre -> start point
+        theta = sg * np.arctan2(u0x * vy - u0y * vx, u0x * vx + u0y * vy)
+        sig = R * theta                                        # arc length of the foot point
+        sc = np.clip(sig, -2.5, 2.5)
+        d_in = sg * (R - rho)
+        dirn = a + k * sc
+        ex_ = px + (np.sin(a + k * sc) - sa) / k
+        ey_ = py - (np.cos(a + k * sc) - ca) / k
+        d_out = -(xa - ex_) * np.sin(dirn) + (ya - ey_) * np.cos(dirn)
+        d = np.where(np.abs(sig) <= 2.5, d_in, d_out)
+    rel = np.asarray(th) - dirn
     ext = half_l * np.abs(np.sin(rel)) + half_w * np.abs(np.cos(rel))
     return half_lane - (np.abs(d) + ext)
 
@@ -294,7 +331,10 @@ class LocalPlannerNode(Node):
         self.declare_parameter('approach_v_min', 0.15)     # m/s
         self.declare_parameter('approach_gain', 0.9)       # 1/s
         self.declare_parameter('speed_score_w', 0.15)      # rollout score weight of v / max_v
-        self.declare_parameter('goal_tolerance', 0.15)     # m
+        # Stop accuracy (2026-12-05): the rover stopped 0.20-0.30 m short with 0.15 (rollout picks v = 0 near the goal, then it stops
+        # commanding inside the tolerance). 0.07 m: the final creep (CREEP_V 0.06 m/s, goal_tol < dist < 0.6) closes the last decimetres.
+        # No overshoot: v_cap floor 0.15 m/s brakes in 0.014 m at 0.8 m/s^2, the stop command is given 0.07 m before the goal.
+        self.declare_parameter('goal_tolerance', 0.07)     # m
         self.declare_parameter('horizon_s', 3.0)
         self.declare_parameter('safety_margin', 0.07)      # m of free space kept around the footprint
         self.declare_parameter('max_decel', 1.2)           # m/s^2 used for the stoppability check
@@ -373,6 +413,9 @@ class LocalPlannerNode(Node):
         # rover may cross the tape by at most lane_soft_cap_m past the normal margin, paying lane_soft_w per m of excursion. The lane
         # can be narrower than rover + cone (S11 cone on the centre line), so a hard wall leaves only standing still.
         self.declare_parameter('lane_soft_cap_m', 0.25)   # 0.15 left no forward arc past a centre cone (planner cone ~5 cm wider than true); the excursion penalty keeps the real crossing near the minimum (0.12 m in the course sim)
+        self.declare_parameter('tape_curvature', True)  # lane curvature from a circle fit to the tape map (else the heading history)
+        self.declare_parameter('goal_chord_curvature', True)  # bend prior from a goal well off the lane direction (no tape fit); only with an obstacle ahead in the lane (Gazebo S1c uturns without cones: max_dev 0.39 -> 0.53 when always on)
+        self.declare_parameter('gap_aim', True)          # shift the goal into the legal gap beside the static obstacles ahead (lane arc known)
         self.declare_parameter('lane_soft_ahead_m', 2.5)
         self.declare_parameter('lane_soft_w', 4.0)
         # Standing still is not free (2026-12-04, S11 cone livelock measured): with the goal > 1 m away a v=0 candidate pays this, else
@@ -486,6 +529,10 @@ class LocalPlannerNode(Node):
         self.creep_t = -1e9                # last time the final creep was commanded
         self.backout_until = 0.0           # after a stall escape: reverse arcs are candidates until this time
         self.detour = None                 # (side, expiry): lean the goal bearing to one side to pass an obstacle that sits on the goal line
+        self.gap_shift = 0.0               # smoothed sideways goal shift into the legal gap (_gap_aim)
+        self.early_start_t = -1e9          # time of the last early lean-past detour start
+        self.early_block_until = 0.0       # no early static lean before this time (the last lean ended in the cycle it started)
+        self.early_detours = []            # (time, dist_goal) of early lean-past detours started in the last 20 s (futility check)
 
         self.create_subscription(PoseStamped, '/pose', self.pose_cb, 10)
         # Tape map (user 2026-12-03): every confirmed tape point the camera saw is kept in the world frame for the whole run and is a
@@ -649,6 +696,98 @@ class LocalPlannerNode(Node):
         bx, by = dx * c + dy * s, -dx * s + dy * c
         sel = np.hypot(bx, by) < radius
         return np.stack([bx[sel], by[sel], np.zeros(int(sel.sum()))], axis=1)
+
+    def _gap_aim(self, obs, rx, ry, yaw):
+        """Sideways goal shift (m, + = left of the lane direction) towards the legal gap beside the static obstacles ahead. The lane cue is
+        off while something sits in front of the nose, so a cone on the INNER side of a bend let the rover drift to the outer tape, where
+        no hard arc was left and the soft pass crossed the tape by up to 0.7 m although the outer gap was legal (course sim 2026-12-05).
+        Free interval for the rover CENTRE across the lane = tape limits minus every obstacle inflated by half width and margins. Zero while
+        the centre is already inside one, or when no legal interval exists (the soft-pass rules decide that case)."""
+        if self.lane_line is None or not obs.shape[0] or not self.get_parameter('gap_aim').value:
+            return 0.0
+        hl = float(self.get_parameter('lane_half_width').value)
+        ahead = obs[(obs[:, 0] > -0.2) & (obs[:, 0] < float(self.get_parameter('lane_soft_ahead_m').value) + 0.5)]
+        if not ahead.shape[0]:
+            return 0.0
+        c, s_ = math.cos(yaw), math.sin(yaw)
+        wx, wy = rx + c * ahead[:, 0] - s_ * ahead[:, 1], ry + s_ * ahead[:, 0] + c * ahead[:, 1]
+        line = self.lane_line[:4]
+        lat, _ = lane_lat_along(wx, wy, line)
+        keep = np.abs(lat) < hl + 0.1
+        if not bool(np.any(keep)):
+            return 0.0
+        lat, rad = lat[keep], ahead[keep, 2]
+        me = float(lane_lat_along([rx], [ry], line)[0][0])
+        lim = hl - self.HALF_W              # raw gap (body centre limits, no margins): the margins are what the shift centres inside
+        pad = self.HALF_W
+        iv = sorted((float(d) - float(r) - pad, float(d) + float(r) + pad) for d, r in zip(lat, rad))
+        free, lo = [], -lim
+        for a_, b_ in iv:
+            if a_ > lo:
+                free.append((lo, min(a_, lim)))
+            lo = max(lo, b_)
+        if lo < lim:
+            free.append((lo, lim))
+        need = self.margin + float(self.get_parameter('lane_edge_margin_m').value)
+        free = [(a_, b_) for a_, b_ in free if b_ - a_ > need]
+        if not free:
+            return 0.0
+        a_, b_ = min(free, key=lambda f: 0.0 if f[0] <= me <= f[1] else min(abs(me - f[0]), abs(me - f[1])))
+        if b_ - a_ < 0.3:
+            tgt = 0.5 * (a_ + b_)           # narrow gap: its middle keeps both margins
+            if abs(me - tgt) < 0.04:
+                return 0.0
+        else:
+            tgt = min(max(me, a_ + 0.1), b_ - 0.1)
+        return max(-0.8, min(0.8, tgt - me))
+
+    def _tape_curvature(self, px, py, a, rx, ry):
+        """Lane curvature (1/m, + = bends left) from a circle fit to the confirmed tape cells around the rover (own tape map, no new
+        topic). One side only (the tapes are concentric in a bend): the side with more cells. The lane radius is the tape circle radius
+        -/+ half the lane width. None when the map holds too little tape or the circle does not fit. Replaces the lagging heading-
+        history curvature at a bend entry (it read 0.05 in a R 1.5 U-turn that needs 0.67; course sim 2026-12-05)."""
+        if not self.tape or not self.get_parameter('tape_map_enabled').value:
+            return None
+        hits = int(self.get_parameter('tape_confirm_hits').value)
+        arr = np.array([e[:2] for e in self.tape.values() if e[2] >= hits])
+        if arr.shape[0] < 10:
+            return None
+        arr = arr[np.hypot(arr[:, 0] - rx, arr[:, 1] - ry) < 3.5]
+        ca, sa = math.cos(a), math.sin(a)
+        lat = -(arr[:, 0] - px) * sa + (arr[:, 1] - py) * ca
+        hl = float(self.get_parameter('lane_half_width').value)
+        best = None
+        for sgn in (1.0, -1.0):
+            side = arr[(lat * sgn > 0.5 * hl) & (lat * sgn < 1.6 * hl)]
+            if side.shape[0] >= 10 and (best is None or side.shape[0] > best[1].shape[0]):
+                best = (sgn, side)
+        if best is None:
+            return None
+        ts, pts = best
+        along = (pts[:, 0] - px) * ca + (pts[:, 1] - py) * sa
+        if float(along.max() - along.min()) < 1.2:
+            return None
+        A = np.column_stack([2.0 * pts[:, 0], 2.0 * pts[:, 1], np.ones(pts.shape[0])])
+        b = pts[:, 0] ** 2 + pts[:, 1] ** 2
+        try:
+            sol = np.linalg.lstsq(A, b, rcond=None)[0]
+        except np.linalg.LinAlgError:
+            return None
+        cx, cy = float(sol[0]), float(sol[1])
+        r2 = float(sol[2]) + cx * cx + cy * cy
+        if r2 <= 0.0:
+            return None
+        Rt = math.sqrt(r2)
+        rms = float(np.sqrt(np.mean((np.hypot(pts[:, 0] - cx, pts[:, 1] - cy) - Rt) ** 2)))
+        if rms > 0.05:
+            return None
+        if Rt > 30.0:
+            return 0.0                                       # straight
+        cs = 1.0 if (-(cx - px) * sa + (cy - py) * ca) > 0.0 else -1.0
+        Rl = Rt + hl if cs == ts else Rt - hl                # tape on the centre's side = inner tape
+        if Rl < 0.6:
+            return None
+        return max(-0.8, min(0.8, cs / Rl))
 
     def save_map(self):
         """After the run: obstacle memory and tape map to <map_save_dir>/map_<time>.csv (kind,x,y in odom). Kept, never read back."""
@@ -1456,9 +1595,7 @@ class LocalPlannerNode(Node):
                     wx_, wy_ = pose[0] + c_ * oa[:, 0] - s_ * oa[:, 1], pose[1] + s_ * oa[:, 0] + c_ * oa[:, 1]
                     px_, py_, a_, k_ = lane_edge
                     dx_, dy_ = wx_ - px_, wy_ - py_
-                    sl_ = np.clip(dx_ * math.cos(a_) + dy_ * math.sin(a_), -2.5, 2.5)
-                    lat_ = -dx_ * math.sin(a_) + dy_ * math.cos(a_) - 0.5 * k_ * sl_ * sl_
-                    alg_ = dx_ * math.cos(a_) + dy_ * math.sin(a_)
+                    lat_, alg_ = lane_lat_along(wx_, wy_, lane_edge)
                 else:
                     lat_, alg_ = oa[:, 1], oa[:, 0]
                 need_ = 2.0 * self.HALF_W + self.margin + self.tape_margin
@@ -1629,7 +1766,7 @@ class LocalPlannerNode(Node):
                 continue
             if score > best_score:
                 best, best_score = (v, w), score
-        if _dbg is not None and now - getattr(self, '_dbg_t%d' % soft, -9) > 3.0:
+        if _dbg is not None and now - getattr(self, '_dbg_t%d' % soft, -9) > 0.25:
             setattr(self, '_dbg_t%d' % soft, now)
             self.get_logger().info('ARCDBG g0_tape=%.2f g0_edge=%s soft=%.2f best=%s %s' % (tape_gap0, None if lane_edge is None else round(lane_gap0, 2), soft_cap, best, sorted([q for q in _dbg if q[3] == 'S'], key=lambda q: -q[4])[:10]))
         if best_rev is not None and (best is None or (backing and best[0] <= 0.0) or contact_):
@@ -2047,16 +2184,20 @@ class LocalPlannerNode(Node):
         # Progress is measured against the goal that was current when the reference was taken: a goal that keeps
         # moving (a carrot fed every tick in small steps) is a new goal, not a stall, even though no single step
         # exceeds the 0.20 m jump that wp_cb checks for.
+        # futile early detours (fault C): two lean-past starts within 20 s with no 0.3 m of goal progress between them. The detour then no
+        # longer resets the stall timer and no new early detour starts, so the 6 s escape / back-out can run.
+        self.early_detours = [q for q in self.early_detours if now - q[0] < 20.0]
+        futile_ = len(self.early_detours) >= 2 and dist_goal > self.early_detours[0][1] - 0.3
         if (self.progress_ref is None or dist_goal < self.progress_ref[0] - 0.15
                 or math.hypot(gx - self.progress_ref[2], gy - self.progress_ref[3]) > 0.20):
             self.progress_ref = (dist_goal, now, gx, gy)
-        elif self.detour is not None:
+        elif self.detour is not None and not futile_:
             self.progress_ref = (dist_goal, now, gx, gy)      # a detour is the stall response: it ends by itself (goal line clear or timeout)
         elif (in_cor_ or self.narrow_on) and now - self.progress_ref[1] > 6.0:
             self.progress_ref = (dist_goal, now, gx, gy)      # no escape / detour from the stall timer inside a corridor or narrow zone
         elif now - self.progress_ref[1] > 6.0 and self._creep_progress(dist_goal, now):
             self.progress_ref = (dist_goal, now, gx, gy)      # final creep is closing the last centimetres: not a stall
-        elif (now - self.progress_ref[1] > 6.0 and dist_goal > 0.8 and not self._boxed_in(obs)
+        elif (now - self.progress_ref[1] > 6.0 and dist_goal > 0.8 and not self._boxed_in(obs) and not futile_
               and not self._corridor_clear(self._to_base(gx, gy, rx, ry, yaw), obs)
               and self._detour_side(self._to_base(gx, gy, rx, ry, yaw), obs, (rx, ry, yaw)) is not None):
             gb0 = self._to_base(gx, gy, rx, ry, yaw)
@@ -2065,6 +2206,9 @@ class LocalPlannerNode(Node):
             self.progress_ref = (dist_goal, now, gx, gy)
             self.get_logger().info(f'No progress for 6 s with the goal line blocked: detour to the {"left" if side > 0 else "right"}.')
         elif now - self.progress_ref[1] > 6.0:
+            if futile_:
+                self.detour = None
+                self.early_detours = []
             # try the freer side first (fewer remembered obstacles within 2 m on that side), not a coin flip:
             # a random side made runs unrepeatable and sometimes turned the rover into the blockage
             near = obs[(np.abs(obs[:, 0]) < 2.0) & (np.abs(obs[:, 1]) < 2.0)] if obs.shape[0] else obs
@@ -2093,7 +2237,8 @@ class LocalPlannerNode(Node):
         # EARLY detour (research 2026-12-03 + user): do not wait 6 s for the stall detector.
         #  overtake: a measured mover ahead in our corridor, going our way, >= 0.1 m/s slower than we can drive -> pass it now
         #  parked lean: a static obstacle within 2 m ahead blocks the straight corridor and no mover is near -> lean now
-        if (self.get_parameter('early_detour').value and self.detour is None and self.escape_goal is None and dist_goal > 0.8 and not in_cor_ and not self.narrow_on):
+        if (self.get_parameter('early_detour').value and self.detour is None and self.escape_goal is None and dist_goal > 0.8 and not in_cor_ and not self.narrow_on
+                and not futile_ and now >= self.early_block_until):
             gb0 = self._to_base(gx, gy, rx, ry, yaw)
             why = None
             for tr in self.dyn_tracks:
@@ -2120,6 +2265,9 @@ class LocalPlannerNode(Node):
                 if True:
                     self.detour = (side, now + self.DETOUR_HOLD_S)
                     self.progress_ref = (dist_goal, now, gx, gy)
+                    self.early_start_t = now
+                    if not self.early_detours or now - self.early_detours[-1][0] > 3.0:      # one entry per distinct start
+                        self.early_detours.append((now, dist_goal))
                     self.get_logger().info(f'{why}: detour to the {"left" if side > 0 else "right"} now.')
         tx, ty = gx, gy
         L_ = float(self.get_parameter('lane_carrot_m').value)
@@ -2186,8 +2334,20 @@ class LocalPlannerNode(Node):
             q0 = self.lane_line_hist[0]
             if self.odo_s - q0[0] >= 0.5:                            # curvature from the lane direction change over the last metres
                 k = math.atan2(math.sin(a - q0[1]), math.cos(a - q0[1])) / (self.odo_s - q0[0])
-                k = max(-0.5, min(0.5, k))
-            self.lane_line = (rx + c * bx_ - s * by_, ry + s * bx_ + c * by_, a, k, now, self.odo_s)
+                k = max(-0.8, min(0.8, k))
+            lx_, ly_ = rx + c * bx_ - s * by_, ry + s * bx_ + c * by_
+            kt_ = self._tape_curvature(lx_, ly_, a, rx, ry) if self.get_parameter('tape_curvature').value else None
+            if kt_ is not None:
+                k = kt_
+            elif (abs(k) < 0.15 and self.get_parameter('goal_chord_curvature').value and obs.shape[0]
+                  and bool(np.any((obs[:, 0] > 0.0) & (obs[:, 0] < 3.0) & (np.abs(obs[:, 1]) < float(self.get_parameter('lane_half_width').value) + 0.3)))):
+                # no tape fit and no measured bend: a goal well to one side of the lane direction and within 5.5 m is a bend ahead (a
+                # biased goal on a straight stays within ~0.6 m of the line). Circle tangent to the lane at the lane point through the goal.
+                ga_ = (gx - lx_) * math.cos(a) + (gy - ly_) * math.sin(a)
+                gl_ = -(gx - lx_) * math.sin(a) + (gy - ly_) * math.cos(a)
+                if abs(gl_) > 1.0 and ga_ > 0.3 and math.hypot(ga_, gl_) < 5.5:
+                    k = max(-0.8, min(0.8, 2.0 * gl_ / (ga_ * ga_ + gl_ * gl_)))
+            self.lane_line = (lx_, ly_, a, k, now, self.odo_s)
         elif self.lane_line is not None and (now - self.lane_line[4] > self.get_parameter('lane_edge_hold_s').value
                                              or self.odo_s - self.lane_line[5] > self.get_parameter('lane_edge_hold_m').value):
             self.lane_line, self.lane_line_hist = None, []
@@ -2211,6 +2371,16 @@ class LocalPlannerNode(Node):
             h = self.lane_hdg_err
             goal_b = (goal_b[0] + self.lane_shift * math.sin(h), goal_b[1] + self.lane_shift * math.cos(h))   # lane left normal in base_link
 
+        if self.escape_goal is None and not (self.evading or self.movers or any(t['vok'] and not t.get('stat') for t in self.dyn_tracks)):
+            ga_ = self._gap_aim(obs, rx, ry, yaw)
+            self.gap_shift += 0.4 * (ga_ - self.gap_shift)
+        else:
+            self.gap_shift = 0.0
+        if abs(self.gap_shift) > 1e-3 and self.lane_line is not None:
+            ha_ = yaw - self.lane_line[2]
+            gsc_ = max(0.0, min(1.0, (goal_b[0] - 0.5) / 1.0))
+            goal_b = (goal_b[0] + gsc_ * self.gap_shift * math.sin(ha_), goal_b[1] + gsc_ * self.gap_shift * math.cos(ha_))
+
         self._update_evade(rx, ry, yaw, now)
         if self.get_parameter('yield_fsm').value and self.detour is None and self._yield_hold(rx, ry, yaw, now):
             self._hold_account(0.0, 0.0, dist_goal, now, 'yield to a measured mover ahead', gx, gy)
@@ -2224,6 +2394,8 @@ class LocalPlannerNode(Node):
         if self.detour is not None:
             if now > self.detour[1] or self._corridor_clear(goal_b, obs):
                 self.get_logger().info('Detour ended.')
+                if now - self.early_start_t < 1.0:
+                    self.early_block_until = now + 8.0    # the lean ended in the cycle it started: do not restart it every cycle
                 self.detour = None
             elif obs.shape[0] and np.any((obs[:, 0] > 0.2) & (obs[:, 0] < self.HALF_L + 1.2) & (np.abs(obs[:, 1]) < self.HALF_W + 0.15)):
                 # The side was chosen for the obstacle that started the detour. A NEXT obstacle (slalom: cone 1 left -> lean right, cone 2
