@@ -34,7 +34,7 @@ def reset(n):
 
 def test_green_does_not_end_stop_sign_hold(node):
     reset(node)
-    read(node, 'STOP_SIGN', 0.85)
+    read(node, 'STOP_SIGN', 0.70)
     assert node.traffic_stop and node.stop_sign_hold and node.traffic_stop_timer == 30
     read(node, 'TRAFFIC_LIGHT_GREEN', 1.5)
     assert node.traffic_stop and node.traffic_stop_timer == 30
@@ -72,7 +72,7 @@ def test_red_hold_safety_limit_60s(node):
 
 def test_stop_sign_hold_ends_after_3s(node):
     reset(node)
-    read(node, 'STOP_SIGN', 0.85)
+    read(node, 'STOP_SIGN', 0.70)
     for _ in range(30):
         node.fsm_tick()
     assert not node.traffic_stop and not node.stop_sign_hold and node.stop_cooldown > 0
@@ -85,7 +85,7 @@ def test_red_or_stop_ignored_while_driving_to_payload_station(node):
     try:
         node.current_waypoint_idx = next(i for i, wp in enumerate(node.waypoints) if 'Payload' in str(wp[2]))
         read(node, 'TRAFFIC_LIGHT_RED', 1.2)
-        read(node, 'STOP_SIGN', 0.85)
+        read(node, 'STOP_SIGN', 0.70)
         assert not node.traffic_stop
         node.current_waypoint_idx = 0
         read(node, 'TRAFFIC_LIGHT_RED', 1.2)

@@ -93,7 +93,9 @@ class TaskStateMachineNode(Node):
         self.current_waypoint_idx = 0
 
         self.declare_parameter('waypoints_json', '')
-        self.declare_parameter('max_stop_dist_m', 0.90)
+        # Camera range of a STOP sign at which the rover halts. The sim camera range reads ~0.66 m LESS than the base_link-to-sign distance
+        # (camera 0.325 m ahead of base_link, plus the sign face offset), so 0.75 m -> halt 1.31-1.41 m from the sign, stopped <= ~1.47 m (s2b limit 1.55 m).
+        self.declare_parameter('max_stop_dist_m', 0.75)
         self.declare_parameter('max_signal_dist_m', 3.0)
         self.declare_parameter('signal_hold_max_s', 60.0)   # RED/AMBER hold safety limit if GREEN is never read (<= 0 = wait for GREEN only); not used for STOP signs
         self.declare_parameter('max_arrow_dist_m', 2.0)
@@ -105,6 +107,8 @@ class TaskStateMachineNode(Node):
         self.declare_parameter('sign_confirm_count', 2)
         self.declare_parameter('sign_confirm_window_s', 0.8)
         self.declare_parameter('amber_slow_ticks', 10)
+        # GREEN is read only about every 2-4 s (small lamp, far), so two reads inside 0.8 s almost never happen and the resume came ~7 s late: GREEN gets a longer window. STOP/RED/AMBER keep the short one.
+        self.declare_parameter('sign_confirm_window_green_s', 5.0)
         self.declare_parameter('amber_slow_speed_mps', 0.20)
         self.declare_parameter('decision_wait_only', True)
         self.declare_parameter('enable_dynamic_stop', False)
@@ -130,6 +134,7 @@ class TaskStateMachineNode(Node):
         self.sign_confirm_count = int(self.get_parameter('sign_confirm_count').value)
         self.sign_confirm_window_s = float(self.get_parameter('sign_confirm_window_s').value)
         self.amber_slow_ticks = int(self.get_parameter('amber_slow_ticks').value)
+        self.sign_confirm_window_green_s = float(self.get_parameter('sign_confirm_window_green_s').value)
         self.amber_slow_speed_mps = float(self.get_parameter('amber_slow_speed_mps').value)
         self.decision_wait_only = bool(self.get_parameter('decision_wait_only').value)
         self.enable_dynamic_stop = bool(self.get_parameter('enable_dynamic_stop').value)
@@ -554,7 +559,8 @@ class TaskStateMachineNode(Node):
 
     def _confirm_sign_streak(self, tag: str) -> bool:
         now_s = self.get_clock().now().nanoseconds * 1e-9
-        if tag == self._last_sign_tag and (now_s - self._last_sign_time) <= self.sign_confirm_window_s:
+        window_s = self.sign_confirm_window_green_s if 'GREEN' in tag.upper().replace('-', '_').split('_') else self.sign_confirm_window_s
+        if tag == self._last_sign_tag and (now_s - self._last_sign_time) <= window_s:
             self._sign_streak += 1
         else:
             self._last_sign_tag = tag
@@ -629,6 +635,11 @@ class TaskStateMachineNode(Node):
         wps = getattr(self, 'waypoints', None) or []
         if (t_stop or t_red or t_amber) and 0 <= self.current_waypoint_idx < len(wps) and 'Payload' in str(wps[self.current_waypoint_idx][2]):
             return                           # driving to the payload station: the red payload ahead read as a RED lamp held the rover for minutes (S9 e00 2026-12-02)
+
+        if t_red and not self.traffic_stop and self._in_action_range(dist_m, self.max_signal_dist_m):
+            # First RED read: park the planner goal on the rover NOW (before the confirmation read). An unconfirmed read costs <= 0.5 s: the
+            # NAVIGATE tick re-publishes the real waypoint every 5 ticks while no hold is latched. Cuts the creep during the confirm delay.
+            self._publish_hold_waypoint()
 
         if not self._confirm_sign_streak(tag):
             return
