@@ -135,8 +135,9 @@ def judge(n, d, B=None):
     add('STOP signs', f'{halts} halt(s) for {n_stop} sign(s)', '>= number of STOP signs', halts >= n_stop)
     add('speed-limit signs', f'{lims} /speed_limit line(s) for {n_speed} sign(s)', '>= number of speed signs', lims >= n_speed)
     red, green, amber = log.find('RED light detected'), log.rfind('GREEN light detected'), log.count('AMBER light')
-    sig_ok = (green > red) if red >= 0 else None
-    add('signal', f'RED read {red >= 0}, GREEN resume after it {green > red >= 0}, AMBER reads {amber}; lamp aimed at {B.lamp_target}; lamp changes {len(res.get("lamp_changes") or [])}', 'RED then GREEN (s2b)', sig_ok if sig_ok is not None else (log.find('light detected') >= 0 or None))
+    # s2b rule: RED must be read and a GREEN resume must follow it; a lamp aimed at amber needs AMBER reads instead. Never 'not run = pass'.
+    sig_ok = (amber > 0) if B.lamp_target == 'amber' else (red >= 0 and green > red)
+    add('signal', f'RED read {red >= 0}, GREEN resume after it {green > red >= 0}, AMBER reads {amber}; lamp aimed at {B.lamp_target}; lamp changes {len(res.get("lamp_changes") or [])}', 'RED then GREEN, or AMBER reads when aimed at amber (s2b)', sig_ok)
     pe = res.get('pose_error') or {}
     add('pose error', f'max {pe.get("max_m")} m, end {pe.get("end_m")} m', 'INFO (flag > 0.3 m)', None)
     if res.get('mover_range'):
