@@ -30,4 +30,4 @@ checking that your bootloader clears it after reset.
 * Each side uses one R/L PWM pair fanned out to its three BTS7960 modules (all motors on a side get the same duty). Tie each module's
   R_EN and L_EN high. Keep motor PWM off pins 44-46 (Servo library uses Timer5) and 4/13 (Timer0 = millis).
 * `TRACK_WIDTH` and `WHEEL_RADIUS` in `config.h` must equal the values in `src/igvc_bringup/config` (the mech team's numbers go in one place,
-  see docs/PLAN_NEXT_PHASE.md Phase H).
+  see archive/2026-12-06/docs/PLAN_NEXT_PHASE.md Phase H).

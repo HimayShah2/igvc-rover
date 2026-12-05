@@ -5,7 +5,7 @@ Runs the real perception + planner stack (LiDAR, dynamic_obstacle_node, local_pl
 that holds only moving cylinders (generated variant; igvc_arena.sdf is never edited). The task state machine is NOT in
 this stack: it is covered by the full-mission test. Judged on Gazebo ground truth.
 
-Case families (see docs/PLAN_NEXT_PHASE.md phase 1 for the feasibility arithmetic):
+Case families (see archive/2026-12-06/docs/PLAN_NEXT_PHASE.md phase 1 for the feasibility arithmetic):
   yield:  a mover crosses the rover's path ONCE and parks outside the corridor, so stop-wait-resume is a physically fair test.
   avoid:  the mover ends up (or stays) in the rover's lane: waiting cannot clear it, the rover has to go around.
   stress: a mover patrols back and forth forever (the arena's own Stage 5 behaviour). Waiting alone may be infeasible, so these are

@@ -26,7 +26,7 @@ class ArmManipulatorNode(Node):
 
     # Joint angle convention (matches arm_ik_solver_node and the URDF): measured UP from horizontal,
     # zero = arm pointing forward. [joint_1 waist yaw, joint_2 shoulder, joint_3 elbow, joint_4 wrist]
-    # Stow pose from COMPLETE_SYSTEM_GUIDE 8.2: q = (0, 75 deg, -110 deg, 35 deg)
+    # Stow pose from archive/2026-12-06/docs/COMPLETE_SYSTEM_GUIDE.md 8.2: q = (0, 75 deg, -110 deg, 35 deg)
     POSTURE_HOME = [math.radians(a) for a in geo('arm_stow_deg', [0.0, 75.0, -110.0, 35.0])]   # robot_geometry.yaml
     ARM_DOF = int(geo('arm_dof', 3))               # 3 = real arm: no wrist servo, the gripper is fixed at arm_wrist_fixed on the forearm
     WRIST_FIXED = geo('arm_wrist_fixed', -1.0472)

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """S9 environment set: the full mission (s9_mission.py) in 30 variants of the taped / carpeted arena, so every competition layer is used inside
-the whole run (COMPETITION_COVERAGE section 5.C.2). The stage order and the waypoint table never change.
+the whole run (archive/2026-12-06/docs/COMPETITION_COVERAGE.md section 5.C.2). The stage order and the waypoint table never change.
 
 Each variant is a copy of igvc_arena.sdf with changes of these kinds (all built by tools/sim/s9_variant_lib.py):
   lane style   tape colours, carpet strips (no tape), carpet with one tape, a different style per leg, ground colour (ground-tint in 'lanes')
