@@ -42,6 +42,8 @@ CONTACT_CLR = float(os.environ.get('S9_CONTACT_CLR', '0.02'))
 MOVING = 0.05
 MEAN_SPEED = 0.3
 EXPECTED_STAGES = ['NAVIGATE', 'DECISION_ZONE', 'PAYLOAD_GRASP', 'PARKING', 'COMPLETED']
+if os.environ.get('S9_ROUTE_FILE'):             # PoC benchmark maps have no decision zone
+    EXPECTED_STAGES = [s for s in EXPECTED_STAGES if s != 'DECISION_ZONE']
 if os.environ.get('IGVC_ARM', '0') != '1':      # PoC round: no arm, the payload stage is skipped (not failed). IGVC_ARM=1 = arm fitted
     EXPECTED_STAGES = [s for s in EXPECTED_STAGES if s != 'PAYLOAD_GRASP']
 WP_RE = re.compile(r'\(\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*,\s*"([^"]+)"\s*\)')
@@ -62,12 +64,15 @@ FALLBACK_TXT = 'falling back to the fixed-pose sequence'
 DECK_HX, DECK_HY, DECK_Z_LO, DECK_Z_HI = 0.477, 0.3665, -0.06, 0.40
 OTHER_LOG_PATTERNS = {'camera_node.log': r'QR|Sign|sign|lamp|Lamp|signal|Signal|payload|Payload|lock|lane|Lane', 'checkpoint_correction_node.log': r'.',
                       'local_planner_node.log': r'escape|Escape|detour|Detour|stuck|pause|Pause|boundary|blocked|No safe|stop'}
-EVENT_PATTERNS = ['Traffic', 'Decision', 'decode', 'grasp', 'Grasp', 'Parking', 'parking', 'Reached:']
+EVENT_PATTERNS = ['Traffic', 'Decision', 'decode', 'grasp', 'Grasp', 'Parking', 'parking', 'Parked', 'Reached:']
 NAV_RE = re.compile(r'Navigating to Waypoint \[(\d+)\]: (.*?) \((-?[\d.]+), (-?[\d.]+)\)')
 
 
 def read_route():
     """Default waypoints and the two decision branches from the state machine source (no import: no rclpy needed for the table)."""
+    if os.environ.get('S9_ROUTE_FILE'):      # PoC benchmark map (poc_bench.py): the route is a YAML file, there is no decision zone
+        import yaml
+        return [(float(w[0]), float(w[1]), str(w[2])) for w in yaml.safe_load(open(os.environ['S9_ROUTE_FILE']))['waypoints']], [], []
     src = open(SM_SRC).read()
     def block(start):
         i = src.index(start); j = src.index(']', i)
@@ -83,7 +88,10 @@ def route_length(wps, left, right):
     """Course start (0,0) through every waypoint; the decision entry is followed by the longer branch, which replaces the leg to the next one."""
     def plen(pts): return sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:]))
     base = [(0.0, 0.0)] + [(w[0], w[1]) for w in wps]
-    k = next(i for i, w in enumerate(wps) if 'Decision Zone Entry' in w[2]) + 1     # index in `base`
+    k = next((i for i, w in enumerate(wps) if 'Decision Zone Entry' in w[2]), None)
+    if k is None or not (left and right):        # PoC route file: no decision zone
+        return plen(base)
+    k += 1                                       # index in `base`
     return max(plen(base[:k + 1] + [(b[0], b[1]) for b in br] + base[k + 1:]) for br in (left, right))
 
 
@@ -214,6 +222,11 @@ def run_mission():
     payload_names, mover_defs = world_info(src_world)
     kin_world = make_kinematic_world(src_world)
     res.update(speed_source=os.environ.get('IGVC_TEST_SPEED_SOURCE') or 'flow', payload_total=len(payload_names), payload_names=payload_names, mover_names=sorted(mover_defs))
+    extra_np = {}
+    if os.environ.get('S9_ROUTE_FILE'):                    # PoC benchmark map: route + the map's own LiDAR landmark file (tools/sim/poc_maps.py)
+        extra_np['task_state_machine_node'] = ['route_file:=' + os.environ['S9_ROUTE_FILE']]
+    if os.environ.get('S9_LANDMARK_MAP'):
+        extra_np['checkpoint_correction_node'] = ['landmark_map_file:=' + os.environ['S9_LANDMARK_MAP']]
     sim = Sim(stack=True, log_dir=log_dir, extra_nodes=[('igvc_planning', 'task_state_machine_node')], skip=('lane_estimator_node',) if os.environ.get('S9_LANE_ESTIMATOR') == '0' else (),
               world_file=kin_world,        # S9_WORLD: an arena variant (s9_envs.py); unset = igvc_arena.sdf. Always a kinematic-mover copy (make_kinematic_world)
               node_params={'local_planner_node': ['traversable_zones:=[17.3,-3.2,23.8,-1.8]',   # same climbable-ramp declaration as S1
@@ -221,7 +234,7 @@ def run_mission():
                                                    # (ramp zone ends at x 23.2, before the tunnel mouth at 24.2: corridor mode drives the tunnel)
                                                    'narrow_zones:=[14.15,-3.1,17.5,-1.9,17.3,-3.2,23.2,-1.8]'],
                            # sim flow sensor has a +3 % scale error (flow_scale_err); calibrated start like S3/S11/S14 (flow_calib.py)
-                           'pose_estimator_node': ['flow_scale_init:=' + os.environ.get('S9_FLOW_SCALE_INIT', '1.03')]})
+                           'pose_estimator_node': ['flow_scale_init:=' + os.environ.get('S9_FLOW_SCALE_INIT', '1.03')], **extra_np})
     lamp = None; mover = None
     try:
         rclpy.init()

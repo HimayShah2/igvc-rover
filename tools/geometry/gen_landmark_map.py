@@ -38,7 +38,7 @@ def build(world):
     root = ET.parse(world).getroot()
     segs, circ = [], []
     for m in root.iter('model'):
-        if m.get('name') not in LANDMARKS:
+        if m.get('name') not in LANDMARKS and not m.get('name', '').startswith('parking_pylon'):     # PoC maps: several bays (parking_pylon_<k>_fl ...)
             continue
         mp = pose6(m.find('pose'))
         for link in m.iter('link'):
