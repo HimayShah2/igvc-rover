@@ -235,6 +235,44 @@ def lane_widest_gap(lat, rad, half_lane):
     return max(best, half_lane - edge)
 
 
+def side_choice(lat, rad, ref_lat, half_lane, half_w, margin, edge_margin, tie=1.0):
+    """Ordered side choice for a static obstacle that blocks the path (old rpi stage-2 logic: look at both sides, take the freer one; here
+    inside the lane FIRST, outside the tape second). lat/rad = obstacle discs of the cross-section (lane frame, + = left); ref_lat = lateral
+    offset of the blocker. Free stretches across the lane (tape centre lines at +-half_lane) have room = width - (body width + margins).
+    Returns (side, kind, room, cross); tie = side taken when both rooms are equal within 2 cm. kind 'inside' = the footprint fits (side with more room, ties left; cross 0); kind 'outside' = neither
+    side fits, side with the SMALLER tape crossing (cross m = -room, the soft pass then crosses by about that much)."""
+    need = 2.0 * half_w + margin + edge_margin
+    iv = sorted((max(float(d) - float(r), -half_lane), min(float(d) + float(r), half_lane)) for d, r in zip(lat, rad)
+                if float(d) + float(r) > -half_lane and float(d) - float(r) < half_lane)
+    free, edge = [], -half_lane
+    for lo, hi in iv:
+        free.append((edge, max(lo, edge)))
+        edge = max(edge, hi)
+    free.append((edge, half_lane))
+    best = {1.0: None, -1.0: None}
+    for a_, b_ in free:
+        sd = 1.0 if 0.5 * (a_ + b_) > ref_lat else -1.0
+        room = (b_ - a_) - need
+        if best[sd] is None or room > best[sd][0]:
+            best[sd] = (room, 0.5 * (a_ + b_))
+    rl = best[1.0][0] if best[1.0] else -need
+    rr = best[-1.0][0] if best[-1.0] else -need
+    side = tie if abs(rl - rr) <= 0.02 else (1.0 if rl > rr else -1.0)      # equal room: the side away from the blocker (tie)
+    room = rl if side > 0 else rr
+    if max(rl, rr) >= 0.0:
+        return side, 'inside', room, 0.0
+    return side, 'outside', room, -room
+
+
+def side_commit_valid(commit, rx, ry, yaw, now, half_l):
+    """The committed side holds until the rover has passed the obstacle (its centre is more than half the footprint + 0.3 m behind the
+    base_link origin along the heading) or the hold time ran out: no flip-flop while the obstacle is beside the body."""
+    if commit is None or now > commit['until']:
+        return False
+    ahead = math.cos(yaw) * (commit['wx'] - rx) + math.sin(yaw) * (commit['wy'] - ry)
+    return ahead > -(half_l + 0.3)
+
+
 def lane_end_cost(lat, hdg, xe, ye, te, lat_ref=0.8):
     """Lane-keeping cost of an arc end pose (xe, ye, te in base_link). lat / hdg = camera lane cue (rover offset left of the
     lane centre in m, rover heading left of the lane in rad). Returns (|lateral offset of the end|/lat_ref capped at 1, |end heading error|/pi)."""
@@ -533,6 +571,8 @@ class LocalPlannerNode(Node):
         self._bo_ctx = None                # (goal_b, obs, pose) of the last planning tick, for _hold_account
         self.detour = None                 # (side, expiry): lean the goal bearing to one side to pass an obstacle that sits on the goal line
         self.gap_shift = 0.0               # smoothed sideways goal shift into the legal gap (_gap_aim)
+        self.side_commit = None            # ordered side choice (side_choice): dict(side, kind, wx, wy, until) held until the obstacle is passed
+        self.approach_cap = 0.0            # m/s cap while a static obstacle blocks the path within 1.5 m of the nose (0 = none)
         self.early_start_t = -1e9          # time of the last early lean-past detour start
         self.early_block_until = 0.0       # no early static lean before this time (the last lean ended in the cycle it started)
         self.early_detours = []            # (time, dist_goal) of early lean-past detours started in the last 20 s (futility check)
@@ -735,6 +775,11 @@ class LocalPlannerNode(Node):
         free = [(a_, b_) for a_, b_ in free if b_ - a_ > need]
         if not free:
             return 0.0
+        cm_ = self.side_commit
+        if cm_ is not None and cm_['kind'] == 'inside' and side_commit_valid(cm_, rx, ry, yaw, self.get_clock().now().nanoseconds * 1e-9, self.HALF_L):
+            ref_ = float(lane_lat_along([cm_['wx']], [cm_['wy']], line)[0][0])
+            same_ = [f for f in free if (0.5 * (f[0] + f[1]) - ref_) * cm_['side'] > 0.0]
+            free = same_ or free                                 # hold the chosen side's gap, aim at its centre
         a_, b_ = min(free, key=lambda f: 0.0 if f[0] <= me <= f[1] else min(abs(me - f[0]), abs(me - f[1])))
         if b_ - a_ < 0.3:
             tgt = 0.5 * (a_ + b_)           # narrow gap: its middle keeps both margins
@@ -1545,6 +1590,8 @@ class LocalPlannerNode(Node):
         v_cap = min(self.max_v, max(self.approach_v_min, self.approach_gain * gdist0))
         if self.speed_limit > 0.0:
             v_cap = min(v_cap, self.speed_limit)
+        if self.approach_cap > 0.0:
+            v_cap = min(v_cap, self.approach_cap)
         if self.prev_v_t is not None:      # dynamic window: only speeds reachable with max_accel next cycle, so the scored arc is the one published
             dt_w = max(0.1, min(0.3, self.get_clock().now().nanoseconds * 1e-9 - self.prev_v_t))
             v_cap = min(v_cap, max(self.prev_v, 0.0) + self.a_acc * dt_w)
@@ -1968,6 +2015,36 @@ class LocalPlannerNode(Node):
                 best, best_n = side, n_ok
         return best
 
+    APPROACH_CAP_V = 0.3     # m/s: early-avoid speed (old rpi code: 70 % at 1.0 m) from APPROACH_CAP_M in front of the nose
+    APPROACH_CAP_M = 1.5
+
+    def _side_decision(self, blk, obs, rx, ry, yaw, now):
+        """Ordered side for a static obstacle on the path (+-0.4 detour lean, None = no lane: caller uses _free_sides). Inside the lane
+        first (side with more room beside the obstacle between it and the tape), outside the tape second (smaller crossing, through the
+        soft pass). Held (side_commit) until the obstacle is passed. One log line per decision."""
+        if self.lane_line is None or not blk.shape[0]:
+            return None
+        if side_commit_valid(self.side_commit, rx, ry, yaw, now, self.HALF_L):
+            return 0.4 * self.side_commit['side']
+        c, s_ = math.cos(yaw), math.sin(yaw)
+        line = self.lane_line[:4]
+        hl = float(self.get_parameter('lane_half_width').value)
+        b = blk[int(np.argmin(blk[:, 0]))]
+        ahead = obs[(obs[:, 0] > -0.2) & (obs[:, 0] < float(self.get_parameter('lane_soft_ahead_m').value) + 0.5)]
+        wx, wy = rx + c * ahead[:, 0] - s_ * ahead[:, 1], ry + s_ * ahead[:, 0] + c * ahead[:, 1]
+        lat, alg = lane_lat_along(wx, wy, line)
+        bwx, bwy = rx + c * b[0] - s_ * b[1], ry + s_ * b[0] + c * b[1]
+        blat, balg = (float(q[0]) for q in lane_lat_along([bwx], [bwy], line))
+        grp = (np.abs(alg - balg) < 2.0 * self.HALF_L + ahead[:, 2] + float(b[2])) & (np.abs(lat) < hl + ahead[:, 2])
+        side, kind, room, cross = side_choice(lat[grp], ahead[grp, 2], blat, hl, self.HALF_W, self.margin,
+                                              float(self.get_parameter('lane_edge_margin_m').value),
+                                              tie=-1.0 if float(np.mean(blk[:, 1])) > 0.0 else 1.0)
+        self.side_commit = dict(side=side, kind=kind, wx=bwx, wy=bwy, until=now + self.DETOUR_HOLD_S)
+        nm = 'left' if side > 0 else 'right'
+        self.get_logger().info(f'obstacle ahead: side={nm} inside-lane room={room:.2f} m' if kind == 'inside'
+                               else f'obstacle ahead: side={nm} outside-lane (no room inside) tape crossing={cross:.2f} m, soft pass')
+        return 0.4 * side
+
     def _free_sides(self, blk, obs, rx, ry, yaw):
         """(free_left, free_right) m: lateral gap beside the nearest blocking obstacle up to the next wall (remembered tape or
         another obstacle) at the same distance ahead, base_link. 2026-12-04 S11 'two cones': the side from the mean of the blocking
@@ -2245,6 +2322,7 @@ class LocalPlannerNode(Node):
             self.cl_hist = []
             self.escape_goal = None
             self.detour = None
+            self.side_commit = None
             self.backout_until = 0.0
             self.progress_ref = None
             self.yield_state = 'GO'
@@ -2409,6 +2487,10 @@ class LocalPlannerNode(Node):
                 fs = self._free_sides(blk, obs, rx, ry, yaw)
                 if fs is not None and abs(fs[0] - fs[1]) > 0.1:
                     side = 0.4 if fs[0] > fs[1] else -0.4      # the side with the wider gap (tape and other obstacles counted)
+                if why.startswith('static'):
+                    sd_ = self._side_decision(blk, obs, rx, ry, yaw, now)      # ordered: inside the lane first, then outside
+                    if sd_ is not None:
+                        side = sd_
                 if True:
                     self.detour = (side, now + self.DETOUR_HOLD_S)
                     self.progress_ref = (dist_goal, now, gx, gy)
@@ -2550,13 +2632,21 @@ class LocalPlannerNode(Node):
                 # it between cone and tape (course sim 'slalom e36' 0/5, 2026-12-04). Re-pick the side when the blockers ahead lie on it.
                 blk_ = obs[(obs[:, 0] > 0.2) & (obs[:, 0] < self.HALF_L + 1.2) & (np.abs(obs[:, 1]) < self.HALF_W + 0.15)]
                 my_ = float(np.mean(blk_[:, 1]))
-                if self.detour[0] * my_ > 0.08:
+                held_ = side_commit_valid(self.side_commit, rx, ry, yaw, now, self.HALF_L) and math.hypot(
+                    rx + math.cos(yaw) * float(np.mean(blk_[:, 0])) - math.sin(yaw) * my_ - self.side_commit['wx'],
+                    ry + math.sin(yaw) * float(np.mean(blk_[:, 0])) + math.cos(yaw) * my_ - self.side_commit['wy']) < 0.8
+                if self.detour[0] * my_ > 0.08 and not held_:      # the committed obstacle itself never flips the side
                     fs_ = self._free_sides(blk_, obs, rx, ry, yaw)
                     new_ = (0.4 if fs_[0] > fs_[1] else -0.4) if fs_ is not None and abs(fs_[0] - fs_[1]) > 0.1 else (-0.4 if my_ > 0.0 else 0.4)
                     if new_ != self.detour[0]:
                         self.detour = (new_, self.detour[1])
                         self.get_logger().info(f'Detour side changed to the {"left" if new_ > 0 else "right"}: the next obstacle lies on the old side.')
                 bias = self.detour[0] * self.DETOUR_LEAN      # something still sits in front of the nose: keep leaning past it
+        # early avoid (old rpi code): a STATIC obstacle in the footprint corridor within APPROACH_CAP_M of the nose -> slow to APPROACH_CAP_V
+        self.approach_cap = 0.0
+        if (obs.shape[0] and not mover_near and not self.movers and not any(t['vok'] and not t.get('stat') for t in self.dyn_tracks)
+                and bool(np.any((obs[:, 0] > self.HALF_L) & (obs[:, 0] < self.HALF_L + self.APPROACH_CAP_M) & (np.abs(obs[:, 1]) < self.HALF_W + 0.1)))):
+            self.approach_cap = self.APPROACH_CAP_V
         self._bo_ctx = (goal_b, obs, (rx, ry, yaw))
         self._backoff_tick(rx, ry, now)
         v, w, ok = self._best_arc(goal_b, obs, bias, (rx, ry, yaw), now)
