@@ -107,6 +107,8 @@ def sections(rng):
         ('curve left + cone', [('S', 2.0), ('A', 6.0, math.pi / 2), ('S', 3.0)], [(6.0, 0.30, 0.15)], [], 80, 0.0),
         # movers on straight sections only (user 2026-12-04); the curve stays, without its crossing mover
         ('curve right', [('S', 2.0), ('A', 5.0, -math.pi / 2), ('S', 3.0)], [], [], 80, 0.0),
+        # S9 L2 right U-turn (2026-12-04 Gazebo e37: stalled at the apex, then cut over the inner tape): centre-line radius 1.5 m
+        ('U-turn right R1.5', [('S', 2.0), ('A', 1.5, -math.pi), ('S', 3.0)], [], [], 80, 0.0),
         # patrol 0.8 m/s removed (user 2026-12-04): faster than the rover's 0.6 m/s, out of scope
     ]
 

@@ -85,6 +85,81 @@ def points_outside_zones(P, rx, ry, yaw, zones):
     return P[~inside]
 
 
+def parse_rects(values):
+    """Flat [x0, y0, x1, y1, ...] -> list of (xmin, ymin, xmax, ymax); None / empty / all-zero = no rectangle."""
+    z = [float(v) for v in (values or [])]
+    out = []
+    for i in range(0, len(z) - 3, 4):
+        a = z[i:i + 4]
+        if any(abs(v) > 1e-9 for v in a):
+            out.append((min(a[0], a[2]), min(a[1], a[3]), max(a[0], a[2]), max(a[1], a[3])))
+    return out
+
+
+def rect_distance(x, y, rect):
+    """Distance (m) from the point to the rectangle (0 inside)."""
+    return math.hypot(max(rect[0] - x, 0.0, x - rect[2]), max(rect[1] - y, 0.0, y - rect[3]))
+
+
+def segment_hits_rect(ax, ay, bx, by, rect, pad=0.0):
+    """True when the segment a-b touches the rectangle grown by `pad` (slab test)."""
+    x0, y0, x1, y1 = rect[0] - pad, rect[1] - pad, rect[2] + pad, rect[3] + pad
+    t0, t1 = 0.0, 1.0
+    for a, d, lo, hi in ((ax, bx - ax, x0, x1), (ay, by - ay, y0, y1)):
+        if abs(d) < 1e-12:
+            if a < lo or a > hi:
+                return False
+        else:
+            ta, tb = (lo - a) / d, (hi - a) / d
+            if ta > tb:
+                ta, tb = tb, ta
+            t0, t1 = max(t0, ta), min(t1, tb)
+            if t0 > t1:
+                return False
+    return True
+
+
+def narrow_line_cmd(rx, ry, yaw, ax, ay, bx, by, lookahead=0.6, v_max=0.25, w_max=0.6, v_min=0.08, max_dev=0.35):
+    """Pure-pursuit tracking of the LINE a -> b for a narrow surface (bridge, ramp) where leaving sideways means falling off.
+    Returns (v, w, cross, herr): cross = signed offset of the rover from the line (+ = left of the line direction), herr = rover yaw minus
+    line direction (wrapped). The aim point lies `lookahead` m along the line from the rover's projection (clamped to the end b), so a
+    sideways offset or a yaw error is corrected at once. Speed falls with the heading error to the aim point (0.08 m/s floor, never
+    stops to spin: a 0.95 m long body turned on the spot sweeps wider than a 1.2 m deck); w = 2 v sin(alpha) / L (pure pursuit)."""
+    dx, dy = bx - ax, by - ay
+    n = math.hypot(dx, dy)
+    if n < 1e-6:
+        return 0.0, 0.0, 0.0, 0.0
+    ux, uy = dx / n, dy / n
+    along = (rx - ax) * ux + (ry - ay) * uy
+    cross = -(rx - ax) * uy + (ry - ay) * ux
+    la = min(max(along, 0.0) + lookahead, n)
+    tx, ty = ax + la * ux, ay + la * uy
+    ex, ey = tx - rx, ty - ry
+    dist = max(math.hypot(ex, ey), 0.2)
+    line_dir = math.atan2(uy, ux)
+    herr = math.atan2(math.sin(yaw - line_dir), math.cos(yaw - line_dir))
+    # the aim heading may differ from the line direction by at most max_dev: a large offset is closed at a shallow angle, so the
+    # body (0.95 m long) never swings its corners over the edge while it re-centres
+    dev = math.atan2(math.sin(math.atan2(ey, ex) - line_dir), math.cos(math.atan2(ey, ex) - line_dir))
+    aim = line_dir + max(-max_dev, min(max_dev, dev))
+    alpha = math.atan2(math.sin(aim - yaw), math.cos(aim - yaw))
+    v = max(v_min, v_max * max(0.0, math.cos(alpha)))
+    if abs(alpha) > 1.2:
+        v = v_min
+    v = min(v, v_max)
+    w = 2.0 * max(v, 0.15) * math.sin(alpha) / dist
+    return v, max(-w_max, min(w_max, w)), cross, herr
+
+
+def points_inside_footprint(wx, wy, rx, ry, yaw, half_l, half_w, shrink=0.05):
+    """Mask of world points that lie inside the rover footprint shrunk by `shrink` m on every side. The rover is physically there, so
+    such a point cannot be a real obstacle: it is a ghost (floor return from a nose-down pitch, a wall smeared by the pose)."""
+    c, s = math.cos(yaw), math.sin(yaw)
+    dx, dy = np.asarray(wx) - rx, np.asarray(wy) - ry
+    bx, by = dx * c + dy * s, -dx * s + dy * c
+    return (np.abs(bx) < half_l - shrink) & (np.abs(by) < half_w - shrink)
+
+
 def pitch_range_gate(pitch, lidar_h, gate_deg, r_min=0.8, max_r=5.0):
     """Range (m from the LiDAR) beyond which a return is not trusted while the nose points down (REP 103: pitch > 0 = nose down).
     The scan plane is rigid with the body. Pitched down by `pitch` on a ramp end or crest, it meets the floor `lidar_h / tan(pitch)` ahead
@@ -145,6 +220,49 @@ def lane_leg_ok(wx, wy, wth, pose, line, half_lane, half_l, half_w, margin=0.0):
         ok |= lg >= g0 - TURN_SWING_M       # already over the tape and the leg ends further in: allow the corner swing of the turn
     return ok
 
+class ModeArbiter:
+    """ONE owner of /cmd_vel per cycle. Pure logic (no ROS): `select` takes which modes want control and returns the highest-priority one.
+
+    mode          enter (wants control)                                   exit                                         hold / hysteresis
+    SAFETY_STOP   no /scan for scan_timeout_s                             a fresh scan                                 none (note() from plan_step)
+    NARROW        inside / 1.5 m before a narrow_zones rectangle on the   leaves the zone; v=0 for narrow_stop_release_s  zone entry margin; release = normal planner,
+                  previous-goal -> goal line                              on the line hands that cycle to the planner  forward only
+    CORRIDOR      both walls fitted, goal along them                      no fit for corridor_hold_s (1.5 s); v=0 for  last command held (slower) while the fit is
+                                                                          corridor_release_s while centred -> normal   missing
+    HEADING       within goal_tol of a waypoint with a wanted heading     heading within 6 deg or the turn is blocked  none (note() from plan_step)
+    RECOVERY      escape waypoint / detour / back-out / closing reflex    its own timers (3.5 s / 14 s / 3 s / 1.2 s)  own timers; never inside NARROW or CORRIDOR
+    NORMAL        otherwise (rollout planner, final creep)               a higher mode wants control                  none
+    Priority = order of PRIORITY. A mode that keeps v < 0.02 for `release_s` is reported by `stalled`; its owner then hands that cycle to
+    the next mode that can move forward (the normal planner, forward arcs only, never a reverse or a spin inside NARROW / CORRIDOR)."""
+    PRIORITY = ('SAFETY_STOP', 'NARROW', 'CORRIDOR', 'HEADING', 'RECOVERY', 'NORMAL')
+
+    def __init__(self, release_s=4.0):
+        self.mode, self.since, self.release_s, self.zero_since = 'NORMAL', None, release_s, None
+
+    def select(self, now, wants):
+        """wants: dict mode -> reason string (truthy) for the modes that want control. Returns (mode, message or None on a change)."""
+        for m in self.PRIORITY:
+            if wants.get(m):
+                return self.note(now, m, str(wants[m]))
+        return self.note(now, 'NORMAL', 'nothing else wants control')
+
+    def note(self, now, mode, reason=''):
+        msg = None
+        if mode != self.mode:
+            msg = f'mode: {self.mode} -> {mode} ({reason})'
+            self.mode, self.since, self.zero_since = mode, now, None
+        return mode, msg
+
+    def stalled(self, now, v):
+        """True once the current mode has commanded v < 0.02 for release_s (call once per cycle with the command it publishes)."""
+        if v >= 0.02:
+            self.zero_since = None
+            return False
+        if self.zero_since is None:
+            self.zero_since = now
+        return now - self.zero_since > self.release_s
+
+
 class LocalPlannerNode(Node):
     """
     Sample-and-score local planner (Dynamic-Window / DWB style, the Nav2 default family).
@@ -202,6 +320,22 @@ class LocalPlannerNode(Node):
         # boundary_margin_m of an edge, or leaves the polygon, is cut at that point like an obstacle hit; escape waypoints must lie inside.
         self.declare_parameter('boundary_polygon', Parameter.Type.DOUBLE_ARRAY)
         self.declare_parameter('boundary_margin_m', 0.10)
+        # Narrow surfaces (bridge deck, ramp): flat [x0, y0, x1, y1, ...] in the odom frame; empty = off. Inside a zone, or within
+        # narrow_entry_m before it while the line previous goal -> current goal runs through it, the planner tracks that line (pure
+        # pursuit, narrow_lookahead_m, narrow_v m/s), with no rollouts, escapes, detours or reverse arcs. A LiDAR obstacle ahead stops it.
+        self.declare_parameter('narrow_zones', Parameter.Type.DOUBLE_ARRAY)
+        self.declare_parameter('narrow_entry_m', 1.5)
+        self.declare_parameter('narrow_lookahead_m', 0.6)
+        self.declare_parameter('look_ext_w', 0.3)          # score penalty (x fraction of look_ext_m left) for an arc whose straight continuation meets an obstacle; 0 = off
+        self.declare_parameter('look_ext_m', 1.2)          # m the arc is continued straight for that test
+        self.declare_parameter('tape_only_cap_m', 0.8)         # m past the tape margin the soft pass may cross when no LiDAR obstacle is in the lane ahead and no hard arc exists; 0 = off
+        self.declare_parameter('rev_accel', 0.25)             # m/s^2 ramp of the reverse speed in and out (0 = off); gentle back-out with a payload on the deck
+        self.declare_parameter('narrow_v', 0.25)
+        self.declare_parameter('memory_inside_shrink_m', 0.20)  # m: a remembered point deeper than this inside the nominal footprint is a ghost and is dropped. NOT shallower: the real body is smaller than the nominal footprint, a pole touching it lies inside the skin and must be remembered (S9 run 8: 400 s pressed against the decision signpost)
+        self.declare_parameter('corridor_hold_s', 1.5)         # s the last corridor command is held (slower) when the wall fit fails for a cycle
+        self.declare_parameter('corridor_release_s', 4.0)      # s the corridor may stand still on the centre line before the normal planner gets a forward cycle
+        self.declare_parameter('narrow_stop_margin', 0.02)     # m: the swept footprint along the tracked line must come this close to a LiDAR disc to stop it (not safety_margin: a wall beside the body is no obstacle ahead)
+        self.declare_parameter('narrow_stop_release_s', 4.0)   # s a narrow-mode stop may hold on a straight line before the normal planner gets that cycle (forward arcs only)
         # APF-style repulsion inside the rollout score (user 2026-12-03). Hard vetoes stay; this only ranks the safe arcs. Obstacles
         # BEHIND / beside push harder than obstacles in front, so the net push always has a forward part: the rover is pushed past an
         # obstacle instead of balancing in front of it (the classic APF local minimum).
@@ -231,6 +365,7 @@ class LocalPlannerNode(Node):
         # 2026-12-04: an 8 s TIME hold expired while the rover stood waiting for a mover / dodging, then nothing kept it in the
         # lane (S3 lane_out 1.15-1.46 m). The held edge now lasts until the rover drove lane_edge_hold_m past the last sighting.
         self.declare_parameter('lane_edge_hold_m', 3.0)
+        self.declare_parameter('lane_edge_stale_cone', 0.6)  # rad: a HELD lane edge (cue lost) is ignored when the goal bearing differs from the edge direction by more (U-turn apex); 0 = off
         # Lane tracing (senior's advice 2026-12-04): with a known lane and a far goal, aim at the lane centre lane_carrot_m ahead along
         # the lane arc instead of straight at the goal (a far waypoint around a curve pulled the rover to the inside, into a cone).
         self.declare_parameter('lane_carrot_m', 2.5)     # 0 = off
@@ -271,6 +406,14 @@ class LocalPlannerNode(Node):
         if err:
             self.get_logger().error(err)
         self.boundary_margin = float(self.get_parameter('boundary_margin_m').value)
+        self.narrow = parse_rects(self.get_parameter_or('narrow_zones', Parameter('narrow_zones', Parameter.Type.DOUBLE_ARRAY, [])).value)
+        self.narrow_on = False             # narrow-surface mode active (logged on change)
+        self.narrow_line = None            # ((ax, ay), (bx, by)) line being tracked
+        self.narrow_stop_t = None          # time the narrow-mode stop began (None = not stopped)
+        self._contact = False              # a LiDAR point touches / lies inside the footprint (set by _best_arc_once)
+        self.cor_last = None               # (corridor command, time) of the last cycle in which both walls fitted
+        self.arbiter = ModeArbiter(float(self.get_parameter('corridor_release_s').value))
+        self.prev_target = None            # (x, y): the goal before the current one (start of the line to track)
         self.add_on_set_parameters_callback(self._params_cb)   # the mission layer may declare the bridge/ramp zone at run time
         self.rev_cycles = 0
         self.meas_speed, self.prev_pose_t = 0.0, None
@@ -398,6 +541,8 @@ class LocalPlannerNode(Node):
                 self.boundary = poly
             elif p.name == 'boundary_margin_m':
                 self.boundary_margin = float(p.value)
+            elif p.name == 'narrow_zones':
+                self.narrow = parse_rects(p.value)
         return SetParametersResult(successful=True)
 
     def _boundary_gap(self, x, y, th, pose):
@@ -528,6 +673,8 @@ class LocalPlannerNode(Node):
             msg.pose.position.x - self.target_waypoint.pose.position.x,
             msg.pose.position.y - self.target_waypoint.pose.position.y,
         ) > 0.20:
+            if self.target_waypoint is not None:
+                self.prev_target = (self.target_waypoint.pose.position.x, self.target_waypoint.pose.position.y)
             self.progress_ref = None
             self.escape_goal = None
             self.detour = None
@@ -1144,7 +1291,8 @@ class LocalPlannerNode(Node):
             keep = np.ones(wx.shape, dtype=bool)
             for z in self.zones:
                 keep &= ~((wx >= z[0]) & (wx <= z[2]) & (wy >= z[1]) & (wy <= z[3]))
-            wx, wy = wx[keep], wy[keep]
+            keep &= ~points_inside_footprint(wx, wy, sx, sy, syaw, self.HALF_L, self.HALF_W, float(self.get_parameter('memory_inside_shrink_m').value))
+            wx, wy = wx[keep], wy[keep]       # (a return deeper inside the body than the skin is a floor / self hit, never an obstacle)
         else:
             wx = wy = np.zeros(0)
         # drop stale / contradicted points
@@ -1182,6 +1330,14 @@ class LocalPlannerNode(Node):
         if not self.mem:
             return np.zeros((0, 3))
         arr = np.array(list(self.mem.values()))
+        ghost = points_inside_footprint(arr[:, 0], arr[:, 1], rx, ry, yaw, self.HALF_L, self.HALF_W,
+                                        float(self.get_parameter('memory_inside_shrink_m').value))
+        if ghost.any():
+            for k_ in [k for k, g_ in zip(list(self.mem.keys()), ghost) if g_]:
+                del self.mem[k_]
+            arr = arr[~ghost]
+            if not arr.shape[0]:
+                return np.zeros((0, 3))
         dx, dy = arr[:, 0] - rx, arr[:, 1] - ry
         bx, by = dx * c + dy * s, -dx * s + dy * c
         sel = np.hypot(bx, by) < 3.5                       # rollouts reach ~2.3 m + footprint
@@ -1228,7 +1384,7 @@ class LocalPlannerNode(Node):
         # Soft wall only as a FALLBACK (2026-12-04, S3 'same direction ahead' crossed the tape by 0.08 with a legal 1.1 m gap):
         # hard tape first; only when that leaves no forward arc, the soft wall (capped, penalised) is tried.
         r = self._best_arc_once(goal_b, obs, heading_bias, pose, now, False)
-        if r[0] <= 0.0 and self.get_parameter('lane_soft_cap_m').value > 0.0:
+        if r[0] <= 0.0 and not self._contact and self.get_parameter('lane_soft_cap_m').value > 0.0:     # a contact back-off is never replaced by a soft-wall forward arc
             r2 = self._best_arc_once(goal_b, obs, heading_bias, pose, now, True)
             if r2[0] > 0.0:
                 return r2
@@ -1254,7 +1410,11 @@ class LocalPlannerNode(Node):
         if movers:
             x0 = np.zeros(1)
             self.in_band = bool(self._mover_band_clr(movers, x0, x0, x0, pose, now)[0] < self.margin)
-        if (evading or backing or self.in_band) and not self._rear_unsafe(pose, now):
+        # CONTACT: a LiDAR point touches or lies inside the nominal footprint (the real body is smaller). It is never forgotten; the rover backs
+        # away from it (reverse arcs join the candidates and win below), instead of choosing a fast arc into it.
+        contact_ = pose is not None and bool(obs.shape[0]) and float(self._clearance(np.zeros(1), np.zeros(1), np.zeros(1), obs)[0]) < 0.0
+        self._contact = contact_
+        if (evading or backing or self.in_band or contact_) and not self._rear_unsafe(pose, now):
             cands += [(self.rev_v, float(w)) for w in self.w_samples]
         # lane-centre cost only once nothing sits in front of the nose: while an obstacle is being dodged the rover must be free to
         # leave the lane (the cost then made it stop before the cone and stall into the detour); it pulls the rover back after the pass
@@ -1264,6 +1424,17 @@ class LocalPlannerNode(Node):
         lane_edge = None
         if pose is not None and self.lane_line is not None and self.get_parameter('lane_edge_enabled').value:
             lane_edge = self.lane_line[:4]
+            # A HELD edge (cue lost) is the last fit extrapolated along its own direction. When the goal lies well off that
+            # direction (U-turn apex 45 deg to the right, cue lost at the turn entry) the straight extrapolation puts the inner tape
+            # where the rover has to drive and cuts EVERY right-turning arc (course sim 2026-12-04: v 0.1, w ~0, onto the outer
+            # tape, 0.8 m over). Then the hard edge is dropped; the tape map (measured points) keeps the wall.
+            cone_ = float(self.get_parameter('lane_edge_stale_cone').value)
+            if cone_ > 0.0 and now > 0.0 and now - self.lane_line[4] > 0.25:
+                gdir_ = pose[2] + math.atan2(goal_b[1], goal_b[0])
+                dev_ = abs(math.atan2(math.sin(gdir_ - lane_edge[2]), math.cos(gdir_ - lane_edge[2])))
+                if dev_ > cone_ and gdist0 > 0.5:
+                    lane_edge = None
+        if lane_edge is not None:
             self.lane_half = float(self.get_parameter('lane_half_width').value)
             self.lane_edge_margin = float(self.get_parameter('lane_edge_margin_m').value)
             lane_gap0 = float(lane_edge_gap(pose[0], pose[1], pose[2], lane_edge, self.lane_half, self.HALF_L, self.HALF_W))
@@ -1303,6 +1474,14 @@ class LocalPlannerNode(Node):
                 if blocked_:
                     soft_cap = float(self.get_parameter('lane_soft_cap_m').value)
                     soft_w = float(self.get_parameter('lane_soft_w').value)
+        if getattr(self, '_soft_pass', False) and soft_cap == 0.0:
+            # The soft pass only runs when the HARD pass found no forward arc. If the obstacle gap logic above did not open the soft wall
+            # (a legal gap exists, or nothing is in the lane), the arcs were cut by tape alone: map / held edge misplaced by the pose error
+            # (S9 run 7: n_obs=0; run 9: obstacles 2.5 m away, 'gap exists', yet every arc cut: 56 s at the U-turn). A tape is never a
+            # reason to stop: cross it by the least amount (penalised). LiDAR obstacles and the boundary stay hard.
+            if float(self.get_parameter('tape_only_cap_m').value) > 0.0:
+                soft_cap = float(self.get_parameter('tape_only_cap_m').value)
+                soft_w = float(self.get_parameter('lane_soft_w').value)
         apf = None
         if self.get_parameter('apf_enabled').value and obs.shape[0]:
             rng_ = float(self.get_parameter('apf_range_m').value)
@@ -1310,6 +1489,8 @@ class LocalPlannerNode(Node):
             gf, gr = float(self.get_parameter('apf_front_gain').value), float(self.get_parameter('apf_rear_gain').value)
             cosb = near_[:, 0] / np.maximum(np.hypot(near_[:, 0], near_[:, 1]), 1e-6)     # bearing from the rover NOW: 1 ahead, -1 behind
             apf = (near_[:, :2], gf + (gr - gf) * (1.0 - cosb) / 2.0, rng_, float(self.get_parameter('apf_w').value))
+        look_w = float(self.get_parameter('look_ext_w').value)
+        look_m = max(float(self.get_parameter('look_ext_m').value), 0.2)
         w_slew = float(self.get_parameter('w_slew').value)
         best, best_score = None, -1e9
         best_rev, best_rev_score = None, -1e9
@@ -1421,6 +1602,16 @@ class LocalPlannerNode(Node):
                 score -= 2.0 * max(0.0, abs(w - self.prev_w) - w_slew)
             if hit.size:
                 score -= 0.8                      # truncated arc: obstacle ahead
+            elif look_w > 0.0 and v > 0.0 and obs.shape[0]:
+                # The arc horizon is v * T (0.6 m at 0.2 m/s): a cone 1.1 m ahead is invisible to it, the straight arc looks free and the
+                # rover creeps up to the cone, where a turn no longer clears its corner (slalom e36 0/5). Continue the arc straight for
+                # look_m and pay for the obstacle it then meets, so the rover bends away EARLY.
+                ks_ = np.arange(1, int(look_m / 0.1) + 1) * 0.1
+                cth_, sth_ = math.cos(te), math.sin(te)
+                cl_ = self._clearance(xe + ks_ * cth_, ye + ks_ * sth_, np.full(ks_.shape, te), obs)
+                eh_ = np.nonzero(cl_ < self.margin)[0]
+                if eh_.size:
+                    score -= look_w * (1.0 - float(ks_[eh_[0]]) / look_m)
             if v == 0.0 and gdist0 > 1.0 and not evading:
                 score -= float(self.get_parameter('stand_still_pen').value)
             if exc is not None and soft_cap > 0.0:
@@ -1441,7 +1632,7 @@ class LocalPlannerNode(Node):
         if _dbg is not None and now - getattr(self, '_dbg_t%d' % soft, -9) > 3.0:
             setattr(self, '_dbg_t%d' % soft, now)
             self.get_logger().info('ARCDBG g0_tape=%.2f g0_edge=%s soft=%.2f best=%s %s' % (tape_gap0, None if lane_edge is None else round(lane_gap0, 2), soft_cap, best, sorted([q for q in _dbg if q[3] == 'S'], key=lambda q: -q[4])[:10]))
-        if best_rev is not None and (best is None or (backing and best[0] <= 0.0)):
+        if best_rev is not None and (best is None or (backing and best[0] <= 0.0) or contact_):
             # ladder 2 (back off): reverse beats standing still / turning on the spot. Standing still, arc (0, 0), is always admissible,
             # so without this the back-off never happened and the rover stood wedged until the mission timed out
             # (2026-12-04 S9 e36 slalom + course sim 'slalom e36': nose 0.17 m behind cone 2, no turn clear of the margin)
@@ -1571,7 +1762,20 @@ class LocalPlannerNode(Node):
             return None                            # each side must be a wall along the travel direction, not a post
         bL, aL = np.polyfit(u[L], q[L], 1)
         bR, aR = np.polyfit(u[R], q[R], 1)
-        if abs(bL - bR) > 0.15:
+        # S9 run 11: the walls' front end faces (0.15 m thick) lie in the window while the mouth is 0.6-2.5 m ahead and are up to
+        # 0.15 m off the wall line, so the fit failed and the normal planner stalled at the mouth for 60 s. One trimmed refit: the
+        # wall line must still carry >= 75 % of each side's returns (cones and curves keep failing the residual check below).
+        for _ in range(2):
+            iL = np.abs(q[L] - (aL + bL * u[L])) < 0.06
+            iR = np.abs(q[R] - (aR + bR * u[R])) < 0.06
+            if iL.mean() < 0.75 or iR.mean() < 0.75 or iL.sum() < 8 or iR.sum() < 8:
+                return None
+            Li, Ri = np.flatnonzero(L)[iL], np.flatnonzero(R)[iR]
+            L, R = np.zeros_like(L), np.zeros_like(R)
+            L[Li], R[Ri] = True, True
+            bL, aL = np.polyfit(u[L], q[L], 1)
+            bR, aR = np.polyfit(u[R], q[R], 1)
+        if np.ptp(u[L]) < 0.6 or np.ptp(u[R]) < 0.6 or abs(bL - bR) > 0.15:
             return None
         if np.abs(q[L] - (aL + bL * u[L])).max() > 0.08 or np.abs(q[R] - (aR + bR * u[R])).max() > 0.08:
             return None                            # not straight walls (cones, a crate, a curve)
@@ -1584,16 +1788,43 @@ class LocalPlannerNode(Node):
             return None
         # corridor centre line q = 0.5 (aL + aR) + b u: its signed distance from base_link (origin), + = centre to the left
         off = 0.5 * (aL + aR) * math.cos(a_rel)
-        w = max(-0.6, min(0.6, 1.5 * off + 1.2 * ang))
+        w = max(-0.6, min(0.6, 1.5 * off + 2.0 * ang))      # 2.0 (was 1.2): a rover pointing 11 deg into the wall turned at 0.15 rad/s for 20 s (S9 run 7)
         v = min(0.3, self.max_v)
         if self.speed_limit > 0.0:
             v = min(v, self.speed_limit)
-        if abs(ang) > 0.35:
+        if abs(ang) > 0.5:
             v = 0.0                                # turned well off the walls: line up on the spot first
+        elif abs(ang) > 0.35:
+            # moderately off the walls: keep creeping while centred (a 0.95 m body turned on the spot in a 1.22 m tunnel sweeps
+            # into the walls; S9 run 6 contacts); off the centre line it still waits
+            v = 0.08 if abs(off) < 0.15 else 0.0
         front = P[(P[:, 0] > self.HALF_L) & (P[:, 0] < self.HALF_L + 0.6) & (np.abs(P[:, 1]) < self.HALF_W + 0.03)]
         if front.shape[0]:
-            v = 0.0
+            # A point of the FITTED WALL seen at a slant (rover pointing into the wall by a few degrees) is not an obstacle ahead: the
+            # corrective turn moves the nose away from it. Creep at 0.05 m/s while turning away; anything else in front stops.
+            uf = front[:, 0] * cg + front[:, 1] * sg
+            qf = -front[:, 0] * sg + front[:, 1] * cg
+            wall_ = (np.abs(qf - (aL + bL * uf)) < 0.07) | (np.abs(qf - (aR + bR * uf)) < 0.07)
+            side_ = float(np.mean(np.sign(qf)))
+            if bool(np.all(wall_)) and w * side_ < 0.0 and abs(off) < 0.2:
+                v = min(v, 0.05)
+            else:
+                v = 0.0
         return v, w, off, ang, width
+
+    def _corridor_hold(self, cor, obs, now):
+        """Hysteresis for corridor mode. A cycle in which both walls fit is remembered; one whose fit fails (smeared points, a wall end
+        in the view) must not hand the rover to the normal planner, which turned it into the wall while the corridor command turned
+        the other way (S9 run 6). The last corridor command is held, slower (v <= 0.1, half the turn), for corridor_hold_s; a point
+        right in front of the nose still stops it. Returns the command to use (None = not in corridor mode)."""
+        if cor is not None:
+            self.cor_last = (cor, now)
+            return cor
+        if self.cor_last is not None and now - self.cor_last[1] <= float(self.get_parameter('corridor_hold_s').value):
+            c0 = self.cor_last[0]
+            ahead = bool(obs.shape[0]) and bool(np.any((obs[:, 0] > self.HALF_L) & (obs[:, 0] < self.HALF_L + 0.6) & (np.abs(obs[:, 1]) < self.HALF_W + 0.03)))
+            return (0.0 if ahead else min(c0[0], 0.1), 0.5 * c0[1], c0[2], c0[3], c0[4])
+        return None
 
     REAR_BLIND_S = 5.0       # s: no reversing this long after a moving obstacle was within REAR_BLIND_R
     REAR_BLIND_R = 2.5
@@ -1649,6 +1880,70 @@ class LocalPlannerNode(Node):
         return bool(a[:, 0].std() < 0.08 and a[:, 1].std() < 0.12)
 
     # ----------------------------------------------------------------- control
+    def _note_mode(self, now, mode, reason):
+        msg = self.arbiter.note(now, mode, reason)[1]
+        if msg:
+            self.get_logger().info(msg)
+
+    def _narrow_blocked(self, v, w, obs):
+        """True when the footprint swept along the arc (v, w) touches (within narrow_stop_margin) a LiDAR disc closer than the stopping
+        distance + 0.15 m. Same swept-footprint test as the rollouts: a wall parallel to the path and clear of the body does not count."""
+        if v <= 0.0 or not obs.shape[0]:
+            return False
+        x_, y_, th_ = self._rollout(v, w)
+        clr = self._clearance(x_, y_, th_, obs)
+        hit = np.nonzero(clr < float(self.get_parameter('narrow_stop_margin').value))[0]
+        return bool(hit.size and v * self.dt * int(hit[0]) < v * v / (2.0 * self.a_dec) + 0.15)
+
+    def _narrow_step(self, rx, ry, yaw, gx, gy, obs, now=0.0, corridor=False):   # corridor=True (tests only): corridor ownership suppresses it
+        """Narrow-surface mode. Returns (v, w, released) while the rover is in / about to enter a `narrow_zones` rectangle and the line
+        previous goal -> goal runs through it, else None (also while corridor mode has both walls: it wins). Stops (0, 0) when the swept
+        footprint meets a LiDAR point ahead; a stop that lasts narrow_stop_release_s on a straight line sets released = True and the
+        caller uses the normal planner for that cycle (forward only)."""
+        on, info = False, None
+        if self.narrow and not corridor:
+            ent = float(self.get_parameter('narrow_entry_m').value)
+            a = self.prev_target if self.prev_target is not None else (rx, ry)
+            if self.narrow_on and self.narrow_line is not None:
+                a = self.narrow_line[0]                    # keep the line of the whole crossing even when the goal changes mid-zone
+            for z in self.narrow:
+                d = rect_distance(rx, ry, z)
+                if d <= 0.2 or (d <= ent and (segment_hits_rect(a[0], a[1], gx, gy, z, 0.3))):
+                    on = True
+                    break
+        if not on:
+            if self.narrow_on:
+                self.narrow_on, self.narrow_line, self.narrow_stop_t = False, None, None
+                self.get_logger().info(f'narrow surface mode ended at ({rx:.2f},{ry:.2f}), yaw {math.degrees(yaw):+.0f} deg')
+            return None
+        if not self.narrow_on:
+            self.narrow_on = True
+            self.get_logger().info(f'narrow surface mode started at ({rx:.2f},{ry:.2f}), yaw {math.degrees(yaw):+.0f} deg: '
+                                   f'line ({a[0]:.2f},{a[1]:.2f}) -> ({gx:.2f},{gy:.2f})')
+        if self.narrow_line is None or math.hypot(gx - self.narrow_line[1][0], gy - self.narrow_line[1][1]) > 0.2:
+            # a new goal inside the zone continues from the old goal when that lies on the way, else from the old line start
+            self.narrow_line = (a if self.narrow_line is None else self.narrow_line[1], (gx, gy))
+        a, b = self.narrow_line
+        v_cap = float(self.get_parameter('narrow_v').value)
+        if self.speed_limit > 0.0:
+            v_cap = min(v_cap, self.speed_limit)
+        v, w, cross, herr = narrow_line_cmd(rx, ry, yaw, a[0], a[1], b[0], b[1], float(self.get_parameter('narrow_lookahead_m').value),
+                                            v_cap, 0.6)
+        v = min(v, max(0.08, 0.9 * math.hypot(gx - rx, gy - ry)))        # slow down for the goal
+        released = False
+        if self._narrow_blocked(v, w, obs):
+            v, w = 0.0, 0.0                                              # LiDAR stop rule: never drive into something ahead
+            if self.narrow_stop_t is None:
+                self.narrow_stop_t = now
+            elif now - self.narrow_stop_t > float(self.get_parameter('narrow_stop_release_s').value) and abs(cross) < 0.3 and abs(herr) < 0.2:
+                released = True
+                self.get_logger().info(f'narrow: stopped {now - self.narrow_stop_t:.1f} s on the line: normal planner (forward only) this cycle',
+                                       throttle_duration_sec=2.0)
+        else:
+            self.narrow_stop_t = None
+        self.get_logger().info(f'narrow: cross={cross:+.2f} m yaw_err={math.degrees(herr):+.1f} deg -> v={v:.2f} w={w:+.2f}', throttle_duration_sec=1.0)
+        return v, w, released
+
     def plan_step(self):
         if self.paused:
             return
@@ -1705,6 +2000,7 @@ class LocalPlannerNode(Node):
                 if (self._clearance(x, y, th, self._update_memory(rx, ry, yaw, now)).min() >= self.margin * 0.5
                         and bool(np.all(self._lane_ok(*self._arc_world(x, y, th, (rx, ry, yaw)), (rx, ry, yaw))))):   # a turning body swings wider
                     cmd = Twist()
+                    self._note_mode(now, 'HEADING', f'turn on the spot, heading error {math.degrees(err):+.0f} deg')
                     cmd.angular.z = float(max(-self.max_w, min(self.max_w, w / self.yaw_gain)))
                     self.cmd_pub.publish(cmd)
                     self.prev_w = 0.0
@@ -1722,6 +2018,7 @@ class LocalPlannerNode(Node):
             # no LiDAR: the memory cannot show anything new in front of the rover (audit B1, 2026-12-03)
             self.get_logger().warn('No /scan for %.1f s: holding still.' % (now - self.scan_t if self.scan_t is not None else -1.0),
                                    throttle_duration_sec=2.0)
+            self._note_mode(now, 'SAFETY_STOP', 'no /scan')
             self.cmd_pub.publish(Twist())
             self.prev_w = self.prev_v = 0.0
             self.last_cmd = (0.0, 0.0)
@@ -1745,6 +2042,7 @@ class LocalPlannerNode(Node):
             self.progress_ref = (dist_goal, now, gx, gy)
             if mover_near and self.escape_goal is not None:
                 self.escape_goal = None
+        in_cor_ = self.cor_last is not None and now - self.cor_last[1] < 3.0      # corridor owned the last 3 s: no recovery state may start (arbiter table)
         # stall detector -> escape waypoint (local minima, report 4.4)
         # Progress is measured against the goal that was current when the reference was taken: a goal that keeps
         # moving (a carrot fed every tick in small steps) is a new goal, not a stall, even though no single step
@@ -1754,6 +2052,8 @@ class LocalPlannerNode(Node):
             self.progress_ref = (dist_goal, now, gx, gy)
         elif self.detour is not None:
             self.progress_ref = (dist_goal, now, gx, gy)      # a detour is the stall response: it ends by itself (goal line clear or timeout)
+        elif (in_cor_ or self.narrow_on) and now - self.progress_ref[1] > 6.0:
+            self.progress_ref = (dist_goal, now, gx, gy)      # no escape / detour from the stall timer inside a corridor or narrow zone
         elif now - self.progress_ref[1] > 6.0 and self._creep_progress(dist_goal, now):
             self.progress_ref = (dist_goal, now, gx, gy)      # final creep is closing the last centimetres: not a stall
         elif (now - self.progress_ref[1] > 6.0 and dist_goal > 0.8 and not self._boxed_in(obs)
@@ -1773,7 +2073,9 @@ class LocalPlannerNode(Node):
             base = math.atan2(gy - ry, gx - rx)
             ang = base
             for k in range(6):                      # alternate sides; accept the first candidate whose straight path is clear
-                ang = base + sign * math.radians(random.uniform(60.0, 100.0))
+                # deterministic 'random' angle from the planner's own state (pose, clock, try number): reproducible runs
+                u_ = (math.sin(12.9898 * rx + 78.233 * ry + 37.719 * now + 4.1414 * k) * 43758.5453) % 1.0
+                ang = base + sign * math.radians(60.0 + 40.0 * u_)
                 rel = ang - yaw
                 st = np.arange(1, 16) * 0.1
                 clr = self._clearance(st * math.cos(rel), st * math.sin(rel), np.full(st.shape, rel), obs)
@@ -1791,7 +2093,7 @@ class LocalPlannerNode(Node):
         # EARLY detour (research 2026-12-03 + user): do not wait 6 s for the stall detector.
         #  overtake: a measured mover ahead in our corridor, going our way, >= 0.1 m/s slower than we can drive -> pass it now
         #  parked lean: a static obstacle within 2 m ahead blocks the straight corridor and no mover is near -> lean now
-        if (self.get_parameter('early_detour').value and self.detour is None and self.escape_goal is None and dist_goal > 0.8):
+        if (self.get_parameter('early_detour').value and self.detour is None and self.escape_goal is None and dist_goal > 0.8 and not in_cor_ and not self.narrow_on):
             gb0 = self._to_base(gx, gy, rx, ry, yaw)
             why = None
             for tr in self.dyn_tracks:
@@ -1821,10 +2123,20 @@ class LocalPlannerNode(Node):
                     self.get_logger().info(f'{why}: detour to the {"left" if side > 0 else "right"} now.')
         tx, ty = gx, gy
         L_ = float(self.get_parameter('lane_carrot_m').value)
-        if L_ > 0.0 and self.lane_line is not None and dist_goal > L_ + 1.0:
+        if L_ > 0.0 and self.lane_line is not None and dist_goal > 1.5:
             px_, py_, a_, k_ = self.lane_line[:4]
             gb_ = math.atan2(gy - ry, gx - rx)
-            if abs(math.atan2(math.sin(gb_ - a_), math.cos(gb_ - a_))) < 1.75:      # goal is ahead along the lane
+            dev_ = math.atan2(math.sin(gb_ - a_), math.cos(gb_ - a_))
+            # goal ahead along the lane; or a goal up to 3 rad off while the lane curves TOWARDS it (U-turn: the exit lies behind the
+            # nose, the lane centre is the way there; without the carrot the goal-behind score made the rover crawl at 0.1 m/s)
+            # widened cases only for a goal MORE than 100 deg off the lane direction: a goal 55 deg off at the apex (dist 2.1 m) must keep
+            # steering at the goal, a straight carrot ran on past the apex and over the tape (S9 run 7)
+            # the two widened cases need a lane line SEEN in the last 0.5 s: a held line (camera lost in a tight bend) is the straight
+            # before the bend, and its carrot drove the rover 2.5 m straight off a R 1.5 U-turn apex (S1c uturns 2026-12-05)
+            fresh_ = now - self.lane_line[4] < 0.5
+            if ((dist_goal > L_ + 1.0 and abs(dev_) < 1.75)
+                    or (fresh_ and dist_goal > 1.5 and 1.75 <= abs(dev_) < 2.4 and abs(k_) < 0.15)
+                    or (fresh_ and abs(k_) > 0.15 and dev_ * k_ > 0.0 and abs(dev_) < 3.0)):
                 sc_ = (rx - px_) * math.cos(a_) + (ry - py_) * math.sin(a_) + L_
                 if abs(k_) < 1e-3:
                     tx, ty = px_ + sc_ * math.cos(a_), py_ + sc_ * math.sin(a_)
@@ -1914,19 +2226,63 @@ class LocalPlannerNode(Node):
                 self.get_logger().info('Detour ended.')
                 self.detour = None
             elif obs.shape[0] and np.any((obs[:, 0] > 0.2) & (obs[:, 0] < self.HALF_L + 1.2) & (np.abs(obs[:, 1]) < self.HALF_W + 0.15)):
+                # The side was chosen for the obstacle that started the detour. A NEXT obstacle (slalom: cone 1 left -> lean right, cone 2
+                # right of the centre) may lie on the leaning side: the stale lean then drove the rover into its side of cone 2 and pinned
+                # it between cone and tape (course sim 'slalom e36' 0/5, 2026-12-04). Re-pick the side when the blockers ahead lie on it.
+                blk_ = obs[(obs[:, 0] > 0.2) & (obs[:, 0] < self.HALF_L + 1.2) & (np.abs(obs[:, 1]) < self.HALF_W + 0.15)]
+                my_ = float(np.mean(blk_[:, 1]))
+                if self.detour[0] * my_ > 0.08:
+                    fs_ = self._free_sides(blk_, obs, rx, ry, yaw)
+                    new_ = (0.4 if fs_[0] > fs_[1] else -0.4) if fs_ is not None and abs(fs_[0] - fs_[1]) > 0.1 else (-0.4 if my_ > 0.0 else 0.4)
+                    if new_ != self.detour[0]:
+                        self.detour = (new_, self.detour[1])
+                        self.get_logger().info(f'Detour side changed to the {"left" if new_ > 0 else "right"}: the next obstacle lies on the old side.')
                 bias = self.detour[0] * self.DETOUR_LEAN      # something still sits in front of the nose: keep leaning past it
         v, w, ok = self._best_arc(goal_b, obs, bias, (rx, ry, yaw), now)
+        v0, w0, ok0 = v, w, ok                         # the normal planner's answer (kept for a released corridor / narrow stop)
         cor = self._corridor_cmd(self._to_base(gx, gy, rx, ry, yaw)) if self.get_parameter('corridor_mode').value else None
-        if cor is not None:
+        cor = self._corridor_hold(cor, obs, now) if self.get_parameter('corridor_mode').value else cor
+        nar = self._narrow_step(rx, ry, yaw, gx, gy, obs, now)
+        recovery = ('escape waypoint' if self.escape_goal is not None else 'detour' if self.detour is not None
+                    else 'back-out' if now < self.backout_until else None)
+        mode, msg = self.arbiter.select(now, {'NARROW': nar is not None and 'inside a narrow zone',
+                                              'CORRIDOR': cor is not None and 'both walls fitted',
+                                              'RECOVERY': recovery})
+        if msg:
+            self.get_logger().info(msg)
+        if mode != 'NARROW':
+            nar = None
+        if mode == 'CORRIDOR':
             # tunnel / corridor: two parallel walls and the goal along them -> stay centred and drive straight (user, 2026-12-03:
             # "a tunnel means just go straight without hitting anything"). No rollouts, lane cue, escape or detour in here.
             v, w, ok = cor[0], cor[1], True
             self.progress_ref = (dist_goal, now, gx, gy)
             self.escape_goal = None
             self.detour = None
+            self.backout_until = 0.0
+            if self.arbiter.stalled(now, v) and abs(cor[2]) < 0.15 and abs(cor[3]) < 0.35:
+                # stood still on the centre line for corridor_release_s (a point in the straight swept path): the normal planner may
+                # move forward this cycle; never a reverse or a spin in here
+                v = min(max(v0, 0.0), 0.1)
+                w = w0 if v >= 0.02 else 0.0
+                self.get_logger().info('corridor: stopped too long on the centre line: normal planner (forward only) this cycle', throttle_duration_sec=2.0)
             self.get_logger().info(f'corridor: centre offset {cor[2]:+.2f} m, wall angle {math.degrees(cor[3]):+.1f} deg, '
                                    f'width {cor[4]:.2f} m -> v={v:.2f} w={w:+.2f}', throttle_duration_sec=1.0)
-        if v < 0.02 and self.goal_tol < dist_goal < 0.6 and self.escape_goal is None:
+        if nar is not None:
+            # bridge / ramp: follow the line, no rollouts, escape, detour or reverse (leaving the deck sideways = falling off)
+            if nar[2]:
+                # released stop: the normal planner's answer, forward arcs only (no reverse, no spin), at the narrow speed
+                v = min(max(v0, 0.0), float(self.get_parameter('narrow_v').value))
+                w = w0 if v >= 0.02 else 0.0
+                ok = True
+            else:
+                v, w, ok = nar[0], nar[1], True
+            self.progress_ref = (dist_goal, now, gx, gy)
+            self.escape_goal = None
+            self.detour = None
+            self.backout_until = 0.0
+            self.closing_until = -1.0
+        if nar is None and v < 0.02 and self.goal_tol < dist_goal < 0.6 and self.escape_goal is None:
             cv, cw = self._final_creep(goal_b, obs, (rx, ry, yaw))
             if cv > 0.0:
                 v, w, ok = cv, cw, True
@@ -1944,11 +2300,11 @@ class LocalPlannerNode(Node):
         near_ = self._nearest(obs) if obs.shape[0] else 9.0
         hist_ = [q for q in getattr(self, 'near_hist', []) if now - q[0] <= 1.0] + [(now, near_, abs(self.meas_speed) < 0.05)]
         self.near_hist = hist_
-        if (hist_[0][2] and all(q[2] for q in hist_) and now - hist_[0][0] >= 0.6 and hist_[0][1] - near_ >= 0.15
+        if (nar is None and hist_[0][2] and all(q[2] for q in hist_) and now - hist_[0][0] >= 0.6 and hist_[0][1] - near_ >= 0.15
                 and near_ < 0.7 and not self._rear_unsafe((rx, ry, yaw), now)):
             self.closing_until = now + 1.2
             self.get_logger().info(f'closing: obstacle approached {hist_[0][1] - near_:.2f} m in {now - hist_[0][0]:.1f} s while still: backing off')
-        if now < getattr(self, 'closing_until', -1.0):
+        if nar is None and now < getattr(self, 'closing_until', -1.0):
             xr, yr, thr = self._rollout(self.rev_v, 0.0)
             if self._clearance(xr, yr, thr, obs).min() >= self.margin * 0.5 and self._recovery_ok(xr, yr, thr, (rx, ry, yaw)):
                 v, w, ok = self.rev_v, 0.0, True
@@ -1972,6 +2328,11 @@ class LocalPlannerNode(Node):
             v_r = min(v, max(self.prev_v, 0.0) + self.a_acc * max(0.1, min(0.3, t_now - self.prev_v_t)))
             w = w * v_r / v
             v = v_r
+        ra_ = float(self.get_parameter('rev_accel').value)
+        if ra_ > 0.0 and self.prev_v_t is not None and (v < 0.0 or self.prev_v < 0.0):
+            # gentle back-out (S9 run 7: the reverse jerks threw the payload off the deck): reverse speed ramps in and out
+            st_ = ra_ * max(0.05, min(0.3, t_now - self.prev_v_t))
+            v = max(self.prev_v - st_, min(self.prev_v + st_, v)) if v < 0.0 or self.prev_v < 0.0 else v
         self.prev_v, self.prev_v_t = float(v), t_now
         cmd.linear.x = float(v)
         w_out = w / self.yaw_gain if v >= 0.0 else w

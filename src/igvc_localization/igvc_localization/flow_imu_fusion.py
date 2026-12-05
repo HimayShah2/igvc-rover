@@ -33,7 +33,7 @@ class FlowImuFusion:
                  stale_growth=0.2, stale_cap=1.0, model_gate=1.0,
                  dv_gate=0.2, dv_win=1.0, n_repeat=6,
                  scale_tau=20.0, scale_band=0.1, scale_steady_s=1.5, scale_min_v=0.15, flow_scale_init=1.0,
-                 still_flow=0.08):
+                 still_flow=0.08, scale_trim=0.005):
         self.model = SpeedFusion(k=k, v_nom=v_nom, tau=tau, turn_k=turn_k, still_s=still_s, still_gyro=still_gyro)
         self.q_min, self.flow_sigma, self.model_sigma = float(q_min), float(flow_sigma), float(model_sigma)
         self.accel_sigma, self.bias_walk, self.chi2_gate = float(accel_sigma), float(bias_walk), float(chi2_gate)
@@ -49,14 +49,23 @@ class FlowImuFusion:
         self.scale_tau, self.scale_band = float(scale_tau), float(scale_band)
         self.scale_steady_s, self.scale_min_v = float(scale_steady_s), float(scale_min_v)
         self.flow_scale = max(1.0 - self.scale_band, min(1.0 + self.scale_band, float(flow_scale_init)))   # calibrated start (flow_calib.py)
+        # A calibrated start (flow_scale_init != 1) is a measurement against the floor; the motor model is NOT (wheel slip makes it read
+        # high). S9 run 7 (2026-12-04): the learning walked 1.03 -> 1.013 toward the model and the estimate ran 1.7 % long (1.87 m in 110 m).
+        # So the learning may only trim a calibrated scale by +-scale_trim; an uncalibrated start (1.0) still learns inside scale_band.
+        self._scale_lo, self._scale_hi = ((self.flow_scale - scale_trim, self.flow_scale + scale_trim)
+                                          if abs(self.flow_scale - 1.0) > 1e-9 else (1.0 - self.scale_band, 1.0 + self.scale_band))
         self.still_flow = float(still_flow)             # m/s: fresh flow above this blocks the stand-still update
         self._z_last = None                             # last usable (scaled) flow speed
         self._steady_t, self._cmd_prev = 0.0, (0.0, 0.0)
         self._raw = None                                # (t, raw flow v) of the last usable sample
         self._cum_a = 0.0                               # integral of (a - b) dt, for the flow-vs-IMU consistency check
+        self._cum_raw = 0.0                             # integral of a dt (no bias term): the stall check must not depend on b (see _stalled)
         self._hist = []                                 # (t, flow v, _cum_a) of arrived flow samples
         self._repeat, self._last_z = 0, None
         self._run = []                                  # (t, z) of the last 0.6 s of arrived usable flow samples
+        self._run_ok = []                               # (t, IMU-consistent) of the same samples
+        self._agree_lost = None                         # start of the current gap in the stall evidence (grace, see _stalled)
+        self._follow_t = None                           # last time the flow CHANGED and the raw IMU integral agreed (live-sensor proof)
         self._agree_since = None                        # start of the current run of IMU-consistent, self-agreeing flow samples
         self.v, self.b = 0.0, 0.0
         self.P = [[0.05, 0.0], [0.0, 0.05]]            # [[Pvv, Pvb], [Pvb, Pbb]]
@@ -101,6 +110,7 @@ class FlowImuFusion:
         if a is not None:
             self.v += (a - self.b) * dt
             self._cum_a += (a - self.b) * dt
+            self._cum_raw += a * dt
         (pvv, pvb), (_, pbb) = self.P
         # F = [[1, -dt], [0, 1]]; Q = diag(accel_sigma^2 dt^2, bias_walk^2 dt)
         npvv = pvv - 2.0 * dt * pvb + dt * dt * pbb + (self.accel_sigma * dt) ** 2
@@ -127,15 +137,26 @@ class FlowImuFusion:
         The change of the flow speed over dv_win seconds must match the integrated bias-corrected acceleration within dv_gate."""
         self._repeat = self._repeat + 1 if (self._last_z is not None and z == self._last_z and abs(z) > 0.05) else 0
         self._last_z = z
-        self._hist.append((t, z, self._cum_a))
+        self._hist.append((t, z, self._cum_a, self._cum_raw))
         while len(self._hist) > 1 and self._hist[1][0] <= t - self.dv_win:
             self._hist.pop(0)
         if self._repeat >= self.n_repeat:
             return False
-        t0, z0, c0 = self._hist[0]
+        t0, z0, c0, _ = self._hist[0]
         if t - t0 < 0.8 * self.dv_win:
             return True
         return abs((z - z0) - (self._cum_a - c0)) <= self.dv_gate
+
+    def _raw_consistent(self, t, z):
+        """Looser, bias-free flow-vs-IMU check for the stall evidence: change of flow over the window vs the integral of the RAW
+        acceleration, within 2 x dv_gate. While the motor model fights a blocked rover the learned bias b absorbs the disagreement
+        and makes the strict check fail for seconds (S9 e00); the raw integral still tells a real acceleration (a rover that really
+        speeds up changes the integral by about its speed change) from bumps and a small constant offset."""
+        t0, z0, _, r0 = self._hist[0]
+        dz, dr = z - z0, self._cum_raw - r0
+        if abs(dz) > 0.15 and abs(dz - dr) <= self.dv_gate and t - t0 >= 0.8 * self.dv_win:
+            self._follow_t = t                           # the flow changed by what the IMU integrated: not a frozen sensor
+        return abs(dz - dr) <= 2.0 * self.dv_gate
 
     def _window_full(self, t):
         """The flow-vs-IMU consistency window (dv_win) is filled: a flow frozen at a constant is not mistaken for a stall."""
@@ -148,6 +169,24 @@ class FlowImuFusion:
         zs = [z for _, z in self._run]
         m = sum(zs) / len(zs)
         return max(abs(z - m) for z in zs) < 0.06
+
+    def _stalled(self):
+        """Stall evidence: the last 0.6 s of usable flow is calm (std < 0.05; a spinning, blocked rover leaks a little rotation into
+        the flow, so the strict max-deviation test of _run_agrees is too tight) and mostly IMU-consistent (>= 60 % of the samples pass the
+        bias-free _raw_consistent check; the strict check, which uses b, fails for seconds while b is wrong). The ESTIMATE is then wrong,
+        whatever the flow's value. Near zero (|mean| < still_flow, blocked) that is enough. A moving value (S9, 2026-12-04: the freed
+        rover rolled 1.1 m BACKWARDS while the planner commanded +0.3 m/s; the model drove the estimate 2 m off) also needs proof that
+        the sensor is alive: within the last 2 x dv_win the flow changed and the raw IMU integral agreed (_follow_t). A sensor frozen
+        at a cruise speed never shows that, and bit-identical repeats are refused outright."""
+        if len(self._run) < 4 or not self._run_ok or not self._window_full(self._run[-1][0]) or self._repeat >= self.n_repeat:
+            return False
+        zs = [z for _, z in self._run]
+        m = sum(zs) / len(zs)
+        if math.sqrt(sum((z - m) ** 2 for z in zs) / len(zs)) >= 0.05:
+            return False
+        if abs(m) >= self.still_flow and (self._follow_t is None or self._run[-1][0] - self._follow_t > 2.0 * self.dv_win):
+            return False
+        return sum(1 for _, ok in self._run_ok if ok) >= 0.6 * len(self._run_ok)
 
     def _flow_step(self, t):
         for z, q in self._flow:
@@ -170,16 +209,29 @@ class FlowImuFusion:
                 self._run.pop(0)
             r = (self.flow_sigma / max(q, 1e-3)) ** 2
             consistent = self._imu_consistent(t, z)
+            self._run_ok.append((t, self._raw_consistent(t, z)))
+            while self._run_ok and self._run_ok[0][0] < t - 0.6:
+                self._run_ok.pop(0)
             self._z_last_ok = consistent              # only an IMU-consistent sample may say 'moving' (audit 2026-12-04)
             # PX4 EKF2 pattern: flow that keeps failing the innovation gate but agrees with itself and the IMU resets the velocity to the flow.
             # Without it an unhealthy flow could heal only by agreeing with the model-driven estimate: during a stall it never did (S9 e12: 18 m).
             # Only a NEAR-ZERO run (a stall) may do this while unhealthy: a sensor frozen at a cruise speed also agrees with itself.
-            if consistent and self._window_full(t) and self._run_agrees() and abs(sum(zz for _, zz in self._run) / len(self._run)) < self.still_flow:
+            # S9 e00 (2026-12-04): a rover blocked by a bridge, spinning with the planner commanding 0.5 m/s, never re-anchored: bump
+            # spikes broke the strict per-sample IMU check and the 0.06 max-deviation test, and either one reset the heal timer, so the
+            # motor model drove the estimate 2.7 m ahead. The stall evidence (_stalled) is debounced instead: it may lapse for 0.3 s.
+            stalled = self._stalled()
+            if stalled:
+                if self.flow_healthy and self._follow_t is not None:
+                    self._follow_t = t                  # a steady slide has no flow change to show: stay 'alive' while healthy + calm
+                self._agree_lost = None
                 if self._agree_since is None:
                     self._agree_since = t
-            else:
-                self._agree_since = None
-            if not consistent:                          # frozen / not following the IMU: strong evidence, no debounce
+            elif self._agree_since is not None:
+                if self._agree_lost is None:
+                    self._agree_lost = t
+                if t - self._agree_lost > 0.3:
+                    self._agree_since, self._agree_lost = None, None
+            if not consistent and not stalled:          # frozen / not following the IMU: strong evidence, no debounce
                 self.flow_healthy = False
             if consistent and self._innovation_ok(z, r):
                 self._bad_since = None
@@ -190,8 +242,10 @@ class FlowImuFusion:
                 self.flow_healthy = True
                 self._update(z, r)
                 self._last_flow_t = t
-            elif consistent and self._window_full(t) and self._run_agrees() and (
-                    self.flow_healthy or (self._agree_since is not None and t - self._agree_since >= self.heal_s)):
+            elif (consistent and self._window_full(t) and self._run_agrees() and (
+                    self.flow_healthy or (self._agree_since is not None and t - self._agree_since >= self.heal_s))) or (
+                    stalled and (self.flow_healthy or (self._agree_since is not None and t - self._agree_since >= 0.1 * self.heal_s))):
+                # (the stall evidence already spans a 0.6 s window, so a tenth of the heal time on top is enough)
                 # A run of consistent flow samples that the gate rejects means the ESTIMATE is wrong, not the flow (the motor model drove it away
                 # while the wheels pushed against an obstacle: stall). Consistent flow wins: re-anchor on it.
                 zr = sum(zz for _, zz in self._run) / len(self._run)
@@ -222,6 +276,7 @@ class FlowImuFusion:
         r = self._raw[1] / vm
         if abs(r - 1.0) <= self.scale_band:
             self.flow_scale += min(1.0, dt / self.scale_tau) * (r - self.flow_scale)
+            self.flow_scale = max(self._scale_lo, min(self._scale_hi, self.flow_scale))
 
     def step(self, dt, t):
         dt = max(0.0, min(0.2, float(dt)))

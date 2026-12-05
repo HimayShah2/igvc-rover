@@ -22,10 +22,14 @@ LOOKAHEAD = float(os.environ.get('S1C_LOOKAHEAD', '1.8'))
 ORACLE = bool(os.environ.get('S1C_ORACLE'))     # diagnostic only: feed the planner the TRUE lane offset instead of the camera
 
 # turtle spec: ('S', metres) | ('L', degrees, radius) | ('R', degrees, radius). Radii >= 2.5 m (camera sees ~2.4 m ahead).
+# 2026-12-05: every course must lie on the arena ground plane (centre (22.5, -2), 62 x 26 m) with its tapes: off the plane the
+# camera sees no ground and loses the lane (the first 'uturns' start at x -8 put two U-turns past the x -8.5 edge).
 COURSES = {
-    'mixed': dict(start=(-9.0, -7.0, 0.0), spec=[('S', 3.0), ('L', 90, 3.0), ('S', 2.0), ('R', 90, 3.0), ('R', 60, 2.5), ('L', 60, 2.5), ('S', 3.0)]),
-    'sbend': dict(start=(-9.0, 0.0, 0.0), spec=[('S', 2.0), ('L', 45, 4.0), ('R', 90, 4.0), ('L', 45, 4.0), ('S', 2.0)]),
+    'mixed': dict(start=(-5.0, -7.0, 0.0), spec=[('S', 3.0), ('L', 90, 3.0), ('S', 2.0), ('R', 90, 3.0), ('R', 60, 2.5), ('L', 60, 2.5), ('S', 3.0)]),
+    'sbend': dict(start=(-5.0, 0.0, 0.0), spec=[('S', 2.0), ('L', 45, 4.0), ('R', 90, 4.0), ('L', 45, 4.0), ('S', 2.0)]),
     'uturn': dict(start=(-6.0, -5.0, 0.0), spec=[('S', 3.0), ('L', 180, 2.5), ('S', 3.0)]),
+    # continuous U-bends (user 2026-12-04): serpentine of 4 alternating 180 deg turns at R 1.5 m (the S9 course radius); rows 3 m apart
+    'uturns': dict(start=(-4.0, -9.0, 0.0), spec=[('S', 3.0), ('L', 180, 1.5), ('S', 3.0), ('R', 180, 1.5), ('S', 3.0), ('L', 180, 1.5), ('S', 3.0), ('R', 180, 1.5), ('S', 3.0)]),
 }
 
 # name: ground RGB or None, fill (between the tapes) RGB or None, left tape RGB, right tape RGB
@@ -74,12 +78,17 @@ def make_world(name, course, variant, out_dir=None):
     if ground:
         mat = world.find("model[@name='ground_plane']/link/visual/material")
         for tag in ('ambient', 'diffuse'): mat.find(tag).text = _col(ground)
-    pts = centreline(COURSES[course]['start'], COURSES[course]['spec'])[::3]       # 0.3 m pieces
+    full = centreline(COURSES[course]['start'], COURSES[course]['spec'])
+    pts = full[::3]                                                              # 0.3 m pieces
     parts = []
+    if fill:
+        # the fill follows the path in 0.1 m pieces: 0.4 m boxes every 0.3 m left wedge gaps on the OUTER edge of a R 1.5 bend, and the
+        # background colour showed through as sawtooth spikes across the lane (red clay / grey fill, 2026-12-05): a test-world artefact
+        # that only the variants with a fill had, not a property of tape on a floor
+        for i, (x, y, h) in enumerate(full):
+            parts.append(('f%d' % i, x, y, h, 0.0, 0.16, 2 * HALF_W, 0.003, 0.0016, fill))
     for i, (x, y, h) in enumerate(pts):
         nx, ny = -math.sin(h), math.cos(h)
-        if fill:
-            parts.append(('f%d' % i, x, y, h, 0.0, 0.40, 2 * HALF_W, 0.003, 0.0016, fill))
         parts.append(('l%d' % i, x + HALF_W * nx, y + HALF_W * ny, h, 0, 0.45, 0.09, 0.005, 0.0025, tl))
         parts.append(('r%d' % i, x - HALF_W * nx, y - HALF_W * ny, h, 0, 0.45, 0.09, 0.005, 0.0025, tr))
     vis = ''.join('<visual name="%s"><pose>%.4f %.4f %.4f 0 0 %.4f</pose><geometry><box><size>%.3f %.3f %.4f</size></box></geometry>'
@@ -110,16 +119,35 @@ def follow(n, path, bias, timeout_s):
     t0, w0, near, trace, reached = n.sim_now(), time.time(), 0, [], False
     la = int(LOOKAHEAD / STEP); last = len(path) - 1
     est = {}
-    n.create_subscription(PoseStamped, '/pose', lambda m: est.update(x=m.pose.position.x, y=m.pose.position.y), 10)
+    def _pose(m):
+        q = m.pose.orientation
+        est.update(x=m.pose.position.x, y=m.pose.position.y); cur['est'] = (m.pose.position.x, m.pose.position.y, math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z)))
+    n.create_subscription(PoseStamped, '/pose', _pose, 10)
     n.create_subscription(Vector3, '/lane_offset_v2', lambda m: est.update(lat=m.x, hdg=m.y, conf=m.z), 10)      # diagnostics only
     n.create_subscription(Twist, '/cmd_vel', lambda m: est.update(v=m.linear.x, w=m.angular.z), 10)
     oracle = n.create_publisher(Vector3, '/lane_offset_v2', 10) if ORACLE else None
+    frames = os.environ.get('S1C_FRAMES')           # directory: save camera frames (4 Hz) with the estimated and the true pose, for offline replay
+    fr_log, cur = [], {}
+    if frames:
+        import cv2, numpy as np
+        from sensor_msgs.msg import Image
+        os.makedirs(frames, exist_ok=True)
+        def _img(m):
+            if n.sim_now() - cur.get('t_img', -9.0) < 0.25 or 'true' not in cur:
+                return
+            cur['t_img'] = n.sim_now()
+            a = np.frombuffer(m.data, np.uint8).reshape(m.height, m.width, 3)
+            if m.encoding == 'rgb8': a = cv2.cvtColor(a, cv2.COLOR_RGB2BGR)
+            name = 'f%07.2f.png' % (cur['t_img'] - t0); cv2.imwrite(os.path.join(frames, name), a)
+            fr_log.append(dict(name=name, t=cur['t_img'] - t0, true=cur['true'], est=cur.get('est'), stamp=m.header.stamp.sec + m.header.stamp.nanosec * 1e-9))
+        n.create_subscription(Image, '/camera/image_raw', _img, 5)
     t_or = -1.0
     while n.sim_now() - t0 < timeout_s and time.time() - w0 < timeout_s * 6 + 10:
         p = n.rover()
         if p is None:
             rclpy.spin_once(n, timeout_sec=0.04); continue
         x, y = p[0], p[1]
+        cur['true'] = (x, y, p[3])
         near = min(range(max(0, near - 3), min(last + 1, near + 60)), key=lambda k: (path[k][0] - x) ** 2 + (path[k][1] - y) ** 2)
         if oracle is not None and n.sim_now() - t_or >= 0.1:      # ground-truth lane cue (isolates the planner from the estimator)
             t_or = n.sim_now(); px, py, ph = path[near]; m = Vector3()
@@ -134,6 +162,8 @@ def follow(n, path, bias, timeout_s):
         if math.hypot(path[last][0] - x, path[last][1] - y) < 0.7 or near >= last - 3:
             reached = True; break
     n.cmd_pub.publish(Twist())
+    if frames:
+        import json; json.dump(fr_log, open(os.path.join(frames, 'frames.json'), 'w'))
     return trace, reached
 
 
@@ -150,6 +180,9 @@ def run_variant(vname, course, biases, log_dir):
     try:
         sim.start(); time.sleep(4); n = Rc(sim.gt, world=world); n.spin_for(2)
         spec = COURSES[course]; path = centreline(spec['start'], spec['spec'])
+        off = [q for q in path if not (-8.5 + HALF_W + 0.3 < q[0] < 53.5 - HALF_W - 0.3 and -15.0 + HALF_W + 0.3 < q[1] < 11.0 - HALF_W - 0.3)]
+        if off:
+            raise SystemExit('course %s leaves the ground plane at (%.1f, %.1f): move its start' % (course, off[0][0], off[0][1]))
         for bias in biases:
             n.teleport(spec['start'][0], spec['start'][1], spec['start'][2]); n.wait_sim(1.5)
             L = (len(path) - 1) * STEP
