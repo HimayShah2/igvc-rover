@@ -254,3 +254,113 @@ def test_stall_after_flow_was_marked_unhealthy_still_recovers():
     r = Rover(f, lambda t: moving(t), cmd, flow=flow).run(20.0)
     assert max(abs(e) for t, v, e in r.log if t >= 10.0) < 0.08, [round(e, 3) for t, v, e in r.log[-5:]]
     assert f.flow_healthy
+
+
+def _blocked_spin_run(seed=3, bump_every=0.7, bump=6.0, flow_mean=0.02, flow_noise=0.03):
+    """S9 run (t 160-180 s): 5 s normal drive at 0.5 m/s, then the nose hits a bridge. The planner keeps v 0.4-0.6 and w up to 1.4 rad/s,
+    the rover does not move, flow reads ~0 at good quality, the IMU feels bump spikes and a large gyro. Returns (log, src list, filter)."""
+    rng = random.Random(seed)
+    f = FlowImuFusion()
+    t_hit, t_end = 5.0, 15.0
+    srcs, ests = [], []
+    n_since_bump = 0
+    for i in range(int(t_end / DT)):
+        t = (i + 1) * DT
+        blocked = t >= t_hit
+        v_true = max(0.0, 0.5 - 2.5 * (t - t_hit)) if blocked else (min(0.5, 0.5 * (t - 0.5)) if t > 0.5 else 0.0)    # hit = 0.2 s stop
+        a_true = -2.5 if t_hit <= t < t_hit + 0.2 else (0.5 if 0.5 < t < 1.5 else 0.0)
+        cmd_v = (0.4 + 0.2 * rng.random()) if t > 0.5 else 0.0
+        cmd_w = (1.4 * math.sin(2.0 * (t - t_hit))) if blocked else 0.0
+        f.set_command(cmd_v, cmd_w)
+        f.set_gyro(cmd_w + rng.gauss(0, 0.1) if blocked else rng.gauss(0, 0.02))
+        ax = a_true + 0.08 + rng.gauss(0, 0.15)
+        n_since_bump += 1
+        if blocked and n_since_bump * DT >= bump_every:
+            ax += bump * rng.choice((-1, 1))
+            n_since_bump = 0
+        f.set_imu(ax, 0.0)
+        f.set_flow((v_true + (flow_mean + rng.gauss(0, flow_noise) if blocked and t > t_hit + 0.2 else rng.gauss(0, 0.02))) * 1.0, 0.8)
+        est = f.step(DT, t)
+        if blocked:
+            srcs.append(f.src)
+            ests.append(est)
+    return ests, srcs, f
+
+
+def test_blocked_spin_with_bumps_flow_near_zero_beats_the_model():
+    ests, srcs, f = _blocked_spin_run()
+    dist = sum(ests) * DT
+    n_model = sum(1 for s in srcs if s == 'model')
+    assert dist < 0.3, (dist, n_model, f.n_rejected)
+    assert n_model < 0.5 * len(srcs), (n_model, len(srcs))
+
+
+def test_blocked_spin_with_bumps_other_noise_seeds():
+    """Same stall with other noise draws: the estimate leaks at most the 0.6 s evidence window + hold (about 0.5 m/s x 1 s)."""
+    for seed in range(6):
+        ests, srcs, f = _blocked_spin_run(seed=seed)
+        assert sum(ests) * DT < 0.8, (seed, sum(ests) * DT)
+        assert sum(1 for s in srcs if s == 'model') < 0.2 * len(srcs), seed
+
+
+def _wedge_then_slide_run(seed=3, slide_v=-0.25, bump_every=0.7, bump=6.0):
+    """S9 (2026-12-04): 5 s normal drive at 0.5 m/s, 25 s wedged at a bridge (spinning, command 0.3-0.6), then the rover comes free and
+    slides BACKWARDS at slide_v for 5 s while the planner still commands +0.3 m/s with w up to 1.4. The IMU feels the real
+    deceleration/acceleration plus bump spikes. Returns (true slide distance, estimated slide distance, srcs during the slide, filter)."""
+    rng = random.Random(seed)
+    f = FlowImuFusion()
+    t_hit, t_free, t_end = 5.0, 30.0, 35.0
+    srcs, d_est, d_true, since_bump = [], 0.0, 0.0, 0
+    v_prev = 0.0
+    for i in range(int(t_end / DT)):
+        t = (i + 1) * DT
+        if t < t_hit:
+            v = min(0.5, 0.5 * (t - 0.5)) if t > 0.5 else 0.0
+        elif t < t_hit + 0.2:
+            v = 0.5 * (1.0 - (t - t_hit) / 0.2)
+        elif t < t_free:
+            v = 0.0
+        else:
+            v = max(slide_v, slide_v * (t - t_free) / 0.5)                  # 0.5 s to reach the slide speed
+        a = (v - v_prev) / DT
+        v_prev = v
+        blocked = t >= t_hit
+        f.set_command((0.3 + 0.3 * rng.random()) if blocked and t < t_free else (0.3 if t >= t_free else (0.5 if t > 0.5 else 0.0)),
+                      1.4 * math.sin(2.0 * t) if blocked else 0.0)
+        f.set_gyro(1.4 * math.sin(2.0 * t) + rng.gauss(0, 0.1) if blocked else rng.gauss(0, 0.02))
+        ax = a + 0.08 + rng.gauss(0, 0.15)
+        since_bump += 1
+        if blocked and since_bump * DT >= bump_every:
+            ax += bump * rng.choice((-1, 1))
+            since_bump = 0
+        f.set_imu(ax, 0.0)
+        f.set_flow(v + rng.gauss(0, 0.03 if blocked else 0.02), 0.8)
+        est = f.step(DT, t)
+        if t >= t_free:
+            d_est += est * DT
+            d_true += v * DT
+            srcs.append(f.src)
+    return d_true, d_est, srcs, f
+
+
+def test_rolls_backwards_after_wedge_flow_beats_the_forward_command():
+    d_true, d_est, srcs, f = _wedge_then_slide_run()
+    assert abs(d_est - d_true) < 0.3, (d_true, d_est, f.n_rejected)
+    assert sum(1 for s in srcs if s == 'model') < 0.5 * len(srcs)
+
+
+def test_rolls_backwards_other_seeds():
+    for seed in range(5):
+        d_true, d_est, srcs, f = _wedge_then_slide_run(seed=seed)
+        assert abs(d_est - d_true) < 0.4, (seed, d_true, d_est)
+        assert sum(1 for s in srcs if s == 'model') < 0.5 * len(srcs), seed
+
+
+def test_calibrated_flow_scale_is_not_pulled_away_by_a_biased_motor_model():
+    """S9 run 7 (2026-12-04): flow_scale_init 1.03 matched the sim sensor (+3 %), but the scale learning walked to 1.013 against the motor
+    model (which reads ~1.7 % high: wheel slip), and the estimate ran ~1.7 % long: 1.87 m over ~110 m. With a calibrated start the learning
+    may only trim the scale by +-0.5 %."""
+    f = FlowImuFusion(flow_scale_init=1.03)
+    r = Rover(f, ramp_v(0.5), lambda t: 0.5 if t > 0.5 else 0.0, flow=good_flow(scale=1.03), wheel_gain=lambda t: 1.017).run(300.0)
+    assert abs(f.flow_scale - 1.03) <= 0.0051, f.flow_scale
+    assert abs(r.est - r.dist) / r.dist < 0.007, (r.est, r.dist)

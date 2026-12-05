@@ -214,7 +214,12 @@ def run_mission():
     res.update(speed_source=os.environ.get('IGVC_TEST_SPEED_SOURCE') or 'flow', payload_total=len(payload_names), payload_names=payload_names, mover_names=sorted(mover_defs))
     sim = Sim(stack=True, log_dir=log_dir, extra_nodes=[('igvc_planning', 'task_state_machine_node')], skip=('lane_estimator_node',) if os.environ.get('S9_LANE_ESTIMATOR') == '0' else (),
               world_file=kin_world,        # S9_WORLD: an arena variant (s9_envs.py); unset = igvc_arena.sdf. Always a kinematic-mover copy (make_kinematic_world)
-              node_params={'local_planner_node': ['traversable_zones:=[17.3,-3.2,23.8,-1.8]']})   # same climbable-ramp declaration as S1
+              node_params={'local_planner_node': ['traversable_zones:=[17.3,-3.2,23.8,-1.8]',   # same climbable-ramp declaration as S1
+                                                   # narrow-surface line tracking: bridge deck 1.2 m wide (y -3.1..-1.9, x 14.15..17.5 with its entry ramp), then the ramp / plateau
+                                                   # (ramp zone ends at x 23.2, before the tunnel mouth at 24.2: corridor mode drives the tunnel)
+                                                   'narrow_zones:=[14.15,-3.1,17.5,-1.9,17.3,-3.2,23.2,-1.8]'],
+                           # sim flow sensor has a +3 % scale error (flow_scale_err); calibrated start like S3/S11/S14 (flow_calib.py)
+                           'pose_estimator_node': ['flow_scale_init:=' + os.environ.get('S9_FLOW_SCALE_INIT', '1.03')]})
     lamp = None; mover = None
     try:
         rclpy.init()
@@ -399,8 +404,11 @@ def run_mission():
         if not seq[1:] and not wp_changes:
             res['note'] = 'state machine never left INIT and published no waypoint: check <log_dir>/task_state_machine_node.log'
         # ---- pick verdict: Gazebo ground truth of every payload object, and the log (the legacy fixed-pose path prints 'Payload secured!' with nothing grasped)
-        rz = (sim.gt.get('igvc_rover') or (0, 0, 0.0))[2]
-        rxy = (tr[-1]['x'], tr[-1]['y'], tr[-1]['yaw']) if tr else None
+        # rover pose from the SAME ground-truth snapshot as the payload: the last trace sample can be over 1 s older while the rover still
+        # drives at the timeout (S9 run 9, 2026-12-04: the payload on the deck was judged 1.2 m ahead of the arm and 'not secured')
+        rgt = sim.gt.get('igvc_rover')
+        rz = (rgt or (0, 0, 0.0))[2]
+        rxy = (rgt[0], rgt[1], rgt[3]) if rgt else ((tr[-1]['x'], tr[-1]['y'], tr[-1]['yaw']) if tr else None)
         pst = [payload_status(sim, nm, rxy, rz) for nm in payload_names]
         for st in pst:
             g = gt_ext.get(st['name']) or []
