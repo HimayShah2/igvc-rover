@@ -528,6 +528,9 @@ class LocalPlannerNode(Node):
         self.creep_ref = None              # (dist, t): final-approach creep progress reference
         self.creep_t = -1e9                # last time the final creep was commanded
         self.backout_until = 0.0           # after a stall escape: reverse arcs are candidates until this time
+        self.backout_plan = None           # geometric back-off: dict(x0, y0, dist, side, why); ends when the distance is driven (or backout_until passes)
+        self.bo_counts = {}                # per blocking obstacle (0.5 m world cell): (geometric back-offs so far, last time)
+        self._bo_ctx = None                # (goal_b, obs, pose) of the last planning tick, for _hold_account
         self.detour = None                 # (side, expiry): lean the goal bearing to one side to pass an obstacle that sits on the goal line
         self.gap_shift = 0.0               # smoothed sideways goal shift into the legal gap (_gap_aim)
         self.early_start_t = -1e9          # time of the last early lean-past detour start
@@ -1162,7 +1165,7 @@ class LocalPlannerNode(Node):
                 self.hold = (t0, c0, 1)
                 self.get_logger().info(f'stop: {c0} for {d:.1f} s: ladder 1, no could-move regions for 8 s')
             elif step < 2 and d > self.HOLD_BACKOFF_S:
-                self.backout_until = now + 2.5
+                self._start_backoff(now, 2.5, self._bo_ctx)
                 self.hold = (t0, c0, 2)
                 self.get_logger().info(f'stop: {c0} for {d:.1f} s: ladder 2, backing off')
             elif step < 3 and d > self.HOLD_ESCAPE_S:
@@ -1784,7 +1787,7 @@ class LocalPlannerNode(Node):
         if _dbg is not None and now - getattr(self, '_dbg_t%d' % soft, -9) > 0.25:
             setattr(self, '_dbg_t%d' % soft, now)
             self.get_logger().info('ARCDBG g0_tape=%.2f g0_edge=%s soft=%.2f best=%s %s' % (tape_gap0, None if lane_edge is None else round(lane_gap0, 2), soft_cap, best, sorted([q for q in _dbg if q[3] == 'S'], key=lambda q: -q[4])[:10]))
-        if best_rev is not None and (best is None or (backing and best[0] <= 0.0) or contact_ or (self.in_band and best[0] <= 0.0)):
+        if best_rev is not None and (best is None or (backing and (best[0] <= 0.0 or self.backout_plan is not None)) or contact_ or (self.in_band and best[0] <= 0.0)):
             # ladder 2 (back off): reverse beats standing still / turning on the spot. Standing still, arc (0, 0), is always admissible,
             # so without this the back-off never happened and the rover stood wedged until the mission timed out
             # (2026-12-04 S9 e36 slalom + course sim 'slalom e36': nose 0.17 m behind cone 2, no turn clear of the margin)
@@ -1821,6 +1824,118 @@ class LocalPlannerNode(Node):
         st = st[st <= max(0.1, math.hypot(goal_b[0], goal_b[1]))]
         clr = self._clearance(st * math.cos(b), st * math.sin(b), np.full(st.shape, b), obs)
         return bool(clr.min() >= self.margin)
+
+    BACKOFF_MIN_M, BACKOFF_MAX_M, BACKOFF_STEP_M, BACKOFF_MAX_CYCLES = 0.2, 1.5, 0.1, 3
+    BACKOFF_COMMIT_S = 6.0
+
+    BACKOFF_MIN_PROGRESS_M, BACKOFF_MAX_TURN = 0.5, 1.0
+
+    BACKOFF_EXT_M = 1.2
+
+    def _backoff_arc_goes_on(self, x, y, th, gx, gy, obs):
+        """A forward arc counts after a back-off only when it really gets past the obstacle: clear by the margin, then 1.2 m straight on at
+        its end heading also clear (a straight arc that merely stops short of the wall is not a way past), closes on the goal by >= 0.5 m
+        and does not curl back (end heading within 1 rad; a w = 1.4 circle on the spot is 'clear' but goes nowhere)."""
+        if float(self._clearance(x, y, th, obs).min()) < self.margin:
+            return False
+        if not (abs(float(th[-1])) <= self.BACKOFF_MAX_TURN
+                and math.hypot(gx, gy) - math.hypot(gx - float(x[-1]), gy - float(y[-1])) >= self.BACKOFF_MIN_PROGRESS_M):
+            return False
+        k = np.arange(1, int(self.BACKOFF_EXT_M / 0.1) + 1) * 0.1
+        te = float(th[-1])
+        xe, ye = float(x[-1]) + k * math.cos(te), float(y[-1]) + k * math.sin(te)
+        return float(self._clearance(xe, ye, np.full(k.shape, te), obs).min()) >= self.margin
+
+    def _backoff_plan(self, goal_b, obs, pose=None, now=0.0):
+        """Geometric back-off (user 2026-12-05: "if we know we need x distance to steer around it, back track by x"). Smallest straight
+        reverse distance x (0.2 .. 1.5 m, 0.1 m steps) after which some forward arc (v = 0.3 m/s, the planner's own rollout and
+        clearance, full 3 s horizon) is clear of the obstacle memory by the safety margin AND closes on the goal. The reverse path
+        itself must be clear (rear footprint vs obstacles, tape map, taped path, boundary): x is cut to what is safe behind.
+        -> (x, side, safe_cut) with side +1 left / -1 right / 0 straight; None when nothing works or reversing is unsafe."""
+        if pose is None or self._rear_unsafe(pose, now):
+            return None
+        d_safe = 0.0
+        for k in range(1, int(round(self.BACKOFF_MAX_M / 0.05)) + 1):
+            d = 0.05 * k
+            x = np.array([-d])
+            z = np.zeros(1)
+            if (self._clearance(x, z, z, obs).min() < self.margin * 0.5 or not self._recovery_ok(x, z, z, pose)):
+                break
+            d_safe = d
+        if d_safe < self.BACKOFF_MIN_M - 1e-6:
+            return None
+        v = float(self.v_samples[min(3, len(self.v_samples) - 1)])
+        arcs = [self._rollout(v, float(w)) + (float(w),) for w in self.w_samples]
+        gd0 = math.hypot(goal_b[0], goal_b[1])
+        best = None
+        for d in np.arange(self.BACKOFF_MIN_M, self.BACKOFF_MAX_M + 1e-6, self.BACKOFF_STEP_M):
+            if d > d_safe + 1e-6:
+                break
+            ob = obs.copy()
+            ob[:, 0] += d                                   # the rover stands d further back: obstacles move d forward in its frame
+            gx_, gy_ = goal_b[0] + d, goal_b[1]
+            cb, sb = math.cos(pose[2]), math.sin(pose[2])
+            pose_b = (pose[0] - d * cb, pose[1] - d * sb, pose[2])
+            for x, y, th, w in arcs:
+                if not self._backoff_arc_goes_on(x, y, th, gx_, gy_, ob):
+                    continue
+                if not bool(np.all(self._lane_ok(*self._arc_world(x, y, th, pose_b), pose_b))):
+                    continue
+                if self.boundary is not None and float(self._boundary_gap(x, y, th, pose_b).min()) < self.boundary_margin:
+                    continue
+                end = math.hypot(gx_ - x[-1], gy_ - y[-1])
+                if best is None or end < best[0]:
+                    best = (end, w)
+            if best is not None:
+                side = 0.0 if abs(best[1]) < 0.05 else (1.0 if best[1] > 0.0 else -1.0)
+                return float(d), side, False
+        return float(d_safe), 0.0, True                    # no arc clears even at the safe limit: reverse that far (best effort)
+
+    def _start_backoff(self, now, default_s, ctx):
+        """Start a back-off of computed length, or the old timed one when no plan exists / 3 cycles at this obstacle were not enough."""
+        self.backout_until = now + default_s
+        if ctx is None:
+            return
+        goal_b, obs, pose = ctx
+        ahead = obs[(obs[:, 0] > 0.0) & (np.abs(obs[:, 1]) < self.HALF_W + 0.3)] if obs.shape[0] else obs
+        key = None
+        if ahead.shape[0]:
+            o = ahead[np.argmin(ahead[:, 0])]
+            c, s_ = math.cos(pose[2]), math.sin(pose[2])
+            key = (round((pose[0] + c * o[0] - s_ * o[1]) / 0.5), round((pose[1] + s_ * o[0] + c * o[1]) / 0.5))
+        self.bo_counts = {k: q for k, q in self.bo_counts.items() if now - q[1] < 90.0}
+        n = self.bo_counts.get(key, (0, now))[0]
+        if n >= self.BACKOFF_MAX_CYCLES:
+            return                                          # three computed back-offs here did not free the rover: the existing escape logic takes over
+        plan = self._backoff_plan(goal_b, obs, pose, now)
+        if plan is None:
+            return
+        dist, side, cut = plan
+        self.bo_counts[key] = (n + 1, now)
+        self.backout_plan = dict(x0=pose[0], y0=pose[1], dist=dist, side=side, start=now)
+        self.backout_until = now + dist / abs(self.rev_v) + 1.0
+        what = {1.0: 'left', -1.0: 'right', 0.0: 'forward'}[side]
+        self.get_logger().info(f'stuck: backing off {dist:.2f} m to clear {what} arc' + (' (no forward arc clears even there: reverse as far as is safe)' if cut else '')
+                               + f' [cycle {n + 1}/{self.BACKOFF_MAX_CYCLES}]')
+
+    def _backoff_tick(self, rx, ry, now):
+        """End of a computed back-off: distance driven (or time cap / another mode reset backout_until). Then commit to the found side for a
+        short time, so the rover does not flip-flop between the two sides."""
+        bp = self.backout_plan
+        if bp is None:
+            return
+        got = math.hypot(rx - bp['x0'], ry - bp['y0'])
+        done = got >= bp['dist'] - 0.03
+        if done or now >= self.backout_until:
+            self.backout_plan = None
+            self.backout_until = 0.0
+            if not done:
+                self.get_logger().info(f'stuck: back-off ended after {got:.2f} of {bp["dist"]:.2f} m (reverse blocked or timed out)')
+            if bp['side'] != 0.0 and self.detour is None and self.escape_goal is None:
+                self.detour = (bp['side'], now + self.BACKOFF_COMMIT_S)
+                self.get_logger().info(f'stuck: back-off done ({got:.2f} m), committed to the {"left" if bp["side"] > 0 else "right"} for {self.BACKOFF_COMMIT_S:.0f} s')
+            elif done:
+                self.get_logger().info(f'stuck: back-off done ({got:.2f} m), forward again')
 
     BOXED_IN_GAP = 0.30      # m: an obstacle this close to the nose (inside the footprint width) leaves no forward arc
 
@@ -2219,6 +2334,8 @@ class LocalPlannerNode(Node):
         if (self.progress_ref is None or dist_goal < self.progress_ref[0] - 0.15
                 or math.hypot(gx - self.progress_ref[2], gy - self.progress_ref[3]) > 0.20):
             self.progress_ref = (dist_goal, now, gx, gy)
+        elif self.backout_plan is not None:
+            self.progress_ref = (dist_goal, now, gx, gy)      # a computed back-off is the stall response: no escape / detour from the 6 s timer while it runs
         elif self.detour is not None and not futile_:
             self.progress_ref = (dist_goal, now, gx, gy)      # a detour is the stall response: it ends by itself (goal line clear or timeout)
         elif (in_cor_ or self.narrow_on) and now - self.progress_ref[1] > 6.0:
@@ -2259,6 +2376,8 @@ class LocalPlannerNode(Node):
             if ang is not None:
                 self.escape_goal = (rx + 1.5 * math.cos(ang), ry + 1.5 * math.sin(ang), now + 3.5)
             self.backout_until = now + 3.0
+            if ang is None:
+                self._start_backoff(now, 3.0, (self._to_base(gx, gy, rx, ry, yaw), obs, (rx, ry, yaw)))
             self.progress_ref = (dist_goal, now, gx, gy)
             self.get_logger().info(f'No progress for 6 s: escape waypoint at {math.degrees(ang):.0f} deg.' if ang is not None
                                    else 'No progress for 6 s: no clear escape leg inside the boundary and the path, backing out.')
@@ -2438,6 +2557,8 @@ class LocalPlannerNode(Node):
                         self.detour = (new_, self.detour[1])
                         self.get_logger().info(f'Detour side changed to the {"left" if new_ > 0 else "right"}: the next obstacle lies on the old side.')
                 bias = self.detour[0] * self.DETOUR_LEAN      # something still sits in front of the nose: keep leaning past it
+        self._bo_ctx = (goal_b, obs, (rx, ry, yaw))
+        self._backoff_tick(rx, ry, now)
         v, w, ok = self._best_arc(goal_b, obs, bias, (rx, ry, yaw), now)
         v0, w0, ok0 = v, w, ok                         # the normal planner's answer (kept for a released corridor / narrow stop)
         cor = self._corridor_cmd(self._to_base(gx, gy, rx, ry, yaw)) if self.get_parameter('corridor_mode').value else None
