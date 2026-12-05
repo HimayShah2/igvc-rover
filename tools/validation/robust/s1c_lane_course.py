@@ -133,7 +133,7 @@ def follow(n, path, bias, timeout_s):
         from sensor_msgs.msg import Image
         os.makedirs(frames, exist_ok=True)
         def _img(m):
-            if n.sim_now() - cur.get('t_img', -9.0) < 0.25 or 'true' not in cur:
+            if n.sim_now() - cur.get('t_img', -9.0) < float(os.environ.get('S1C_FRAMES_DT', '0.25')) or 'true' not in cur:
                 return
             cur['t_img'] = n.sim_now()
             a = np.frombuffer(m.data, np.uint8).reshape(m.height, m.width, 3)

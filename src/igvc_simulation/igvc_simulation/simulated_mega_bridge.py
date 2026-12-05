@@ -98,6 +98,7 @@ class SimulatedMegaBridgeNode(Node):
         self.declare_parameter('imu_yaw_bias_drift_deg_per_min', 0.5)
         self.declare_parameter('watchdog_timeout_s', 0.5)
         self.declare_parameter('seed', 42)
+        self.declare_parameter('arm_enabled', False)   # False (PoC round): the arm is only a model; it is held in the stow pose, /arm_cmd ignored, no /arm_feedback
 
         self.wheel_radius = float(self.get_parameter('wheel_radius').value)
         self.track_width = float(self.get_parameter('track_width').value)
@@ -139,9 +140,15 @@ class SimulatedMegaBridgeNode(Node):
 
 
         # Arm joint positions
-        self.arm_positions = [0.0, 0.0, 0.0, 0.0]
-        self.arm_targets = [0.0, 0.0, 0.0, 0.0]
-        self.gripper_closed = False
+        self.arm_enabled = bool(self.get_parameter('arm_enabled').value)
+        if self.arm_enabled:
+            self.arm_positions = [0.0, 0.0, 0.0, 0.0]
+            self.arm_targets = [0.0, 0.0, 0.0, 0.0]
+            self.gripper_closed = False
+        else:   # held in the stow pose (out of the camera view), gripper closed
+            self.arm_positions = [math.radians(a) for a in geo('arm_stow_deg', [0.0, 75.0, -110.0, 35.0])]
+            self.arm_targets = list(self.arm_positions)
+            self.gripper_closed = True
 
         # Subscribers
         self.odom_sub = self.create_subscription(
@@ -277,6 +284,8 @@ class SimulatedMegaBridgeNode(Node):
             self.watchdog_tripped = False
 
     def arm_cmd_callback(self, msg: ArmCommand):
+        if not self.arm_enabled:
+            return
         self.arm_targets = list(msg.joint_angles)
         self.gripper_closed = msg.gripper_close
 
@@ -341,11 +350,12 @@ class SimulatedMegaBridgeNode(Node):
             else:
                 self.arm_positions[i] = self.arm_targets[i]
 
-        arm_fb = ArmFeedback()
-        arm_fb.joint_positions = [float(p) for p in self.arm_positions]
-        arm_fb.gripper_state = self.gripper_closed
-        arm_fb.grip_current = self.grip_sensor.update(self.get_clock().now().nanoseconds * 1e-9, self.gripper_closed, self.finger_pos)
-        self.arm_fb_pub.publish(arm_fb)
+        if self.arm_enabled:
+            arm_fb = ArmFeedback()
+            arm_fb.joint_positions = [float(p) for p in self.arm_positions]
+            arm_fb.gripper_state = self.gripper_closed
+            arm_fb.grip_current = self.grip_sensor.update(self.get_clock().now().nanoseconds * 1e-9, self.gripper_closed, self.finger_pos)
+            self.arm_fb_pub.publish(arm_fb)
 
         for i in range(4):
             f_msg = Float64()

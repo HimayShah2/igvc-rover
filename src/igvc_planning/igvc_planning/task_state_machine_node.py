@@ -106,9 +106,9 @@ class TaskStateMachineNode(Node):
         self.declare_parameter('stop_extrapolate_s', 2.5)
         self.declare_parameter('sign_confirm_count', 2)
         self.declare_parameter('sign_confirm_window_s', 0.8)
-        self.declare_parameter('amber_slow_ticks', 10)
         # GREEN is read only about every 2-4 s (small lamp, far), so two reads inside 0.8 s almost never happen and the resume came ~7 s late: GREEN gets a longer window. STOP/RED/AMBER keep the short one.
         self.declare_parameter('sign_confirm_window_green_s', 5.0)
+        self.declare_parameter('amber_slow_ticks', 10)
         self.declare_parameter('amber_slow_speed_mps', 0.20)
         self.declare_parameter('decision_wait_only', True)
         self.declare_parameter('enable_dynamic_stop', False)
@@ -133,8 +133,8 @@ class TaskStateMachineNode(Node):
         self.min_sign_dist_m = float(self.get_parameter('min_sign_dist_m').value)
         self.sign_confirm_count = int(self.get_parameter('sign_confirm_count').value)
         self.sign_confirm_window_s = float(self.get_parameter('sign_confirm_window_s').value)
-        self.amber_slow_ticks = int(self.get_parameter('amber_slow_ticks').value)
         self.sign_confirm_window_green_s = float(self.get_parameter('sign_confirm_window_green_s').value)
+        self.amber_slow_ticks = int(self.get_parameter('amber_slow_ticks').value)
         self.amber_slow_speed_mps = float(self.get_parameter('amber_slow_speed_mps').value)
         self.decision_wait_only = bool(self.get_parameter('decision_wait_only').value)
         self.enable_dynamic_stop = bool(self.get_parameter('enable_dynamic_stop').value)
@@ -287,6 +287,7 @@ class TaskStateMachineNode(Node):
         self.declare_parameter('approach_settle_s', 0.6)    # standstill before the target is handed to the arm
         self.declare_parameter('payload_gone_s', 5.0)       # predicted visible but not detected for this long = payload gone
         self.declare_parameter('payload_blind_range_m', 0.60)   # camera range below which the shape detector cannot range the payload (the pedestal foot leaves the image bottom at about 0.52 m): 'not detected' is then not 'gone'
+        self.declare_parameter('arm_enabled', False)        # False (PoC round): no arm fitted - no stow at start, PAYLOAD_GRASP skipped, /arm_feedback not awaited
         self.declare_parameter('arm_stow_at_start', True)   # send the arm to the stow pose at start (out of the camera view)
         # Camera geometry for the range error model and the arm mask prediction (same values as the camera_node parameters)
         self.declare_parameter('camera_x_m', geo('camera_x', 0.325))
@@ -492,7 +493,7 @@ class TaskStateMachineNode(Node):
 
     def _stow_tick(self, now_s):
         """Mission start: the arm goes to the stow pose (out of the camera view) and stays there between grasps. At most 6 commands."""
-        if not self.get_parameter('arm_stow_at_start').value or self._stow_sent >= 6 or now_s - self._stow_t < 1.0:
+        if not self.get_parameter('arm_enabled').value or not self.get_parameter('arm_stow_at_start').value or self._stow_sent >= 6 or now_s - self._stow_t < 1.0:
             return
         if self._arm_at(STOW):
             self._stow_sent = 99
@@ -821,7 +822,7 @@ class TaskStateMachineNode(Node):
             ry = self.current_pose.pose.position.y
 
             # Early payload trigger: driving to the station, camera has seen the payload for long enough -> halt at the standoff
-            if 'Payload Station' in desc and self.payload_target is not None:
+            if 'Payload Station' in desc and self.payload_target is not None and self.get_parameter('arm_enabled').value:
                 gp = self.get_parameter
                 rng = math.hypot(self.payload_target[0], self.payload_target[1])
                 if payload_trigger(self.payload_hits, now_s, float(gp('payload_trigger_window_s').value),
@@ -894,8 +895,10 @@ class TaskStateMachineNode(Node):
                     return
 
                 if 'Payload Station' in desc:
-                    self._enter_payload_grasp()
-                    return
+                    if self.get_parameter('arm_enabled').value:
+                        self._enter_payload_grasp()
+                        return
+                    self.get_logger().info('arm disabled: payload stage skipped')   # plain waypoint: fall through to _advance()
 
                 if 'Parking Bay' in desc:
                     self.state = CompetitionState.PARKING

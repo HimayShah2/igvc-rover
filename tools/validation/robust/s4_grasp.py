@@ -10,6 +10,7 @@ import math
 import os
 import subprocess
 import sys
+os.environ.setdefault('IGVC_ARM', '1')   # arm test: the arm is fitted (default for the PoC suite is 0)
 import time
 import yaml
 

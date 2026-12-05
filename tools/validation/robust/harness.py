@@ -23,6 +23,14 @@ STACK = [
 ]
 
 
+ARM_NODES = ('arm_ik_solver_node', 'arm_manipulator_node')
+
+
+def arm_on():
+    """IGVC_ARM=1 = the arm is fitted (arm nodes run, arm_enabled:=true). Default 0 = PoC round, no arm."""
+    return os.environ.get('IGVC_ARM', '0') == '1'
+
+
 def yaw_of(q):
     return math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
 
@@ -62,10 +70,13 @@ class GroundTruth:
 class Sim:
     def __init__(self, stack=True, log_dir=None, extra_env=None, world_file=None, node_params=None, extra_nodes=(), skip=()):
         self.extra_nodes = [q for q in extra_nodes if q not in STACK]      # already in the stack: start once
-        self.skip = set(skip)               # executables of STACK that must not start (a test that drives /cmd_vel itself skips local_planner_node)
+        self.skip = set(skip) | (set() if arm_on() else set(ARM_NODES))               # executables of STACK that must not start (a test that drives /cmd_vel itself skips local_planner_node)
         self.node_params = {k: list(v) for k, v in (node_params or {}).items()}
         # the harness reseeds the estimator after every teleport (checkpoint_id 99), which the estimator only accepts in test_mode
         self.node_params.setdefault('pose_estimator_node', []).append('test_mode:=true')
+        if arm_on():       # arm_enabled defaults to false in every node
+            for exe in ('task_state_machine_node', 'camera_node'):
+                self.node_params.setdefault(exe, []).append('arm_enabled:=true')
         # IGVC_TEST_SPEED_SOURCE=flow|fused switches the estimator's speed source for any suite. Unset = the default (flow).
         # There are no wheel encoders (2026-12-03).
         ss = os.environ.get('IGVC_TEST_SPEED_SOURCE')
@@ -96,7 +107,7 @@ class Sim:
         import signal
         for sg in (signal.SIGINT, signal.SIGTERM):      # make Ctrl-C / kill tear the simulation down instead of leaking it
             signal.signal(sg, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
-        self._spawn(['ros2', 'launch', 'igvc_simulation', 'simulation.launch.py', 'gui:=false', 'start_stack:=false']
+        self._spawn(['ros2', 'launch', 'igvc_simulation', 'simulation.launch.py', 'gui:=false', 'start_stack:=false', f'arm_enabled:={"true" if arm_on() else "false"}']
                     + ([f'world_file:={self.world_file}'] if self.world_file else []), 'sim')
         if os.environ.get('IGVC_SIM_GUI') == '1':
             # IGVC_SIM_GUI=1: a Gazebo window for visual runs, as its own client on the hardware GPU (forced llvmpipe made

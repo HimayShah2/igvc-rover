@@ -46,6 +46,7 @@ def test_serial_bridge_loopback_all_five_message_ids():
         rclpy.init()
 
     node = SerialBridgeNode()
+    node.arm_enabled = True            # arm_enabled defaults to false (PoC round); this test covers the arm frames
     ser = FakeSerial()
     node.ser_main = ser
 

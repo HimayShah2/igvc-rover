@@ -13,6 +13,7 @@ Payload size and colour are assumptions (7 cm x 12 cm red cylinder): see camera_
 Env: IGVC_TEST_DOMAIN / IGVC_GZ_PARTITION (harness), S4B_LOGS=<dir>. argv: substrings of case names to run.
 """
 import json, math, os, re, sys, time
+os.environ.setdefault('IGVC_ARM', '1')   # arm test: the arm is fitted (default for the PoC suite is 0)
 import numpy as np
 sys.path.insert(0, os.path.dirname(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'sim'))

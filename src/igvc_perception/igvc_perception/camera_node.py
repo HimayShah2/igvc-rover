@@ -225,6 +225,7 @@ class CameraPerceptionNode(Node):
         self.declare_parameter('payload_lock_hold_s', 2.5)     # a lock survives this long without a detection (a slow camera pipeline delivers 1-2 frames/s with several objects in view)
         self.declare_parameter('skip_qr_while_paused', False)   # experiment: no QR decoding while the vision grasp drives
         self.skip_qr_while_paused = bool(self.get_parameter('skip_qr_while_paused').value)
+        self.arm_enabled = bool(self.declare_parameter('arm_enabled', False).value)   # False (PoC round): no arm in view, no arm mask, no payload check
         self.arm_joints = None                                  # last /arm_feedback joint_positions
         self._arm_hist = collections.deque(maxlen=40)          # (monotonic t, rounded joints) of recent /arm_feedback, for the sign arm mask
         self._arm_rest = None                                   # joint_positions when the camera went ARMED (the stowed pose)
@@ -257,7 +258,7 @@ class CameraPerceptionNode(Node):
         # ARMED while the state machine owns the grasp (latched, same QoS as the publisher); arm pose for the arm mask
         self.pause_sub = self.create_subscription(Bool, '/planner_pause', self.pause_cb, QoSProfile(
             depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
-        self.arm_sub = self.create_subscription(ArmFeedback, '/arm_feedback', self.arm_fb_cb, 10)
+        self.arm_sub = self.create_subscription(ArmFeedback, '/arm_feedback', self.arm_fb_cb, 10) if self.arm_enabled else None
 
         if self.publish_debug_image:
             self.debug_pub = self.create_publisher(
@@ -651,7 +652,7 @@ class CameraPerceptionNode(Node):
             # ARMED payload check runs FIRST, on every frame: it sits at the end of this chain, and any earlier return (a false STOP /
             # ZEBRA / lamp read) skipped it, which starved the lock to 1-3 frames/s with several objects in view (S4b 2 objects, 2026-12-02).
             payload_first = None
-            payload_armed = payload_mode(self.planner_paused) == 'ARMED'
+            payload_armed = self.arm_enabled and payload_mode(self.planner_paused) == 'ARMED'
             if payload_armed:
                 payload_first = self._payload_branch(bgr_image, width, height, annotated)
 
@@ -970,7 +971,7 @@ class CameraPerceptionNode(Node):
             # ---------------------------------------------------------
             # 7. Grasping Payload Target Object (IDLE: coarse and cheap, ARMED: full pipeline; see _payload_branch)
             # ---------------------------------------------------------
-            res_payload = payload_first if payload_armed else self._payload_branch(bgr_image, width, height, annotated)
+            res_payload = payload_first if payload_armed else (self._payload_branch(bgr_image, width, height, annotated) if self.arm_enabled else None)
             if res_payload is not None:
                 return res_payload
 

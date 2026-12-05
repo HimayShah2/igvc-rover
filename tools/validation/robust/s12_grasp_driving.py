@@ -25,6 +25,7 @@ Nothing here is tuned to make a case pass.
 Env: IGVC_TEST_DOMAIN (default 65 here), S12_LOGS=<dir>, S12_RESULTS=<dir> (default /tmp/claude-1000/s12). argv: substrings of case names.
 """
 import json, math, os, re, sys, time
+os.environ.setdefault('IGVC_ARM', '1')   # arm test: the arm is fitted (default for the PoC suite is 0)
 os.environ.setdefault('IGVC_TEST_DOMAIN', '65')
 os.environ.setdefault('IGVC_GZ_PARTITION', 'robust_s12')
 sys.path.insert(0, os.path.dirname(__file__))
