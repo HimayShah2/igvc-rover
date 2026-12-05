@@ -15,6 +15,8 @@ class DynamicObstacleNode(Node):
       (e.g., pendulums swinging periodically) don't cause premature resume.
     """
 
+    NET_WIN_S = 1.0          # s: window of the net-displacement check of a confirmed mover
+
     def __init__(self):
         super().__init__('dynamic_obstacle_node')
 
@@ -114,6 +116,12 @@ class DynamicObstacleNode(Node):
                     if motion_count == 0:
                         orig_x, orig_y, orig_t = tx, ty, now_sec
 
+                # The net displacement is measured over a SLIDING window (NET_WIN_S): a patrol that turns round has a net displacement from its
+                # first sighting that shrinks to zero, so the track dropped out as 'not moving' exactly while it swept the lane (S9 Gazebo
+                # 2026-12-04: the rover stood beside a crossing patrol that no node reported for 35 s).
+                whist = [h for h in prev_track.get('whist', []) if now_sec - h[0] <= self.NET_WIN_S] + [(now_sec, tx, ty)]
+                if motion_count >= self.consecutive_req and now_sec - whist[0][0] >= 0.25:
+                    orig_x, orig_y, orig_t = whist[0][1], whist[0][2], whist[0][0]
                 span_dt = now_sec - orig_t
                 net_speed = math.hypot(tx - orig_x, ty - orig_y) / span_dt if span_dt >= 0.25 else speed
                 is_moving = (
@@ -124,7 +132,7 @@ class DynamicObstacleNode(Node):
 
                 new_tracks.append({
                     'x': tx, 'y': ty, 'orig_x': orig_x, 'orig_y': orig_y, 'orig_t': orig_t,
-                    'speed': speed, 'motion_count': motion_count
+                    'speed': speed, 'motion_count': motion_count, 'whist': whist
                 })
 
                 if is_moving:
