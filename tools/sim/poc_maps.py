@@ -14,7 +14,7 @@ Rules the generator enforces and prints (--check):
   * tight lanes (1.2 .. 1.4 m) on obstacle-free STRAIGHTS and arcs of R >= 3 m only, never at a turn on the spot (bridge / tunnel entry, bay approach);
   * bends: footprint sweep sqrt((R+0.3665)^2+0.477^2)-(R-0.3665) against the inner width of the lane;
   * waypoint chord sagitta R(1-cos(a/2)) <= inner half-width - 0.437 (auto waypoints are cut finer than that);
-  * lanes keep >= 0.6 m of free ground between non-adjacent legs; all tape stays inside the ground; movers on straights only (patrol ends outside the tape).
+  * lanes keep >= 0.6 m of free ground between non-adjacent legs; all tape stays inside the ground; movers on straights only (patrol ends outside the tape), >= 6 m after and >= 4 m before any bend.
 ARROWS: an arrow sign injects a waypoint 2.0 m to the side and 0.5 m ahead of the rover (task_state_machine_node qr_cb); that point is outside any
 single-lane tape, so no map has an arrow sign (the arena's arrows are also off the S9 route). Not exercised.
 """
@@ -35,6 +35,7 @@ OB_START_M = 4.0                                 # no obstacle within 4 m of the
 OB_STRAIGHT_BEFORE_M = 2.5                       # >= 2.5 m of straight full-width lane before every obstacle (stopping distance + camera / LiDAR view)
 SIGN_BEND_M, SIGN_TAPE_M, SIGN_OWN_TAPE_M, SIGN_OWN_S, SIGN_CENTRE_M = 3.0, 0.5, 0.3, 8.0, 3.0
 SIGN_LIT_MIN = 0.2                                 # a sign face turned away from the sun (lit < 0) is dark in the sim and camera_node does not read it (poc_bench 2026-12-05: yaw pi / pi/2 signs never read, yaw 0 signs read)
+MOVER_RUN_IN_M, MOVER_RUN_OUT_M = 6.0, 4.0           # straight lane before / after a mover band (user 2026-12-05)
 SIGN_FEATURE_M = 2.0                               # along-lane clearance from obstacles, bays, the signal (movers 3.0, other signs 6.0)
 SIGN_RUNIN_M = 4.0                                 # straight lane behind a sign (the camera needs a straight view of it; 3 m left it in view for ~1 s on the bench)   # signs: >= 3 m of straight on both sides, >= 0.5 m from the tape of every other leg (no island between legs), >= 0.3 m from their own tape
 OB_WP_CLEAR = 2.2                                # no waypoint within 2.2 m (along the lane) of an obstacle
@@ -377,6 +378,14 @@ class Bench:
             seg = [p for p in P.pieces if p[1] - 0.1 <= m['s'] <= p[2] + 0.1]
             if not (seg and seg[0][0] == 'S' and min(seg[0][3], seg[0][4]) >= 0.85):
                 err('mover not on a full-width straight')
+            # user 2026-12-05: bends do not combine with movers. Straight run-in >= MOVER_RUN_IN_M (see it, stop, watch),
+            # run-out >= MOVER_RUN_OUT_M to the next arc or the course end (dash clear), never on the bridge / ramp / tunnel spine.
+            prev_arc = max((p[2] for p in P.pieces if p[0] == 'A' and p[2] <= m['s'] + 1e-6), default=0.0)
+            next_arc = min((p[1] for p in P.pieces if p[0] == 'A' and p[1] >= m['s'] - 1e-6), default=P.s[-1])
+            in_spine = s.terrain is not None and s.terrain - 1.0 <= m['s'] <= s.terrain + (TERRAIN_X1 - TERRAIN_X0) + 1.0
+            line(f'    run-in {m["s"] - prev_arc:.1f} m (>= {MOVER_RUN_IN_M}), run-out {next_arc - m["s"]:.1f} m (>= {MOVER_RUN_OUT_M}), spine {in_spine}')
+            if m['s'] - prev_arc < MOVER_RUN_IN_M or next_arc - m['s'] < MOVER_RUN_OUT_M or in_spine:
+                err('mover too close to a bend (or on the spine)')
         # bays
         for b in s.bays:
             a, z = b['s'] - 3.0, b['s'] + 3.0
@@ -587,7 +596,7 @@ def map2():
     P.S(7.5, 0.88)
     P.A(1.5, -90, 0.88)                                 # east
     P.S(1.0, 0.88); P.mark('sig')
-    P.S(6.0, 0.88)
+    P.S(12.0, 0.88)                                    # 12 m: mover band 8 m after the bend, 5 m before the next (user 2026-12-05)
     P.A(1.5, -90, 0.88)                                 # south
     P.mark('bayS')
     P.S(7.5, 0.88)
@@ -595,10 +604,10 @@ def map2():
     P.S(4.0, 0.70)
     m = P.marks
     B.obst('cone', m['south0'] - 1.0, 'L', 1.0)
-    B.sign('20', 90.0)
+    B.sign('20', 96.0)
     B.bay(m['bayN'] + 3.6)
     B.set_signal(m['sig'] + 1.5, 'amber')
-    B.mover(m['sig'] + 4.5)
+    B.mover(m['sig'] + 7.0)
     B.bay(m['bayS'] + 3.6)
     return B
 
@@ -648,6 +657,8 @@ def map4():
     P.mark('bayN')
     P.S(10.0, 0.88)
     P.A(1.5, 90, 0.88)
+    P.mark('mvW')
+    P.S(9.0, 0.88)                                     # 9 m west straight: mover 6.5 m after the bend (user 2026-12-05: no mover near a bend)
     P.S(2.0, 0.88, 0.70)
     P.S(4.0, 0.70)
     m = P.marks
@@ -658,7 +669,7 @@ def map4():
     B.obst('box', m['obs'] + 3.0, 'R', 1.0)
     B.sign('stop', 59.8)   # was bayN+1.2: right after the bend, no straight run-in (poc_bench 2026-12-05)
     B.bay(m['bayN'] + 4.0)
-    B.mover(m['bayN'] + 8.3)
+    B.mover(m['mvW'] + 6.5)
     return B
 
 
@@ -676,7 +687,7 @@ def map5():
     P.S(14.0, 0.88)
     P.A(1.35, -180, 0.88)
     P.mark('mvA')
-    P.S(12.5, 0.88)
+    P.S(16.0, 0.88)                                    # 16 m: mover 15 m after the U-bend (user 2026-12-05)
     P.S(2.0, 0.88, 0.62)
     P.S(4.0, 0.62)
     P.S(2.0, 0.62, 0.88)
@@ -688,8 +699,8 @@ def map5():
     B.obst('box', m['chic'] + 2.5, 'L', 0.95)
     B.obst('barrel', m['chic'] + 5.5, 'R', 0.95)
     B.obst('cone', m['chic'] + 8.5, 'L', 0.95)
-    B.sign('stop', 85.0)
-    B.mover(m['mvA'] + 2.0)
+    B.sign('stop', 88.5)
+    B.mover(m['mvA'] + 15.0)
     B.sign('30', 48.4)
     B.bay(m['mvA'] + 8.5)
     B.bay(m['bayS'] + 3.6)
@@ -706,13 +717,13 @@ def map6():
     P.S(17.5, 0.88)
     P.A(1.35, 180, 0.88)                                # left U: head west on y = 0.2
     P.mark('mvA')
-    P.S(12.5, 0.88)
+    P.S(16.0, 0.88)                                    # 16 m: mover 15 m after the U-bend (user 2026-12-05)
     P.S(2.0, 0.88, 0.62)
     P.S(4.0, 0.62)
     P.S(2.0, 0.62, 0.88)
     P.A(1.5, -90, 0.88)                                 # north
     P.mark('bayN')
-    P.S(7.5, 0.88)
+    P.S(14.5, 0.88)                                    # 14.5 m: 2nd mover 10 m after the bend, 4.5 m before the end
     m = P.marks
     B.obst('barrel', m['south0'] - 1.0, 'R', 0.95)
     B.set_signal(m['sig'] + 0.5, 'amber')
@@ -721,10 +732,10 @@ def map6():
     B.obst('box', m['bayE'] + 11.5, 'R', 0.95)
     B.obst('cone', m['bayE'] + 14.5, 'L', 0.95)
     B.sign('stop', 59.3)
-    B.mover(m['mvA'] + 2.0)
+    B.mover(m['mvA'] + 15.0)
     B.sign('50', 11.0)
     B.bay(m['mvA'] + 8.5)
-    B.mover(m['bayN'] + 5.8)
+    B.mover(m['bayN'] + 10.0)
     B.bay(m['bayN'] + 3.6)
     return B
 

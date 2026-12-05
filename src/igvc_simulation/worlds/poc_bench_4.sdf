@@ -306,7 +306,7 @@
     <!-- Finish Zone / Return Home Origin Marker (0.0, 0.0) -->
     <model name="finish_zone_marker">
       <static>true</static>
-      <pose>46.500 13.500 0.01 0 0 0</pose>
+      <pose>37.500 13.500 0.01 0 0 0</pose>
       <link name="link">
         <visual name="v">
           <geometry><box><size>1.5 1.5 0.02</size></box></geometry>
@@ -451,8 +451,9 @@
         <visual name="left_yellow_115"><pose>52.6989 12.5858 0 0 0 2.81434</pose><geometry><box><size>0.1111 0.09 0.005</size></box></geometry><material><diffuse>0.98 0.85 0.05 1</diffuse></material></visual>
         <visual name="left_yellow_116"><pose>52.6207 12.6068 0 0 0 2.94524</pose><geometry><box><size>0.1111 0.09 0.005</size></box></geometry><material><diffuse>0.98 0.85 0.05 1</diffuse></material></visual>
         <visual name="left_yellow_117"><pose>52.5405 12.6173 0 0 0 3.07614</pose><geometry><box><size>0.1111 0.09 0.005</size></box></geometry><material><diffuse>0.98 0.85 0.05 1</diffuse></material></visual>
-        <visual name="left_yellow_118"><pose>51.5000 12.7100 0 0 0 3.05183</pose><geometry><box><size>2.0081 0.09 0.005</size></box></geometry><material><diffuse>0.98 0.85 0.05 1</diffuse></material></visual>
-        <visual name="left_yellow_119"><pose>48.5000 12.8000 0 0 0 3.14159</pose><geometry><box><size>4.0000 0.09 0.005</size></box></geometry><material><diffuse>0.98 0.85 0.05 1</diffuse></material></visual>
+        <visual name="left_yellow_118"><pose>48.0000 12.6200 0 0 0 3.14159</pose><geometry><box><size>9.0000 0.09 0.005</size></box></geometry><material><diffuse>0.98 0.85 0.05 1</diffuse></material></visual>
+        <visual name="left_yellow_119"><pose>42.5000 12.7100 0 0 0 3.05183</pose><geometry><box><size>2.0081 0.09 0.005</size></box></geometry><material><diffuse>0.98 0.85 0.05 1</diffuse></material></visual>
+        <visual name="left_yellow_120"><pose>39.5000 12.8000 0 0 0 3.14159</pose><geometry><box><size>4.0000 0.09 0.005</size></box></geometry><material><diffuse>0.98 0.85 0.05 1</diffuse></material></visual>
         <visual name="right_white_000"><pose>0.3000 -0.8800 0 0 0 0.00000</pose><geometry><box><size>3.0000 0.09 0.005</size></box></geometry><material><diffuse>0.98 0.98 0.98 1</diffuse></material></visual>
         <visual name="right_white_001"><pose>1.8405 -0.8827 0 0 0 -0.06545</pose><geometry><box><size>0.1111 0.09 0.005</size></box></geometry><material><diffuse>0.98 0.98 0.98 1</diffuse></material></visual>
         <visual name="right_white_002"><pose>1.9207 -0.8932 0 0 0 -0.19635</pose><geometry><box><size>0.1111 0.09 0.005</size></box></geometry><material><diffuse>0.98 0.98 0.98 1</diffuse></material></visual>
@@ -571,8 +572,9 @@
         <visual name="right_white_115"><pose>53.2634 14.2489 0 0 0 2.81434</pose><geometry><box><size>0.3413 0.09 0.005</size></box></geometry><material><diffuse>0.98 0.98 0.98 1</diffuse></material></visual>
         <visual name="right_white_116"><pose>52.9633 14.3293 0 0 0 2.94524</pose><geometry><box><size>0.3413 0.09 0.005</size></box></geometry><material><diffuse>0.98 0.98 0.98 1</diffuse></material></visual>
         <visual name="right_white_117"><pose>52.6553 14.3698 0 0 0 3.07614</pose><geometry><box><size>0.3413 0.09 0.005</size></box></geometry><material><diffuse>0.98 0.98 0.98 1</diffuse></material></visual>
-        <visual name="right_white_118"><pose>51.5000 14.2900 0 0 0 -3.05183</pose><geometry><box><size>2.0081 0.09 0.005</size></box></geometry><material><diffuse>0.98 0.98 0.98 1</diffuse></material></visual>
-        <visual name="right_white_119"><pose>48.5000 14.2000 0 0 0 3.14159</pose><geometry><box><size>4.0000 0.09 0.005</size></box></geometry><material><diffuse>0.98 0.98 0.98 1</diffuse></material></visual>
+        <visual name="right_white_118"><pose>48.0000 14.3800 0 0 0 3.14159</pose><geometry><box><size>9.0000 0.09 0.005</size></box></geometry><material><diffuse>0.98 0.98 0.98 1</diffuse></material></visual>
+        <visual name="right_white_119"><pose>42.5000 14.2900 0 0 0 -3.05183</pose><geometry><box><size>2.0081 0.09 0.005</size></box></geometry><material><diffuse>0.98 0.98 0.98 1</diffuse></material></visual>
+        <visual name="right_white_120"><pose>39.5000 14.2000 0 0 0 3.14159</pose><geometry><box><size>4.0000 0.09 0.005</size></box></geometry><material><diffuse>0.98 0.98 0.98 1</diffuse></material></visual>
       </link>
     </model>
     <model name="barrel_1">
@@ -633,7 +635,7 @@
       </link>
     </model>
     <model name="dynamic_obstacle">
-      <pose>52.520 10.300 0.3500 0 0 0</pose>
+      <pose>46.000 12.020 0.3500 0 0 0</pose>
       <link name="link">
         <inertial>
           <mass>5.0</mass>
@@ -655,8 +657,8 @@
         <force>12.0</force>
         <torque>10.0</torque>
         <waypoints>
-          <waypoint>52.52 10.30</waypoint>
-          <waypoint>55.48 10.30</waypoint>
+          <waypoint>46.00 12.02</waypoint>
+          <waypoint>46.00 14.98</waypoint>
         </waypoints>
       </plugin>
     </model>
