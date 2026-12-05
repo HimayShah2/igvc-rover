@@ -120,6 +120,10 @@ def make_kinematic_world(src):
     """Copy of the world with the TrajectoryFollower plugin removed from every dynamic_obstacle* and its link kinematic without gravity (the harness moves it).
     Written next to the source so relative texture paths still resolve; the caller removes it."""
     tree = ET.parse(src)
+    if os.environ.get('S9_NO_MOVERS') == '1':           # movers OFF (user 2026-12-05: test the maps without movers first)
+        for parent in tree.getroot().iter():
+            for m in [c for c in parent if c.tag == 'model' and c.get('name', '').startswith('dynamic_obstacle')]:
+                parent.remove(m)
     for m in tree.getroot().iter('model'):
         if not m.get('name', '').startswith('dynamic_obstacle'):
             continue
@@ -220,6 +224,8 @@ def run_mission():
     os.makedirs(log_dir, exist_ok=True)
     src_world = os.environ.get('S9_WORLD') or ARENA_SDF
     payload_names, mover_defs = world_info(src_world)
+    if os.environ.get('S9_NO_MOVERS') == '1':
+        mover_defs = {}
     kin_world = make_kinematic_world(src_world)
     res.update(speed_source=os.environ.get('IGVC_TEST_SPEED_SOURCE') or 'flow', payload_total=len(payload_names), payload_names=payload_names, mover_names=sorted(mover_defs))
     extra_np = {}
