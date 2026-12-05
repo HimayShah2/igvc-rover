@@ -33,6 +33,10 @@ STEP = 0.2
 SPAWN_S = 1.2                                    # the rover spawns at s = 1.2 m (the tape starts 1.2 m behind it)
 OB_START_M = 4.0                                 # no obstacle within 4 m of the spawn pose
 OB_STRAIGHT_BEFORE_M = 2.5                       # >= 2.5 m of straight full-width lane before every obstacle (stopping distance + camera / LiDAR view)
+SIGN_BEND_M, SIGN_TAPE_M, SIGN_OWN_TAPE_M, SIGN_OWN_S, SIGN_CENTRE_M = 3.0, 0.5, 0.3, 8.0, 3.0
+SIGN_LIT_MIN = 0.2                                 # a sign face turned away from the sun (lit < 0) is dark in the sim and camera_node does not read it (poc_bench 2026-12-05: yaw pi / pi/2 signs never read, yaw 0 signs read)
+SIGN_FEATURE_M = 2.0                               # along-lane clearance from obstacles, bays, the signal (movers 3.0, other signs 6.0)
+SIGN_RUNIN_M = 4.0                                 # straight lane behind a sign (the camera needs a straight view of it; 3 m left it in view for ~1 s on the bench)   # signs: >= 3 m of straight on both sides, >= 0.5 m from the tape of every other leg (no island between legs), >= 0.3 m from their own tape
 OB_WP_CLEAR = 2.2                                # no waypoint within 2.2 m (along the lane) of an obstacle
 TAPE_HALF = 0.045
 FOOT_L, FOOT_W, MARGIN = 0.954, 0.733, 0.07
@@ -141,11 +145,66 @@ class Bench:
         s.excl.append((sv - OB_WP_CLEAR, sv + OB_WP_CLEAR))
         return o
 
+    def sign_metrics(s, sv, lat):
+        """Placement numbers of a sign at path position sv, lat m right of the centre line (rules: SIGN_* constants)."""
+        P = s.P
+        Px, Py, Ph, Phw, Ps = (np.array(v) for v in (P.x, P.y, P.h, P.hw, P.s))
+        if not (0.0 <= sv <= Ps[-1]):
+            return dict(ok=False)
+        x, y, h, hw = P.pose(sv)
+        sx, sy = x - lat * math.sin(h), y + lat * math.cos(h)
+        d_own = abs(sv - Ps)
+        far = d_own > SIGN_OWN_S
+        m = {}
+        for nm, side in (('left', 1.0), ('right', -1.0)):
+            tx, ty = Px - side * Phw * np.sin(Ph), Py + side * Phw * np.cos(Ph)
+            dd = np.hypot(tx - sx, ty - sy)
+            m[nm + ' own'] = float(dd[~far].min())
+            m[nm + ' other'] = float(dd[far].min()) if far.any() else 99.0
+        m['centre other'] = float(np.hypot(Px - sx, Py - sy)[far].min()) if far.any() else 99.0
+        seg = [q for q in P.pieces if q[1] - 1e-6 <= sv <= q[2] + 1e-6]
+        m['straight'] = bool(seg) and seg[0][0] == 'S'
+        m['run_in'], m['run_out'] = 0.0, 0.0
+        if seg:
+            i = P.pieces.index(seg[0])
+            a0, a1 = seg[0][1], seg[0][2]
+            while i > 0 and P.pieces[i - 1][0] == 'S':
+                i -= 1; a0 = P.pieces[i][1]
+            j = P.pieces.index(seg[0])
+            while j + 1 < len(P.pieces) and P.pieces[j + 1][0] == 'S':
+                j += 1; a1 = P.pieces[j][2]
+            m['run_in'] = sv - a0 if i > 0 else 99.0                       # the start of the course is not a bend
+            m['run_out'] = a1 - sv if j + 1 < len(P.pieces) else 99.0
+        if s.terrain and TERRAIN_X0 - 1.0 < sx < TERRAIN_X1 + 1.0 and abs(sy - TERRAIN_Y) < 3.0:
+            m['straight'] = False                                          # bridge / ramp / tunnel spine
+        m['lit'] = 0.4 * math.cos(h) - 0.25 * math.sin(h)          # sun (0.4, -0.25, -0.85) on the readable face (normal -x of the sign, yaw = lane heading h)
+        m['ok'] = (m['straight'] and m['run_in'] >= SIGN_RUNIN_M and m['run_out'] >= SIGN_BEND_M and min(m['left other'], m['right other']) >= SIGN_TAPE_M
+                   and m['centre other'] >= SIGN_CENTRE_M and m['right own' if lat < 0 else 'left own'] >= SIGN_OWN_TAPE_M and sv - SPAWN_S >= OB_START_M and m['lit'] >= SIGN_LIT_MIN)
+        m['pos'] = (sx, sy)
+        return m
+
     def sign(s, what, sv, lat=None):
-        if lat is None:
-            lat = -1.25   # tried for STOP: 0.95 (planner dodged over the tape), 0.55 (in-lane, rover stuck); at 1.25 camera_node reads no STOP at all in sim (map 1, 2026-12-05: perception limit, not a map fault)
+        """Sign beside the lane: 1.25 m right of the centre line (the arena's sides: the speed sign right, the STOP sign head-on / left); on the LEFT
+        when the right side is an island between legs. Snaps up to 60 m along the lane to the nearest spot that satisfies sign_metrics (straight, >= 3 m
+        from both bends, outside the course); sign_metrics / --check report any sign that still fails."""
+        sides = (lat,) if lat is not None else (-1.25, 1.25)
+        want, pick = sv, None
+        def free(c):                                             # clear of the other features along the lane
+            return (all(abs(c - o['s']) >= SIGN_FEATURE_M for o in s.statics) and all(abs(c - b['s']) >= SIGN_FEATURE_M for b in s.bays) and all(abs(c - m['s']) >= 3.0 for m in s.movers)
+                    and all(abs(c - g['s']) >= 6.0 for g in s.signs) and (s.signal is None or abs(c - s.signal['s']) >= SIGN_FEATURE_M))
+        for k in range(0, 241):
+            for c in ((want,) if k == 0 else (want + 0.25 * k, want - 0.25 * k)):
+                for la in sides:
+                    if free(c) and s.sign_metrics(c, la)['ok']:
+                        pick = (c, la)
+                        break
+                if pick:
+                    break
+            if pick:
+                break
+        sv, lat = pick or (want, sides[0])
         x, y, h, hw = s.P.pose(sv)
-        s.signs.append(dict(what=what, x=x - lat * math.sin(h), y=y + lat * math.cos(h), yaw=h, s=sv, hw=hw))
+        s.signs.append(dict(what=what, x=x - lat * math.sin(h), y=y + lat * math.cos(h), yaw=h, s=sv, hw=hw, wanted=want, lat=lat))
 
     def set_signal(s, sv, target, lat=-1.1):
         x, y, h, hw = s.P.pose(sv)
@@ -330,7 +389,17 @@ class Bench:
             err('fewer than 2 bays')
         # signs / signal on straights
         for sg in s.signs:
-            line(f'  sign {sg["what"]} at ({sg["x"]:.2f},{sg["y"]:.2f}) heading {math.degrees(sg["yaw"]):.0f} deg, right of the centre line')
+            m = s.sign_metrics(sg['s'], sg['lat'])
+            line(f'  sign {sg["what"]} at ({sg["x"]:.2f},{sg["y"]:.2f}) heading {math.degrees(sg["yaw"]):.0f} deg, {"right" if sg["lat"] < 0 else "LEFT"} of the centre line, s {sg["s"]:.1f} (wanted {sg.get("wanted", sg["s"]):.1f}): straight run-in {m["run_in"]:.1f} (>= {SIGN_RUNIN_M}) / run-out {m["run_out"]:.1f} m (>= {SIGN_BEND_M}), '
+                 f'own tape {m["right own" if sg["lat"] < 0 else "left own"]:.2f} m (>= {SIGN_OWN_TAPE_M}), sun on face {m["lit"]:.2f} (>= {SIGN_LIT_MIN}), other legs: tape {min(m["left other"], m["right other"]):.2f} m (>= {SIGN_TAPE_M}), centre line {m["centre other"]:.2f} m (>= {SIGN_CENTRE_M}) ' + ('ok' if m['ok'] else 'FAIL'))
+            for what_, items, gap in (('obstacle', s.statics, SIGN_FEATURE_M), ('bay', s.bays, SIGN_FEATURE_M), ('mover', s.movers, 3.0)):
+                for o in items:
+                    if abs(sg['s'] - o['s']) < gap:
+                        err(f'sign {sg["what"]} at s {sg["s"]:.1f} only {abs(sg["s"] - o["s"]):.1f} m along the lane from a {what_} (>= {gap})')
+            if s.signal and abs(sg['s'] - s.signal['s']) < SIGN_FEATURE_M:
+                err(f'sign {sg["what"]} at s {sg["s"]:.1f} only {abs(sg["s"] - s.signal["s"]):.1f} m from the signal')
+            if not m['ok']:
+                err(f'sign {sg["what"]} at s {sg["s"]:.1f}: needs a straight section >= {SIGN_BEND_M} m from both bends, outside the course (no island between legs: other legs >= {SIGN_CENTRE_M} m, tape >= {SIGN_TAPE_M} m), >= {SIGN_OWN_TAPE_M} m from its own tape')
         if s.signal:
             line(f'  signal at ({s.signal["x"]:.2f},{s.signal["y"]:.2f}) facing -X, lane heading +x; lamp offset aims at {s.lamp_target}')
         line(f'  waypoints {len(s.wps)}; features: statics {len(s.statics)}, movers {len(s.movers)}, bays {len(s.bays)}, signs {len(s.signs)}')
@@ -338,10 +407,13 @@ class Bench:
 
     # ------------------------------------------------------------------ world
     def lamp_offset(s):
-        sv = s.signal['s']
-        t_arr = (sv + 0.0) / 0.26                           # rough: mean 0.26 m/s incl. bends, stops and the sign pauses
-        tgt = dict(red=5.0, green=20.0, amber=31.5)[s.lamp_target]
-        return round((tgt - t_arr) % 33.0, 1)
+        """Seconds into the lamp cycle (red 10 s, green 20 s, amber 3 s) at which the cycle starts once the rover is lamp_near() from the signal."""
+        return dict(red=0.0, green=0.0, amber=30.0)[s.lamp_target]   # a 'green' map: RED then GREEN (s2b), so it starts red too
+
+    def lamp_near(s):
+        """Rover-to-signal distance (m) that starts the lamp cycle (s9_mission S9_LAMP_NEAR). The state machine acts on a lamp inside 3.0 m; RED
+        (10 s) starts 4.5 m out so the rover reads it for a few seconds before it holds; AMBER (3 s) starts 2.8 m out so it is read inside 3.0 m."""
+        return dict(red=4.5, green=4.5, amber=2.8)[s.lamp_target]
 
     def world_text(s):
         a = open(V.ARENA).read()
@@ -495,10 +567,10 @@ def map1():
     P.S(5.0, 0.88)
     m = P.marks
     B.obst('cone', m['cone'] - 2.5, 'R', 1.0)
-    B.sign('30', 4.5)
+    B.sign('30', 39.0)   # was s 4.5: lit straights only (SIGN_LIT_MIN): inside the first S-bend (no 3 m straight)
     B.set_signal(m['sig'] + 3.5, 'red')
     B.bay(m['south'] + 4.5)
-    B.sign('stop', m['west'] + 2.0)
+    B.sign('stop', 32.5)   # was west+2.0 (west-heading leg: face away from the sun): at the bend exit the sign was in view for 1 s (poc_bench 2026-12-05); needs a straight run-in
     B.obst('barrel', m['west'] + 4.0, 'L', 1.0)
     B.bay(m['west'] + 9.0)
     return B
@@ -523,7 +595,7 @@ def map2():
     P.S(4.0, 0.70)
     m = P.marks
     B.obst('cone', m['south0'] - 1.0, 'L', 1.0)
-    B.sign('20', m['bayN'] + 0.5)
+    B.sign('20', 90.0)
     B.bay(m['bayN'] + 3.6)
     B.set_signal(m['sig'] + 1.5, 'amber')
     B.mover(m['sig'] + 4.5)
@@ -549,12 +621,12 @@ def map3():
     P.mark('bayS')
     P.S(7.5, 0.88)
     m = P.marks
-    B.sign('30', m['obs'] + 0.3)
+    B.sign('30', 32.6)
     B.set_signal(m['obs'] + 1.8, 'green')
     B.obst('box', m['obs'] + 4.0, 'L', 1.0)
     B.obst('barrel', m['obs'] + 7.0, 'R', 1.0)
     B.obst('cone', m['obs'] + 10.0, 'L', 1.0)
-    B.sign('stop', m['obs'] + 12.0)
+    B.sign('stop', 79.5)
     B.bay(m['west'] + 3.5)
     B.mover(m['west'] + 9.0)
     B.bay(m['bayS'] + 3.6)
@@ -582,9 +654,9 @@ def map4():
     B.obst('barrel', m['south0'] - 1.0, 'R', 1.0)
     B.set_signal(m['sig'] + 0.8, 'red')
     B.bay(m['bayE'] + 3.5)
-    B.sign('50', m['obs'] + 0.5)
+    B.sign('50', 11.5)
     B.obst('box', m['obs'] + 3.0, 'R', 1.0)
-    B.sign('stop', m['bayN'] + 1.2)
+    B.sign('stop', 59.8)   # was bayN+1.2: right after the bend, no straight run-in (poc_bench 2026-12-05)
     B.bay(m['bayN'] + 4.0)
     B.mover(m['bayN'] + 8.3)
     return B
@@ -616,9 +688,9 @@ def map5():
     B.obst('box', m['chic'] + 2.5, 'L', 0.95)
     B.obst('barrel', m['chic'] + 5.5, 'R', 0.95)
     B.obst('cone', m['chic'] + 8.5, 'L', 0.95)
-    B.sign('stop', m['chic'] + 11.5)
+    B.sign('stop', 85.0)
     B.mover(m['mvA'] + 2.0)
-    B.sign('30', m['mvA'] + 3.5)
+    B.sign('30', 48.4)
     B.bay(m['mvA'] + 8.5)
     B.bay(m['bayS'] + 3.6)
     return B
@@ -648,9 +720,9 @@ def map6():
     B.obst('cone', m['bayE'] + 8.5, 'L', 0.95)
     B.obst('box', m['bayE'] + 11.5, 'R', 0.95)
     B.obst('cone', m['bayE'] + 14.5, 'L', 0.95)
-    B.sign('stop', m['bayE'] + 16.5)
+    B.sign('stop', 59.3)
     B.mover(m['mvA'] + 2.0)
-    B.sign('50', m['mvA'] + 3.5)
+    B.sign('50', 11.0)
     B.bay(m['mvA'] + 8.5)
     B.mover(m['bayN'] + 5.8)
     B.bay(m['bayN'] + 3.6)

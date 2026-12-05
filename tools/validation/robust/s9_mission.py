@@ -188,6 +188,18 @@ class LampCycler:
         while not self.stop_ev.is_set() and self.node.sim_now() <= 0.0:   # wait for /clock
             self.ex.spin_once(timeout_sec=0.05)
         self.t0 = self.node.sim_now()
+        # S9_LAMP_NEAR (m, with IGVC_SIGNAL_XY): hold the lamp GREEN until the rover is that close to the signal, then start the cycle at S9_LAMP_OFFSET.
+        # A time offset cannot aim a phase at the rover: amber slows it and bends / pauses move its arrival by tens of seconds (poc_bench 2026-12-05:
+        # RED came on 6 m out, the rover reached the 3.0 m action range only after it had turned green).
+        near, sxy = os.environ.get('S9_LAMP_NEAR'), os.environ.get('IGVC_SIGNAL_XY')
+        if near and sxy:
+            sx, sy = (float(v) for v in sxy.split(','))
+            self.sig.set_state('green')
+            while not self.stop_ev.is_set():
+                r = self.node.rover()
+                if r is not None and math.hypot(r[0] - sx, r[1] - sy) <= float(near):
+                    break
+                self.ex.spin_once(timeout_sec=0.05)
         # S9_LAMP_OFFSET (s): start the cycle this far into it, so the rover meets the lamp in another phase (s9_envs.py)
         off = float(os.environ.get('S9_LAMP_OFFSET', '0')) % sum(d for _, d in LAMP_PHASES)
         first = True

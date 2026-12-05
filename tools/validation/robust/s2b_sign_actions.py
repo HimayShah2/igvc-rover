@@ -288,10 +288,12 @@ def main() -> int:
 
         # 1. STOP sign (24.0, 1.5): stop within 1.5 m before sign, hold >= 2.5 s, resume past sign
         sm.set_state("green")
-        rc.teleport(20.5, 1.5, 0.0)
+        stop_lat = float(os.environ.get("S2B_STOP_LAT", "0"))   # m the rover starts LEFT of the sign line (sign then stands that far to its right; default 0 = head-on, as before)
+        from_east = os.environ.get("S2B_STOP_FROM_EAST") == "1"   # diagnostic: approach the sign from +x (its face turned away from the sun), reads only
+        rc.teleport(27.5 if from_east else 20.5, 1.5 + stop_lat, math.pi if from_east else 0.0)
         rc.wait_sim(1.2)
         diag = _StopDiag(rc, sim.log_dir)
-        fsm = _start_fsm(sim, rc, [[26.0, 2.5, "Past STOP"]])
+        fsm = _start_fsm(sim, rc, [[22.0 if from_east else 26.0, 2.5 + stop_lat, "Past STOP"]])
         samples = _sample_gt(rc, 30.0)
         _stop_proc(fsm)
         diag_txt = diag.close(sign_x=24.0)
@@ -311,6 +313,8 @@ def main() -> int:
             diag=diag_txt,
         ))
         print(f"  [{status}] stop_sign: {results[-1]['measured']}", flush=True)
+        if os.environ.get("S2B_ONLY_STOP") == "1":
+            return 0 if ok else 1
 
         # 2. Traffic signal RED -> GREEN
         sm.set_state("red")
