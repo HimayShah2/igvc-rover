@@ -18,6 +18,7 @@ from igvc_planning.grasp_plan import (PayloadTrack, PoseHistory, range_sigma_m, 
                                       build_stages, ReachRunner, payload_gone, STOW, HOLDING_AREA, PickLedger, wait_for_more, more_search_command, YawRate,
                                       choose_approach, PEDESTAL_R, lidar_to_world, ObstacleMemory)
 from igvc_perception.arm_view import payload_visibility
+from igvc_planning.qr_route import parse_route, route_applies
 from igvc_planning.grasp_plan import geo, ARM_BASE_X, ARM_DOF, WRIST_FIXED   # robot_geometry.yaml loader (falls back to the default without igvc_description)
 
 
@@ -249,6 +250,8 @@ class TaskStateMachineNode(Node):
         self.declare_parameter('head_on_timeout_s', 8.0)
         self.declare_parameter('pass_through_lateral_m', 0.8)   # pass-through acceptance of a corner waypoint: max distance from the leg line
         self.declare_parameter('pass_through_radius_m', 1.2)    # ... and max distance to the waypoint
+        self.declare_parameter('qr_route_radius_m', 8.0)   # a route QR is used only within this distance of the Decision Zone Entry
+        self.decision_zone_no = 1                # 1-based number of the decision zone ahead (QR 'zone' field); the course has one or two
 
         # Grasp state machine sub-counter
         self.grasp_substep = 0
@@ -621,17 +624,25 @@ class TaskStateMachineNode(Node):
         tag = msg.tag_id.strip().upper()
         dist_m = float(msg.x)
 
-        # Handle Decision Zone Route Selection (PoC Task 4 & Finale Task 4)
+        # Handle Decision Zone Route Selection (PoC Task 4 & Finale Task 4). QR codes select the route only (no pose correction).
+        # qr_route reads a plain tag (LEFT / RIGHT / 1 / 2 / BRANCH_A / BRANCH_B) or multi-field text (key=value or JSON:
+        # route=..., zone=...). ARROW_LEFT / ARROW_RIGHT are traffic signs, never route tags. NOT TESTED with multi-field boards.
         tokens = set(re.split(r'[^A-Z0-9]+', tag))
-        is_arrow = 'ARROW' in tokens             # ARROW_LEFT / ARROW_RIGHT are traffic signs, never decision-zone branch tags
-        is_left = (not is_arrow) and (tag == '1' or 'LEFT' in tokens or 'BRANCH_A' in tag)
-        is_right = (not is_arrow) and (tag == '2' or 'RIGHT' in tokens or 'BRANCH_B' in tag)
-        if not self.decision_made and (is_left != is_right):
-            if self.state == CompetitionState.DECISION_ZONE:
-                self._apply_decision_branch('LEFT' if is_left else 'RIGHT', tag)
-                return
-            self.pending_decision_branch = ('LEFT' if is_left else 'RIGHT', tag)
+        is_arrow = 'ARROW' in tokens
+        route = parse_route(msg.tag_id)
+        if not self.decision_made and route_applies(route, self.decision_zone_no) and not self._near_decision_zone():
+            self.get_logger().info(f'QR route "{msg.tag_id.strip()}" ignored: not near the decision zone', throttle_duration_sec=5.0)
             return
+        if not self.decision_made and route_applies(route, self.decision_zone_no):
+            extra = f' extra={route.extra}' if route.extra else ''
+            self.get_logger().info(f'QR route: "{msg.tag_id.strip()}" -> {route.side} (zone {route.zone}){extra}')
+            if self.state == CompetitionState.DECISION_ZONE:
+                self._apply_decision_branch(route.side, tag)
+                return
+            self.pending_decision_branch = (route.side, tag)
+            return
+        if route.side is not None and route.zone is not None and route.zone != self.decision_zone_no:
+            return                               # a route board for another decision zone: not a traffic sign either
 
         if self.state == CompetitionState.DECISION_ZONE and not self.decision_made:
             self.get_logger().warn(f'Decision Zone: ignoring unrecognized/ambiguous tag "{tag}"')
@@ -742,6 +753,17 @@ class TaskStateMachineNode(Node):
                 self.publish_waypoint()
                 self.get_logger().info(f'Traffic Compliance: {tag} -> injected {label} ({tx:.2f}, {ty:.2f})')
             return
+
+    def _near_decision_zone(self) -> bool:
+        """True in DECISION_ZONE, or when the rover is within qr_route_radius_m of the Decision Zone Entry waypoint (a LEFT / RIGHT
+        word seen elsewhere on the course must not choose the route; my audit finding 5, 2026-12-03)."""
+        if self.state == CompetitionState.DECISION_ZONE:
+            return True
+        dz = next(((w[0], w[1]) for w in self.waypoints if 'Decision Zone Entry' in str(w[2])), None)
+        if dz is None or self.current_pose is None:
+            return True                          # no decision waypoint in this route: keep the old behaviour
+        p = self.current_pose.pose.position
+        return math.hypot(dz[0] - p.x, dz[1] - p.y) <= float(self.get_parameter('qr_route_radius_m').value)
 
     def _apply_decision_branch(self, side: str, tag: str):
         self.get_logger().info(f'Decision Zone Tag Scanned: "{tag}" -> Selecting {side} branch route.')

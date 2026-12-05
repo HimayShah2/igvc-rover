@@ -36,7 +36,7 @@ class CheckpointCorrectionNode(Node):
     """
     LiDAR landmark position fix (scan_match.py): publishes /checkpoint_correction (x, y only; heading stays the IMU yaw).
     QR codes are NOT used for pose correction (2026-12-03): the course has at most one or two QR boards, and they only
-    select the route (task_state_machine_node.qr_cb).
+    select the route (task_state_machine_node, igvc_planning/qr_route.py).
     """
 
     def __init__(self):
