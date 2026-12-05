@@ -34,6 +34,11 @@ class TrafficSignalStateMachine:
     def __init__(self, world: str = "igvc_arena", env: Optional[dict] = None):
         self.world = world
         self.env = env if env is not None else os.environ.copy()
+        # IGVC_SIGNAL_XY="x,y": the signal stands there instead of at (25.5, 3.0) (PoC benchmark maps); it still faces -X.
+        self.dx, self.dy = 0.0, 0.0
+        if self.env.get("IGVC_SIGNAL_XY"):
+            sx, sy = (float(v) for v in self.env["IGVC_SIGNAL_XY"].split(","))
+            self.dx, self.dy = sx - 25.5, sy - 3.0
         self.state: str = "red"
 
     def _set_model_pose(self, model_name: str, x: float, y: float, z: float) -> bool:
@@ -72,8 +77,8 @@ class TrafficSignalStateMachine:
 
         all_ok = True
         for name, (model_name, active_x, y, z) in SIGNAL_MODELS.items():
-            target_x = active_x if name == norm else HIDDEN_X
-            if not self._set_model_pose(model_name, target_x, y, z):
+            target_x = (active_x if name == norm else HIDDEN_X) + self.dx
+            if not self._set_model_pose(model_name, target_x, y + self.dy, z):
                 all_ok = False
         self.state = norm
         return all_ok
