@@ -38,11 +38,7 @@ Select an Interactive Tuning Tool:
       - Reachability envelope / singular boundary check
       - Save calibrated payload pickup target
 
-  [4] Artificial Potential Field (APF) Motion Planner Tuner
-      - Live attractive (k_att) & repulsive (k_rep) potential tuning
-      - Influence radius (d0) and max linear/angular speeds
-      - Nearest obstacle distance telemetry & escape kick test
-      - Save parameters directly to rover_params.yaml
+  [4] (removed 2026-12-06: the APF planner is retired; the old tuner is in archive/2026-12-06/tools/tuning/)
 
   [5] Quick Live System Sensor & Rate Health Check
       - Verify /scan (10 Hz), /imu/data (100 Hz), /pose (50 Hz)
@@ -67,8 +63,7 @@ def main():
             target = os.path.join(SCRIPT_DIR, 'interactive_arm_ik_tuner.py')
             subprocess.run([sys.executable, target])
         elif choice == '4':
-            target = os.path.join(SCRIPT_DIR, 'interactive_apf_tuner.py')
-            subprocess.run([sys.executable, target])
+            input('\nThe APF tuner was archived: APF is retired (rollout planner). Press Enter.')
         elif choice == '5':
             print("\nRunning quick topic rate verification...")
             subprocess.run(['ros2', 'topic', 'hz', '/imu/data', '--window', '20'])

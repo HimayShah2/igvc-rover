@@ -30,6 +30,19 @@ Evidence: a grep of the whole repo (not `archive/`, `install/`, `build/`, `log/`
 | `tools/validation/verify_simulation_e2e.py` | only referenced by the archived function audit | old tools |
 | `tools/validation/robust/s1_fused.py` | no reference | old tools |
 | `tools/validation/robust/stop_lag.py` | no reference | old tools |
+| `docs/HANDOVER.md` | 2026-11-28 status; superseded by `docs/DECISIONS.md` and the memory notes | old docs |
+| `docs/PLAN_NEXT_PHASE.md` | 2026-11 phase plan, finished or replaced by the roadmap | old docs |
+| `docs/UPDATES.md` | 2026-11-26 re-baseline log | old docs |
+| `docs/COMPETITION_COVERAGE.md` | status dated 2026-11-28 | old docs |
+| `docs/SPEC_CONFLICTS.md` | reconciliation of the original report; hardware now in `CLAUDE.md` section 1 | old docs |
+| `docs/COMPLETE_SYSTEM_GUIDE.md` | original-report guide (STM32/ESP32 era); only advertised the old scripts below | old docs |
+| `docs/HARDWARE_COST_SPECS_AND_PCB_DESIGN.md` | ESP32-era cost and PCB design; only cited by `SPEC_CONFLICTS.md` | old docs |
+| `docs/hardware_procurement_guide.md` | old procurement guide; `docs/BOM_FINAL.md` now points to the archive path | old docs |
+| `tools/validation/stage_01_basic_movement.py`, `stage_02_advance_movement.py`, `stage_03_localisation.py`, `stage_04_vision.py` | original-report scripts; no import, test or harness uses them | old tools |
+| `tools/validation/verify_grand_finale_suite.py`, `verify_physics_electrical.py`, `verify_poc_round_suite.py`, `verify_vision_stress_suite.py` | original-report scripts; no import, test or harness uses them | old tools |
+| `tools/tuning/interactive_apf_tuner.py` | APF planner is retired; `tuner_menu.py` entry 4 now says so | old tools |
+| `tools/validation/robust/probe_drive.py`, `s2_capture.py` | one-off probe and capture scripts; no import | old tools |
+| `.gemini/rules` | Antigravity rules: old `/home/mouse` paths, ESP32 facts; nothing reads it | tool leftover |
 
 ## Restore
 
@@ -39,17 +52,13 @@ git mv archive/2026-12-06/<path> <path>
 git mv archive/2026-12-06/subsystems subsystems
 ```
 
-## Unsure, not moved
+## Kept, and why
 
-- `docs/HANDOVER.md`, `docs/PLAN_NEXT_PHASE.md`, `docs/UPDATES.md`, `docs/COMPETITION_COVERAGE.md`, `docs/SPEC_CONFLICTS.md`: stale (2026-11-28 and older) but linked from `README.md`, `DECISIONS.md`, code comments or docstrings.
-- `docs/COMPLETE_SYSTEM_GUIDE.md`: cited in `arm_manipulator_node.py` and `UPDATES.md`. It is the only doc that names the old `tools/validation/stage_0*.py`, `verify_grand_finale_suite.py`, `verify_physics_electrical.py`, `verify_poc_round_suite.py`, `verify_vision_stress_suite.py`; those scripts stay for the same reason.
-- `docs/HARDWARE_COST_SPECS_AND_PCB_DESIGN.md`: ESP32-era, but cited by name in `docs/SPEC_CONFLICTS.md`.
-- `docs/hardware_procurement_guide.md`: cited by `docs/BOM_FINAL.md`.
 - `docs/camera_recommendations.md`: cited by `.agents/` (not touched).
-- `tools/gen_textures.py`: no reference, but it generates the textures in `src/igvc_simulation/textures/`.
-- `tools/launch_gcs.sh`: no reference; not checked against current nodes.
-- `tools/run_gazebo_gui.sh`, `tools/simulation/interactive_mission_controller.py`: in `tools/README.md` / `docs/VISUAL_SIMULATION_GUIDE.md`.
-- `tools/tuning/interactive_apf_tuner.py`: APF is retired, but `tools/tuning/tuner_menu.py` (listed in `README.md`) lists it.
-- `tools/validation/robust/probe_drive.py`, `s13_lidar_fix.py`, `s14_curve_dynamic.py`, `s2_capture.py`: referenced only by the robust README or one other script.
-- `.gemini/rules`, `.hallmark/log.json`, `requirements.txt`: owner or other-tool files, not checked.
-- `src/`: every file has a live reference (launch, `setup.py`, test or world); nothing moved.
+- `tools/gen_textures.py`: makes the textures in `src/igvc_simulation/textures/`.
+- `tools/launch_gcs.sh`: `igvc_bringup dashboard_node` still exists (`setup.py`); it works.
+- `tools/run_gazebo_gui.sh`, `tools/simulation/interactive_mission_controller.py`: use `simulation.launch.py`, `visual_simulation.launch.py`, `/arm/execute_pickup` (all exist); named in `tools/README.md` and `docs/VISUAL_SIMULATION_GUIDE.md`.
+- `tools/validation/robust/s13_lidar_fix.py`, `s14_curve_dynamic.py`: current suites (LiDAR landmark fix, curved dynamic obstacles), not one-off.
+- `.hallmark/log.json`: the default log of the `.agents/skills/hallmark` skill (not touched).
+- `requirements.txt`: needed.
+- `src/`: every file has a live reference; nothing moved.

@@ -15,7 +15,7 @@ Camera protection (a bad camera can never take over):
   - samples are used only while the model is steady (no start / stop / speed change around the sample) and the IMU pitch
     is level (camera plane assumption), and the motor gain k is learned only from deviations below k_learn_band.
   The gate cannot tell a biased camera from a true change of the motor gain smaller than gate_rel (no other speed sensor);
-  that part is caught only by the floor calibration (docs/PLAN_NEXT_PHASE.md section 5).
+  that part is caught only by the floor calibration (archive/2026-12-06/docs/PLAN_NEXT_PHASE.md section 5).
 Stand-still (zero-velocity update): commanded ~0 and |gyro| < still_gyro (0.1 rad/s: a turn that was just stopped
 still settles at 0.05-0.1 rad/s for a few tenths of a second) for `still_s` forces v = 0.
 Slope: horizontal distance = ground distance * cos(pitch), applied by the caller.

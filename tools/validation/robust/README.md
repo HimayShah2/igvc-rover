@@ -13,7 +13,6 @@ it tracks (`IGVC_ROBUST_TAG`), tears the simulator down on `SIGINT`/`SIGTERM`, a
 | :--- | :--- | :---: | :--- |
 | [harness.py](file:///home/himayspc/igvc-rover-master/tools/validation/robust/harness.py) | `Sim` lifecycle, PID-tagged teardown, and Gazebo `GroundTruth` (`Pose_V` + `link_world()`). | — | — |
 | [common.py](file:///home/himayspc/igvc-rover-master/tools/validation/robust/common.py) | `Rc` ROS client, `load_obstacles(igvc_arena.sdf)`, 2D convex `clearance()`, `teleport()`, `drive_to()`. | — | — |
-| [probe_drive.py](file:///home/himayspc/igvc-rover-master/tools/validation/robust/probe_drive.py) | Raw physics probe: straight tracking and in-place spin scrub (`w = 0.5, 1.0, 1.5 rad/s`). | Off | — |
 | [s0_conformance.py](file:///home/himayspc/igvc-rover-master/tools/validation/robust/s0_conformance.py) | URDF static conformance (`--static-only`) + live LiDAR, camera frustum, stow, speed & turn checks. | Off | `s0_conformance.json` |
 | [s1_navigation.py](file:///home/himayspc/igvc-rover-master/tools/validation/robust/s1_navigation.py) | 12-case autonomous navigation suite (straight/offset/reversed, left turn, cones+barrels, bridge, ramp, tunnel, rough/slick, parking). | On | `s1_navigation.json` |
 | [s1b_lane.py](file:///home/himayspc/igvc-rover-master/tools/validation/robust/s1b_lane.py) | Camera lane-keeping (`lane_estimator` + `/lane_offset`) across color/contrast world variants with nominal & biased waypoints. | On | `s1b_lane.json` |

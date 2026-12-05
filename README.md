@@ -1,6 +1,6 @@
 # GUJCOST Robofest 6.0: IGVC Autonomous Rover
 
-> **Picking this up? Start with [docs/HANDOVER.md](docs/HANDOVER.md)** (current status of every stage, how to run the tests, known problems, next steps), **[docs/COMPETITION_COVERAGE.md](docs/COMPETITION_COVERAGE.md)** (honest status per competition task: done, left, how to continue, hardware bring-up order) and **[docs/DECISIONS.md](docs/DECISIONS.md)** (why the design is what it is, and how this team works).
+> **Picking this up? Start with [docs/DECISIONS.md](docs/DECISIONS.md)** (why the design is what it is, and how this team works). The old status docs ([HANDOVER](archive/2026-12-06/docs/HANDOVER.md), [COMPETITION_COVERAGE](archive/2026-12-06/docs/COMPETITION_COVERAGE.md), [PLAN_NEXT_PHASE](archive/2026-12-06/docs/PLAN_NEXT_PHASE.md)) are archived, last updated 2026-11-28.
 >
 > **Status (2026-11-28, headless Gazebo only, NOT run on the real rover):** S1 navigation 12/12, S2 camera 23/23, S2c decision zone 7/7, S4b vision grasp 4/4, S5 parking 6/6, S12 grasp from driving 6/6, S9 full mission 2/2 (510 s and 517 s of 539 s). S3 moving obstacles 8/10, S4 arm 5/7, S7 boundary 2/3, S10 ramp sweep 5/10 (ramps up to 35 deg pass), S11 cone in lane 1/3. S2b sign actions 9/9 in 4 of 4 runs (2026-11-28, 752c319-beaffec) after two fixes: S2b stows the arm at the mission pose (the old side stow swung the red arm through the camera view and read as a near stop sign), and a GREEN light no longer ends a stop sign hold. S8 endurance has no result yet.
 
@@ -10,7 +10,7 @@ This repository holds the ROS 2 stack, the microcontroller firmware, the Gazebo 
 
 ## 1. Hardware (what is really on the rover)
 
-The source of truth is section 1 of [CLAUDE.md](CLAUDE.md) (= [AGENTS.md](AGENTS.md)) and [docs/SPEC_CONFLICTS.md](docs/SPEC_CONFLICTS.md). The original report specified other parts (Jetson, STM32, two ESP32s); those are NOT on the rover.
+The source of truth is section 1 of [CLAUDE.md](CLAUDE.md) (= [AGENTS.md](AGENTS.md)) and [archive/2026-12-06/docs/SPEC_CONFLICTS.md](archive/2026-12-06/docs/SPEC_CONFLICTS.md). The original report specified other parts (Jetson, STM32, two ESP32s); those are NOT on the rover.
 
 | Subsystem | Part on the rover | Notes |
 | :--- | :--- | :--- |
@@ -178,11 +178,11 @@ igvc-rover-master/
 │   └── (ESP32 firmware archived in archive/esp32/)
 ├── tools/
 │   ├── validation/         # validate_workspace.py, robust/ Gazebo suites (s0-s12, loc_drift, vo_probe, ...)
-│   ├── tuning/             # keyboard tuners (arm jogger, IK tuner; the PID and APF tuners are historical)
+│   ├── tuning/             # keyboard tuners (arm jogger, IK tuner)
 │   ├── 99-igvc-rover.rules # udev rules (/dev/ttyMEGA, /dev/rplidar)
 │   └── setup_udev_rules.sh
 ├── tests/                  # pytest unit tests
-└── docs/                   # HANDOVER, DECISIONS, UPDATES, SPEC_CONFLICTS, protocol, wiring, BOM
+└── docs/                   # DECISIONS, architecture, protocol, wiring, BOM, tuning guide
 ```
 
 ### Topics
@@ -268,11 +268,11 @@ Gazebo suites are in [tools/validation/robust](tools/validation/robust/README.md
 flock /tmp/gz.lock python3 tools/validation/robust/s1_navigation.py
 ```
 
-The older `tools/validation/stage_*.py` and `verify_*_suite.py` scripts are from the original report and are not the acceptance tests.
+The older `stage_*.py` and `verify_*_suite.py` scripts from the original report are archived in `archive/2026-12-06/tools/validation/`.
 
 ### 9.1 Tuning and dashboard
 
-`python3 tools/tuning/tuner_menu.py` opens the keyboard tuners. The arm jogger and the IK tuner apply; the motor PID tuner and the APF tuner do not (the drive is open loop and APF is retired). `ros2 run igvc_bringup dashboard_node` serves a web console on port 8080; its PID and APF tabs are historical too.
+`python3 tools/tuning/tuner_menu.py` opens the keyboard tuners. The menu lists the arm jogger and the IK tuner (the motor PID tuner is removed: no wheel encoders; the APF tuner is archived: APF is retired). `ros2 run igvc_bringup dashboard_node` serves a web console on port 8080; its PID and APF tabs are historical too.
 
 ---
 
