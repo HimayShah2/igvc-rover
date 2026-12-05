@@ -21,6 +21,19 @@ from igvc_perception.arm_view import payload_visibility
 from igvc_planning.grasp_plan import geo, ARM_BASE_X, ARM_DOF, WRIST_FIXED   # robot_geometry.yaml loader (falls back to the default without igvc_description)
 
 
+def crossed_waypoint(prev_xy, wp_xy, rover_xy, lateral_max, radius):
+    """True when the rover is past the line through the waypoint perpendicular to the leg (prev -> waypoint),
+    within lateral_max of the leg line and within radius of the waypoint. A zero-length leg gives False."""
+    lx, ly = wp_xy[0] - prev_xy[0], wp_xy[1] - prev_xy[1]
+    n = math.hypot(lx, ly)
+    if n < 1e-6:
+        return False
+    dx, dy = rover_xy[0] - wp_xy[0], rover_xy[1] - wp_xy[1]
+    along = (dx * lx + dy * ly) / n
+    lateral = abs(dx * ly - dy * lx) / n
+    return along > 0.0 and lateral <= lateral_max and math.hypot(dx, dy) <= radius
+
+
 def grasp_location_ok(rover_xy, station_xy, station_radius_m, z_arm, base_z, height_m, arm_base_z, z_tol_m):
     """Gate 4: the target must sit where the payload is expected. The rover must be within station_radius_m of the payload
     station waypoint, and the target z (arm_base_link frame) within z_tol_m of the expected centre height
@@ -148,6 +161,7 @@ class TaskStateMachineNode(Node):
                 (12.5, 3.2, "CP2: Carpet Turn End / Two-Tape Entry"),
                 (15.5, 3.2, "CP2b: Two-Tape Straight End / Right Turn"),
                 (17.0, 1.7, "Loop A: right U-turn east apex"),
+                (16.56, 0.64, "Loop A-B: right U-turn second half (on the lane arc, R 1.5 about (15.5, 1.7))"),   # S9 run 14: the straight chord A->B cut the inner tape: 6 s stall, escape, rover reached B facing south into crate_1
                 (15.5, 0.2, "Loop B: right U-turn exit, heading west"),
                 (13.4, 0.2, "Loop C: west end of the straight, before the left U-turn"),
                 (12.05, -1.15, "Loop D: left U-turn west apex"),
@@ -185,16 +199,20 @@ class TaskStateMachineNode(Node):
             ]
 
         # Alternative decision branches (Section 4.5). Both follow the tape of tools/sim/gen_course_tape.py (legs L5_left / L5_right) and join the
-        # southbound lane at (38.0, 1.6). Only the first waypoint of each branch has 'Branch' in its name: that name gets the 1.0 m tolerance and
-        # the passed_x rule, the rest use the normal 0.35 m tolerance so the rover stays between the tapes.
+        # southbound lane at (38.0, 1.6). Only the first waypoint of each branch has 'Branch' in its name (the tools look for it); it is a normal 0.35 m
+        # waypoint since 2026-12-04 (no passed_x), the rest use the normal 0.35 m tolerance so the rover stays between the tapes.
+        # The first waypoint is the MIDDLE of the branch S-curve (two equal arcs, so the midpoint of its ends): with only the S-curve end as the
+        # target, the straight line from the decision zone ran into the decision signpost at (28.0, 4.1) (S9 2026-12-04, stuck 300 s).
         self.branch_left_waypoints = [
-            (28.4, 5.8, "Branch Left A Entry"),
+            (27.2, 4.95, "Branch Left A Entry"),
+            (28.4, 5.8, "Left Route S-curve end"),
             (33.5, 5.8, "Left Route A: straight before the turn south"),
             (37.0, 4.4, "Left Route B: quarter turn south"),
             (38.0, 1.6, "Rejoin Course"),
         ]
         self.branch_right_waypoints = [
-            (28.0, 2.1, "Branch Right B Entry"),
+            (27.0, 3.1, "Branch Right B Entry"),
+            (28.0, 2.1, "Right Route S-curve end"),
             (33.5, 2.1, "Right Route A: straight along y=2.1"),
             (38.0, 1.6, "Rejoin Course"),
         ]
@@ -213,6 +231,8 @@ class TaskStateMachineNode(Node):
         self.pending_decision_branch = None
         self._near_t0 = None                     # first time inside a head-on waypoint's tolerance with the heading not reached yet
         self.declare_parameter('head_on_timeout_s', 8.0)
+        self.declare_parameter('pass_through_lateral_m', 0.8)   # pass-through acceptance of a corner waypoint: max distance from the leg line
+        self.declare_parameter('pass_through_radius_m', 1.2)    # ... and max distance to the waypoint
 
         # Grasp state machine sub-counter
         self.grasp_substep = 0
@@ -278,7 +298,9 @@ class TaskStateMachineNode(Node):
         self.declare_parameter('holding_phi', HOLDING_AREA['phi'])
         self.declare_parameter('holding_clear_m', HOLDING_AREA['clear_m'])
         # Pick ALL payloads: after one object the loop goes back to FIND until no new payload is confirmed for payload_more_wait_s
-        self.declare_parameter('payload_more_wait_s', 20.0)
+        # 8 s (was 20): the first lock needs ~1 s (5 stable frames); S9 run 9 stood 20 s here after the only payload (~12 s of the 676 s limit)
+        self.declare_parameter('payload_more_wait_s', 8.0)
+        self.declare_parameter('grasp_more_back_v', 0.12)       # m/s of the straight back-up before the wait for a next payload (was 0.08)
         self.declare_parameter('payload_max_count', 4)
         self.declare_parameter('payload_reject_radius_m', 0.10)   # a target this close (odom) to an object already tried is ignored
         # Approach side (S4b 2026-12-02): the empty pedestal of an object already picked stands 0.25..0.40 m beside the next one and blocks the
@@ -800,13 +822,21 @@ class TaskStateMachineNode(Node):
             dist = math.hypot(tx - rx, ty - ry)
 
             # Check waypoint arrival
-            tolerance = 1.0 if 'Branch' in desc else 0.35   # the bay's 0.08 m limit is enforced in the PARKING state
-            passed_x = ('Branch' in desc and rx >= tx)
+            # Branch entry = middle of the branch S-curve, ON the lane centre: a normal 0.35 m waypoint, no passed_x shortcut. Both the old
+            # 1.0 m / x-only rule and 0.5 m / x-within-1-m accepted it 0.55-0.6 m right of the lane, next to the decision signpost at
+            # (28.0, 4.1), and the next leg ran into the post (S9 runs 6 and 8, 2026-12-04).
+            tolerance = 0.35   # the bay's 0.08 m limit is enforced in the PARKING state
+            passed_x = False
             head_on = True
-            if 'Bridge Entry' in desc or 'Tunnel Entry' in desc or 'Payload Approach' in desc or 'Parking Approach' in desc or 'Decision Zone Entry' in desc:       # entered head-on (Decision Zone: face the -x-facing QR board on the signpost): turn on the spot to +x first (planner does it inside 0.30 m of the goal)
+            needs_heading = ('Bridge Entry' in desc or 'Tunnel Entry' in desc or 'Payload Approach' in desc or 'Parking Approach' in desc or 'Decision Zone Entry' in desc
+                             or 'Payload Station' in desc)   # S9 run 11: grasp entered at yaw -116 deg (still turning): payload out of the camera view
+            if needs_heading:       # entered head-on (Decision Zone: face the -x-facing QR board on the signpost): turn on the spot to +x first (planner does it inside 0.30 m of the goal)
                 tolerance = 0.30
                 want_yaw = self._approach_yaw(desc)
-                head_on = abs(math.atan2(math.sin(self._pose_yaw() - want_yaw), math.cos(self._pose_yaw() - want_yaw))) < 0.26
+                # Bridge Entry: the 1.2 m deck leaves the 0.733 m rover only +-0.23 m, so 15 deg is too loose (S9 2026-12-04: entered at
+                # -14 deg, right wheels off the deck). 0.12 rad: the planner stops its on-the-spot turn at 6 deg (0.105 rad).
+                yaw_tol = 0.12 if 'Bridge Entry' in desc else 0.26
+                head_on = abs(math.atan2(math.sin(self._pose_yaw() - want_yaw), math.cos(self._pose_yaw() - want_yaw))) < yaw_tol
                 # the planner may not be able to turn on the spot here (no room / lane edge): accept the waypoint after head_on_timeout_s
                 # inside the tolerance instead of waiting forever (audit A3, 2026-12-03)
                 if dist < tolerance and not head_on:
@@ -817,7 +847,23 @@ class TaskStateMachineNode(Node):
                         head_on = True
                 else:
                     self._near_t0 = None
-            if (dist < tolerance and head_on) or passed_x:
+            passed_through = False
+            if (not needs_heading and ('Branch' not in desc or 'Entry' in desc) and 'Payload Station' not in desc and 'Parking Bay' not in desc
+                    and 'Home' not in desc and self.current_waypoint_idx > 0
+                    and self.current_waypoint_idx < len(self.waypoints) - 1 and dist >= tolerance):
+                # pass-through corner (e.g. a tight U-turn apex): the pose estimate can be ahead of the truth, so the goal is behind the rover
+                # and the planner cannot turn back. Accept it once the rover is past the line across the leg, close to the leg and the waypoint.
+                px, py = self.waypoints[self.current_waypoint_idx - 1][:2]
+                gp = self.get_parameter
+                lat_max = float(gp('pass_through_lateral_m').value)
+                if 'Branch' in desc and 'Entry' in desc:
+                    lat_max = min(lat_max, 0.4)   # S9 run 11: 0.5 m past the branch entry, the pole ahead: tight (the other branch is ~1.9 m away)
+                if crossed_waypoint((px, py), (tx, ty), (rx, ry), lat_max, float(gp('pass_through_radius_m').value)):
+                    lx, ly = tx - px, ty - py
+                    along = ((rx - tx) * lx + (ry - ty) * ly) / math.hypot(lx, ly)
+                    self.get_logger().info(f'{desc}: accepted as passed: distance {dist:.2f} m, along-track overshoot {along:.2f} m.')
+                    passed_through = True
+            if (dist < tolerance and head_on) or passed_x or passed_through:
                 self.get_logger().info(f'Reached: {desc}')
                 if self._caps['sign'] > 0.0:     # a SPEED_LIMIT sign applies until the next checkpoint
                     self._set_cap('sign', 0.0)
@@ -1085,6 +1131,8 @@ class TaskStateMachineNode(Node):
             if self.vg_start is None and self.current_pose is not None:
                 self.vg_start = (self.current_pose.pose.position.x, self.current_pose.pose.position.y)
                 self.vg_phase = 'BACK'              # search order: stand, back up grasp_back_m (a payload closer than the detector's range), then creep forward
+                if self.ledger.count == 0 and abs(self._yaw_err_to(self._approach_yaw('Payload Station'))) > 0.2:
+                    self.vg_phase = 'TURN'          # S9 run 12: the planner could not turn to west at the station (tape): face the bay first
             settle = 10.0 * float(gp('payload_arm_settle_s').value)
             if self.vg_ticks <= settle or not (self._arm_at(STOW) or self.vg_ticks > 60):
                 self.cmd_pub.publish(Twist())      # settle dwell: arm stowed, camera ARMED and locking before anything moves
@@ -1116,7 +1164,7 @@ class TaskStateMachineNode(Node):
                 if self.vg_staged:                  # at the staging point (about 1 m from the object): stand and lock, backing up would leave the detection range
                     cmd_more, backed = Twist(), True
                 else:
-                    cmd_more, backed = more_search_command(self._fwd_dist(), float(gp('grasp_back_m').value))
+                    cmd_more, backed = more_search_command(self._fwd_dist(), float(gp('grasp_back_m').value), float(gp('grasp_more_back_v').value))
                 self.cmd_pub.publish(cmd_more)
                 if not backed:
                     self.vg_more_t0 = self.vg_ticks
@@ -1131,6 +1179,13 @@ class TaskStateMachineNode(Node):
                                    self.current_pose.pose.position.y - self.vg_start[1])
             cmd = Twist()
             fwd = self._fwd_dist()
+            if self.vg_phase == 'TURN':
+                err = self._yaw_err_to(self._approach_yaw('Payload Station'))
+                if abs(err) < 0.1 or self.vg_ticks > 300:
+                    self.vg_phase = 'BACK'
+                    self.vg_ticks = int(settle) + 1  # the 5 s stand of the BACK phase starts now (a lock while turning returns above)
+                else:
+                    cmd.angular.z = math.copysign(min(0.4, max(0.15, abs(err))), err)
             if self.vg_phase == 'BACK' and self.vg_ticks > 50:      # stand 5 s first: the lock needs 5 stable frames
                 if fwd > -float(gp('grasp_back_m').value):
                     cmd.linear.x = -0.08            # the shape detector ranges the payload from its pedestal foot: closer than ~0.55 m it sees nothing
@@ -1295,10 +1350,16 @@ class TaskStateMachineNode(Node):
             if self.grasp_timer > 20:
                 self._finish_grasp()
 
+    def _yaw_err_to(self, want: float) -> float:
+        y = self._pose_yaw()
+        return math.atan2(math.sin(want - y), math.cos(want - y))
+
     @staticmethod
     def _approach_yaw(desc: str) -> float:
         """Heading (rad, odom frame) wanted at the head-on waypoints. All face +x (east) except the payload approach: the pick bay is
         reached from the southbound lane, so CP5a faces south."""
+        if 'Payload Station' in desc:
+            return math.pi                 # pick bay: rover heading WEST, payload at x=35 in front
         return -math.pi / 2.0 if 'Payload Approach' in desc else 0.0
 
     def publish_waypoint(self, quiet: bool = False):
@@ -1310,7 +1371,7 @@ class TaskStateMachineNode(Node):
             wp.pose.position.x = float(x)
             wp.pose.position.y = float(y)
             wp.pose.orientation.w = 1.0
-            if 'Parking Bay' in desc or 'Bridge Entry' in desc or 'Tunnel Entry' in desc or 'Payload Approach' in desc or 'Parking Approach' in desc or 'Decision Zone Entry' in desc:                          # park aligned with the bay axis (+x): the planner turns on the spot at the goal
+            if 'Parking Bay' in desc or 'Bridge Entry' in desc or 'Tunnel Entry' in desc or 'Payload Approach' in desc or 'Parking Approach' in desc or 'Decision Zone Entry' in desc or 'Payload Station' in desc:   # park aligned with the bay axis (+x): the planner turns on the spot at the goal
                 from geometry_msgs.msg import Vector3
                 hd = Vector3(); hd.x, hd.y, hd.z = float(x), float(y), float(self._approach_yaw(desc))
                 self.heading_pub.publish(hd)

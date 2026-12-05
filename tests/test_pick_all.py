@@ -77,3 +77,14 @@ def test_yaw_rate_gate_drops_samples_while_turning():
     yr2 = gp.YawRate()
     yr2.update(0.0, math.pi - 0.01); yr2.update(0.1, -math.pi + 0.01)   # wrap: 0.2 rad/s, not 62 rad/s
     assert abs(yr2.rate) < 0.2
+
+
+def test_s9_run9_wait_and_back_speed_defaults():
+    """S9 run 9 lost ~20 s standing after the only payload: the wait for a next one is 8 s, the back-up 0.12 m/s."""
+    import re
+    src = open(os.path.join(os.path.dirname(__file__), '..', 'src', 'igvc_planning', 'igvc_planning', 'task_state_machine_node.py')).read()
+    assert float(re.search(r"declare_parameter\('payload_more_wait_s', ([\d.]+)\)", src).group(1)) == 8.0
+    assert float(re.search(r"declare_parameter\('grasp_more_back_v', ([\d.]+)\)", src).group(1)) == 0.12
+    cmd, done = gp.more_search_command(0.0, 0.5, 0.12)
+    assert abs(cmd.linear.x + 0.12) < 1e-9 and not done
+    assert gp.wait_for_more(7.9, 8.0) == 'WAIT' and gp.wait_for_more(8.0, 8.0) == 'LEAVE'
