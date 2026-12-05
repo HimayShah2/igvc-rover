@@ -23,6 +23,16 @@ DEFAULTS = dict(
     blur=5,                  # px, Gaussian kernel on the BEV
     edge_floor=45.0,         # minimum Lab gradient magnitude that counts as an edge
     edge_k=6.0,              # ... or median + k*MAD of the BEV gradient, whichever is larger
+    stripe=0,                # OFF by default (2026-12-04 Gazebo S1c U-bends: red clay 1.40 m off vs 0.42 m with it off). 1: first look for THIN stripes (tape of any colour) by local contrast; step edges are the fallback
+    stripe_only=0,           # 1: never fall back to step edges (a wide patch / carpet edge is then not a boundary)
+    stripe_max_w=0.20,       # m: structuring element of the stripe test; a band wider than this is a patch, not a line
+    ridge_floor=24.0,        # minimum Lab (weighted) contrast of a stripe against the ground on both sides
+    refine_band=0.08,        # m: edge pixels this close to a Hough line are used to refit it (stripe path)
+    ridge_thin=1,            # 1: keep only the ridge line of each stripe (thin, but breaks up on slanted/far tape)
+    ridge_k=7.0,             # ... or median + k*MAD of the stripe response, whichever is larger
+    stripe_conf=0.4,         # a stripe reading with at least this confidence is taken without trying the step edges
+    stripe_min_len_m=0.30,   # m: shortest stripe segment (a stripe is a clean line, so shorter pieces are trustworthy)
+    refine=0,                # 1: refit stripe clusters on their pixels (off: hook at the view border tilts the fit)
     hough_thresh=18, min_len_m=0.45, max_gap_m=0.16,
     max_dir=1.25,            # rad: ignore segments more than ~70 deg off the heading
     radial_tol=0.12,         # rad: segments pointing along the camera ray are 3D objects smeared by the projection
@@ -32,7 +42,7 @@ DEFAULTS = dict(
     inner_min=0.10,          # m: a boundary closer than this to the rover origin is not a boundary
     x_max=3.0,               # m: how far ahead the lane is read; offset and heading come from the NEAR field
     assumed_width=0.0,       # m: known lane width (0 = learn it from frames where both boundaries are visible)
-    width_ttl=150,           # frames a learned width stays valid
+    width_ttl=150,           # frames CONTRADICTING a learned width (other-width pair, none of this width) before it is dropped
     interior_sd=14.0,        # Lab robust std of the lane interior at which the uniformity score falls to 1/e
     full_len=1.2,            # m of boundary at which a side counts as fully seen
     obstacle_half=0.30,      # m: half width of the image strip hidden behind each LiDAR hit (3D objects smear radially in the BEV)
@@ -47,6 +57,13 @@ DEFAULTS = dict(
     fit_sigma=1.4,           # m: weight exp(-(x/sigma)^2) -- the read-out is about the rover's own position
     fit_ridge=0.02,          # ridge weight on the curvature term
     fit_rms_max=0.10,        # m: a boundary fit worse than this is not a boundary (a tape's two edges alone give ~0.04)
+    circle_iters=250, circle_band=0.06, circle_min_px=60, circle_min_span=0.5,
+    circle_min_turn=0.6,     # rad: visible arc angle needed (1.2 m of a R 2.4 tape, 0.5 rad, read as R 0.8-1.2 m: a short piece does not fix the radius)   # RANSAC circle read-out of a lone tape arc (tight bends)
+    circle_r_max=4.0,        # m: a larger arc is no tight bend (the parabola read-out handles it)
+    curve_gate=0.45,         # m: a memory-backed read-out this far from a confident Hough pair is rejected and the memory dropped
+    tight_k=0.35,            # 1/m: outer-boundary curvature from which only the outer boundary is used (R < 2.9 m)
+    pair_rms_max=0.075,      # m: both fits must be at least this good to read heading from the PAIR. In a R 1.5 U-turn the inner tape (R 0.62) is no parabola:
+                             #     its fit has rms 0.10-0.15 and a slope off by 0.3-0.5, and averaged with the outer one it gave heading +0.3 rad off (S1c uturns 2026-12-05)
     interp_x=0.6,            # m: the fit counts as interpolated at the rover only with pixels behind this x
     prior_min=30,            # remembered pixels needed to use the memory
     cur_max=300, store_max=80,   # pixel budgets per boundary per frame (fit / kept for the memory)
@@ -71,9 +88,11 @@ class LaneEstimator:
         if not hasattr(projector, 'bev'):
             projector.make_bev(x_max=self.p['x_max'])
         self.width, self.width_age = float(self.p['assumed_width']), 10 ** 9
+        self._width_contra = False
         self.width_obs = []            # recent confident pair widths; the lane width is their MEDIAN (one bad pair must not set it)
         k = np.ones((7, 7), np.uint8)
         self._valid = cv2.erode(projector.bev['valid'].astype(np.uint8), k).astype(bool)
+        self._valid_stripe = cv2.erode(self._valid.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)   # the view border bends a stripe response
 
     # ---- stage 1: edge map in the bird's-eye view --------------------------------------------------------------
     def obstacle_mask(self, pts):
@@ -105,11 +124,37 @@ class LaneEstimator:
         thr = max(self.p['edge_floor'], med + self.p['edge_k'] * 1.4826 * mad)
         return bev, (g > thr).astype(np.uint8) * 255, thr
 
-    # ---- stage 2: segments in ground coordinates ----------------------------------------------------------------
-    def segments(self, edge_img):
+    def stripe_edges(self, obstacles=None):
+        """Centre lines of THIN stripes (tape of any colour) from the Lab image of the last edges() call.
+        Per Lab channel a white and a black top-hat with a structuring element wider than the tape keeps only what is narrower
+        than `stripe_max_w` and brighter OR darker (or more/less red-green, blue-yellow) than BOTH sides: a wide carpet, a mat or a
+        shadow has no response in its interior and its border is a one-sided step, which a top-hat does not pass. The response is
+        thinned to its ridge across the stripe so the Hough lines run along the tape centre (no inner/outer edge pair to merge)."""
         res = self.proj.bev['res']
+        k = max(5, int(round(self.p['stripe_max_w'] / res)) | 1)
+        se = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
+        r2 = np.zeros(self._lab.shape[:2], np.float32)
+        for ch, wgt in zip(range(3), (1.0, 1.5, 1.5)):
+            c = self._lab[:, :, ch].copy()
+            th = cv2.morphologyEx(c, cv2.MORPH_TOPHAT, se); bh = cv2.morphologyEx(c, cv2.MORPH_BLACKHAT, se)
+            r2 += wgt * wgt * np.maximum(th, bh) ** 2
+        r = np.sqrt(r2)
+        r[~self._valid_stripe] = 0
+        if obstacles is not None and len(obstacles):
+            r[self.obstacle_mask(obstacles)] = 0
+        vals = r[self._valid_stripe]
+        med = float(np.median(vals)); mad = float(np.median(np.abs(vals - med))) + 1e-6
+        thr = max(self.p['ridge_floor'], med + self.p['ridge_k'] * 1.4826 * mad)
+        keep = r > thr
+        if self.p['ridge_thin']:
+            keep &= r >= cv2.dilate(r, np.ones((1, 5), np.uint8))       # local maximum across a (near-vertical) stripe
+        return keep.astype(np.uint8) * 255, thr
+
+    # ---- stage 2: segments in ground coordinates ----------------------------------------------------------------
+    def segments(self, edge_img, min_len_m=None):
+        res = self.proj.bev['res']; min_len_m = self.p['min_len_m'] if min_len_m is None else min_len_m
         lines = cv2.HoughLinesP(edge_img, 1, math.pi / 180, self.p['hough_thresh'],
-                                minLineLength=int(self.p['min_len_m'] / res), maxLineGap=int(self.p['max_gap_m'] / res))
+                                minLineLength=int(min_len_m / res), maxLineGap=int(self.p['max_gap_m'] / res))
         segs = []
         if lines is None:
             return segs
@@ -174,10 +219,13 @@ class LaneEstimator:
                 dth = abs(l[0] - r[0]); width = l[1] - r[1]
                 if dth > self.p['pair_dtheta'] or not (self.p['min_width'] <= width <= self.p['max_width']):
                     continue
-                if self.width > 0 and (self.p['assumed_width'] > 0 or self.width_age <= self.p['width_ttl']) and abs(width - self.width) > self.p['width_tol'] * self.width:
-                    continue
                 th = (l[0] * l[2] + r[0] * r[2]) / (l[2] + r[2])
                 rl, rr = self.rho_at(l, th), self.rho_at(r, th)
+                # the width test uses the width this pair would REPORT (rl - rr at the common heading), not the raw cluster offsets:
+                # those differ by up to ~0.2 m and let a 1.23 m pair pass a 1.76 m lane check
+                if self.width > 0 and (self.p['assumed_width'] > 0 or self.width_age <= self.p['width_ttl']) and abs((rl - rr) - self.width) > self.p['width_tol'] * self.width:
+                    self._width_contra = True
+                    continue
                 xs = [p[0] for p in l[3] + r[3]]
                 uni = self.interior_uniformity(th, rl, rr, max(min(xs), 0.8), min(max(xs), self.p['x_max']))
                 sc = (min(l[2], r[2]) * math.exp(-(dth / 0.15) ** 2) + 0.25 * max(l[2], r[2])) * uni
@@ -279,9 +327,57 @@ class LaneEstimator:
         """obstacles: optional LiDAR hits [(x, y), ...] in the base frame; the image behind them is ignored.
         prior: optional {'L': (N, 2), 'R': (N, 2)} boundary points from earlier frames in the CURRENT base frame (see stage 5).
         The result carries 'sel' = {'L': pts, 'R': pts}: current-frame boundary pixels the caller may keep as the next prior."""
-        self.width_age += 1
+        # the learned width ages only on frames that CONTRADICT it (a tape pair of another width and no pair of this width). A
+        # frame without a lane is no evidence: aging on every frame let a 15 s dropout in a U-bend forget 1.75 m, and the
+        # estimator then learned the 1.2 m gap between two serpentine rows as the lane (S1c uturns 2026-12-05)
+        self._width_contra = False
+        o = self._estimate(bgr, obstacles, prior)
+        if self._width_contra and not o['pair']:
+            self.width_age += 1
+        return o
+
+    def _estimate(self, bgr, obstacles, prior):
         bev, edge, thr = self.edges(bgr, obstacles)
-        cl = self.cluster(self.segments(edge))
+        if not self.p['stripe']:
+            return self._read(bev, edge, thr, prior)
+        sedge, sthr = self.stripe_edges(obstacles)
+        o = self._read(bev, sedge, sthr, prior, refine=bool(self.p['refine']), min_len_m=self.p['stripe_min_len_m'])
+        o['mode'] = 'stripe'
+        if self.p['stripe_only'] or (o['pair'] and o['conf'] >= self.p['stripe_conf']):
+            return o
+        o2 = self._read(bev, edge, thr, prior)
+        o2['mode'] = 'step'
+        return o2 if o2['conf'] > o['conf'] else o
+
+    def refine(self, cl, edge):
+        """Least-squares refit of each Hough cluster on the edge pixels that lie on it (a Hough line of a 1.5 m stripe wanders by a
+        few hundredths of a radian, which moves its offset by several cm), then merge clusters that now coincide."""
+        ex, ey = self._edge_points(edge)
+        if not len(ex):
+            return cl
+        segs = []
+        for th, rho, ln, pts in cl:
+            sel = np.abs(-ex * math.sin(th) + ey * math.cos(th) - rho) < self.p['refine_band']
+            if sel.sum() >= 12 and float(ex[sel].max() - ex[sel].min()) > 0.3:
+                x, y = ex[sel], ey[sel]
+                vx, vy, x0, y0 = (float(v) for v in cv2.fitLine(np.stack([x, y], 1).astype(np.float32), cv2.DIST_HUBER, 0, 0.01, 0.01).ravel())
+                if abs(vx) < 1e-6:
+                    segs.append((th, rho, ln, sum(q[0] * q[2] for q in pts) / ln, sum(q[1] * q[2] for q in pts) / ln))
+                    continue
+                if vx < 0: vx, vy = -vx, -vy
+                b = vy / vx; a = y0 - b * x0
+                th2 = math.atan(b)
+                if abs(th2 - th) < 0.15:
+                    xm = float(x.mean()); ym = a + b * xm
+                    segs.append((th2, -xm * math.sin(th2) + ym * math.cos(th2), ln, xm, ym))
+                    continue
+            segs.append((th, rho, ln, sum(q[0] * q[2] for q in pts) / ln, sum(q[1] * q[2] for q in pts) / ln))
+        return self.cluster(segs)
+
+    def _read(self, bev, edge, thr, prior, refine=False, min_len_m=None):
+        cl = self.cluster(self.segments(edge, min_len_m))
+        if refine:
+            cl = self.refine(cl, edge)
         pr, left, right = self.pair(cl)
         out = dict(lat=0.0, hdg=0.0, conf=0.0, width=0.0, kappa=0.0, n_clusters=len(cl), edge_thr=thr, left=None, right=None,
                    bev=bev, edge=edge, sel={}, pair=False)
@@ -320,7 +416,65 @@ class LaneEstimator:
             self._curved(out, edge, lines, prior or {}, w)
         return out
 
+    def _circle_read(self, cur, w):
+        """The lane in a tight bend, from ONE tape arc in the current frame. The tape is a circle of radius r (inner R_c - w/2, outer
+        R_c + w/2); the rover at the origin lies INSIDE it (d < r) when the arc is the outer tape and outside it when it is the inner
+        one. With the lane width w the centre line is the concentric circle of radius r -/+ w/2, so lateral offset, heading and
+        curvature follow without any parabola (which cannot follow an arc that has turned 50-80 deg away from the rover's heading
+        within the 2.4 m view) and without a memory. -> dict(lat, hdg, kappa, sel, n) or None."""
+        ex, ey = cur
+        if len(ex) < self.p['circle_min_px']:
+            return None
+        rng = np.random.default_rng(1)
+        best, best_n, best_inl = None, 0, None
+        for _ in range(self.p['circle_iters']):
+            i = rng.integers(0, len(ex), 3)
+            (x1, y1), (x2, y2), (x3, y3) = [(ex[k], ey[k]) for k in i]
+            d = 2.0 * (x1 * (y2 - y3) + x2 * (y3 - y1) + x3 * (y1 - y2))
+            if abs(d) < 1e-6:
+                continue
+            xc = ((x1 * x1 + y1 * y1) * (y2 - y3) + (x2 * x2 + y2 * y2) * (y3 - y1) + (x3 * x3 + y3 * y3) * (y1 - y2)) / d
+            yc = ((x1 * x1 + y1 * y1) * (x3 - x2) + (x2 * x2 + y2 * y2) * (x1 - x3) + (x3 * x3 + y3 * y3) * (x2 - x1)) / d
+            r = math.hypot(x1 - xc, y1 - yc)
+            if not (0.4 <= r <= self.p['circle_r_max']):
+                continue
+            inl = np.abs(np.hypot(ex - xc, ey - yc) - r) < self.p['circle_band']
+            n = int(inl.sum())
+            if n > best_n:
+                best, best_n, best_inl = (xc, yc, r), n, inl
+        if best is None or best_n < self.p['circle_min_px']:
+            return None
+        x, y = ex[best_inl], ey[best_inl]
+        A = np.stack([2 * x, 2 * y, np.ones_like(x)], axis=1)
+        sol = np.linalg.lstsq(A, x * x + y * y, rcond=None)[0]
+        xc, yc = float(sol[0]), float(sol[1]); r = math.sqrt(max(float(sol[2]) + xc * xc + yc * yc, 0.0))
+        res = np.hypot(x - xc, y - yc) - r
+        span = float(np.ptp(np.unwrap(np.arctan2(y - yc, x - xc)))) * r          # arc length of the visible piece
+        if not (0.4 <= r <= self.p['circle_r_max']) or float(np.sqrt(np.mean(res * res))) > 0.045 or span < self.p['circle_min_span'] or span / r < self.p['circle_min_turn']:
+            return None
+        d = math.hypot(xc, yc)
+        rc = r - w / 2.0 if d < r else r + w / 2.0
+        if rc < 0.9 or abs(yc) < 0.05:
+            return None
+        left = yc > 0.0                                    # centre of the turn on the rover's left: a left turn
+        lat = (rc - d) if left else -(rc - d)
+        hdg = math.atan2(xc, yc) if left else -math.atan2(xc, -yc)
+        if abs(lat) > 1.2 or abs(hdg) > 0.9:       # a rover that is in its lane does not point 50 deg off it: a wrong circle (two tapes, a neighbouring row)
+            return None
+        store = np.stack([x, y], axis=1)
+        return dict(lat=lat, hdg=hdg, kappa=(1.0 if left else -1.0) / rc, n=best_n, rms=float(np.sqrt(np.mean(res * res))),
+                    sel=store[::max(1, len(store) // self.p['store_max'] + 1)], side='L' if (yc > 0) == (d > r) else 'R')
+
     def _curved(self, out, edge, lines, prior, w):
+        self._curved_core(out, edge, lines, prior, w)
+        width = out['width'] if out['pair'] else w
+        if out['conf'] < 0.35 and width > 0:
+            c = self._circle_read(self._edge_points(edge), width)
+            if c is not None:
+                out.update(lat=c['lat'], hdg=c['hdg'], kappa=c['kappa'], conf=0.4, curved=True, circle=True, width=width)
+                out['sel'] = {c['side']: c['sel']}
+
+    def _curved_core(self, out, edge, lines, prior, w):
         cur = self._edge_points(edge)
         good = {sd: self.fit_side(cur, prior.get(sd), lines[sd]) for sd in ('L', 'R')}
         out['stale'] = [sd for sd, f in good.items() if f is not None and f['prior_bad']]
@@ -328,6 +482,16 @@ class LaneEstimator:
         if out['conf'] >= 0.35:
             out['sel'] = {sd: f['sel'] for sd, f in good.items()}   # seeds the memory even before a read-out at the rover is possible
         fits = {sd: f for sd, f in good.items() if f['interp']}
+        if len(fits) == 2:
+            # a tight bend: the OUTER boundary (the one on the far side of the turn) has the larger radius, the inner one (R 0.62 m in a
+            # R 1.5 U-turn) is no parabola and its slope is off by 0.5-0.8. Read the lane from the outer boundary alone.
+            outer = 'R' if fits['L']['c'] + fits['R']['c'] > 0.0 else 'L'
+            co = fits[outer]['c'] * (1.0 if outer == 'R' else -1.0)
+            if 2.0 * co >= self.p['tight_k']:
+                fits = {outer: fits[outer]}
+            elif max(f['rms'] for f in fits.values()) > self.p['pair_rms_max']:
+                best = min(fits, key=lambda sd: fits[sd]['rms'])      # one boundary fits badly: read the lane from the good one alone
+                fits = {best: fits[best]}
         if not fits and any(f['bent'] for f in good.values()):
             out['conf'] = min(out['conf'], 0.45)          # visibly curved lane but nothing near the rover: the straight read-out is biased
         width = out['width'] if out['pair'] else w
@@ -336,6 +500,10 @@ class LaneEstimator:
             t = math.atan((fl['b'] + fr['b']) / 2.0); ct = math.cos(t)
             w2 = (fl['a'] - fr['a']) * ct
             ok_w = (abs(w2 - width) <= self.p['width_tol'] * width) if width > 0 else (self.p['min_width'] <= w2 <= self.p['max_width'])
+            if ok_w and out['pair'] and out['conf'] >= 0.5 and abs(-(fl['a'] + fr['a']) / 2.0 * ct - out['lat']) > self.p['curve_gate']:
+                out['stale'] = ['L', 'R']                  # the memory fit puts the lane far from a confident Hough pair: the memory is polluted
+                out['sel'] = {}
+                return
             if ok_w:
                 out.update(lat=-(fl['a'] + fr['a']) / 2.0 * ct, hdg=-t, kappa=(fl['c'] + fr['c']) * ct ** 3, curved=True)
                 if not out['pair'] and (fl['n_cur'] + fr['n_cur']) >= self.p['fit_min_px'] and width > 0:

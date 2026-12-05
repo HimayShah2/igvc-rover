@@ -241,7 +241,7 @@ class LaneEstimatorNode(Node):
             if pts:
                 self.tape_pub.publish(point_cloud2.create_cloud_xyz32(Header(stamp=msg.header.stamp, frame_id='base_link'), pts))
         is_pair = bool(o.get('pair', o['left'] is not None and o['right'] is not None))
-        lat, hdg, conf = self.tracker.update(t, o['lat'], o['hdg'], o['conf'], is_pair, pose_img, o.get('kappa', 0.0), bool(o.get('curved')))
+        lat, hdg, conf = self.tracker.update(t, o['lat'], o['hdg'], o['conf'], is_pair, pose_img, o.get('kappa', 0.0), bool(o.get('curved')) and not o.get('circle'))   # a circle read (one short arc, radius poorly fixed) may refresh a fresh lock but never start one
         if conf > 0.0 and fresh:
             lat, hdg = self.tracker.at(self.pose)                  # the image is old by the time it is processed: report the lane NOW
         t1 = self.get_clock().now().nanoseconds * 1e-9
