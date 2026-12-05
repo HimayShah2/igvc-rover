@@ -23,7 +23,7 @@ try:
 except ImportError:
     def lidar_self_mask(x, y, margin=None):
         return (np.abs(np.asarray(x) + 0.425) < 0.507) & (np.abs(np.asarray(y)) < 0.3965)
-from igvc_planning.mover_model import Mover, motion_from_history, on_straight_wall, ray_state, door_open, timed_clearance, band_clearance, MOVER_KEEP_S
+from igvc_planning.mover_model import Mover, motion_from_history, on_straight_wall, ray_state, door_open, timed_clearance, band_clearance, MOVER_KEEP_S, CROSS_COS_MAX
 
 
 def parse_boundary(values):
@@ -979,6 +979,9 @@ class LocalPlannerNode(Node):
             if p_ is not None and not getattr(m, 'period_logged', False):
                 m.period_logged = True
                 self.get_logger().info(f'mover: periodic patrol, period {p_:.1f} s near ({m.x:.2f},{m.y:.2f}): band kept while unseen')
+        for m in self.movers:
+            ux_, uy_ = m.axis()
+            m.assume_turn = abs(ux_ * math.cos(yaw) + uy_ * math.sin(yaw)) < CROSS_COS_MAX     # crosses the rover's path: its unseen ends may be turn points
         # a periodic patrol returns: its band is kept up to 3 periods unseen (mapped), others MOVER_KEEP_S
         self.movers = [m for m in self.movers if now - m.t < max(MOVER_KEEP_S, 3.0 * (m.period() or 0.0))]
 
@@ -1096,7 +1099,7 @@ class LocalPlannerNode(Node):
         self.dyn_tracks.append(dict(x=wx + 0.25 * ex, y=wy + 0.25 * ey, vx=vx, vy=vy, r=0.25, t=now, n=10, ns=3, vok=True,
                                     ref=(wx, wy, now), syn=True))
 
-    def _intruder(self, rx, ry, now):
+    def _intruder(self, rx, ry, now, yaw=None):
         """True when a measured mover, at constant velocity, will pass within reach of the rover's CURRENT spot inside EVADE_T seconds
         (head-on along the lane, or a patrol sweeping over us). Waiting is wrong then: the rover must get out of the way."""
         reach = max(self.HALF_L, self.HALF_W) + self.dyn_pad + 0.25
@@ -1108,9 +1111,12 @@ class LocalPlannerNode(Node):
             sp2 = tr['vx'] ** 2 + tr['vy'] ** 2
             if sp2 < 0.20 ** 2:
                 continue                         # slower than a walking-pace mover: measurement noise on a wall fragment (~0.1 m/s)
+            reach_ = reach
+            if yaw is not None and abs((tr['vx'] * math.cos(yaw) + tr['vy'] * math.sin(yaw)) / math.sqrt(sp2)) < CROSS_COS_MAX:
+                reach_ = self.HALF_L + self.dyn_pad + 0.05   # a mover crossing the heading sweeps the NOSE, not the width: a rover waiting at the band edge is not 'in its way' (it spun round and left)
             px, py = rx - tr['x'], ry - tr['y']                  # mover -> rover
             t = max(0.0, min(self.EVADE_T, (px * tr['vx'] + py * tr['vy']) / sp2))
-            if t > 0.0 and math.hypot(px - tr['vx'] * t, py - tr['vy'] * t) < reach + tr['r']:
+            if t > 0.0 and math.hypot(px - tr['vx'] * t, py - tr['vy'] * t) < reach_ + tr['r']:
                 self.evade_ghost = dict(x=tr['x'], y=tr['y'], vx=tr['vx'], vy=tr['vy'], r=tr['r'], t=tr['t'], syn=bool(tr.get('syn')))
                 self.evade_last_t = now
                 return True
@@ -1172,7 +1178,7 @@ class LocalPlannerNode(Node):
     def _update_evade(self, rx, ry, yaw, now):
         """Evade mode: a measured mover is coming for the spot the rover stands on. Latched (ghost) until it has passed."""
         was_evading = self.evading
-        self.evading = self._intruder(rx, ry, now) or self._ghost_active(rx, ry, yaw, now)
+        self.evading = self._intruder(rx, ry, now, yaw) or self._ghost_active(rx, ry, yaw, now)
         if self.evading and not was_evading:
             # side commitment (research 2026-12-03: hysteresis, as Nav2/social-nav planners): latch the side AWAY from the mover
             # when the evade starts and keep it until the evade ends, so the rover does not swap sides mid-pass
@@ -1549,6 +1555,12 @@ class LocalPlannerNode(Node):
         if movers:
             x0 = np.zeros(1)
             self.in_band = bool(self._mover_band_clr(movers, x0, x0, x0, pose, now)[0] < self.margin)
+        tc_stand = None
+        if movers and self.in_band:
+            # Caught inside a band (a patrol turned round on the rover): every arc meets the predicted mover, so all were cut and the rover
+            # stood in the sweep. An arc is then allowed when it is never CLOSER to the predicted mover than standing still (below).
+            x_s, y_s, t_s = self._rollout(0.0, 0.0)
+            tc_stand = self._mover_door(movers, x_s, y_s, t_s, pose, now)[1][:self.steps]
         # CONTACT: a LiDAR point touches or lies inside the nominal footprint (the real body is smaller). It is never forgotten; the rover backs
         # away from it (reverse arcs join the candidates and win below), instead of choosing a fast arc into it.
         contact_ = pose is not None and bool(obs.shape[0]) and float(self._clearance(np.zeros(1), np.zeros(1), np.zeros(1), obs)[0]) < 0.0
@@ -1670,7 +1682,10 @@ class LocalPlannerNode(Node):
                     # is an obstacle, so the stop-before rule makes the rover wait OUTSIDE it, never in the mover's path.
                     xe_, ye_, te_ = self._extend_arc(v, x, y, th)
                     door, tc, bc = self._mover_door(movers, xe_, ye_, te_, pose, now)
-                    clr = np.minimum(clr, tc[:self.steps])
+                    tc_use = tc[:self.steps]
+                    if tc_stand is not None:
+                        tc_use = np.where(tc_use >= tc_stand - 0.01, 9.0, tc_use)
+                    clr = np.minimum(clr, tc_use)
                     if door and (self.in_band or float(bc.min()) < self.margin):
                         cross_bonus = float(self.get_parameter('cross_speed_w').value) * v / self.max_v
                     if not door:
@@ -1749,7 +1764,7 @@ class LocalPlannerNode(Node):
                 eh_ = np.nonzero(cl_ < self.margin)[0]
                 if eh_.size:
                     score -= look_w * (1.0 - float(ks_[eh_[0]]) / look_m)
-            if v == 0.0 and gdist0 > 1.0 and not evading:
+            if v == 0.0 and gdist0 > 1.0 and not evading and not (movers and not self.in_band):    # waiting outside a mover band is the plan, not a stall (the penalty made the rover turn away and leave)
                 score -= float(self.get_parameter('stand_still_pen').value)
             if exc is not None and soft_cap > 0.0:
                 ex_ = float(exc[:n_ok].max())
@@ -1769,7 +1784,7 @@ class LocalPlannerNode(Node):
         if _dbg is not None and now - getattr(self, '_dbg_t%d' % soft, -9) > 0.25:
             setattr(self, '_dbg_t%d' % soft, now)
             self.get_logger().info('ARCDBG g0_tape=%.2f g0_edge=%s soft=%.2f best=%s %s' % (tape_gap0, None if lane_edge is None else round(lane_gap0, 2), soft_cap, best, sorted([q for q in _dbg if q[3] == 'S'], key=lambda q: -q[4])[:10]))
-        if best_rev is not None and (best is None or (backing and best[0] <= 0.0) or contact_):
+        if best_rev is not None and (best is None or (backing and best[0] <= 0.0) or contact_ or (self.in_band and best[0] <= 0.0)):
             # ladder 2 (back off): reverse beats standing still / turning on the spot. Standing still, arc (0, 0), is always admissible,
             # so without this the back-off never happened and the rover stood wedged until the mission timed out
             # (2026-12-04 S9 e36 slalom + course sim 'slalom e36': nose 0.17 m behind cone 2, no turn clear of the margin)
@@ -1971,9 +1986,22 @@ class LocalPlannerNode(Node):
         160 deg forward only). 2026-12-03, S3 'head-on': the mover passed on the right, parked behind-right, its track expired
         out of view, and a back-out reversed into it (clearance 0.02 m). Side / rear ToF sensors would replace this rule."""
         if pose is not None:
+            c_, s_ = math.cos(pose[2]), math.sin(pose[2])
+
+            def behind(px, py, vx, vy):
+                # A mover that cannot get behind the rover while it reverses is no rear threat: it is level with the nose or ahead of it
+                # (lx > -0.2) and crosses the rover's path (its axis is not along the heading), or it is clear of the nose and seen
+                # now. Reversing then only takes the body away from it (S9 Gazebo: the rover stood in a crossing patrol's band and
+                # could not back out, because the patrol 'was within 2.5 m').
+                dx, dy = px - pose[0], py - pose[1]
+                lx = dx * c_ + dy * s_
+                sp = math.hypot(vx, vy)
+                if lx > -0.2 and sp > 1e-6 and abs((vx * c_ + vy * s_) / sp) < CROSS_COS_MAX:
+                    return False
+                return True
             near = [math.hypot(t['x'] - pose[0], t['y'] - pose[1]) for t in self.dyn_tracks
-                    if t['vok'] and math.hypot(t['vx'], t['vy']) >= 0.10]
-            near += [math.hypot(m.x - pose[0], m.y - pose[1]) for m in self.movers]
+                    if t['vok'] and math.hypot(t['vx'], t['vy']) >= 0.10 and behind(t['x'], t['y'], t['vx'], t['vy'])]
+            near += [math.hypot(m.x - pose[0], m.y - pose[1]) for m in self.movers if behind(m.x, m.y, m.vx, m.vy)]
             if near and min(near) < self.REAR_BLIND_R:
                 self.rear_mover_t = now
         return now - getattr(self, 'rear_mover_t', -1e9) < self.REAR_BLIND_S

@@ -16,6 +16,9 @@ HIST_STEP_M = 0.15        # m: history points closer than this to the last kept 
 TURN_BACK_M = 0.30        # m: the mover has gone this far back from its furthest point along its motion: it turned
 BAND_AHEAD_S = 3.0
 SIGMA0, SIGMA_RATE, SIGMA_MAX = 0.10, 0.05, 0.40
+ASSUME_END_M = 0.8        # m: assumed turn point beyond the furthest seen point, for a crossing mover with an unseen end
+TURN_PAD_M = 0.35         # m: see Mover.extents
+CROSS_COS_MAX = 0.5       # |cos(angle between the mover's axis and the rover heading)| below this = it crosses the rover's path
 
 
 MOVE_SPAN_S = 1.2        # s: shortest history to judge motion while the rover drives
@@ -157,7 +160,7 @@ class Mover:
             return None
         return med
 
-    def extents(self):
+    def extents(self, pad=False):
         """(lo, hi) along the axis, relative to the last seen position. Open (inf) on a side with no seen turn point."""
         ux, uy = self.axis()
         s = [(hx - self.x) * ux + (hy - self.y) * uy for hx, hy in self.hist]
@@ -169,12 +172,23 @@ class Mover:
             lo = min([lo] + ts)
         if hi_k:
             hi = max([hi] + ts)
+        if getattr(self, 'assume_turn', False):
+            # a mover crossing the rover's path whose end was never seen as a turn: it may turn back at any time (a patrol: S9 Gazebo
+            # run 10, the model said "keeps leaving the lane", the rover drove in, the patrol turned and swept it). The unseen end is
+            # taken just beyond the furthest point seen so far; it moves out as the mover is seen going further.
+            self.ends_known = lo_k and hi_k
+            # Timing (predict) reflects at the SEEN extents: an unknown end means 'it may turn at the furthest point seen', so the door
+            # stays shut until the turn has been seen once. Padding the turn points outward delays the predicted return across the
+            # lane and opens the door after the real window has closed. The padded extents are for the spatial band only.
+            if pad:
+                return lo - (TURN_PAD_M if lo_k else ASSUME_END_M), hi + (TURN_PAD_M if hi_k else ASSUME_END_M)
+            return lo, hi
         return (lo if lo_k else -math.inf), (hi if hi_k else math.inf)
 
-    def predict(self, now, tt):
+    def predict(self, now, tt, pad=False):
         """World positions and sigma at times now + tt (array)."""
         ux, uy = self.axis()
-        lo, hi = self.extents()
+        lo, hi = self.extents(pad)
         lag = max(0.0, now - self.t)
         s = reflect(self.speed * (np.asarray(tt, dtype=float) + lag), lo, hi)
         sig = np.minimum(SIGMA0 + SIGMA_RATE * (np.asarray(tt, dtype=float) + min(lag, 5.0)), SIGMA_MAX)
@@ -184,7 +198,7 @@ class Mover:
         """(px, py) of the band discs (radius self.r)."""
         hx = np.array([h[0] for h in self.hist])
         hy = np.array([h[1] for h in self.hist])
-        px, py, _ = self.predict(now, np.arange(0.0, BAND_AHEAD_S + 1e-9, 0.3))
+        px, py, _ = self.predict(now, np.arange(0.0, BAND_AHEAD_S + 1e-9, 0.3), pad=True)
         return np.concatenate([hx, px]), np.concatenate([hy, py])
 
 
