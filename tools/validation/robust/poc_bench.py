@@ -155,7 +155,7 @@ def run_map(n, out, gui, period):
     os.makedirs(os.path.join(d, 'logs'), exist_ok=True)
     os.makedirs(os.path.join(d, 'shots'), exist_ok=True)
     env = dict(os.environ, S9_WORLD=p['world'], S9_ROUTE_FILE=p['route'], S9_LANDMARK_MAP=p['landmarks'], IGVC_SIGNAL_XY=f'{B.signal["x"]:.3f},{B.signal["y"]:.3f}',
-               S9_LAMP_OFFSET=str(B.lamp_offset()), S9_LOGS=os.path.join(d, 'logs'), ROBUST_RESULTS=d)
+               S9_LAMP_OFFSET=str(B.lamp_offset()), S9_LAMP_NEAR=str(B.lamp_near()), S9_LOGS=os.path.join(d, 'logs'), ROBUST_RESULTS=d)
     if gui:
         env.update(IGVC_SIM_GUI='1', IGVC_SIM_GUI_CONFIG=GUI_CONFIG)
     os.makedirs(os.path.dirname(LOCK), exist_ok=True)

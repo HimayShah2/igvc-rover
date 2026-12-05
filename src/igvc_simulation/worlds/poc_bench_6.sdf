@@ -553,7 +553,7 @@
     <model name="parking_pylon_3_rr"><static>true</static><pose>27.200 4.500 0.25 0 0 0</pose><link name="l"><collision name="c"><geometry><cylinder><radius>0.04</radius><length>0.5</length></cylinder></geometry></collision><visual name="v"><geometry><cylinder><radius>0.04</radius><length>0.5</length></cylinder></geometry><material><diffuse>1 1 0 1</diffuse></material></visual></link></model>
     <model name="stop_sign_1">
       <static>true</static>
-      <pose>47.500 -3.750 0.75 0 0 0.00000</pose>
+      <pose>36.868 -3.750 0.75 0 0 0.00000</pose>
       <link name="post">
         <collision name="c"><geometry><cylinder><radius>0.03</radius><length>1.5</length></cylinder></geometry></collision>
         <visual name="v"><geometry><cylinder><radius>0.03</radius><length>1.5</length></cylinder></geometry><material><diffuse>0.7 0.7 0.7 1</diffuse></material></visual>
@@ -570,7 +570,7 @@
     </model>
     <model name="speed_limit_sign_2">
       <static>true</static>
-      <pose>45.000 1.450 0.6 0 0 3.14159</pose>
+      <pose>1.750 -7.317 0.6 0 0 -1.57080</pose>
       <link name="post">
         <collision name="c"><geometry><cylinder><radius>0.025</radius><length>1.2</length></cylinder></geometry></collision>
         <visual name="v"><geometry><cylinder><radius>0.025</radius><length>1.2</length></cylinder></geometry><material><diffuse>0.7 0.7 0.7 1</diffuse></material></visual>

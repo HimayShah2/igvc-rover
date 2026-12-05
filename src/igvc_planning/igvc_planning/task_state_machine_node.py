@@ -109,7 +109,7 @@ class TaskStateMachineNode(Node):
         self.declare_parameter('min_sign_dist_m', 0.35)
         # A STOP sign can leave the (narrow) camera view before the rover is inside max_stop_dist_m: it is then still acted on, from the last
         # confirmed range minus the distance driven since (odometry), for this many seconds after the last read. 0 = off.
-        self.declare_parameter('stop_extrapolate_s', 2.5)
+        self.declare_parameter('stop_extrapolate_s', 8.0)   # was 2.5: a sign 1.25 m to the side leaves the view 1.5-2.5 m out, and 1.1-1.8 m at 0.2-0.4 m/s takes 4-8 s (poc_bench 2026-12-05: 0 halts on 6 maps)
         self.declare_parameter('sign_confirm_count', 2)
         self.declare_parameter('sign_confirm_window_s', 0.8)
         # GREEN is read only about every 2-4 s (small lamp, far), so two reads inside 0.8 s almost never happen and the resume came ~7 s late: GREEN gets a longer window. STOP/RED/AMBER keep the short one.
@@ -606,6 +606,9 @@ class TaskStateMachineNode(Node):
             return                                        # still being read: qr_cb handles it
         pp = self.current_pose.pose.position
         left = seen[1] - math.hypot(pp.x - seen[2], pp.y - seen[3])
+        if left < -1.0:
+            self._stop_seen = None                        # driven well past the last read range: the sign is behind (the rover turned off or passed it)
+            return
         if left <= self.max_stop_dist_m:
             self._halt_for_stop('STOP_SIGN (extrapolated)', left)
 

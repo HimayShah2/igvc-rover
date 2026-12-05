@@ -64,3 +64,31 @@ def test_red_first_read_parks_goal(node):
         assert calls and not node.traffic_stop        # not latched on one read
     finally:
         del node._publish_hold_waypoint
+
+
+def _pose_at(n, x):
+    from geometry_msgs.msg import PoseStamped
+    p = PoseStamped(); p.pose.position.x = float(x); p.pose.orientation.w = 1.0
+    n.current_pose = p
+
+
+def test_stop_extrapolates_slow_rover(node):
+    """A sign 1.25 m to the side leaves the view 1.8 m out; a 0.3 m/s rover needs ~4 s for the rest: still halts inside the window."""
+    reset(node)
+    now = node.get_clock().now().nanoseconds * 1e-9
+    node._stop_seen = (now - 5.0, 1.8, 0.0, 0.0)        # last read 5 s ago at 1.8 m
+    _pose_at(node, 0.5)
+    node._stop_extrapolate()
+    assert not node.traffic_stop                         # 1.3 m left: not yet
+    _pose_at(node, 1.2)
+    node._stop_extrapolate()
+    assert node.traffic_stop and node.stop_sign_hold     # 0.6 m left: halt
+
+
+def test_stop_extrapolation_drops_a_sign_left_behind(node):
+    reset(node)
+    now = node.get_clock().now().nanoseconds * 1e-9
+    node._stop_seen = (now - 1.0, 1.8, 0.0, 0.0)
+    _pose_at(node, 3.5)                                  # drove 3.5 m on a 1.8 m read: the sign is behind
+    node._stop_extrapolate()
+    assert node._stop_seen is None and not node.traffic_stop
