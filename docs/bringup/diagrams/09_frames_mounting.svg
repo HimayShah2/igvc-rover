@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="520" viewBox="0 0 1040 520">
+<title>Mounting frames</title>
+<defs><marker id="ah" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto"><path d="M0,0 L10,4 L0,8 z" fill="#000"/></marker><marker id="ahs" markerWidth="10" markerHeight="8" refX="1" refY="4" orient="auto-start-reverse"><path d="M0,0 L10,4 L0,8 z" fill="#000"/></marker></defs>
+<rect x="0" y="0" width="1040" height="520" fill="#ffffff"/>
+<text x="520" y="26" font-family="Helvetica, Arial, sans-serif" font-size="16" text-anchor="middle" font-weight="bold" fill="#000">Figure 9. Frames (REP 103: x forward, y left, z up). Values from robot_geometry.yaml</text>
+<text x="30" y="56" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="start" font-weight="bold" fill="#000">Side view (scale 400 px per m)</text>
+<polyline points="40,400 600,400" fill="none" stroke="#000" stroke-width="2"/>
+<rect x="150.0" y="260.0" width="300.0" height="100.0" fill="#f2f2f2" stroke="#000" stroke-width="1.5"/>
+<circle cx="149.2" cy="360.0" r="40" fill="#fff" stroke="#000" stroke-width="1.5"/>
+<circle cx="450.8" cy="360.0" r="40" fill="#fff" stroke="#000" stroke-width="1.5"/>
+<text x="149.2" y="418" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">rear wheel</text>
+<text x="450.8" y="418" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">front wheel</text>
+<polyline points="300,400 360,400" fill="none" stroke="#000" stroke-width="1.5" marker-end="url(#ah)"/>
+<text x="364" y="404" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="start" fill="#000">x</text>
+<polyline points="300,400 300,340" fill="none" stroke="#000" stroke-width="1.5" marker-end="url(#ah)"/>
+<text x="296" y="334" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">z</text>
+<circle cx="300" cy="400" r="4" fill="#000" stroke="#000" stroke-width="1.5"/>
+<text x="292" y="418" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">base_link (= base_footprint)</text>
+<circle cx="300" cy="320.0" r="4" fill="#000" stroke="#000" stroke-width="1.5"/>
+<text x="292" y="316.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">imu_link (0, 0, 0.20)</text>
+<circle cx="470.0" cy="340.0" r="4" fill="#000" stroke="#000" stroke-width="1.5"/>
+<polyline points="470.0,340.0 510.0,370.0" fill="none" stroke="#000" stroke-width="1.5"/>
+<text x="514.0" y="380.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">lidar_link (0.425, 0, 0.15)</text>
+<circle cx="430.0" cy="240.0" r="4" fill="#000" stroke="#000" stroke-width="1.5"/>
+<polyline points="430.0,240.0 460.0,210.0" fill="none" stroke="#000" stroke-width="1.5"/>
+<text x="464.0" y="206.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">camera_link (0.325, 0, 0.40)</text>
+<text x="464.0" y="220.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">pitched 0.08 rad nose down</text>
+<circle cx="410.0" cy="260.0" r="4" fill="#000" stroke="#000" stroke-width="1.5"/>
+<polyline points="410.0,260.0 390.0,200.0" fill="none" stroke="#000" stroke-width="1.5"/>
+<text x="386.0" y="194.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">arm_base_link (0.275, 0, 0.35) (arm off)</text>
+<text x="40" y="470" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" fill="#000">odom -&gt; base_link is published by pose_estimator_node (50 Hz). base_footprint -&gt; base_link is identity.</text>
+<text x="40" y="490" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" fill="#000">The flow sensor has no URDF link: its data is published in base_link; flow_pos_x/y = 0 (mount not decided).</text>
+<text x="700" y="56" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="start" font-weight="bold" fill="#000">Top view (scale 300 px per m)</text>
+<rect x="760.05" y="156.9" width="219.9" height="286.2" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4"/>
+<text x="870" y="148.9" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">footprint 0.954 x 0.733 m (planner)</text>
+<rect x="955.95" y="383.1" width="24" height="60" fill="#d9d9d9" stroke="#000"/>
+<rect x="760.05" y="383.1" width="24" height="60" fill="#d9d9d9" stroke="#000"/>
+<rect x="955.95" y="270" width="24" height="60" fill="#d9d9d9" stroke="#000"/>
+<rect x="760.05" y="270" width="24" height="60" fill="#d9d9d9" stroke="#000"/>
+<rect x="955.95" y="156.9" width="24" height="60" fill="#d9d9d9" stroke="#000"/>
+<rect x="760.05" y="156.9" width="24" height="60" fill="#d9d9d9" stroke="#000"/>
+<text x="870" y="465.1" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">wheels at x = -0.377, 0, +0.377 (URDF); track 0.653 m</text>
+<circle cx="870" cy="300" r="4" fill="#000" stroke="#000" stroke-width="1.5"/>
+<text x="878" y="316" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">base_link</text>
+<polyline points="870,300 870,230" fill="none" stroke="#000" stroke-width="1.5" marker-end="url(#ah)"/>
+<text x="876" y="228" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="start" fill="#000">x</text>
+<polyline points="870,300 800,300" fill="none" stroke="#000" stroke-width="1.5" marker-end="url(#ah)"/>
+<text x="790" y="304" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="start" fill="#000">y</text>
+<circle cx="870" cy="172.5" r="4" fill="#000" stroke="#000" stroke-width="1.5"/>
+<text x="880" y="176.5" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">lidar</text>
+<circle cx="870" cy="202.5" r="4" fill="#000" stroke="#000" stroke-width="1.5"/>
+<text x="880" y="206.5" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">camera</text>
+<circle cx="870" cy="217.5" r="4" fill="#000" stroke="#000" stroke-width="1.5"/>
+<text x="880" y="233.5" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">arm base</text>
+<circle cx="870" cy="300" r="4" fill="#000" stroke="#000" stroke-width="1.5"/>
+</svg>

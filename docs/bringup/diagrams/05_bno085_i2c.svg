@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="380" viewBox="0 0 860 380">
+<title>BNO085 I2C wiring</title>
+<defs><marker id="ah" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto"><path d="M0,0 L10,4 L0,8 z" fill="#000"/></marker><marker id="ahs" markerWidth="10" markerHeight="8" refX="1" refY="4" orient="auto-start-reverse"><path d="M0,0 L10,4 L0,8 z" fill="#000"/></marker></defs>
+<rect x="0" y="0" width="860" height="380" fill="#ffffff"/>
+<text x="430" y="26" font-family="Helvetica, Arial, sans-serif" font-size="16" text-anchor="middle" font-weight="bold" fill="#000">Figure 5. BNO085 on the Mega I2C bus</text>
+<rect x="30" y="70" width="190" height="230" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="125.0" y="136.5" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" font-weight="bold" fill="#000">Arduino Mega 2560</text>
+<text x="125.0" y="151.5" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000"></text>
+<text x="125.0" y="166.5" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">SDA = pin 20</text>
+<text x="125.0" y="181.5" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">SCL = pin 21</text>
+<text x="125.0" y="196.5" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">GND</text>
+<text x="125.0" y="211.5" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">5 V (5 V logic)</text>
+<text x="125.0" y="226.5" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000"></text>
+<text x="125.0" y="241.5" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">Wire at 100 kHz</text>
+<rect x="330" y="110" width="150" height="150" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4"/>
+<text x="405.0" y="160.66666666666666" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" font-weight="bold" fill="#000">Level shifter</text>
+<text x="405.0" y="174.66666666666666" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">4-ch BSS138</text>
+<text x="405.0" y="188.66666666666666" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">needed only if the</text>
+<text x="405.0" y="202.66666666666666" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">breakout is not</text>
+<text x="405.0" y="216.66666666666666" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">5 V tolerant</text>
+<rect x="600" y="70" width="220" height="230" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="710.0" y="136.5" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" font-weight="bold" fill="#000">BNO085 breakout</text>
+<text x="710.0" y="151.5" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">address 0x4A</text>
+<text x="710.0" y="166.5" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">(0x4B if ADR is pulled)</text>
+<text x="710.0" y="181.5" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000"></text>
+<text x="710.0" y="196.5" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">SDA, SCL</text>
+<text x="710.0" y="211.5" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">VIN, GND</text>
+<text x="710.0" y="226.5" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000"></text>
+<text x="710.0" y="241.5" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">logic level UNVERIFIED</text>
+<polyline points="220,120 330,120" fill="none" stroke="#000" stroke-width="1.5" marker-end="url(#ah)" marker-start="url(#ahs)"/>
+<text x="275" y="114" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">SDA</text>
+<polyline points="220,160 330,160" fill="none" stroke="#000" stroke-width="1.5" marker-end="url(#ah)" marker-start="url(#ahs)"/>
+<text x="275" y="154" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">SCL</text>
+<polyline points="480,120 600,120" fill="none" stroke="#000" stroke-width="1.5" marker-end="url(#ah)" marker-start="url(#ahs)"/>
+<polyline points="480,160 600,160" fill="none" stroke="#000" stroke-width="1.5" marker-end="url(#ah)" marker-start="url(#ahs)"/>
+<polyline points="220,200 330,200" fill="none" stroke="#000" stroke-width="1.5"/>
+<text x="275" y="194" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">HV ref 5 V</text>
+<polyline points="220,240 330,240" fill="none" stroke="#000" stroke-width="1.5"/>
+<text x="275" y="234" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">GND</text>
+<polyline points="480,200 600,200" fill="none" stroke="#000" stroke-width="1.5"/>
+<text x="540" y="194" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">LV ref</text>
+<text x="30" y="330" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" fill="#000">If the breakout is 5 V tolerant, wire SDA and SCL straight through (no shifter).</text>
+<text x="30" y="350" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" fill="#000">Pull-ups: check that the breakout has them (ASSUMED, 2.2 k to 10 k). Keep I2C wires 5 cm from motor leads.</text>
+</svg>

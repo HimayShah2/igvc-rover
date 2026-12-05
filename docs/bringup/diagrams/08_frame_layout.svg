@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="420" viewBox="0 0 980 420">
+<title>Serial frame layout</title>
+<defs><marker id="ah" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto"><path d="M0,0 L10,4 L0,8 z" fill="#000"/></marker><marker id="ahs" markerWidth="10" markerHeight="8" refX="1" refY="4" orient="auto-start-reverse"><path d="M0,0 L10,4 L0,8 z" fill="#000"/></marker></defs>
+<rect x="0" y="0" width="980" height="420" fill="#ffffff"/>
+<text x="490" y="26" font-family="Helvetica, Arial, sans-serif" font-size="16" text-anchor="middle" font-weight="bold" fill="#000">Figure 8. 0xAA frame layout and a worked example (CmdVel, 0x10)</text>
+<rect x="40" y="70" width="110" height="70" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="95.0" y="94.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" font-weight="bold" fill="#000">START</text>
+<text x="95.0" y="109.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">0xAA</text>
+<text x="95.0" y="124.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">1 byte</text>
+<rect x="150" y="70" width="110" height="70" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="205.0" y="94.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" font-weight="bold" fill="#000">MSG_ID</text>
+<text x="205.0" y="109.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">0x10</text>
+<text x="205.0" y="124.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">1 byte</text>
+<rect x="260" y="70" width="110" height="70" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="315.0" y="94.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" font-weight="bold" fill="#000">LEN</text>
+<text x="315.0" y="109.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">0x08</text>
+<text x="315.0" y="124.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">1 byte</text>
+<rect x="370" y="70" width="360" height="70" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="550.0" y="101.5" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" font-weight="bold" fill="#000">PAYLOAD</text>
+<text x="550.0" y="116.5" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">LEN bytes, little-endian</text>
+<rect x="730" y="70" width="120" height="70" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="790.0" y="94.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" font-weight="bold" fill="#000">CHECKSUM</text>
+<text x="790.0" y="109.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">XOR</text>
+<text x="790.0" y="124.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">1 byte</text>
+<path d="M 260 150 L 260 160 L 830 160 L 830 150" fill="none" stroke="#000" stroke-width="1.5"/>
+<text x="545" y="178" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">XOR of MSG_ID, LEN and every payload byte</text>
+<text x="40" y="220" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="start" font-weight="bold" fill="#000">Worked example: /cmd_vel v = 0.30 m/s, w = 0.0 rad/s  (two float32, little-endian)</text>
+<rect x="40" y="240" width="70" height="44" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="75.0" y="267.3333333333333" font-family="Helvetica, Arial, sans-serif" font-size="16" text-anchor="middle" fill="#000">AA</text>
+<text x="75" y="302" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">start</text>
+<rect x="115" y="240" width="70" height="44" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="150.0" y="267.3333333333333" font-family="Helvetica, Arial, sans-serif" font-size="16" text-anchor="middle" fill="#000">10</text>
+<text x="150" y="302" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">id</text>
+<rect x="190" y="240" width="70" height="44" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="225.0" y="267.3333333333333" font-family="Helvetica, Arial, sans-serif" font-size="16" text-anchor="middle" fill="#000">08</text>
+<text x="225" y="302" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">len</text>
+<rect x="265" y="240" width="70" height="44" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="300.0" y="267.3333333333333" font-family="Helvetica, Arial, sans-serif" font-size="16" text-anchor="middle" fill="#000">9A</text>
+<text x="300" y="302" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">v b0</text>
+<rect x="340" y="240" width="70" height="44" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="375.0" y="267.3333333333333" font-family="Helvetica, Arial, sans-serif" font-size="16" text-anchor="middle" fill="#000">99</text>
+<text x="375" y="302" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">v b1</text>
+<rect x="415" y="240" width="70" height="44" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="450.0" y="267.3333333333333" font-family="Helvetica, Arial, sans-serif" font-size="16" text-anchor="middle" fill="#000">99</text>
+<text x="450" y="302" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">v b2</text>
+<rect x="490" y="240" width="70" height="44" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="525.0" y="267.3333333333333" font-family="Helvetica, Arial, sans-serif" font-size="16" text-anchor="middle" fill="#000">3E</text>
+<text x="525" y="302" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">v b3</text>
+<rect x="565" y="240" width="70" height="44" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="600.0" y="267.3333333333333" font-family="Helvetica, Arial, sans-serif" font-size="16" text-anchor="middle" fill="#000">00</text>
+<text x="600" y="302" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">w b0</text>
+<rect x="640" y="240" width="70" height="44" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="675.0" y="267.3333333333333" font-family="Helvetica, Arial, sans-serif" font-size="16" text-anchor="middle" fill="#000">00</text>
+<text x="675" y="302" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">w b1</text>
+<rect x="715" y="240" width="70" height="44" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="750.0" y="267.3333333333333" font-family="Helvetica, Arial, sans-serif" font-size="16" text-anchor="middle" fill="#000">00</text>
+<text x="750" y="302" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">w b2</text>
+<rect x="790" y="240" width="70" height="44" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="825.0" y="267.3333333333333" font-family="Helvetica, Arial, sans-serif" font-size="16" text-anchor="middle" fill="#000">00</text>
+<text x="825" y="302" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">w b3</text>
+<rect x="865" y="240" width="70" height="44" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="900.0" y="267.3333333333333" font-family="Helvetica, Arial, sans-serif" font-size="16" text-anchor="middle" fill="#000">BC</text>
+<text x="900" y="302" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">XOR</text>
+<text x="40" y="340" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" fill="#000">0.30 as float32 = 0x3E99999A  -&gt;  bytes 9A 99 99 3E</text>
+<text x="40" y="360" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" fill="#000">0x10 xor 0x08 = 0x18;  0x18 xor 0x9A = 0x82;  xor 0x99 = 0x1B;  xor 0x99 = 0x82;  xor 0x3E = 0xBC;  xor 00 x4 = 0xBC</text>
+<text x="40" y="386" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" fill="#000">Frame = 12 bytes = LEN + 4.  Serial: 115200 baud, 8N1.</text>
+</svg>
