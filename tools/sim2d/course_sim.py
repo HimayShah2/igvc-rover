@@ -16,6 +16,10 @@ timed-out section puts the rover at the start of the next one, so one failure do
 Usage:
   python3 tools/sim2d/course_sim.py                 # seed 0, prints one line per section, writes a PNG
   python3 tools/sim2d/course_sim.py --seeds 20      # 20 randomized courses, pass rate per section
+  python3 tools/sim2d/course_sim.py --group sharp   # static obstacles in sharp turns (R1.5 U, R2.5, R3), left and right, 5 placements each
+  python3 tools/sim2d/course_sim.py --group static  # all static-obstacle path groups; or one of: static_straight static_gentle
+                                                    # static_medium static_sbend static_chicane static_serpentine (each ~3-6 min, seed 0)
+  (group sections may carry a 'via' list: checkpoints on the centre line, taken in order, so the rover cannot cut a corner to a far goal)
   python3 tools/sim2d/course_sim.py --only patrol   # sections whose name contains 'patrol'
   options: --out DIR (PNG + JSON), --drift 0.02 (along-track pose scale error), --params name:=value ... (planner overrides)
 """
@@ -35,7 +39,9 @@ LIDAR_X = 0.425
 LIDAR_FOV = 1.39626       # +- rad (URDF)
 LIDAR_N = 178
 LIDAR_MAX = 12.0
-CAM_X = (0.5, 2.6)        # m ahead of base_link where the camera sees tape
+CAM_X = (0.5, 2.6)        # m ahead of base_link where the camera sees tape (default suite)
+CAM_X_REAL = (1.15, 2.41)  # group runs: the real camera ground window (only the outer tape of a R1.5 bend is inside it)
+CUE_SIGMA = (0.03, 0.03)  # group runs: noise on the lane cue (offset m, heading rad); the cue is still computed from the true centre line
 CAM_HFOV = 1.229
 GOAL_TOL = 0.35
 DT = 0.02                 # physics step (s)
@@ -83,11 +89,13 @@ class Course:
 
 
 # ------------------------------------------------------------------ sections
-def sections(rng):
+def sections(rng, group='default'):
     """(name, segments, obstacles, movers, timeout_s, lane_limit). Obstacles: (s, d, r) relative to the section start.
     Movers: dict(wps=[(s, d), ...], v, loop, r). Randomized a little per seed."""
     j = lambda a: rng.uniform(-a, a)
     vs = lambda v: v * rng.uniform(0.85, 1.15)
+    if group != 'default':
+        return group_sections(rng, group)
     return [
         ('warmup straight', [('S', 6.0)], [], [], 30, 0.0),
         # Cone on the centre line removed (user 2026-12-04): no legal gap (rover + margin wider than either side), out of scope.
@@ -111,6 +119,137 @@ def sections(rng):
         ('U-turn right R1.5', [('S', 2.0), ('A', 1.5, -math.pi), ('S', 3.0)], [], [], 80, 0.0),
         # patrol 0.8 m/s removed (user 2026-12-04): faster than the rover's 0.6 m/s, out of scope
     ]
+
+GROUPS = ('sharp', 'static_straight', 'static_gentle', 'static_medium', 'static_sbend', 'static_chicane', 'static_serpentine')
+
+
+def clear_via(via, obs, gap=1.3):
+    """Checkpoints are only a route marker: one that sits within `gap` m (along the path) of an obstacle is moved to just past it, because
+    a rover that must stop 0.35 m (goal tolerance) short of a checkpoint cannot reach one that lies inside the obstacle's footprint
+    keep-out (footprint 0.954 m long + 0.07 m margin). The obstacle itself never moves."""
+    out = []
+    for v in via:
+        for so, _, _ in obs:
+            if abs(so - v) < gap:
+                v = so + gap
+        out.append(v)
+    return out
+
+
+def turn_cases(rng, tag, R, ang, seq=False):
+    """One static obstacle on a single turn of radius R (rad angle ang), left and right, lead-in 3 m, tail 3 m.
+    A checkpoint ('via') sits on the centre line at the turn exit, so the rover cannot cut across the corner to a far goal.
+    Lateral offset d + = left of the centre line; the inside of a left turn is +d, of a right turn -d.
+    Legal gap (free width beside the obstacle; tape centre lines at +-0.88 m): cone r 0.15 at |d| 0.20 -> 0.88 + 0.20 - 0.15 = 0.93 m;
+    box r 0.25 at |d| 0.28 on the outside -> 0.88 + 0.28 - 0.25 = 0.91 m. The rover needs 0.733 + 2 x 0.07 = 0.873 m."""
+    j = lambda a: rng.uniform(-a, a)
+    LEAD, TAIL = 3.0, 3.0
+    L = R * ang
+    out = []
+    for sgn, name in ((1.0, 'left'), (-1.0, 'right')):
+        segs = [('S', LEAD), ('A', R, sgn * ang), ('S', TAIL)]
+        ins, outs = sgn, -sgn
+        apex = LEAD + L / 2
+        cases = [
+            ('no obstacle (control)', []),
+            ('inside apex', [(apex + j(0.2), ins * (0.20 + j(0.02)), 0.15)]),
+            ('outside apex', [(apex + j(0.2), outs * (0.20 + j(0.02)), 0.15)]),
+            ('after exit', [(LEAD + L + 0.6 + j(0.1), ins * (0.20 + j(0.02)), 0.15)]),
+            ('before entry', [(LEAD - 0.6 + j(0.1), ins * (0.20 + j(0.02)), 0.15)]),
+            ('box outside r0.25', [(apex + j(0.2), outs * (0.28 + j(0.02)), 0.25)]),
+        ]
+        if seq:
+            # opposite sides 3.0 m apart: the rover (0.954 m long, forward-only skid-steer path) needs a 0.8 m lateral shift between the two
+            # keep-out zones (each cone's s +- (0.15 + 0.07 + 0.477) m), i.e. spacing - 1.4 m of travel; 1.6 m spacing leaves 0.2 m = impossible
+            cases.append(('two cones in sequence', [(LEAD + L / 3 + j(0.1), ins * (0.20 + j(0.02)), 0.15),
+                                                    (LEAD + L / 3 + 3.0 + j(0.1), outs * (0.20 + j(0.02)), 0.15)]))
+        for cn, obs in cases:
+            out.append((f'{tag} {name} {cn}', segs, obs, [], 120, 0.0, clear_via([LEAD + L], obs)))
+    return out
+
+
+def static_sections(rng, kind):
+    j = lambda a: rng.uniform(-a, a)
+    c = lambda s, d: (s + j(0.1), d + j(0.02), 0.15)
+    if kind == 'sharp':
+        out = []
+        for R, ang, tag in ((1.5, math.pi, 'sharp U R1.5'), (2.5, math.pi / 2, 'sharp R2.5'), (3.0, math.pi / 2, 'sharp R3')):
+            out += turn_cases(rng, tag, R, ang)
+        return out
+    if kind == 'static_gentle':
+        return turn_cases(rng, 'gentle R6', 6.0, math.pi / 2, seq=True)
+    if kind == 'static_medium':
+        return turn_cases(rng, 'medium R3.5', 3.5, math.pi / 2, seq=True)
+    if kind == 'static_straight':
+        # gaps: cone r 0.15 at |d| 0.20 -> 0.93 m; box r 0.25 at |d| 0.28 -> 0.91 m
+        S = [('S', 12.0)]
+        return [('straight box left', S, [(6.0 + j(0.3), 0.28 + j(0.02), 0.25)], [], 70, 0.0),
+                ('straight cone right near start', S, [c(1.5, -0.20)], [], 70, 0.0),
+                # OUT OF SCOPE (physical limit): opposite cones 1.6 m apart. Keep-out along the lane per cone = 0.15 (cone) + 0.07 (margin)
+                # + 0.477 (half footprint length) = 0.70 m, so 1.6 m leaves 1.6 - 1.4 = 0.2 m of free travel. The rover centre must be at
+                # d <= -0.39 beside cone 1 and d >= +0.39 beside cone 2 (0.20 -+ 0.15 -+ 0.07 -+ 0.367): a 0.77 m lateral shift in 0.2 m.
+                # A forward arc of radius r_min = v/w = 0.6/1.4 = 0.43 m needs 2 r sin(theta) = 0.86 m (theta 84 deg) for it, so >= 2.3 m
+                # spacing is the least a forward path can do; 3.0 m (1.6 m travel, arc radius ~1.0 m) is used for the in-scope case.
+                # Only an in-place rotate / sideways / rotate manoeuvre could pass 1.6 m, and its 0.60 m swing circle crosses the tape.
+                ('straight two cones 1.6 m [OUT OF SCOPE: physical limit]', S, [c(4.0, 0.20), c(5.6, -0.20)], [], 70, 0.0),
+                ('straight two cones in sequence 3 m', S, [c(4.0, 0.20), c(7.0, -0.20)], [], 80, 0.0),
+                ('straight cone near goal', S, [c(10.8, 0.20)], [], 70, 0.0)]
+    if kind == 'static_sbend':
+        # S-bend R3.5: left 70 deg then right 70 deg, no link. Each arc 4.28 m; inflection at lead + 4.28.
+        R, a = 3.5, math.radians(70)
+        L = R * a
+        lead = 3.0
+        out = []
+        for sgn, nm in ((1.0, 'left-right'), (-1.0, 'right-left')):
+            segs = [('S', lead), ('A', R, sgn * a), ('A', R, -sgn * a), ('S', 3.0)]
+            via = [lead + L, lead + 2 * L]
+            cases = [('no obstacle (control)', []), ('cone at inflection', [c(lead + L, sgn * 0.20)]),
+                     ('cone at inflection other side', [c(lead + L, -sgn * 0.20)])]
+            if sgn > 0:
+                cases += [('cone inside 1st apex', [c(lead + L / 2, sgn * 0.20)]),
+                          ('cone outside 2nd apex', [c(lead + 1.5 * L, sgn * 0.20)]),
+                          ('box outside 1st apex', [(lead + L / 2 + j(0.2), -sgn * (0.28 + j(0.02)), 0.25)]),
+                          ('cone after exit', [c(lead + 2 * L + 0.6, sgn * 0.20)])]
+            for cn, obs in cases:
+                out.append((f'S-bend R3.5 {nm} {cn}', segs, obs, [], 120, 0.0, clear_via(via, obs)))
+        return out
+    if kind == 'static_chicane':
+        # chicane: left 60 deg, 0.6 m link, right 60 deg, R3.5. Arc 3.67 m.
+        R, a, link = 3.5, math.radians(60), 0.6
+        L = R * a
+        lead = 3.0
+        segs = [('S', lead), ('A', R, a), ('S', link), ('A', R, -a), ('S', 3.0)]
+        via = [lead + L, lead + L + link + L]
+        cases = [('no obstacle (control)', []), ('cone in link', [c(lead + L + link / 2, 0.20)]),
+                 ('cone in link other side', [c(lead + L + link / 2, -0.20)]),
+                 ('cone inside 1st apex', [c(lead + L / 2, 0.20)]),
+                 ('cone outside 2nd apex', [c(lead + L + link + L / 2, 0.20)]),
+                 ('box outside 1st apex', [(lead + L / 2 + j(0.2), -(0.28 + j(0.02)), 0.25)]),
+                 ('two cones in sequence', [c(lead + L / 2, 0.20), c(lead + L + link + L / 2, -0.20)])]
+        return [(f'chicane R3.5 {cn}', segs, obs, [], 120, 0.0, clear_via(via, obs)) for cn, obs in cases]
+    if kind == 'static_serpentine':
+        # 2 alternating U-turns R1.5, rows 3.0 m apart (centre to centre = 2 R). Edge gap between rows 3.0 - 1.76 = 1.24 m.
+        R = 1.5
+        L = R * math.pi
+        lead, mid = 3.0, 4.0
+        segs = [('S', lead), ('A', R, math.pi), ('S', mid), ('A', R, -math.pi), ('S', 3.0)]
+        s1, s2 = lead + L, lead + L + mid + L
+        via = [s1, s1 + mid, s2]
+        cases = [('no obstacle (control)', []), ('cone inside 1st U apex', [c(lead + L / 2, 0.20)]),
+                 ('cone outside 1st U apex', [c(lead + L / 2, -0.20)]),
+                 ('cone inside 2nd U apex', [c(s1 + mid + L / 2, -0.20)]),
+                 ('cone on middle row', [c(s1 + mid / 2, 0.20)]),
+                 ('box outside 2nd U apex', [(s1 + mid + L / 2 + j(0.2), 0.28 + j(0.02), 0.25)])]
+        return [(f'serpentine R1.5 {cn}', segs, obs, [], 200, 0.0, clear_via(via, obs)) for cn, obs in cases]
+    raise ValueError(kind)
+
+
+def group_sections(rng, group):
+    kinds = GROUPS if group == 'static' else (group,)
+    out = [('warmup straight', [('S', 6.0)], [], [], 30, 0.0)]
+    for k in kinds:
+        out += static_sections(rng, k)
+    return out
 
 
 def mover_pos(m, t):
@@ -160,24 +299,30 @@ def raycast(ox, oy, ang, circles):
 
 # ------------------------------------------------------------------ simulator
 class Sim:
-    def __init__(self, seed, only=None, drift=0.0, params=(), verbose=False):
+    def __init__(self, seed, only=None, drift=0.0, params=(), verbose=False, group='default'):
         self.rng = random.Random(seed)
-        secs = sections(self.rng)
+        secs = sections(self.rng, group)
         if only:
             secs = [secs[0]] + [s for s in secs if only.lower() in s[0].lower()]
         segs, self.secs, s0 = [], [], 0.0
-        for name, sg, obs, mov, tmo, lim in secs:
+        for sc in secs:
+            name, sg, obs, mov, tmo, lim = sc[:6]
+            via = sc[6] if len(sc) > 6 else []
             tmp = Course(sg)
-            self.secs.append(dict(name=name, s0=s0, s1=s0 + tmp.length, obs=obs, mov=mov, tmo=tmo, lim=lim))
+            self.secs.append(dict(name=name, s0=s0, s1=s0 + tmp.length, obs=obs, mov=mov, tmo=tmo, lim=lim, via=via))
             segs += sg
             s0 += tmp.length
         segs.append(('S', 4.0))               # run-out after the last checkpoint
         self.course = Course(segs)
         self.static = []
+        self.real_cam = group != 'default'
+        self.isolate = group != 'default'      # group runs: a case sees only its own obstacle (the next case's cone is not in the LiDAR view)
         for sc in self.secs:
+            sc['static'] = []
             for s, d, r in sc['obs']:
                 x, y, _ = self.course.at(sc['s0'] + s, d)
                 self.static.append((x, y, r))
+                sc['static'].append((x, y, r))
         self.drift = drift
         self.verbose = verbose
         self.trace = bool(os.environ.get('COURSE_TRACE'))
@@ -279,18 +424,21 @@ class Sim:
         from geometry_msgs.msg import Vector3
         c, s = math.cos(self.h), math.sin(self.h)
         tan = math.tan(CAM_HFOV / 2)
+        cx0, cx1 = CAM_X_REAL if self.real_cam else CAM_X
         pts, seen = [], 0
         s_now = self.s
         for side in (1.0, -1.0):
             for ds in np.arange(-0.5, 3.5, 0.1):
                 wx, wy, _ = self.course.at(s_now + ds, side * HALF_LANE)
                 bx, by = c * (wx - self.x) + s * (wy - self.y), -s * (wx - self.x) + c * (wy - self.y)
-                if CAM_X[0] <= bx <= CAM_X[1] and abs(by) <= bx * tan and not self._occluded(wx, wy, circles):
+                if cx0 <= bx <= cx1 and abs(by) <= bx * tan and not self._occluded(wx, wy, circles):
                     pts.append((float(bx), float(by), 0.0)); seen += 1
         # cue: lane centre offset / heading error at the rover; confidence from how much tape is visible
         _, d, hl = self.course.project(self.x, self.y, self.s)
         herr = math.atan2(math.sin(self.h - hl), math.cos(self.h - hl))
-        conf = min(1.0, seen / 24.0)
+        conf = min(1.0, seen / (24.0 * (cx1 - cx0) / (CAM_X[1] - CAM_X[0])))   # same confidence for the same fraction of the window
+        if self.real_cam:
+            d += np.random.normal(0.0, CUE_SIGMA[0]); herr += np.random.normal(0.0, CUE_SIGMA[1])
         cue = Vector3(x=float(d), y=float(herr), z=float(conf))
         cloud = None
         if conf >= 0.35 and pts:
@@ -317,7 +465,9 @@ class Sim:
         for k, sc in enumerate(self.secs):
             if k > 0 and results and not results[-1]['passed']:
                 self.place(sc['s0'])                         # failed section: restart at this section's start
-            gx, gy, _ = self.course.at(sc['s1'], 0.0)
+            goals = [self.course.at(sc['s0'] + v, 0.0)[:2] for v in sc['via']] + [self.course.at(sc['s1'], 0.0)[:2]]
+            gi = 0
+            gx, gy = goals[0]
             wp = PoseStamped(); wp.header.frame_id = 'odom'; wp.pose.position.x, wp.pose.position.y = gx, gy
             t0 = self.t
             movers = [dict(m, wps=[(sc['s0'] + a, b) for a, b in m['wps']]) for m in sc['mov']]
@@ -330,7 +480,7 @@ class Sim:
                     ms, md = mover_pos(m, ts)
                     mx, my, _ = self.course.at(ms, md)
                     mc.append((mx, my, m['r']))
-                circles = self.static + mc
+                circles = (sc['static'] if self.isolate else self.static) + mc
                 if step % 5 == 0:                                       # 10 Hz: sensors and planner
                     wp.header.stamp.sec = int(self.t)
                     pm = self._pose_msg()
@@ -367,8 +517,12 @@ class Sim:
                 if step % 10 == 0:
                     traj.append((self.x, self.y, k, gap <= 0.0, out > sc['lim'] + 1e-3))
                 if math.hypot(gx - self.x, gy - self.y) < GOAL_TOL:
-                    res['reached'] = True
-                    break
+                    if gi == len(goals) - 1:
+                        res['reached'] = True
+                        break
+                    gi += 1
+                    gx, gy = goals[gi]
+                    wp.pose.position.x, wp.pose.position.y = gx, gy
             res['time'] = self.t - t0
             res['lane_out'] = max(0.0, res['lane_out'])
             res['passed'] = bool(res['reached'] and res['contact_s'] == 0.0 and res['lane_out'] <= sc['lim'] + 1e-3)
@@ -411,6 +565,7 @@ def main():
     ap.add_argument('--seeds', type=int, default=1)
     ap.add_argument('--seed0', type=int, default=0)
     ap.add_argument('--only', default=None)
+    ap.add_argument('--group', default='default', help="'default', 'static' or one of GROUPS (static obstacles on path types)")
     ap.add_argument('--drift', type=float, default=0.0)
     ap.add_argument('--params', nargs='*', default=[])
     ap.add_argument('--out', default='/tmp/claude-1000/course_sim')
@@ -422,7 +577,7 @@ def main():
     for sd in range(a.seed0, a.seed0 + a.seeds):
         np.random.seed(sd)
         w0 = time.time()
-        sim = Sim(sd, a.only, a.drift, a.params, a.verbose)
+        sim = Sim(sd, a.only, a.drift, a.params, a.verbose, a.group)
         res = sim.run()
         sim.plot(os.path.join(a.out, f'course_seed{sd}.png'), res)
         sim.close()
