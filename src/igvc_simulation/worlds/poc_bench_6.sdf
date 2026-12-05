@@ -204,15 +204,15 @@
       </link>
       <!-- Entry Ramp (x = -1.9 to -1.5) -->
       <link name="ramp_entry">
-        <pose>-1.85 0 -0.04 0 -0.18 0</pose>
-        <collision name="c"><geometry><box><size>0.8 1.100 0.06</size></box></geometry><surface><friction><ode><mu>0.7</mu><mu2>0.7</mu2></ode></friction></surface></collision>
-        <visual name="v"><geometry><box><size>0.8 1.100 0.06</size></box></geometry><material><diffuse>0.5 0.35 0.2 1</diffuse></material></visual>
+        <pose>-1.9177 0 -0.0315 0 -0.18 0</pose>
+        <collision name="c"><geometry><box><size>0.86 1.100 0.06</size></box></geometry><surface><friction><ode><mu>0.7</mu><mu2>0.7</mu2></ode></friction></surface></collision>
+        <visual name="v"><geometry><box><size>0.86 1.100 0.06</size></box></geometry><material><diffuse>0.5 0.35 0.2 1</diffuse></material></visual>
       </link>
       <!-- Exit Ramp (x = +1.5 to +1.9) -->
       <link name="ramp_exit">
-        <pose>1.85 0 -0.04 0 0.18 0</pose>
-        <collision name="c"><geometry><box><size>0.8 1.100 0.06</size></box></geometry><surface><friction><ode><mu>0.7</mu><mu2>0.7</mu2></ode></friction></surface></collision>
-        <visual name="v"><geometry><box><size>0.8 1.100 0.06</size></box></geometry><material><diffuse>0.5 0.35 0.2 1</diffuse></material></visual>
+        <pose>1.9177 0 -0.0315 0 0.18 0</pose>
+        <collision name="c"><geometry><box><size>0.86 1.100 0.06</size></box></geometry><surface><friction><ode><mu>0.7</mu><mu2>0.7</mu2></ode></friction></surface></collision>
+        <visual name="v"><geometry><box><size>0.86 1.100 0.06</size></box></geometry><material><diffuse>0.5 0.35 0.2 1</diffuse></material></visual>
       </link>
       <!-- Left Safety Curb -->
       <link name="curb_left">

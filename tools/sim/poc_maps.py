@@ -476,7 +476,7 @@ class Bench:
         if s.bridge_w:
             w = s.bridge_w
             def br(b):
-                b = b.replace('3.0 1.2 0.15', f'3.0 {w:.3f} 0.15').replace('0.8 1.2 0.06', f'0.8 {w:.3f} 0.06')
+                b = b.replace('3.0 1.2 0.15', f'3.0 {w:.3f} 0.15').replace('0.86 1.2 0.06', f'0.86 {w:.3f} 0.06')
                 return b.replace('<pose>0 0.65 0.11', f'<pose>0 {w / 2 + 0.05:.3f} 0.11').replace('<pose>0 -0.65 0.11', f'<pose>0 {-w / 2 - 0.05:.3f} 0.11')
             a = V._edit(a, 'narrow_bridge', br)
         if s.tunnel_w:
