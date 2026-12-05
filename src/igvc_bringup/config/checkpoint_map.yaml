@@ -1,4 +1,4 @@
 # QR codes are NOT used for pose correction (2026-12-03). The course has at most one or two QR boards and they only
-# select the route: see task_state_machine_node.qr_cb (DECISION_ZONE).
+# select the route: see igvc_planning/qr_route.py and task_state_machine_node (DECISION_ZONE).
 # This file stays so the launch files that pass it as checkpoint_file still start; nothing reads its entries.
 checkpoints: {}

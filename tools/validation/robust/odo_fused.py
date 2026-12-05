@@ -8,7 +8,7 @@ each on the flat-colour floor, plus *_tex = the same on a textured floor (noise 
 so the camera method has features to track.
 The simulated motor plant is the relay of simulated_mega_bridge (IGVC_SIM_PLANT_RELAY=1): the Gazebo drive gets /cmd_vel scaled
 by battery_voltage / 12 V and by (1 - plant_slip), so battery sag and wheel slip are real plant effects, not just sensor changes.
-Cases (phase 0 of docs/PLAN_NEXT_PHASE.md):
+Cases (phase 0 of archive/2026-12-06/docs/PLAN_NEXT_PHASE.md):
   flat   : straight 0.3 and 0.6 m/s, arc, S-curve, stop-go                        limit 3 % of the truth path
   special: 12 deg ramp with pitch correction on / off, slick (30 % wheel slip on 3 m), battery sag 12.0 -> 10.8 V,
            5 s camera dropout                                                          limit 5 %

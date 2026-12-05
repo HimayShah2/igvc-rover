@@ -10,9 +10,9 @@ Owned (excluded): Pi 5 16 GB, RPLiDAR, BNO085, Arduino Mega 2560, 1 camera. Fram
 ## 1. Mass budget
 | Item | kg |
 |---|---|
-| URDF total (chassis 8.0 + 6 wheels x 0.9 + sensors/arm links) | 14.7 (SPEC_CONFLICTS; xacro chassis 8.0, wheel 0.9) |
+| URDF total (chassis 8.0 + 6 wheels x 0.9 + sensors/arm links) | 14.7 (archive/2026-12-06/docs/SPEC_CONFLICTS.md; xacro chassis 8.0, wheel 0.9) |
 | Real 6 motors+wheels 5.4 [A], frame/bogie 8 [A], 4S LiFePO4 12 Ah 1.6 [E], arm 2.0 [A], electronics+enclosure 1.5 [A], tread+wiring 1.0 [A] | about 19.5 |
-| +10 % margin, small payload placeholder | **design mass m = 25 kg [A]** (matches the 25 kg dry budget in SPEC_CONFLICTS) |
+| +10 % margin, small payload placeholder | **design mass m = 25 kg [A]** (matches the 25 kg dry budget in archive/2026-12-06/docs/SPEC_CONFLICTS.md) |
 Check: 14.7 < 25 pass. URDF is under the real mass; update URDF mass after weighing. All maths below use 25 kg (15 kg shown for comparison).
 
 ## 2. Ramp torque (r = 0.10 m, 6 motors, rated 40 kgf.cm = 3.923 N.m each)
@@ -24,12 +24,12 @@ Formula: T_total = m g sin(theta) r ; per motor = T_total/6 ; 1 kgf.cm = 0.09807
 | 50 deg, 15 kg | 112.7 N | 11.27 N.m | 1.88 N.m | 19.2 | 2.08x, PASS | - |
 Max mass at rated torque, 50 deg: 6 x 3.923 / (0.1 x 9.81 x 0.766) = **31.3 kg** (30 deg: 48 kg). Motor torque is NOT the limit.
 
-**Traction (mu = 0.9):** slip angle = atan(0.9) = **42.0 deg**. Need mu >= tan(50) = **1.19**. At 30 deg need 0.58 PASS; at 40 deg (rulebook text in COMPETITION_COVERAGE) need 0.84 PASS (thin).
+**Traction (mu = 0.9):** slip angle = atan(0.9) = **42.0 deg**. Need mu >= tan(50) = **1.19**. At 30 deg need 0.58 PASS; at 40 deg (rulebook text in archive/2026-12-06/docs/COMPETITION_COVERAGE.md) need 0.84 PASS (thin).
 **50 deg is physically impossible on mu 0.9 surfaces** (wheels slip regardless of motor torque). It is possible only with mu >= 1.19 (soft rubber/silicone tread on a rough dry surface) [U]. Tread item added in chassis group. Tip-over: tan(theta_tip) = (0.754/2)/h_cg; h_cg 0.25 m [A] gives 56.5 deg, thin margin with arm raised; keep arm stowed (CG low) on ramps.
 
 ## 3. Speed (60 rpm no load, r = 0.10 m)
 v0 = (60/60) x 2 pi x 0.10 = **0.628 m/s at 12 V** (matches config.h V_FULL_DUTY_M_S).
-Model: v = v0 (V/12) (1 - T/T_stall), T_stall = 120 kgf.cm [U, from hardware_procurement_guide ">120"]. Pack loaded V = 13.0 - 0.04 I_pack [A] (LiFePO4 curve, 12 Ah pack resistance 40 mohm [E]).
+Model: v = v0 (V/12) (1 - T/T_stall), T_stall = 120 kgf.cm [U, from archive/2026-12-06/docs/hardware_procurement_guide.md ">120"]. Pack loaded V = 13.0 - 0.04 I_pack [A] (LiFePO4 curve, 12 Ah pack resistance 40 mohm [E]).
 | Case | V loaded | v no load | torque fraction | v |
 |---|---|---|---|---|
 | Flat (typ 9 A) | 12.6 | 0.662 | 5 % (rolling) | **0.63 m/s** |

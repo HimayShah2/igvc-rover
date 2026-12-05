@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="680" viewBox="0 0 1100 680">
+<title>Power tree</title>
+<defs><marker id="ah" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto"><path d="M0,0 L10,4 L0,8 z" fill="#000"/></marker><marker id="ahs" markerWidth="10" markerHeight="8" refX="1" refY="4" orient="auto-start-reverse"><path d="M0,0 L10,4 L0,8 z" fill="#000"/></marker></defs>
+<rect x="0" y="0" width="1100" height="680" fill="#ffffff"/>
+<text x="550" y="26" font-family="Helvetica, Arial, sans-serif" font-size="16" text-anchor="middle" font-weight="bold" fill="#000">Figure 2. Power tree (values from docs/BOM_FINAL.md and docs/INVENTORY_FINAL.md)</text>
+<rect x="30" y="60" width="190" height="80" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="125.0" y="80.33333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" font-weight="bold" fill="#000">Battery 12.8 V nominal</text>
+<text x="125.0" y="96.33333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">4S LiFePO4, 12 Ah</text>
+<text x="125.0" y="112.33333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">14.6 V full, 10 V cutoff</text>
+<text x="125.0" y="128.33333333333331" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">BMS 40 A continuous</text>
+<rect x="270" y="60" width="150" height="80" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="345.0" y="88.33333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" font-weight="bold" fill="#000">Main fuse</text>
+<text x="345.0" y="104.33333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">30 A blade</text>
+<text x="345.0" y="120.33333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">12 AWG</text>
+<rect x="470" y="60" width="150" height="80" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="545.0" y="96.33333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" font-weight="bold" fill="#000">Master switch</text>
+<text x="545.0" y="112.33333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">40 A or more</text>
+<rect x="670" y="60" width="170" height="80" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="755.0" y="88.33333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" font-weight="bold" fill="#000">Star ground stud</text>
+<text x="755.0" y="104.33333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">single ground point</text>
+<text x="755.0" y="120.33333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">near battery minus</text>
+<polyline points="220,100 270,100" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#ah)"/>
+<polyline points="420,100 470,100" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#ah)"/>
+<polyline points="620,100 670,100" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#ah)"/>
+<text x="245" y="92" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">12 AWG</text>
+<polyline points="545,140 545,200" fill="none" stroke="#000" stroke-width="3" stroke-dasharray="6,4"/>
+<polyline points="60,200 1040,200" fill="none" stroke="#000" stroke-width="3" stroke-dasharray="6,4"/>
+<text x="60" y="192" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" font-weight="bold" fill="#000">12.8 V main bus (12 AWG)</text>
+<rect x="60" y="260" width="150" height="70" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="135.0" y="283.3333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" font-weight="bold" fill="#000">Relay contacts</text>
+<text x="135.0" y="299.3333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">E-stop relay</text>
+<text x="135.0" y="315.3333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">40 A class (open)</text>
+<rect x="250" y="260" width="150" height="70" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="325.0" y="283.3333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" font-weight="bold" fill="#000">Fuse 15 A</text>
+<text x="325.0" y="299.3333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">per driver</text>
+<text x="325.0" y="315.3333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">14 AWG</text>
+<rect x="440" y="260" width="150" height="70" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="515.0" y="283.3333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" font-weight="bold" fill="#000">BTS7960 B+ / B-</text>
+<text x="515.0" y="299.3333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">2 per side</text>
+<text x="515.0" y="315.3333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">(4 bought)</text>
+<rect x="630" y="260" width="150" height="70" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="705.0" y="283.3333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" font-weight="bold" fill="#000">Motors M+ / M-</text>
+<text x="705.0" y="299.3333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">14 AWG</text>
+<text x="705.0" y="315.3333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">3 left, 3 right</text>
+<polyline points="135,200 135,260" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#ah)"/>
+<polyline points="210,295 250,295" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#ah)"/>
+<polyline points="400,295 440,295" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#ah)"/>
+<polyline points="590,295 630,295" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#ah)"/>
+<text x="60" y="355" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" fill="#000">Drive rail: 6 x 7.5 A max load = 45 A, above the 36 A (3C) battery rating. Stall is meant to trip the fuse / BMS.</text>
+<rect x="60" y="400" width="150" height="60" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="135.0" y="418.3333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" font-weight="bold" fill="#000">Fuse 7.5 A</text>
+<text x="135.0" y="434.3333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">Pi buck input</text>
+<text x="135.0" y="450.3333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">16 AWG</text>
+<rect x="250" y="400" width="180" height="60" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="340.0" y="418.3333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" font-weight="bold" fill="#000">Buck 5.1 V</text>
+<text x="340.0" y="434.3333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">10 A class (BOM)</text>
+<text x="340.0" y="450.3333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">18 AWG out</text>
+<rect x="470" y="400" width="180" height="60" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="560.0" y="418.3333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" font-weight="bold" fill="#000">Raspberry Pi 5</text>
+<text x="560.0" y="434.3333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">5.1 V x 5 A = 25.5 W</text>
+<text x="560.0" y="450.3333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">about 2.2 A at 12.8 V</text>
+<polyline points="135,200 80,200 80,400" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4"/>
+<polyline points="210,430 250,430" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#ah)"/>
+<polyline points="430,430 470,430" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#ah)"/>
+<rect x="700" y="380" width="170" height="40" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="785.0" y="396.5" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" font-weight="bold" fill="#000">Mega (USB from Pi)</text>
+<text x="785.0" y="411.5" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">about 100 mA</text>
+<rect x="700" y="430" width="170" height="40" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="785.0" y="446.5" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" font-weight="bold" fill="#000">RPLiDAR (USB)</text>
+<text x="785.0" y="461.5" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">from the Pi</text>
+<rect x="900" y="375" width="170" height="60" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="985.0" y="394.6666666666667" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" font-weight="bold" fill="#000">MTF-02P 5 V, 40 mA</text>
+<text x="985.0" y="408.6666666666667" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">supply ASSUMED:</text>
+<text x="985.0" y="422.6666666666667" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">Mega 5 V pin</text>
+<polyline points="650,430 700,400" fill="none" stroke="#000" stroke-width="1.5" marker-end="url(#ah)"/>
+<polyline points="650,440 700,450" fill="none" stroke="#000" stroke-width="1.5" marker-end="url(#ah)"/>
+<rect x="60" y="520" width="150" height="60" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="135.0" y="538.3333333333334" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" font-weight="bold" fill="#000">Fuse 10 A (BOM)</text>
+<text x="135.0" y="554.3333333333334" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">servo buck input</text>
+<text x="135.0" y="570.3333333333334" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">16 AWG</text>
+<rect x="250" y="520" width="180" height="60" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4"/>
+<text x="340.0" y="538.3333333333334" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" font-weight="bold" fill="#000">Buck 6.0 to 7.4 V</text>
+<text x="340.0" y="554.3333333333334" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">+ 2200 uF at output</text>
+<text x="340.0" y="570.3333333333334" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">14 AWG out</text>
+<rect x="470" y="520" width="200" height="60" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4"/>
+<text x="570.0" y="538.3333333333334" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" font-weight="bold" fill="#000">5 x RKI-1248 servos</text>
+<text x="570.0" y="554.3333333333334" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">arm is OFF for the PoC</text>
+<text x="570.0" y="570.3333333333334" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">stall current not stated</text>
+<polyline points="60,200 40,200 40,520 60,520" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4"/>
+<polyline points="210,550 250,550" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#ah)"/>
+<polyline points="430,550 470,550" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#ah)"/>
+<text x="60" y="625" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" fill="#000">Fuse ratings: the older docs/wiring_guide.md says 40 A main / 5 A servo; this figure follows BOM_FINAL (30 A / 10 A). Confirm before power-on.</text>
+<text x="60" y="648" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" fill="#000">Battery divider tap (A1) hangs on the main bus: see Figure 3.</text>
+</svg>

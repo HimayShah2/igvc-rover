@@ -2,7 +2,7 @@
 
 For whoever works on this rover next. Part A lists the design decisions taken since the start (2026-11-19), with the reason and the current state. Part B lists how this team works, so new work follows the same rules.
 
-Where a decision is in a commit, the commit hash is given. Status and numbers: [COMPETITION_COVERAGE.md](COMPETITION_COVERAGE.md) and [HANDOVER.md](HANDOVER.md). Spec mismatches between the reports and the build: [SPEC_CONFLICTS.md](SPEC_CONFLICTS.md).
+Where a decision is in a commit, the commit hash is given. Status and numbers: [COMPETITION_COVERAGE.md](../archive/2026-12-06/docs/COMPETITION_COVERAGE.md) and [HANDOVER.md](../archive/2026-12-06/docs/HANDOVER.md). Spec mismatches between the reports and the build: [SPEC_CONFLICTS.md](../archive/2026-12-06/docs/SPEC_CONFLICTS.md).
 
 ## Part A: decision log
 

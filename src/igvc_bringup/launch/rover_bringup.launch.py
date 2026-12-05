@@ -57,7 +57,7 @@ def generate_launch_description():
         'use_camera_speed',
         default_value='false',
         description='Run visual_odometry_node (/vo_speed camera ground speed for the fused speed source). Off by default: '
-                    'in the simulator it was not better than the motor model on flat texture (docs/PLAN_NEXT_PHASE.md rule b)'
+                    'in the simulator it was not better than the motor model on flat texture (archive/2026-12-06/docs/PLAN_NEXT_PHASE.md rule b)'
     )
 
     # 1. Robot Model & URDF State Publisher

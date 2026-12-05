@@ -386,7 +386,7 @@ class LocalPlannerNode(Node):
         # The mission/state-machine layer (or a test) declares a climbable structure here; all-zero = no zone.
         self.declare_parameter('traversable_zones', [0.0, 0.0, 0.0, 0.0])
         self.declare_parameter('lane_topic', '/lane_offset_v2')  # camera lane cue from the colour-agnostic lane_estimator_node
-        self.declare_parameter('lane_enabled', True)       # camera lane cue ON: passes s1c 160/160 (docs/UPDATES.md); LiDAR rollouts still veto unsafe arcs
+        self.declare_parameter('lane_enabled', True)       # camera lane cue ON: passes s1c 160/160 (archive/2026-12-06/docs/UPDATES.md); LiDAR rollouts still veto unsafe arcs
         # Camera lane cue = soft path guidance: the goal is moved sideways (along the lane normal) by
         #   -(lane_gain * lat + lane_ki * integral(lat dt)), clamped to lane_max_shift,
         # so a waypoint that is off by localisation drift (a slowly varying bias: hence the integral) is pulled back to the lane

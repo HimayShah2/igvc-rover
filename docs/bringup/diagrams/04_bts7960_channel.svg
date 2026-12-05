@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="560" viewBox="0 0 980 560">
+<title>BTS7960 one channel</title>
+<defs><marker id="ah" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto"><path d="M0,0 L10,4 L0,8 z" fill="#000"/></marker><marker id="ahs" markerWidth="10" markerHeight="8" refX="1" refY="4" orient="auto-start-reverse"><path d="M0,0 L10,4 L0,8 z" fill="#000"/></marker></defs>
+<rect x="0" y="0" width="980" height="560" fill="#ffffff"/>
+<text x="490" y="26" font-family="Helvetica, Arial, sans-serif" font-size="16" text-anchor="middle" font-weight="bold" fill="#000">Figure 4. One side (left shown): Mega PWM pair to the BTS7960 modules</text>
+<rect x="30" y="70" width="190" height="300" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="125.0" y="164.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" font-weight="bold" fill="#000">Arduino Mega 2560</text>
+<text x="125.0" y="179.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000"></text>
+<text x="125.0" y="194.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">pin 5 (OC3A) = RPWM</text>
+<text x="125.0" y="209.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">pin 2 (OC3B) = LPWM</text>
+<text x="125.0" y="224.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000"></text>
+<text x="125.0" y="239.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">5 V = R_EN, L_EN</text>
+<text x="125.0" y="254.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000"></text>
+<text x="125.0" y="269.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">5 V = module VCC</text>
+<text x="125.0" y="284.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">GND</text>
+<rect x="420" y="70" width="200" height="300" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="520.0" y="164.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" font-weight="bold" fill="#000">BTS7960 module 1</text>
+<text x="520.0" y="179.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">(43 A, one H-bridge)</text>
+<text x="520.0" y="194.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000"></text>
+<text x="520.0" y="209.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">RPWM   LPWM</text>
+<text x="520.0" y="224.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">R_EN   L_EN</text>
+<text x="520.0" y="239.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">VCC    GND</text>
+<text x="520.0" y="254.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000"></text>
+<text x="520.0" y="269.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">B+   B-</text>
+<text x="520.0" y="284.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">M+   M-</text>
+<rect x="420" y="400" width="200" height="100" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4"/>
+<text x="520.0" y="439.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" font-weight="bold" fill="#000">BTS7960 module 2</text>
+<text x="520.0" y="454.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">same wiring, same pins</text>
+<text x="520.0" y="469.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">(2 + 1 motors per side)</text>
+<polyline points="220,110 420,110" fill="none" stroke="#000" stroke-width="1.5" marker-end="url(#ah)"/>
+<text x="320" y="104" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">pin 5 -&gt; RPWM</text>
+<polyline points="220,140 420,140" fill="none" stroke="#000" stroke-width="1.5" marker-end="url(#ah)"/>
+<text x="320" y="134" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">pin 2 -&gt; LPWM</text>
+<polyline points="220,200 420,200" fill="none" stroke="#000" stroke-width="1.5" marker-end="url(#ah)"/>
+<text x="320" y="194" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">5 V -&gt; R_EN, L_EN</text>
+<polyline points="220,250 420,250" fill="none" stroke="#000" stroke-width="1.5" marker-end="url(#ah)"/>
+<text x="320" y="244" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">5 V -&gt; VCC</text>
+<polyline points="220,285 420,285" fill="none" stroke="#000" stroke-width="1.5" marker-end="url(#ah)"/>
+<text x="320" y="279" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">GND -&gt; GND</text>
+<polyline points="320,110 320,440 420,440" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4"/>
+<text x="240" y="430" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">PWM fan-out</text>
+<rect x="700" y="70" width="160" height="60" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="780.0" y="89.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" font-weight="bold" fill="#000">12.8 V bus</text>
+<text x="780.0" y="104.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">fuse 15 A per driver</text>
+<text x="780.0" y="119.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">14 AWG</text>
+<polyline points="700,100 660,100 660,330 620,330" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#ah)"/>
+<text x="668" y="90" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">B+</text>
+<rect x="700" y="160" width="160" height="50" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="780.0" y="181.5" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" font-weight="bold" fill="#000">Star ground</text>
+<text x="780.0" y="196.5" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">(battery minus)</text>
+<polyline points="700,185 680,185 680,345 620,345" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#ah)"/>
+<text x="668" y="180" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">B-</text>
+<rect x="700" y="260" width="160" height="70" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="780.0" y="284.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" font-weight="bold" fill="#000">Left motor</text>
+<text x="780.0" y="299.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">(3 motors on the</text>
+<text x="780.0" y="314.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">left side)</text>
+<polyline points="620,300 700,300" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#ah)"/>
+<text x="630" y="294" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">M+ / M-</text>
+<text x="30" y="400" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="start" font-weight="bold" fill="#000">Reading the figure</text>
+<text x="30" y="420" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" fill="#000">Duty &gt; 0 drives RPWM, duty &lt; 0 drives LPWM. The other input is cleared first.</text>
+<text x="30" y="438" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" fill="#000">Right side: pin 6 (OC4A) = RPWM, pin 7 (OC4B) = LPWM, same wiring.</text>
+<text x="30" y="456" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" fill="#000">R_IS / L_IS current-sense pins are not read by the firmware: leave open (ASSUMED).</text>
+<text x="30" y="474" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" fill="#000">Add 0.1 uF across each motor and from each lead to the case (docs/wiring_guide.md).</text>
+<text x="30" y="492" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" fill="#000">Module count per side (2 or 3) is not settled: see the BOM / INVENTORY notes.</text>
+</svg>
