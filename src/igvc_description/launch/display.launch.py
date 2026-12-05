@@ -1,6 +1,9 @@
 import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument
+from launch.conditions import IfCondition
+from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 import xacro
 
@@ -13,6 +16,7 @@ def generate_launch_description():
     robot_description = {'robot_description': doc.toxml()}
 
     return LaunchDescription([
+        DeclareLaunchArgument('rviz', default_value='false', description='true = also start rviz2 (needs a display; off by default on the headless Pi)'),
         Node(
             package='robot_state_publisher',
             executable='robot_state_publisher',
@@ -31,6 +35,7 @@ def generate_launch_description():
             executable='rviz2',
             name='rviz2',
             output='screen',
+            condition=IfCondition(LaunchConfiguration('rviz')),
             arguments=['-d', rviz_config] if os.path.exists(rviz_config) else [],
         ),
     ])
