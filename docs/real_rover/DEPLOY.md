@@ -1,0 +1,138 @@
+# Deploy on the Raspberry Pi 5
+
+Target: Raspberry Pi 5, Ubuntu 24.04 LTS (aarch64), ROS 2 Jazzy. Nothing here was run on a Pi (ASSUMED to work as written).
+
+## 1. ROS 2 Jazzy
+
+The repo script installs `ros-jazzy-ros-base`, `colcon` and `rosdep` (it needs `sudo`):
+```bash
+bash tools/setup_ros2_jazzy.sh
+```
+Or follow the official ROS 2 Jazzy install page for Ubuntu 24.04.
+
+## 2. Packages that the workspace needs
+
+Read from the `package.xml` files, the launch files and the Python imports of the real packages.
+```bash
+sudo apt update
+sudo apt install -y \
+  ros-jazzy-ros-base python3-colcon-common-extensions python3-rosdep \
+  ros-jazzy-robot-state-publisher ros-jazzy-joint-state-publisher ros-jazzy-xacro \
+  ros-jazzy-tf2-ros ros-jazzy-sensor-msgs-py ros-jazzy-cv-bridge \
+  ros-jazzy-joy ros-jazzy-teleop-twist-joy \
+  ros-jazzy-rosidl-default-generators ros-jazzy-rosidl-default-runtime \
+  python3-numpy python3-opencv python3-yaml python3-serial python3-pyzbar libzbar0
+```
+Optional:
+* `ros-jazzy-rviz2`: only for a screen on the Pi or a remote viewer. `igvc_description/package.xml` lists it as a dependency. `colcon build` does not need it. `rosdep install` does. (ASSUMED: the build works without it.)
+* `ros-jazzy-camera-ros`: the CSI camera driver (`enable_camera_driver:=true`). ASSUMED to exist as an apt package for Jazzy on arm64. If it does not, build `camera_ros` from source with `libcamera`. The camera is not bought yet (CLAUDE.md section 1): a USB camera needs another driver node that publishes `/camera/image_raw`.
+* `sllidar_ros2` and `bno08x_ros2_driver` are in `src/` (built with the workspace). `bno08x_driver` is only used with `imu_source:=bno08x_driver`. The default is `serial` (BNO085 on the Mega).
+* `adafruit_bno08x` (pip) is only for `imu_source:=i2c` (not the default). Not needed.
+* `ultralytics` and `scipy` in `requirements.txt`: not imported by the real packages (checked by grep). Skip them on the Pi. No CUDA.
+
+Check what rosdep finds missing:
+```bash
+sudo rosdep init   # once; skip if already done
+rosdep update
+rosdep install --from-paths src --ignore-src -r -y --skip-keys="igvc_simulation"
+```
+(`igvc_simulation` is ignored by `COLCON_IGNORE`, so rosdep does not read it either.)
+
+## 3. Serial permissions and udev
+
+The user must be in the `dialout` group:
+```bash
+sudo usermod -aG dialout $USER     # log out and in again
+```
+The udev rules are in `tools/99-igvc-rover.rules`. They make:
+* `/dev/ttyRPLIDAR` and `/dev/rplidar` for a CP2102 USB-serial chip (10c4:ea60), the RPLiDAR.
+* `/dev/ttyMEGA` for a CH340 clone Mega (1a86:7523) or an original Mega 2560 (2341:0042).
+
+Install them (do not use `tools/setup_udev_rules.sh` on the Pi as is: it has the path of the development PC inside):
+```bash
+sudo cp tools/99-igvc-rover.rules /etc/udev/rules.d/
+sudo udevadm control --reload-rules && sudo udevadm trigger
+ls -l /dev/ttyMEGA /dev/ttyRPLIDAR
+```
+If a link is missing, read the real IDs with `udevadm info -a -n /dev/ttyUSB0 | grep -E "idVendor|idProduct"` and edit the rule. (ASSUMED: your Mega clone uses one of the two IDs above. `rover_bringup.launch.py` also looks into `/dev/serial/by-id` if `/dev/ttyMEGA` is missing.) `tools/bringup/99-igvc-rover.rules` is an older rule file with a placeholder serial number: not needed.
+
+## 4. Clone and build
+
+```bash
+git clone <repo-url> ~/igvc-rover && cd ~/igvc-rover
+git switch real-rover
+source /opt/ros/jazzy/setup.bash
+colcon build --symlink-install
+source install/setup.bash
+```
+Build result on the development PC (x86_64) when this branch was made: 9 packages, 0 errors. The only warnings: `-Wpedantic` "zero-size array" in the `sllidar_ros2` vendor SDK. A build on the Pi was not done.
+`igvc_simulation` is skipped because of `src/igvc_simulation/COLCON_IGNORE`.
+
+Add to `~/.bashrc`:
+```bash
+source /opt/ros/jazzy/setup.bash
+source ~/igvc-rover/install/setup.bash
+```
+
+## 5. Mega firmware
+
+Firmware is in `firmware/mega_controller/` (PlatformIO). See [its README](../../firmware/mega_controller/README.md).
+```bash
+cd firmware/mega_controller && pio run && pio run -t upload
+```
+Flash from any PC with the Mega on USB. The Pi does not need PlatformIO at run time. The pin map in `include/config.h` is PROPOSED and the firmware is not bench-verified (README of the firmware). Do the wiring check against [the wiring guide](../wiring_guide.md) first.
+
+## 6. Network and `ROS_DOMAIN_ID`
+
+* One rover on a network: use a fixed domain, for example `export ROS_DOMAIN_ID=10` in `~/.bashrc` on the Pi and on the laptop (ASSUMED value; any 0-101 that nobody else uses). Never use 43 (the simulator test domain on the development PC) and 77 is used for dry runs.
+* Same subnet for Pi and laptop, UDP multicast allowed (Wi-Fi access points often block it). To keep traffic on the Pi only: `export ROS_LOCALHOST_ONLY=1` (Jazzy also knows `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`).
+* Check from the laptop: `ros2 topic list` shows `/scan` when the rover runs.
+
+## 7. Start the stack
+
+```bash
+ros2 launch igvc_bringup rover_bringup.launch.py
+```
+Useful arguments (all from the launch files):
+| Argument | Default | Meaning |
+|---|---|---|
+| `arm_enabled` | `false` | `true` only when the arm is fitted |
+| `imu_source` | `serial` | `serial` (BNO085 through the Mega), `bno08x_driver`, `i2c` |
+| `speed_source` | `flow` | `flow` or `fused`. There are no wheel encoders. `flow` without a flow sensor runs on the motor model + IMU only |
+| `enable_lidar` | `true` | `sllidar_ros2` on `/dev/ttyRPLIDAR`, 460800 baud (C1/R2) |
+| `enable_camera_driver` | `false` | `true` starts `camera_ros` |
+| `use_battery_voltage` | `false` | set `true` after the battery divider is measured |
+| `use_camera_speed` | `false` | `visual_odometry_node` |
+| `rviz` | `false` | `true` also starts `rviz2` (needs a display) |
+
+WARNING: the full stack drives the rover by itself as soon as `/pose` exists (the state machine takes the first waypoint). Do the first runs with the wheels off the ground. See `BRINGUP_AND_TEST.md`.
+
+## 8. Autostart with systemd (optional)
+
+Do not enable it before all tests in `BRINGUP_AND_TEST.md` pass. A rover that starts driving at boot is a hazard. Unit text (ASSUMED, not tested; change `User`, paths and domain):
+```ini
+# /etc/systemd/system/igvc-rover.service
+[Unit]
+Description=IGVC rover ROS 2 stack
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=pi
+Environment=ROS_DOMAIN_ID=10
+ExecStart=/bin/bash -lc 'source /opt/ros/jazzy/setup.bash && source /home/pi/igvc-rover/install/setup.bash && exec ros2 launch igvc_bringup rover_bringup.launch.py'
+Restart=on-failure
+RestartSec=3
+KillSignal=SIGINT
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target
+```
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now igvc-rover.service    # start now and at boot
+journalctl -u igvc-rover.service -f               # logs
+sudo systemctl disable --now igvc-rover.service   # undo
+```
+The Mega stops the motors by itself if no `/cmd_vel` frame comes for 500 ms (watchdog, CLAUDE.md section 5). That is not verified on the board.
