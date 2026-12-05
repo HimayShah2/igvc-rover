@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="400" viewBox="0 0 900 400">
+<title>MTF-02P wiring</title>
+<defs><marker id="ah" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto"><path d="M0,0 L10,4 L0,8 z" fill="#000"/></marker><marker id="ahs" markerWidth="10" markerHeight="8" refX="1" refY="4" orient="auto-start-reverse"><path d="M0,0 L10,4 L0,8 z" fill="#000"/></marker></defs>
+<rect x="0" y="0" width="900" height="400" fill="#ffffff"/>
+<text x="450" y="26" font-family="Helvetica, Arial, sans-serif" font-size="16" text-anchor="middle" font-weight="bold" fill="#000">Figure 6. MTF-02P on Mega Serial1 through a level shifter</text>
+<rect x="30" y="80" width="200" height="200" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="130.0" y="146.5" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" font-weight="bold" fill="#000">MTF-02P</text>
+<text x="130.0" y="161.5" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">downward flow + ToF</text>
+<text x="130.0" y="176.5" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">5 V supply, 40 mA</text>
+<text x="130.0" y="191.5" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">UART 115200, 3.3 V logic</text>
+<text x="130.0" y="206.5" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">MicoLink, 50 Hz</text>
+<text x="130.0" y="221.5" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">JST-SH 1 mm, 4 pin</text>
+<rect x="360" y="100" width="170" height="160" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="445.0" y="169.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" font-weight="bold" fill="#000">2-ch level shifter</text>
+<text x="445.0" y="184.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">3.3 V side (LV)</text>
+<text x="445.0" y="199.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">5 V side (HV)</text>
+<rect x="660" y="80" width="210" height="200" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="765.0" y="139.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" font-weight="bold" fill="#000">Arduino Mega 2560</text>
+<text x="765.0" y="154.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">Serial1</text>
+<text x="765.0" y="169.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">RX1 = pin 19 (used)</text>
+<text x="765.0" y="184.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">TX1 = pin 18 (open)</text>
+<text x="765.0" y="199.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000"></text>
+<text x="765.0" y="214.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">reads MicoLink msg 0x51</text>
+<text x="765.0" y="229.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">forwards frame 0x04</text>
+<polyline points="230,130 360,130" fill="none" stroke="#000" stroke-width="1.5" marker-end="url(#ah)"/>
+<text x="295" y="124" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">sensor TX</text>
+<polyline points="530,130 660,130" fill="none" stroke="#000" stroke-width="1.5" marker-end="url(#ah)"/>
+<text x="595" y="124" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">to RX1 (pin 19)</text>
+<polyline points="230,200 360,200" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4"/>
+<text x="295" y="194" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">sensor RX (not used)</text>
+<text x="595" y="194" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">TX1 not connected</text>
+<text x="30" y="320" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" fill="#000">Pin order of the 4-pin JST-SH lead: read the sensor label (not in the repo).</text>
+<text x="30" y="340" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" fill="#000">Level shifter LV supply (3.3 V) and sensor 5 V source: ASSUMED, not decided in the repo.</text>
+<text x="30" y="360" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" fill="#000">Baud 115200 comes from a reseller page. Check the sensor TX with a scope before trusting it.</text>
+</svg>
