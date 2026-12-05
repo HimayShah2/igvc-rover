@@ -23,6 +23,7 @@ try:
 except ImportError:
     def lidar_self_mask(x, y, margin=None):
         return (np.abs(np.asarray(x) + 0.425) < 0.507) & (np.abs(np.asarray(y)) < 0.3965)
+from igvc_planning.crossing_wait import CrossingWait, Decision as CwDecision
 from igvc_planning.mover_model import Mover, motion_from_history, on_straight_wall, ray_state, door_open, timed_clearance, band_clearance, MOVER_KEEP_S, CROSS_COS_MAX
 
 
@@ -516,6 +517,10 @@ class LocalPlannerNode(Node):
         self.yield_resume_t = -1e9
         self.movers = []                   # mover_model.Mover: band (where it has been seen) + bounce prediction, kept 25 s
         self.in_band = False               # rover footprint inside a mover band this tick
+        # crossing_wait.py (user design 2026-12-05): watch a mover that crosses the path from a stop, learn its period, dash through the band
+        self.cw = CrossingWait(self.HALF_L, self.HALF_W, self.dyn_pad, self.margin, self.max_v, self.a_acc)
+        self.cw_dec = CwDecision()
+        self.cw_static = []                # (x, y) of movers found static at rest: not made movers again
         self.declare_parameter('yield_fsm', False)   # old stop-wait-resume FSM (replaced by the band + door model)
 
         self.dt = 0.15
@@ -1013,6 +1018,8 @@ class LocalPlannerNode(Node):
                     d = math.hypot(tr['x'] - px[0], tr['y'] - py[0])
                     if d < bd:
                         m, bd = mv, d
+            if m is None and measured and any(math.hypot(tr['x'] - sx, tr['y'] - sy) < 0.8 for sx, sy in self.cw_static):
+                measured = False             # found static while the rover stood still (crossing_wait)
             if m is None and measured:
                 m = Mover(now, tr['x'], tr['y'], tr['vx'], tr['vy'], tr['r'])
                 self.movers.append(m)
@@ -1032,6 +1039,15 @@ class LocalPlannerNode(Node):
             m.assume_turn = abs(ux_ * math.cos(yaw) + uy_ * math.sin(yaw)) < CROSS_COS_MAX     # crosses the rover's path: its unseen ends may be turn points
         # a periodic patrol returns: its band is kept up to 3 periods unseen (mapped), others MOVER_KEEP_S
         self.movers = [m for m in self.movers if now - m.t < max(MOVER_KEEP_S, 3.0 * (m.period() or 0.0))]
+        self.cw_dec = self.cw.step(now, rx, ry, yaw, abs(self.prev_v), self.movers)
+        for msg in self.cw_dec.logs:
+            self.get_logger().info(msg)
+        for m in self.cw_dec.drop:
+            self.cw_static.append((m.x, m.y))
+            self.movers = [q for q in self.movers if q is not m]
+            for tr in self.dyn_tracks:
+                if tr.get('mover') is m:
+                    tr['mover'], tr['stat'] = None, True
 
     POSE_STEP_M = 0.05       # m: a pose step between two planner ticks above this (and above 1.5x max-speed travel) is a position fix, not driving. Was 0.25: LiDAR fixes of 3-25 cm left the obstacle memory misplaced against the rover
     STATIC_AGE_S = 3.0
@@ -1590,7 +1606,10 @@ class LocalPlannerNode(Node):
         v_cap = min(self.max_v, max(self.approach_v_min, self.approach_gain * gdist0))
         if self.speed_limit > 0.0:
             v_cap = min(v_cap, self.speed_limit)
-        if self.approach_cap > 0.0:
+        dash = self.cw_dec.dash if pose is not None else None
+        if dash is not None:
+            v_cap = self.max_v if self.speed_limit <= 0.0 else min(self.max_v, self.speed_limit)   # crossing_wait DASH: top speed
+        if self.approach_cap > 0.0 and dash is None:
             v_cap = min(v_cap, self.approach_cap)
         if self.prev_v_t is not None:      # dynamic window: only speeds reachable with max_accel next cycle, so the scored arc is the one published
             dt_w = max(0.1, min(0.3, self.get_clock().now().nanoseconds * 1e-9 - self.prev_v_t))
@@ -1598,9 +1617,13 @@ class LocalPlannerNode(Node):
         cands = [(float(v), float(w)) for v in self.v_samples if v <= v_cap + 1e-6 for w in self.w_samples]
         if v_cap < self.v_samples[-1]:
             cands += [(float(v_cap), float(w)) for w in self.w_samples]
+        if dash is not None:               # straight through at the highest reachable speed
+            top = max(v for v, _ in cands)
+            cd = [(v, w) for v, w in cands if v >= top - 1e-6 and abs(w) <= 0.3]
+            cands = cd or cands
         evading = self.evading and pose is not None
         backing = pose is not None and now < self.backout_until
-        movers = self.movers if pose is not None else []
+        movers = [m_ for m_ in self.movers if m_ is not dash] if pose is not None else []
         self.in_band = False
         if movers:
             x0 = np.zeros(1)
@@ -1736,6 +1759,8 @@ class LocalPlannerNode(Node):
                     if tc_stand is not None:
                         tc_use = np.where(tc_use >= tc_stand - 0.01, 9.0, tc_use)
                     clr = np.minimum(clr, tc_use)
+                    if self.cw_dec.hold and float(bc.min()) < self.margin:
+                        door = False               # crossing_wait WATCH / WAIT: the band stays shut until the dash
                     if door and (self.in_band or float(bc.min()) < self.margin):
                         cross_bonus = float(self.get_parameter('cross_speed_w').value) * v / self.max_v
                     if not door:
@@ -2392,7 +2417,7 @@ class LocalPlannerNode(Node):
                 self.yaw_gain += 0.05 * (ratio - self.yaw_gain)
         self.last_yaw = (yaw, now)
 
-        mover_near = (any(math.hypot(m.x - rx, m.y - ry) < 3.0 for m in self.movers)
+        mover_near = (self.cw.active or any(math.hypot(m.x - rx, m.y - ry) < 3.0 for m in self.movers)
                       or any(math.hypot(t['x'] - rx, t['y'] - ry) < 3.0 for t in self.dyn_tracks if not t.get('stat')))
         if self.yield_state != 'GO' or mover_near:
             # waiting for a mover (measured or not yet measured) is not a stall: no escape waypoint while one is within 3 m
@@ -2611,6 +2636,14 @@ class LocalPlannerNode(Node):
             goal_b = (goal_b[0] + gsc_ * self.gap_shift * math.sin(ha_), goal_b[1] + gsc_ * self.gap_shift * math.cos(ha_))
 
         self._update_evade(rx, ry, yaw, now)
+        if self.cw_dec.stop and self.cw_dec.dash is None and not self.evading:
+            # crossing_wait WATCH / WAIT: stand before the mover's band (observe, learn the period, wait for the dash)
+            self.progress_ref = (dist_goal, now, gx, gy)      # waiting is not a stall
+            self.rev_cycles = 0
+            self.prev_w = self.prev_v = 0.0
+            self.last_cmd = (0.0, 0.0)
+            self.cmd_pub.publish(Twist())
+            return
         if self.get_parameter('yield_fsm').value and self.detour is None and self._yield_hold(rx, ry, yaw, now):
             self._hold_account(0.0, 0.0, dist_goal, now, 'yield to a measured mover ahead', gx, gy)
             self.rev_cycles = 0
