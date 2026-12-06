@@ -78,3 +78,42 @@
     arm_joint_limits_max: [1.57, 1.57, 0.52, 1.57]    # rad
     gripper_open_angle: 0.0          # rad
     gripper_close_angle: 1.2         # rad
+
+    # ----------------------------------------------------
+    # Real-rover guards (branch real-rover only)
+    # ----------------------------------------------------
+    # task_state_machine_node: no route given = ERROR + IDLE. The built-in waypoint table is the SIMULATOR arena course.
+    # rover_bringup.launch.py also sets this and passes route_file:=... (docs/real_rover/ROUTE_AND_MAP.md).
+    require_route: true
+    # checkpoint_correction_node: the LiDAR landmark fix stays OFF until config/landmark_map.yaml holds a SURVEYED map of the real venue.
+    # Turn on with: ros2 launch igvc_bringup rover_bringup.launch.py scan_match_enabled:=true landmark_map:=/path/venue_landmarks.yaml
+    scan_match_enabled: false
+    # task_state_machine_node sends this rectangle [x0, y0, x1, y1] to the planner as `traversable_zones` (LiDAR points inside are ignored: ramps).
+    # The node default is the SIMULATOR bridge and ramp (13.6, -3.3, 23.8, -1.7). All zeros = off. Set a real rectangle only after measuring the venue.
+    planner_traversable_zones: [0.0, 0.0, 0.0, 0.0]
+
+    # ----------------------------------------------------
+    # Values fitted in Gazebo (numbers kept: no better values exist yet). Each is a guess on the real rover.
+    # Step numbers are those of docs/REAL_ROVER_TUNING_GUIDE.md.
+    # ----------------------------------------------------
+    # pose_estimator_node
+    icr_x: 0.04                      # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 6)
+    motor_gain: 1.0                  # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 3c)
+    motor_tau: 0.25                  # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 3c)
+    motor_turn_k: 0.0                # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 3c)
+    nominal_voltage: 12.0            # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 3c)
+    flow_scale_init: 1.0             # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 5)
+    flow_q_min: 0.3                  # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 5)
+    flow_sigma: 0.03                 # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 5)
+    flow_model_sigma: 0.12           # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 5)
+    flow_timeout: 0.3                # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 5)
+    # local_planner_node
+    lane_half_width: 0.88            # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 9; value is the SIM arena tape spacing, set the real lane)
+    lane_soft_cap_m: 0.25            # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 11)
+    # camera_node
+    qr_code_side_m: 0.221            # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 9; value is the sim board texture, measure the printed code)
+    # NOT set here, still Gazebo values (UNMEASURED: fitted in Gazebo, calibrate on the rover, REAL_ROVER_TUNING_GUIDE step 9):
+    #   camera intrinsics and mount (camera_hfov, camera_focal_px, camera_x/z/pitch): src/igvc_description/config/robot_geometry.yaml
+    #   lane colour / edge thresholds (DEFAULTS dict, tuned on sim textures): src/igvc_perception/igvc_perception/lane_estimator.py
+    #   visual_odometry_node window x_min/x_max/y_half (only with use_camera_speed:=true): REAL_ROVER_TUNING_GUIDE step 9
+    #   payload colour / size (payload_*, sim red cylinder; arm off on the rover): camera_node

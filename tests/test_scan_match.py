@@ -7,7 +7,7 @@ import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src', 'igvc_localization'))
 from igvc_localization import scan_match as sm  # noqa: E402
 
-MAP = os.path.join(os.path.dirname(__file__), '..', 'src', 'igvc_bringup', 'config', 'landmark_map.yaml')
+MAP = os.path.join(os.path.dirname(__file__), 'data', 'sim_arena_landmark_map.yaml')   # SIM arena map kept as a TEST fixture only; the real config/landmark_map.yaml is an empty template
 SEGS, CIRC = sm.load_map(MAP)
 RNG = np.random.default_rng(3)
 

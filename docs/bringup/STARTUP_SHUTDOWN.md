@@ -153,7 +153,7 @@ checkpoint_correction_node:
     scan_match_enabled: false      # the landmark map is the SIMULATOR arena; false for the first floor runs
 task_state_machine_node:
   ros__parameters:
-    route_file: "/home/<user>/igvc-rover/src/igvc_bringup/config/poc_routes/poc_bench_1.yaml"   # the poc_bench routes fit the simulated maps. Write your own from measured positions
+    route_file: "/home/<user>/routes/venue.yaml"   # real-rover branch: no poc_bench routes; write your own from measured positions (docs/real_rover/ROUTE_AND_MAP.md)
 serial_bridge_node:
   ros__parameters:
     enable_flow_vo: true           # only when the MTF-02P is wired. Default false

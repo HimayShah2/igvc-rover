@@ -13,7 +13,7 @@ def generate_launch_description():
     pkg_description = get_package_share_directory('igvc_description')
 
     default_params = os.path.join(pkg_bringup, 'config', 'rover_params.yaml')
-    default_checkpoint_map = os.path.join(pkg_bringup, 'config', 'checkpoint_map.yaml')
+    default_landmark_map = os.path.join(pkg_bringup, 'config', 'landmark_map.yaml')   # EMPTY template on this branch (segments: [])
 
     arm_enabled_arg = DeclareLaunchArgument(
         'arm_enabled', default_value='false',
@@ -28,8 +28,29 @@ def generate_launch_description():
 
     checkpoint_arg = DeclareLaunchArgument(
         'checkpoint_file',
-        default_value=default_checkpoint_map,
-        description='Path to competition checkpoint coordinate YAML file'
+        default_value='',
+        description='Not used (QR codes select the route only, no pose correction). Kept so old command lines still work'
+    )
+
+    # Real rover: NO default route. The built-in waypoint table in task_state_machine_node is the SIMULATOR arena course.
+    route_file_arg = DeclareLaunchArgument(
+        'route_file',
+        default_value='',
+        description='YAML route for the venue: waypoints: [[x, y, "name"], ...]. Empty = the state machine logs an ERROR and stays IDLE '
+                    '(require_route is true). See docs/real_rover/ROUTE_AND_MAP.md'
+    )
+
+    # LiDAR landmark fix: OFF until the real venue is surveyed (the shipped landmark_map.yaml is an empty template).
+    scan_match_arg = DeclareLaunchArgument(
+        'scan_match_enabled',
+        default_value='false',
+        description='true = LiDAR landmark position fix (checkpoint_correction_node). Only with a surveyed landmark_map'
+    )
+
+    landmark_map_arg = DeclareLaunchArgument(
+        'landmark_map',
+        default_value=default_landmark_map,
+        description='Landmark map YAML of the REAL venue for the LiDAR fix (segments / circles). Default: empty template'
     )
 
     imu_source_arg = DeclareLaunchArgument(
@@ -125,7 +146,9 @@ def generate_launch_description():
         output='screen',
         parameters=[
             LaunchConfiguration('params_file'),
-            {'checkpoint_file': LaunchConfiguration('checkpoint_file')}
+            {'checkpoint_file': LaunchConfiguration('checkpoint_file'),
+             'scan_match_enabled': PythonExpression(["'", LaunchConfiguration('scan_match_enabled'), "' == 'true'"]),
+             'landmark_map_file': LaunchConfiguration('landmark_map')}
         ]
     )
 
@@ -171,7 +194,8 @@ def generate_launch_description():
         output='screen',
         parameters=[
             LaunchConfiguration('params_file'),
-            {'checkpoint_file': LaunchConfiguration('checkpoint_file'), 'arm_enabled': PythonExpression(["'", LaunchConfiguration('arm_enabled'), "' == 'true'"])}
+            {'checkpoint_file': LaunchConfiguration('checkpoint_file'), 'route_file': LaunchConfiguration('route_file'), 'require_route': True,
+             'arm_enabled': PythonExpression(["'", LaunchConfiguration('arm_enabled'), "' == 'true'"])}
         ]
     )
 
@@ -190,6 +214,9 @@ def generate_launch_description():
         battery_arg,
         camera_speed_arg,
         checkpoint_arg,
+        route_file_arg,
+        scan_match_arg,
+        landmark_map_arg,
         imu_source_arg,
         robot_description_launch,
         serial_bridge_node,

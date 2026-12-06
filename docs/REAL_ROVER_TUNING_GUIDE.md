@@ -246,7 +246,7 @@ Note: `rover_params.yaml` still holds the RETIRED APF parameters (`apf_*`), and 
 
 | File | Now | What to do at the venue |
 |---|---|---|
-| `src/igvc_bringup/config/landmark_map.yaml` | the SIM arena (generated) | survey the real fixed structures, or set `scan_match_enabled:=false` |
+| `src/igvc_bringup/config/landmark_map.yaml` | real-rover branch: EMPTY template (`segments: []`), fix off | survey the real fixed structures (see `docs/real_rover/ROUTE_AND_MAP.md`), then `scan_match_enabled:=true landmark_map:=...` |
 | `src/igvc_bringup/config/checkpoint_map.yaml` | empty (`checkpoints: {}`); nothing reads it: QR codes only select the route, never the pose | nothing to do. Do not enter QR tag positions: they are not used |
 | `start_yaw` (`pose_estimator_node`) | 0.0 | the rover heading at the start line in the course frame |
 

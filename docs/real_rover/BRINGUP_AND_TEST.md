@@ -99,13 +99,11 @@ The wheels will spin: the state machine drives to waypoint 1. Press E-stop to st
 
 ## 8. Route for the venue
 
-The state machine reads its waypoints from the parameter `route_file` (YAML `waypoints: [[x, y, "name"], ...]`) or `waypoints_json`. `rover_bringup.launch.py` has no argument for it. Put the parameter into a copy of `rover_params.yaml`:
-```yaml
-task_state_machine_node:
-  ros__parameters:
-    route_file: "/home/pi/igvc-rover/src/igvc_bringup/config/poc_routes/poc_bench_1.yaml"
+The state machine has NO built-in route on this branch (`require_route: true`). Without a route it logs an ERROR and stays IDLE. Write the route and pass it: see [ROUTE_AND_MAP.md](ROUTE_AND_MAP.md).
+```bash
+ros2 launch igvc_bringup rover_bringup.launch.py route_file:=/home/pi/routes/venue_a.yaml
 ```
-Start with `params_file:=/path/to/copy.yaml`. The `poc_bench_*` routes are made for the simulated maps. For the test field, write your own route from measured positions (ASSUMED workflow: the route-file parameter was read in the code, not run on a rover). The checkpoint map is `src/igvc_bringup/config/checkpoint_map.yaml`; landmark maps are `landmark_map.yaml` and `poc_routes/*_landmarks.yaml`.
+The LiDAR landmark fix is off (`scan_match_enabled` false) and `landmark_map.yaml` is an empty template until you survey the venue (same document).
 Odometry origin: the rover starts at the origin of the route with the IMU yaw zero. Put it there before launch.
 
 ## 9. PoC tests on the floor
