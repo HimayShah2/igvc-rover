@@ -1,16 +1,16 @@
 # IGVC Rover Hardware Bring-Up Kit (`tools/bringup/`)
 
-> **Important**: None of the live hardware checks here can run without physical rover hardware (Raspberry Pi 5, Arduino Mega 2560, RPLiDAR, BNO085, and Camera Module 3). Only syntax checks, `--help`, and dry launch argument inspection were run in this workspace.
+> **Important**: None of the live hardware checks here can run without physical rover hardware (Raspberry Pi 5, Arduino Mega 2560, RPLiDAR, BNO085, and Camera). Only syntax checks, `--help`, and dry launch argument inspection were run in this workspace.
 
 ## Contents
 
 | File | Purpose |
 | :--- | :--- |
-| [99-igvc-rover.rules](file:///home/himayspc/igvc-rover-master/tools/bringup/99-igvc-rover.rules) | udev rules creating the persistent aliases `/dev/ttyMEGA` (Arduino Mega) and `/dev/ttyRPLIDAR`. Replace the `REPLACE_WITH_RPLIDAR_SERIAL` placeholder with the actual `udevadm` serial. (The ESP32 aliases are archived in `archive/esp32/udev/`.) |
-| [bench.launch.py](file:///home/himayspc/igvc-rover-master/tools/bringup/bench.launch.py) | Standalone ROS 2 launch file starting only real hardware drivers (`serial_bridge_node`, `sllidar_ros2`, optional `camera_ros`, and single-source IMU selection) with **no Gazebo**. |
-| [record_bench_bag.sh](file:///home/himayspc/igvc-rover-master/tools/bringup/record_bench_bag.sh) | Records `/scan`, `/camera/image_raw`, `/imu/data`, `/encoder_state`, `/cmd_vel`, and `/pose` to a ROS 2 bag. |
-| [CALIBRATION.md](file:///home/himayspc/igvc-rover-master/tools/bringup/CALIBRATION.md) | Step-by-step procedures for wheel radius (10 m roll), effective track width (10-turn spin), camera intrinsics/extrinsics, LiDAR yaw offset, and BNO085 Game Rotation Vector tare. |
-| [calibrate_kinematics.py](file:///home/himayspc/igvc-rover-master/tools/bringup/calibrate_kinematics.py) | CLI helper computing `wheel_radius` and `track_width` from encoder ticks and measured distance/turns. |
+| [99-igvc-rover.rules](99-igvc-rover.rules) | OLDER udev rules with a `REPLACE_WITH_RPLIDAR_SERIAL` placeholder. Do NOT install this file. The rules that `tools/setup_udev_rules.sh` and `docs/bringup/SETUP_RASPBERRY_PI.md` install are `tools/99-igvc-rover.rules` (aliases `/dev/ttyMEGA`, `/dev/rplidar`, `/dev/ttyRPLIDAR`, no serial placeholder). The ESP32 aliases are archived in `archive/esp32/udev/`. |
+| [bench.launch.py](bench.launch.py) | Standalone ROS 2 launch file starting only real hardware drivers (`serial_bridge_node`, `sllidar_ros2`, optional `camera_ros`, and single-source IMU selection) with **no Gazebo**. |
+| [record_bench_bag.sh](record_bench_bag.sh) | Records `/scan`, `/camera/image_raw`, `/imu/data`, `/encoder_state` (seq and E-stop only: no wheel encoders), `/cmd_vel`, and `/pose` to a ROS 2 bag. |
+| [CALIBRATION.md](CALIBRATION.md) | Procedures for wheel radius (by hand), motor model and track width (IMU floor tests; no encoders), camera intrinsics/extrinsics, LiDAR yaw offset, and the BNO085 tare. |
+| [calibrate_kinematics.py](calibrate_kinematics.py) | Encoder-tick helper for `wheel_radius` and `track_width`. NOT usable on the real rover: it has no wheel encoders (ticks are 0). Kept for a simulator or a future encoder fit. |
 
 ## Day-1 Dry Verification (No Hardware)
 ```bash

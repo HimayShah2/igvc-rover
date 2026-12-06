@@ -4,7 +4,7 @@ GUJCOST Robofest 6.0 rover. Raspberry Pi 5 + one Arduino Mega 2560. This guide h
 
 **Status.** Nothing here was wired or measured. Every pin comes from `firmware/mega_controller/include/config.h` (marked PROPOSED, not bench verified). Every value that no repo file confirms is marked **ASSUMED**.
 
-**Which source wins.** The firmware config wins over `docs/wiring_guide.md`. That older guide is the ESP32 design. Section 6 lists every difference.
+**Which source wins.** The firmware config wins over the old ESP32-era wiring guide (archived: `archive/2026-12-06/docs/wiring_guide.md`). Do not wire from the archived guide. Section 6 lists every difference.
 
 Related: [guide index](README.md), [bring-up guide](BRINGUP_GUIDE.md) (power-on tests), [firmware setup](SETUP_FIRMWARE.md).
 
@@ -114,7 +114,7 @@ Fuse block: the BOM lists one 6-way blade fuse block with LED. Fuses: 4 x 15 A +
 * One brass stud or 60 A bus bar next to the battery minus (BOM section 7.1 lists 2 bus bars / stud). Every return meets there.
 * The USB cable joins Pi 0 V and Mega GND a second way. Keep the heavy motor return away from it: it goes `B-` to the stud only.
 * The divider bottom leg goes to star ground in Figure 3. A return to the Mega GND pin is an alternative: **ASSUMED**, not decided. Pick one and write it on the harness.
-* Noise rules (old `docs/wiring_guide.md` section 4, still valid): 0.1 uF across each motor, twisted motor leads, signal and I2C wires 5 cm from motor leads.
+* Noise rules (from the archived ESP32-era guide, section 4; the rules still hold): 0.1 uF across each motor, twisted motor leads, signal and I2C wires 5 cm from motor leads.
 
 ## 5. E-stop wiring (open item)
 
@@ -123,9 +123,9 @@ Fuse block: the BOM lists one 6-way blade fuse block with LED. Fuses: 4 x 15 A +
 * One switch contact cannot do both jobs (Figure 7). Use a 2-pole switch block, or a relay with a 5 V signal side. INVENTORY lists a 16 mm latching 3-pin switch that is rated as a signal switch only.
 * Old guide: the E-stop sat inline on the main feed and cut everything, including the Pi. The BOM design keeps the Pi up. Follow the BOM.
 
-## 6. Differences from `docs/wiring_guide.md` (ESP32 design)
+## 6. Differences from the archived wiring guide (ESP32 design)
 
-Rule used: the firmware config wins. Do not edit the old guide from this task.
+Rule used: the firmware config wins. The old guide is archived (`archive/2026-12-06/docs/wiring_guide.md`) and is not edited.
 
 | Item | Old wiring guide | Firmware / current docs (followed) |
 |---|---|---|

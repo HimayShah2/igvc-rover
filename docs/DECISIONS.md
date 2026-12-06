@@ -13,7 +13,7 @@ Where a decision is in a commit, the commit hash is given. Status and numbers: [
 | 2026-11-19 | **Raspberry Pi 5 (16 GB)**, not the Jetson Orin Nano from the report | The Pi 5 is what the team owns | Final. No CUDA/TensorRT anywhere; vision on CPU (optional Hailo-8L). |
 | 2026-11-19 | **Ubuntu 24.04 + ROS 2 Jazzy + Gazebo Harmonic**, not 22.04/Humble | Matches the Pi 5 image; Humble packages do not fit | Final. Python 3.12, no `distutils`, `ament_python`. |
 | 2026-11-19 | Wheel radius **0.10 m** (report said 0.075 m) | Measured/planned wheels are 200 mm | Kept; the mech team can change it in ONE file, `src/igvc_description/config/robot_geometry.yaml` (73667b6). `tests/test_geometry_consistency.py` fails if files disagree. |
-| 2026-11-19 | **IMU is the only heading source**; wheels give distance only | Skid-steer wheels scrub in turns | Final. QR resets correct x, y only, never heading. |
+| 2026-11-19 | **IMU is the only heading source**; wheels give distance only | Skid-steer wheels scrub in turns | Final. Heading is never reset. Since 2026-12-03 QR codes do NOT correct x, y either (a LiDAR landmark fix does; see Part A, Electronics and Software design). |
 | 2026-11-28 | **No GPS** | 2-5 m GPS accuracy is useless in a ~40 m arena | Recommendation; open if the rules allow GPS. |
 
 ### Electronics
@@ -21,22 +21,31 @@ Where a decision is in a commit, the commit hash is given. Status and numbers: [
 | Date | Decision | Why | State |
 |---|---|---|---|
 | 2026-11-19 | STM32 (report) -> ESP32 boards | Team had ESP32s | **Superseded** on 2026-11-27. |
-| 2026-11-27 | **One Arduino Mega 2560 replaces both ESP32 boards** (29eba6d, bb01f05) | One board, one USB port (`/dev/ttyMEGA`), board in hand | Firmware in `firmware/mega_controller` compiles (RAM 12 %, flash 7 %); protocol bench-verified on physical board (2026-11-29). `firmware/esp32_*` kept but retired. |
-| 2026-11-29 | **Mega I2C timeout & SHTP FIFO drain for BNO085** | BNO085 I2C transactions hung AVR `Wire` without `setWireTimeout(25000, true)`; unread FIFO caused reports to stall | Bench-verified: 100 kHz I2C, full SHTP report drain in `loop()`, continuous 50-70 Hz streaming verified on hardware without latching. |
-| 2026-11-27 | **No wheel encoders.** Open-loop drive (duty = speed / 0.628 m/s) | Encoder motors cost more; budget Rs 40,000 | The Mega sends ticks = 0. Real-rover launch: `speed_source:=fused`. Option still open: two encoder motors (one per side, Mega pins 2/3); see HANDOVER section 5. |
+| 2026-11-27 | **One Arduino Mega 2560 replaces both ESP32 boards** (29eba6d, bb01f05) | One board, one USB port (`/dev/ttyMEGA`), board in hand | Firmware in `firmware/mega_controller` compiles (RAM 12 %, flash 7 %); its byte protocol is tested against the Python bridge on the host. **NOT bench-verified on a wired board** (firmware README, `config.h`: pins PROPOSED, no board wired). A 2026-11-29 commit message says "bench-verify"; the firmware README is the source and says it is not verified. The ESP32 firmware is retired and archived in `archive/esp32/`. |
+| 2026-11-29 | **Mega I2C timeout & SHTP FIFO drain for BNO085** | BNO085 I2C transactions hung AVR `Wire` without `setWireTimeout(25000, true)`; unread FIFO caused reports to stall | Code only (100 kHz I2C, SHTP report drain in `loop()`). The "50-70 Hz continuous streaming on hardware" claim of that commit is NOT confirmed by the firmware README: treat it as unverified until re-tested on the wired board. |
+| 2026-11-27 | **No wheel encoders.** Open-loop drive (duty = speed / 0.628 m/s) | Encoder motors cost more; budget Rs 40,000 | The Mega sends ticks = 0. Motors bought 2026-12-01: Rhino IG32, no encoder (`INVENTORY_FINAL.md`). Since 2026-12-04 the node supports only `speed_source` `flow` (launch default) or `fused`; `encoders` raises an error. Option still open: two encoder motors; see the archived HANDOVER section 5. |
 | 2026-11-27 | **Battery voltage** through a resistor divider into one Mega analog pin, frame `0x03` at 5 Hz | Motor speed falls as the battery sags; the motor model needs it | Divider ratio 4.0 is a placeholder. `use_battery_voltage` default `false`. |
 | 2026-11-28 | **Soft E-stop frame `0x12`**, sent on change and at 2 Hz; Mega latches on `1` or an open pin 30 | One E-stop path for software and hardware | Not bench-tested. |
-| 2026-11-28 | **MicoAir MTF-02P optical flow + ToF** under evaluation as the encoder replacement | Ground speed measured directly, not from the motor command | Hard to buy; team still looking. Driver not written (needs datasheet). |
+| 2026-11-28 | **MicoAir MTF-02P optical flow + ToF** under evaluation as the encoder replacement | Ground speed measured directly, not from the motor command | Bought in the 2026-12-01 quotation (`INVENTORY_FINAL.md`). Mega side written (MicoLink parser, frame `0x04`) and Pi side written (`serial_bridge_node`, `enable_flow_vo`, default false); axis signs, baud and level shifter are UNVERIFIED (nothing ran on a real sensor). |
 | 2026-11-27 | Battery 4S LiFePO4 12.8 V (12 Ah in BOM_FINAL; 20 Ah in older docs) | 3S LiPo sags under six motors on ramps | Re-check with real prices. |
+| 2026-12-03 | **Motors are Rhino IG32 (no encoder); 4 BTS7960 modules on 2 PWM pairs** | Owner quotation 2026-12-01 | Replaces the RMCS-5030 / 3 modules in older docs (`INVENTORY_FINAL.md`). CLAUDE.md corrected 2026-12-06. |
+| 2026-12-03 | **Speed = MTF-02P flow + ToF (Mega UART, level shifter, MicoLink) fused with the IMU (`speed_source` `flow`); heading = BNO085 yaw only** | No wheel encoders | Default since 2026-12-04. Not run on the real rover. |
+| 2026-12-03 | **Side ToF sensors on all 4 sides: planned** | Cover the blind sides of the 160 deg LiDAR | Not bought, not wired, no topic. A new topic needs the owner's OK. |
+| 2026-12-03 | **Real arm is 3-DOF (waist, shoulder, elbow) + gripper**, no wrist | Owner mechanical design | `ARM_HAS_WRIST 0` in `config.h`. The simulator model is still 4-DOF. Link lengths pending. |
+| 2026-12-05 | **The PoC runs WITHOUT the arm** | Budget | `arm_enabled` default `false` in the launch files; arm code kept. Switch: `arm_enabled:=true`. |
 
 ### Software design
 
 | Date | Decision | Why | State |
 |---|---|---|---|
 | 2026-11-26 | **Rollout (DWA/DWB) planner replaces APF** (faed263) | APF trapped in local minima, oscillated, ignored the footprint | Final. World-frame obstacle memory (30 s) because the LiDAR sees only 160 deg. |
+| 2026-12-03 | **QR codes only select the route (LEFT / RIGHT / STRAIGHT), never the pose** | The course has at most one or two QR boards | Parser `igvc_planning/qr_route.py` (dictionary based). The QR pose reset was removed. |
+| 2026-12-03 | **LiDAR landmark fix resets drift** (x, y only) | Without encoders the dead-reckoning drifts | `checkpoint_correction_node` + `scan_match.py`. The landmark map is the ASSUMED simulator layout. |
+| 2026-12-05 | **Crossing movers: wait-and-dash** (stop before the band, confirm motion at rest, learn the period, dash after it passes) | Owner design (reason not recorded in the repo) | `igvc_planning/crossing_wait.py`. Simulator only. |
+| 2026-12-06 | **Bridge ramps are flush with the deck** (owner statement; the date is the date it was recorded here, the decision date is not in the repo) | Real bridge build | The simulated bridge ramps are the test model; ramp and bridge faults come before moving obstacles. |
 | 2026-11-26 | **Camera = soft guidance, LiDAR = hard safety** | A wrong lane reading must never drive the rover into an obstacle | Lane cue shifts the goal / adds a cost; LiDAR rollouts keep the veto. Lane guidance is optional (the arena may have no lines). |
-| 2026-11-27 | Speed without encoders: **`fused`** = motor model x battery x turn factor, corrected by `/vo_speed` (8965541) | No encoders | Code default stays `encoders` until verified on the floor. |
-| 2026-11-28 | **`flow`** speed source: 1-D Kalman [v, accel bias], IMU predict, flow update, motor model at LOW weight (a26a8d4) | Team asked for flow + IMU with little trust in the motor model | Opt-in; sim flow sensor `IGVC_SIM_FLOW=1`. |
+| 2026-11-27 | Speed without encoders: **`fused`** = motor model x battery x turn factor, corrected by `/vo_speed` (8965541) | No encoders | Code and launch default is now `flow` (see the `flow` row). `fused` stays available. Nothing verified on the floor. |
+| 2026-11-28 | **`flow`** speed source: 1-D Kalman [v, accel bias], IMU predict, flow update, motor model at LOW weight (a26a8d4) | Team asked for flow + IMU with little trust in the motor model | Default `speed_source` since 2026-12-04. Sim flow sensor is ON by default in `simulation.launch.py` (`sim_flow:=false` or `IGVC_SIM_FLOW=0` turns it off). |
 | 2026-11-28 | Camera VO (`use_camera_speed`) **off by default** | In sim it was not better than the motor model on flat texture | Reconsider with the real camera and floor. |
 | 2026-11-28 | **Boundary polygon** in the planner (92b4dbd) | Rule: do not cross the arena boundary | Fence layout ASSUMED (16 x 3 m). |
 | 2026-11-28 | **Lane end cost** (4e6e588) | Return to the lane centre quickly after a cone | S11 still 1/3 (overshoot while dodging). |
@@ -56,7 +65,7 @@ Where a decision is in a commit, the commit hash is given. Status and numbers: [
 | 2026-11-28 | **Stow with the gripper closed** (6db845a) | Open fingers swing into the camera view (this broke S2 to 19/23) | S2 23/23. |
 | 2026-11-28 | **Stow height 0.615 m kept** (option C), above the 0.527 m PDF rule | Arena openings 1.22 m wide, tunnel 1.52 m high; no stow pose meets all limits | Written exception; S4 reports 5/7 for it. |
 | 2026-11-28 | Gated pick (gripper opening check) **parked** in `.claude/parked/` | Camera width bias (reads 7 cm as 5.4-6.4 cm) | Redo pixel-to-size calibration on the real rover. |
-| open | Servo model (MG996R vs DS3218 on shoulder/elbow) | Held payload torque is near the MG996R limit | Decide when parts are bought. |
+| 2026-12-03 | **Servo model: RKI-1248** for all arm servos (replaces MG996R / DS3218) | More torque: 1.52 N.m at 6 V; needs a 6-7.4 V rail | Decided (`INVENTORY_FINAL.md`). Stall current not stated. |
 
 ### Values from the team (not in any rulebook text we have)
 

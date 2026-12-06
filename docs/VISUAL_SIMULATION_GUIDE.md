@@ -16,7 +16,7 @@ You can visually monitor:
    - 3D Rover URDF model with live rocker-bogie wheel rotation.
    - Rainbow-by-distance 2D LiDAR scan returns (`/scan`).
    - Dynamic 3D Obstacle safety cylinders with collision inflation boundaries.
-   - **Real-Time APF Force Vectors**:
+   - **Force vectors (display only)**: `visual_telemetry_node` still draws APF-style arrows (named `apf_*` in its code). They are an illustration computed in that node. The rover does NOT steer by them: the real planner is the rollout planner (`local_planner_node`, `CLAUDE.md` section 4.C; APF is retired). Do not tune from these arrows.
      - **Bright Green Arrow**: Attractive pull vector toward the active waypoint.
      - **Bright Red Arrows**: Repulsive push vectors from nearby obstacles.
      - **Bright Cyan Arrow**: Resultant commanded steering vector.
@@ -67,7 +67,7 @@ python3 tools/simulation/interactive_mission_controller.py
 =================================================================
  [1] Autonomous Mode: Send Next Checkpoint Waypoint
  [2] Emergency Halt: Send Zero Velocity (v=0, w=0)
- [3] Inject Checkpoint QR Discovery (Simulate Vision Detection)
+ [3] Inject Checkpoint QR Discovery (Simulate Vision Detection; a QR only selects the route, it does not correct the pose)
  [4] Trigger 4-DOF Robotic Arm Pick-and-Place Routine
  [5] Reset Arm to Stowed HOME Posture
  [T] Manual Keyboard Teleoperation (WASD Driving Mode)
@@ -102,7 +102,7 @@ python3 tools/simulation/interactive_mission_controller.py
 * **What you see**:
   - The rover enters the enclosed tunnel underpass at $x = 25.0\text{ m}$.
   - LiDAR detects both left and right walls ($1.2\text{ m}$ spacing).
-  - APF repulsive forces from both tunnel walls balance out, guiding the rover down the center line.
+  - The rollout planner keeps the swept footprint clear of both tunnel walls, which keeps the rover near the centre line. (The red arrows on the display are only an illustration, not the planner.)
 
 ### Scenario 5: Smart Decision Zone (Signpost Recognition)
 * **What you see**:
@@ -138,8 +138,8 @@ python3 tools/simulation/interactive_mission_controller.py
 | **Yellow Path Trail** | `nav_msgs/msg/Path` | `/rover_path` | Complete driving history and odometry stability |
 | **LaserScan Rainbow** | `sensor_msgs/msg/LaserScan` | `/scan` | Raw 360° laser range returns (red = near, violet = far) |
 | **Obstacle Bubble** | Red / Yellow Cylinder | `/visual_markers` | 3D clustered obstacle with safety clearance boundary |
-| **Green 3D Arrow** | Arrow Marker | `/visual_markers` | APF Attractive vector towards active goal |
-| **Red 3D Arrows** | Arrow Marker | `/visual_markers` | APF Repulsive vectors repelling rover from obstacles |
+| **Green 3D Arrow** | Arrow Marker | `/visual_markers` | Display-only attractive vector towards the active goal (not used by the planner) |
+| **Red 3D Arrows** | Arrow Marker | `/visual_markers` | Display-only repulsive vectors from obstacles (not used by the planner) |
 | **Cyan 3D Arrow** | Arrow Marker | `/visual_markers` | Active commanded motion direction |
 | **Floating 3D Text** | View-Facing Text | `/visual_markers` | Live HUD showing speed, slip, yaw, and mission state |
 | **Checkpoint Flags** | Green Pillars + Labels | `/visual_markers` | Global target checkpoints across arena |

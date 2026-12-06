@@ -23,10 +23,17 @@ source install/setup.bash
 colcon build --symlink-install
 ```
 
-Build only one package (faster):
+Build one package and the workspace packages it depends on (faster). Use `--packages-up-to`: `--packages-select` alone does NOT build the dependencies (for example `igvc_msgs` after a `.msg` change):
 
 ```bash
-colcon build --symlink-install --packages-select igvc_planning
+colcon build --symlink-install --packages-up-to igvc_planning
+```
+
+Build in a shell that has only `/opt/ros/jazzy/setup.bash` sourced, not an old `install/setup.bash`. Then open a NEW shell, source `install/setup.bash`, and check that the new install is the one in use:
+
+```bash
+ros2 pkg prefix igvc_planning
+ros2 pkg executables igvc_planning
 ```
 
 Packages: `igvc_msgs`, `igvc_description`, `igvc_localization`, `igvc_perception`, `igvc_planning`, `igvc_control`, `igvc_simulation`, `igvc_bringup`, `bno08x_ros2_driver`, `sllidar_ros2`.
@@ -55,6 +62,14 @@ python3 tools/validation/validate_workspace.py
 
 ```bash
 python3 -m pytest -q tests
+```
+
+A test run counts only if tests really ran. Read the pytest summary: it must say `N passed` with N above 0 (a run that collects nothing is not a pass). If you use `colcon test` (package tests, not the `tests/` folder), use a fresh result directory and the checker of the `ros2-development` skill (exit 0 = executed and passing, 1 = a recorded failure, 2 = empty, all skipped or unreadable):
+
+```bash
+results="$(mktemp -d /tmp/ros2-test-results.XXXXXX)"
+colcon test --packages-select igvc_planning --return-code-on-test-failure --python-testing pytest --test-result-base "$results" &&
+python3 .agents/skills/ros2-development/scripts/check_test_results.py "$results" --packages igvc_planning
 ```
 
 One test file, or tests whose names match a word:
@@ -97,7 +112,9 @@ Launch arguments (`name:=value`):
 | `start_stack` | `true` | `false` = only Gazebo + bridges, no autonomy nodes |
 | `world_file` | `igvc_arena.sdf` | full path to another world SDF |
 | `rviz` | `false` | `true` = also open RViz |
-| `sim_flow` | `false` | `true` = simulated optical-flow sensor publishes `/vo_speed` |
+| `sim_flow` | `true` | simulated optical-flow sensor publishes `/vo_speed` (the pose speed source: there are no wheel encoders). `false` turns it off (also `IGVC_SIM_FLOW=0`) |
+| `arm_enabled` | `false` | `true` = start the arm nodes and the payload stage. The PoC runs without the arm |
+| `use_camera_speed` | `false` | `true` = also run `visual_odometry_node` (a second `/vo_speed` publisher: do not combine with the sim flow sensor) |
 
 Examples:
 
@@ -106,7 +123,7 @@ ros2 launch igvc_simulation simulation.launch.py gui:=false
 ```
 
 ```bash
-ros2 launch igvc_simulation simulation.launch.py rviz:=true sim_flow:=true
+ros2 launch igvc_simulation simulation.launch.py rviz:=true sim_flow:=false
 ```
 
 Demo with the RViz cockpit (see `docs/VISUAL_SIMULATION_GUIDE.md`):
@@ -115,7 +132,7 @@ Demo with the RViz cockpit (see `docs/VISUAL_SIMULATION_GUIDE.md`):
 ros2 launch igvc_simulation visual_simulation.launch.py
 ```
 
-The full mission state machine is not part of the stack. To run it on top of a running simulation:
+The stack (`start_stack:=true`, default) already starts `task_state_machine_node`, so the full mission runs. With `start_stack:=false` only Gazebo and the bridges run. To start the mission node alone on top of that:
 
 ```bash
 ros2 run igvc_planning task_state_machine_node --ros-args -p use_sim_time:=true
@@ -134,11 +151,12 @@ ros2 launch igvc_bringup rover_bringup.launch.py
 | Argument | Default | Meaning |
 | :--- | :--- | :--- |
 | `params_file` | `igvc_bringup/config/rover_params.yaml` | all node parameters |
-| `checkpoint_file` | `igvc_bringup/config/checkpoint_map.yaml` | QR checkpoint positions |
+| `arm_enabled` | `false` | `true` = the manipulator is fitted (arm nodes, payload stage). The PoC runs without it |
+| `checkpoint_file` | `igvc_bringup/config/checkpoint_map.yaml` | unused: QR codes only select the route, they never correct the pose. The file holds `checkpoints: {}` |
 | `imu_source` | `serial` | where `/imu/data` comes from: `serial` (Mega), `bno08x_driver` or `i2c` |
-| `speed_source` | `encoders` | `encoders`, `fused` or `flow` |
+| `speed_source` | `flow` | `flow` or `fused`. There is no `encoders` mode: the rover has no wheel encoders and the node raises an error for it |
 | `use_battery_voltage` | `false` | use `/battery_voltage` in the motor model |
-| `use_camera_speed` | `false` | use camera visual odometry for `/vo_speed` |
+| `use_camera_speed` | `false` | run `visual_odometry_node` (camera ground speed on `/vo_speed`) |
 
 Sensors only, or teleop with a joystick:
 
@@ -206,14 +224,14 @@ ros2 topic pub --rate 10 /cmd_vel geometry_msgs/msg/Twist "{linear: {x: 0.2}, an
 
 The firmware stops the motors 500 ms after the last `/cmd_vel`, so use `--rate`, not `--once`.
 
-E-stop latch and clear:
+E-stop latch and clear. The bridge needs a true to false edge: a single `false` does NOT clear the latch. Publish `true`, then `false` (`-t 1 -w 1` waits for a subscriber):
 
 ```bash
-ros2 topic pub --once /estop std_msgs/msg/Bool "{data: true}"
+ros2 topic pub -t 1 -w 1 /estop std_msgs/msg/Bool "{data: true}"
 ```
 
 ```bash
-ros2 topic pub --once /estop std_msgs/msg/Bool "{data: false}"
+ros2 topic pub -t 1 -w 1 /estop std_msgs/msg/Bool "{data: false}"
 ```
 
 Send a goal to the planner without the state machine:
@@ -230,10 +248,25 @@ ros2 run igvc_perception camera_node --ros-args -p use_sim_time:=true
 
 Nodes per package:
 - `igvc_perception`: `camera_node`, `lane_estimator_node`, `lidar_obstacle_node`, `dynamic_obstacle_node`, `visual_odometry_node`
-- `igvc_planning`: `local_planner_node`, `task_state_machine_node`
-- `igvc_localization`: `pose_estimator_node`, `checkpoint_correction_node`, `slip_detector_node`, `occupancy_grid_mapping_node`, `bno085_i2c_node`
+- `igvc_planning`: `local_planner_node`, `task_state_machine_node` (library modules: `qr_route.py`, `crossing_wait.py`, `grasp_plan.py`, `mover_model.py`)
+- `igvc_localization`: `pose_estimator_node`, `checkpoint_correction_node` (LiDAR landmark fix), `slip_detector_node`, `occupancy_grid_mapping_node`, `bno085_i2c_node`
 - `igvc_control`: `serial_bridge_node`, `arm_ik_solver_node`, `arm_manipulator_node`
-- `igvc_simulation`: `simulated_esp32_bridge`, `sim_flow_sensor_node`, `visual_telemetry_node`, `live_vision_dashboard`
+- `igvc_simulation`: `simulated_mega_bridge`, `sim_flow_sensor_node`, `visual_telemetry_node`, `live_vision_dashboard`
+
+---
+
+### Runtime checks (frames, QoS, IMU, odometry direction)
+
+Real scripts from the `ros2-troubleshooting` skill, in `.agents/skills/ros2-troubleshooting/scripts/`. Source the workspace first. Exit codes for all four: 0 = PASS, 1 = FAIL, 2 = inconclusive (no data, no ROS, bad request). A PASS covers only the property checked, not the whole system.
+
+| Check | Command | Notes for this rover |
+| :--- | :--- | :--- |
+| QoS compatibility of one topic | `python3 .agents/skills/ros2-troubleshooting/scripts/check_qos_compat.py --topic /scan` | `ros2 topic echo` negotiates its own QoS, so it cannot answer this. A topic can pass and still not deliver latched history |
+| TF tree and sensor mounts | `python3 .agents/skills/ros2-troubleshooting/scripts/check_tf_tree.py --no-global --base base_link --sensors lidar_link,imu_link,camera_link` | `pose_estimator_node` publishes `odom` -> `base_link`; there is NO `map` frame, so use `--no-global`. Compare the printed roll/pitch/yaw with how each sensor is really mounted. Frame ids have no leading slash |
+| IMU gravity on base +Z | `python3 .agents/skills/ros2-troubleshooting/scripts/check_imu_gravity.py --topic /imu/data` | Rover flat and still. Needs TF `base_link` -> `imu_link` (the bridge stamps `imu_link`). The Mega firmware default sends the standard rotation vector; check that the accel includes gravity |
+| Odometry direction | `python3 .agents/skills/ros2-troubleshooting/scripts/check_odom_direction.py --topic /odometry/filtered_own --dist 1.0` | Push the rover forward by hand about 1 m when asked. Checks direction only, NOT distance scale or track width |
+
+Frame rules (REP 103 / REP 105): `+x` forward, `+y` left, `+z` up, `+yaw` counter-clockwise (turning left). `/cmd_vel` `linear.x > 0` must move the rover forward. `base_link` is the point on the ground between the wheels (the wheel joints sit `wheel_radius` above it in `rover.urdf.xacro`). Fix an inverted motor in the firmware or the wiring, not in application code.
 
 ---
 
@@ -241,6 +274,7 @@ Nodes per package:
 
 All scripts are in `tools/validation/robust/`. Each one starts and stops its own Gazebo.
 - Only ONE Gazebo at a time. If a manual simulation is running, stop it first.
+- Gazebo lock file: `poc_bench.py` and `s9_batch.py` take `flock` on `/tmp/claude-1000/gz.lock` themselves (`claude-1000` is the user id of the dev PC). To serialise other scripts by hand, wrap them in `flock <any lock file>`, for example `flock /tmp/gz.lock python3 tools/validation/robust/s1_navigation.py`. All callers must use the SAME file.
 - Most scripts take case-name words as arguments. No argument = all cases. A word selects every case whose name contains it.
 
 | Test | Command | What it checks |
@@ -259,7 +293,7 @@ All scripts are in `tools/validation/robust/`. Each one starts and stops its own
 | Boundary | `python3 tools/validation/robust/s7_boundary.py` | stays inside the (assumed) fence |
 | Endurance | `python3 tools/validation/robust/s8_endurance.py` | 3 min loop |
 | Localization drift | `python3 tools/validation/robust/loc_drift.py` | pose error vs ground truth |
-| Encoder/IMU contract | `python3 tools/validation/robust/data_path.py` | rates, CPR, signs |
+| E-stop / IMU data path | `python3 tools/validation/robust/data_path.py` | rates, no-encoder ticks = 0, signs |
 | URDF static check | `python3 tools/validation/robust/s0_conformance.py --static-only` | no Gazebo |
 
 Results: JSON in `tools/validation/robust/results/` (change with `ROBUST_RESULTS=<dir>`).
@@ -286,7 +320,7 @@ IGVC_SIM_GUI=1 IGVC_TEST_SPEED_SOURCE=flow python3 tools/validation/robust/s1_na
 
 ---
 
-## 8. Full mission (S9) and the 36 environments
+## 8. Full mission (S9) and the 48 environments
 
 One full mission on the default arena:
 
@@ -294,7 +328,7 @@ One full mission on the default arena:
 python3 tools/validation/robust/s9_mission.py
 ```
 
-Env variants (`e00`..`e29` core, `e30`..`e32` shape, `e33`..`e35` multi-pick). Check that all variant worlds build, without Gazebo:
+Env variants (`e00`..`e29` core, `e30`..`e32` shape, `e33`..`e35` multi-pick, `e36`..`e47` path envs with extra obstacles inside a lane). Check that all variant worlds build, without Gazebo:
 
 ```bash
 python3 tools/validation/robust/s9_envs.py --check
@@ -312,7 +346,7 @@ Watch one env in the Gazebo window:
 python3 tools/validation/robust/s9_envs.py --gui e12
 ```
 
-By tag: `--tag core`, `--tag shape`, `--tag multipick`, `--tag all`.
+By tag: `--tag core`, `--tag shape`, `--tag multipick`, `--tag path`, `--tag all`.
 
 Unattended batch with screenshots, a video per env and the failure report:
 
@@ -390,7 +424,7 @@ Never commit `_tmp_*.png`, `_variant_*.sdf`, `.claude/worktrees/` or `.claude/pa
 | To change | File |
 | :--- | :--- |
 | Node parameters (speeds, gains, thresholds) | `src/igvc_bringup/config/rover_params.yaml` |
-| QR checkpoint positions | `src/igvc_bringup/config/checkpoint_map.yaml` |
+| QR checkpoint positions (unused: QR codes only select the route; the file is empty) | `src/igvc_bringup/config/checkpoint_map.yaml` |
 | Planner logic | `src/igvc_planning/igvc_planning/local_planner_node.py` |
 | Mission stages, pick sequence | `src/igvc_planning/igvc_planning/task_state_machine_node.py`, `grasp_plan.py` |
 | Camera: signs, lamp, QR, payload | `src/igvc_perception/igvc_perception/camera_node.py`, `payload_shape.py` |
@@ -399,7 +433,7 @@ Never commit `_tmp_*.png`, `_variant_*.sdf`, `.claude/worktrees/` or `.claude/pa
 | Serial link to the Mega | `src/igvc_control/igvc_control/serial_bridge_node.py` (protocol: `CLAUDE.md` section 5) |
 | Rover model, sensor mounts | `src/igvc_description/urdf/rover.urdf.xacro` |
 | Arena world | `src/igvc_simulation/worlds/igvc_arena.sdf` |
-| Simulated Mega (sim only) | `src/igvc_simulation/igvc_simulation/simulated_esp32_bridge.py` |
+| Simulated Mega (sim only) | `src/igvc_simulation/igvc_simulation/simulated_mega_bridge.py` |
 
 Typical loop after a manual edit:
 1. Edit the file.

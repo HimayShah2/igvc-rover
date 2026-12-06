@@ -5,7 +5,7 @@ Audience: the owner, and teammates who wire and power the rover for the first ti
 
 **Status (read first).** Nothing in this guide was run on the real rover. Every "expected" value comes from the code, the firmware or a repo document, not from a measurement. The Mega firmware is not bench-verified (firmware README). Every value that the repo does not confirm is marked **ASSUMED**.
 
-**Which source wins.** If two documents disagree, this guide follows: (1) the code and the firmware, (2) `CLAUDE.md`, (3) `docs/BOM_FINAL.md` and `docs/INVENTORY_FINAL.md`, (4) older documents such as `docs/wiring_guide.md`. All disagreements are listed in Appendix D.
+**Which source wins.** If two documents disagree, this guide follows: (1) the code and the firmware, (2) `CLAUDE.md`, (3) `docs/BOM_FINAL.md` and `docs/INVENTORY_FINAL.md`, (4) older documents (the archived ESP32-era `archive/2026-12-06/docs/wiring_guide.md` is not a source). All disagreements are listed in Appendix D.
 
 **Owner decisions used here** (cited as "owner decision"):
 * The PoC round runs WITHOUT the arm. Launch argument `arm_enabled` defaults to `false`. The arm code is kept.
@@ -468,7 +468,7 @@ Used only when $|v_{model}| \ge 0.05$ and flow quality is at least 0.3. Low-pass
 * `checkpoint_correction_node` matches `/scan` against a map of static landmarks (`landmark_map.yaml`) every 0.5 s and publishes `/checkpoint_correction` with id 200. Translation only: heading is never changed. `pose_estimator_node` sets $x, y$ and rejects a jump above 3.5 m.
 * The fix is blocked while slipping (`/slip_ratio` at or above 0.25, plus 3 s hold), when the scan plane is tilted more than 2.5 degrees, or when the yaw rate is above 0.3 rad/s. Gain 0.5 per fix.
 * **`landmark_map.yaml` is the SIMULATOR arena** and `scan_match_enabled` defaults to true. For the first floor runs, set `scan_match_enabled: false` under `checkpoint_correction_node` (tuning guide section 12), until you survey the real landmarks.
-* `CLAUDE.md` 4.B still describes a QR tag reset. The code says the QR pose correction was removed. Treat QR as a sign/route cue only, until the owner decides.
+* QR codes are a route cue only (LEFT / RIGHT / STRAIGHT). `CLAUDE.md` 4.B was corrected on 2026-12-06: the pose fix is the LiDAR landmark fix.
 
 ---
 
@@ -900,15 +900,17 @@ Exit 0 = pass, 1 = fail, 2 = inconclusive. A pass applies only to the property c
 
 ### Appendix D. Contradictions in the repo
 
-1. `docs/wiring_guide.md` is the ESP32 design (GPIO 18/19/22/23, encoders, MG996R, 40 A fuse, 20 Ah). The firmware config uses Mega pins 5/2/6/7, no encoders, RKI-1248. The Mega is the truth.
+**Status 2026-12-06.** A doc sync fixed items 1 to 7 and 9 to 13 in the files named (CLAUDE.md, AGENTS.md, COMMANDS.md, mega_protocol.md, DECISIONS.md, CALIBRATION.md, real-rover branch docs). The list below is kept as history. Still open: item 8 (`wheel_base` 0.720 in `rover_params.yaml` is read by no node in `src/`; the geometry truth is `robot_geometry.yaml` `wheelbase` 0.754), item 14 (IMU rate: 50 to 70 Hz is a 2026-11-29 claim that is not verified; the checker minimum is 80 Hz) and item 15 (`CLAUDE.md` now says USB webcam; the repo still has only the CSI driver launch).
+
+1. (Fixed 2026-12-06: the guide is archived in `archive/2026-12-06/docs/wiring_guide.md`.) It was the ESP32 design (GPIO 18/19/22/23, encoders, MG996R, 40 A fuse, 20 Ah). The firmware config uses Mega pins 5/2/6/7, no encoders, RKI-1248. The Mega is the truth.
 2. `CLAUDE.md`: 6 RMCS-5030 with 39,524 CPR encoders, 3 BTS7960, 6 PWM channels, MG996R. INVENTORY and DECISIONS: Rhino IG32, no encoder, 4 BTS7960 modules, 2 PWM pairs.
-3. `CLAUDE.md` 4.C and the tuning guide: braking 0.8 m/s^2. Code: `max_decel` 1.2.
+3. (Fixed 2026-12-06 in `CLAUDE.md` 4.C and the tuning guide.) They said braking 0.8 m/s^2. Code: `max_decel` 1.2.
 4. `COMMANDS.md` says `speed_source` default `encoders`. The launch default is `flow`, and the node raises an error for `encoders`.
 5. `/vo_speed` "driver not written" (`CLAUDE.md`, launch comment, DECISIONS) vs the written bridge path (`enable_flow_vo`).
 6. `mega_protocol.md`: default `IMU_USE_GAME_ROTATION_VECTOR=1`. `config.h`: 0.
 7. DECISIONS: Mega protocol "bench-verified 2026-11-29". Firmware README: "not bench-tested".
 8. `rover_params.yaml` `wheel_base 0.720` vs `robot_geometry.yaml` `wheelbase 0.754`.
-9. `CLAUDE.md` 4.B and the topic table describe a QR checkpoint reset. The code says it was removed.
+9. (Fixed 2026-12-06.) `CLAUDE.md` 4.B and the topic table described a QR checkpoint reset. The code removed it.
 10. `CLAUDE.md` table lists `pose_estimator_node` as subscriber of `/encoder_state`. The code does not subscribe.
 11. `tools/bringup/CALIBRATION.md` uses encoder ticks. There are no encoders.
 12. Real-rover `BRINGUP_AND_TEST.md` step 3.3: single `false` clears the E-stop. The code needs true, then false.
@@ -926,7 +928,7 @@ No hardware was available. Not run: the Mega firmware on a board, the 20 kHz PWM
 * New diagrams: [Figure 10](diagrams/10_full_wiring_schematic.svg), [Figure 11](diagrams/11_mega_pinout.svg), [Figure 12](diagrams/12_ground_star.svg), [Figure 13](diagrams/13_usb_topology.svg)
 * [Tuning guide](../REAL_ROVER_TUNING_GUIDE.md)
 * [Mega protocol](../mega_protocol.md)
-* [Wiring guide (old, ESP32 era)](../wiring_guide.md)
+* [Wiring harness (current wiring)](WIRING_HARNESS.md). The old ESP32-era guide is archived: [archive/2026-12-06/docs/wiring_guide.md](../../archive/2026-12-06/docs/wiring_guide.md). Do not wire from it.
 * [BOM](../BOM_FINAL.md), [Inventory](../INVENTORY_FINAL.md), [Decisions](../DECISIONS.md), [Commands](../COMMANDS.md), [Architecture](../architecture.md)
 * [Mega firmware README](../../firmware/mega_controller/README.md), [config.h](../../firmware/mega_controller/include/config.h)
 * [udev rules](../../tools/99-igvc-rover.rules), [bench launch](../../tools/bringup/bench.launch.py), [bring-up kit](../../tools/bringup/README.md)
