@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="1000" viewBox="0 0 1500 1000">
+<title>Figure 11. Arduino Mega 2560 pin-out used by the firmware (config.h, PROPOSED, not bench verified)</title>
+<defs><marker id="ah" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto"><path d="M0,0 L10,4 L0,8 z" fill="#000"/></marker></defs>
+<rect x="0" y="0" width="1500" height="1000" fill="#ffffff"/>
+<text x="750.0" y="26" font-family="Helvetica, Arial, sans-serif" font-size="16" text-anchor="middle" font-weight="bold" fill="#000">Figure 11. Arduino Mega 2560 pin-out used by the firmware (config.h, PROPOSED, not bench verified)</text>
+<rect x="560" y="70" width="380" height="840" rx="3" fill="#ffffff" stroke="#000" stroke-width="2.5"/>
+<text x="750.0" y="108" font-family="Helvetica, Arial, sans-serif" font-size="14" text-anchor="middle" font-weight="bold" fill="#000">Arduino Mega 2560 (ATmega2560)</text>
+<text x="750.0" y="124" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">16 MHz, 8 KB SRAM, 5 V logic</text>
+<rect x="690" y="68" width="120" height="22" rx="3" fill="#dddddd" stroke="#000" stroke-width="1.5"/>
+<text x="750.0" y="82.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">USB-B to the Pi</text>
+<polyline points="500,130 560,130" fill="none" stroke="#888888" stroke-width="0.9"/>
+<rect x="440" y="119" width="60" height="22" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4"/>
+<text x="470.0" y="133.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">0 / 1</text>
+<text x="430" y="134" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="end" fill="#666666">Serial0 = USB link to the Pi (115200 8N1). Do not use.</text>
+<polyline points="500,190 560,190" fill="none" stroke="#888888" stroke-width="0.9"/>
+<rect x="440" y="179" width="60" height="22" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4"/>
+<text x="470.0" y="193.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">18 TX1</text>
+<text x="430" y="194" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="end" fill="#666666">Serial1 TX: NOT connected (5 V; would need a shifter)</text>
+<polyline points="500,220 560,220" fill="none" stroke="#000" stroke-width="1.8"/>
+<rect x="440" y="209" width="60" height="22" rx="3" fill="#eeeeee" stroke="#000" stroke-width="1.5"/>
+<text x="470.0" y="223.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">19 RX1</text>
+<text x="430" y="224" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="end" fill="#000">Serial1 RX: MTF-02P TX through a 3.3 V to 5 V shifter, 115200 (ASSUMED)</text>
+<polyline points="500,280 560,280" fill="none" stroke="#000" stroke-width="1.8"/>
+<rect x="440" y="269" width="60" height="22" rx="3" fill="#eeeeee" stroke="#000" stroke-width="1.5"/>
+<text x="470.0" y="283.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">20 SDA</text>
+<text x="430" y="284" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="end" fill="#000">I2C: BNO085 SDA, 100 kHz, 0x4A / 0x4B</text>
+<polyline points="500,310 560,310" fill="none" stroke="#000" stroke-width="1.8"/>
+<rect x="440" y="299" width="60" height="22" rx="3" fill="#eeeeee" stroke="#000" stroke-width="1.5"/>
+<text x="470.0" y="313.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">21 SCL</text>
+<text x="430" y="314" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="end" fill="#000">I2C: BNO085 SCL</text>
+<polyline points="500,380 560,380" fill="none" stroke="#000" stroke-width="1.8"/>
+<rect x="440" y="369" width="60" height="22" rx="3" fill="#eeeeee" stroke="#000" stroke-width="1.5"/>
+<text x="470.0" y="383.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">22</text>
+<text x="430" y="384" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="end" fill="#000">Servo signal: waist (arm, off in PoC)</text>
+<polyline points="500,410 560,410" fill="none" stroke="#000" stroke-width="1.8"/>
+<rect x="440" y="399" width="60" height="22" rx="3" fill="#eeeeee" stroke="#000" stroke-width="1.5"/>
+<text x="470.0" y="413.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">23</text>
+<text x="430" y="414" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="end" fill="#000">Servo signal: shoulder</text>
+<polyline points="500,440 560,440" fill="none" stroke="#000" stroke-width="1.8"/>
+<rect x="440" y="429" width="60" height="22" rx="3" fill="#eeeeee" stroke="#000" stroke-width="1.5"/>
+<text x="470.0" y="443.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">24</text>
+<text x="430" y="444" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="end" fill="#000">Servo signal: elbow</text>
+<polyline points="500,470 560,470" fill="none" stroke="#888888" stroke-width="0.9"/>
+<rect x="440" y="459" width="60" height="22" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4"/>
+<text x="470.0" y="473.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">25</text>
+<text x="430" y="474" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="end" fill="#666666">Servo signal: wrist, only with ARM_HAS_WRIST 1 (real arm: unused)</text>
+<polyline points="500,500 560,500" fill="none" stroke="#000" stroke-width="1.8"/>
+<rect x="440" y="489" width="60" height="22" rx="3" fill="#eeeeee" stroke="#000" stroke-width="1.5"/>
+<text x="470.0" y="503.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">26</text>
+<text x="430" y="504" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="end" fill="#000">Servo signal: gripper</text>
+<polyline points="500,570 560,570" fill="none" stroke="#000" stroke-width="1.8"/>
+<rect x="440" y="559" width="60" height="22" rx="3" fill="#eeeeee" stroke="#000" stroke-width="1.5"/>
+<text x="470.0" y="573.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">30</text>
+<text x="430" y="574" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="end" fill="#000">E-stop input, INPUT_PULLUP, NC switch to GND. HIGH = E-stop</text>
+<polyline points="500,640 560,640" fill="none" stroke="#888888" stroke-width="0.9"/>
+<rect x="440" y="629" width="60" height="22" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4"/>
+<text x="470.0" y="643.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">44 to 46</text>
+<text x="430" y="644" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="end" fill="#666666">Timer5 belongs to the Servo library: keep motor PWM off these</text>
+<polyline points="940,130 1000,130" fill="none" stroke="#000" stroke-width="1.8"/>
+<rect x="1000" y="119" width="60" height="22" rx="3" fill="#eeeeee" stroke="#000" stroke-width="1.5"/>
+<text x="1030.0" y="133.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">5</text>
+<text x="1070" y="134" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">LEFT_PWM_R (RPWM) OC3A, 20 kHz</text>
+<polyline points="940,160 1000,160" fill="none" stroke="#000" stroke-width="1.8"/>
+<rect x="1000" y="149" width="60" height="22" rx="3" fill="#eeeeee" stroke="#000" stroke-width="1.5"/>
+<text x="1030.0" y="163.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">2</text>
+<text x="1070" y="164" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">LEFT_PWM_L (LPWM) OC3B, 20 kHz</text>
+<polyline points="940,190 1000,190" fill="none" stroke="#000" stroke-width="1.8"/>
+<rect x="1000" y="179" width="60" height="22" rx="3" fill="#eeeeee" stroke="#000" stroke-width="1.5"/>
+<text x="1030.0" y="193.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">6</text>
+<text x="1070" y="194" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">RIGHT_PWM_R (RPWM) OC4A, 20 kHz</text>
+<polyline points="940,220 1000,220" fill="none" stroke="#000" stroke-width="1.8"/>
+<rect x="1000" y="209" width="60" height="22" rx="3" fill="#eeeeee" stroke="#000" stroke-width="1.5"/>
+<text x="1030.0" y="223.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">7</text>
+<text x="1070" y="224" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">RIGHT_PWM_L (LPWM) OC4B, 20 kHz</text>
+<polyline points="940,280 1000,280" fill="none" stroke="#888888" stroke-width="0.9"/>
+<rect x="1000" y="269" width="60" height="22" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4"/>
+<text x="1030.0" y="283.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">4, 13</text>
+<text x="1070" y="284" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#666666">Timer0 = millis(): keep motor PWM off these</text>
+<polyline points="940,380 1000,380" fill="none" stroke="#000" stroke-width="1.8"/>
+<rect x="1000" y="369" width="60" height="22" rx="3" fill="#eeeeee" stroke="#000" stroke-width="1.5"/>
+<text x="1030.0" y="383.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">A0</text>
+<text x="1070" y="384" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">Grip current, ACS712-class, 2 A per V (UNVERIFIED sensor)</text>
+<polyline points="940,410 1000,410" fill="none" stroke="#000" stroke-width="1.8"/>
+<rect x="1000" y="399" width="60" height="22" rx="3" fill="#eeeeee" stroke="#000" stroke-width="1.5"/>
+<text x="1030.0" y="413.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">A1</text>
+<text x="1070" y="414" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">Battery divider, ratio 4.0 (placeholder), 100 nF</text>
+<polyline points="940,500 1000,500" fill="none" stroke="#000" stroke-width="1.8"/>
+<rect x="1000" y="489" width="60" height="22" rx="3" fill="#eeeeee" stroke="#000" stroke-width="1.5"/>
+<text x="1030.0" y="503.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">5V</text>
+<text x="1070" y="504" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">Logic 5 V for BTS7960 VCC, R_EN, L_EN (ASSUMED source)</text>
+<polyline points="940,530 1000,530" fill="none" stroke="#000" stroke-width="1.8"/>
+<rect x="1000" y="519" width="60" height="22" rx="3" fill="#eeeeee" stroke="#000" stroke-width="1.5"/>
+<text x="1030.0" y="533.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">GND</text>
+<text x="1070" y="534" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">Logic ground to the star ground stud (Figure 12)</text>
+<rect x="580" y="700" width="340" height="90" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="750.0" y="729.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">Timer3: OC3A pin 5, OC3B pin 2</text>
+<text x="750.0" y="742.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">Timer4: OC4A pin 6, OC4B pin 7</text>
+<text x="750.0" y="755.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">Mode 10 phase-correct, no prescaler, TOP = 400</text>
+<text x="750.0" y="768.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">f = 16 MHz / (2 x 400) = 20 kHz</text>
+<rect x="580" y="800" width="340" height="90" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="750.0" y="829.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">Timing and limits (config.h)</text>
+<text x="750.0" y="842.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">watchdog 500 ms on frame 0x10</text>
+<text x="750.0" y="855.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">IMU frame 0x20 stops after 100 ms of silence</text>
+<text x="750.0" y="868.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">duty slew 4.0 per s, MOTOR_MIN_DUTY 0</text>
+<text x="580" y="345" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">Unused digital and analog pins are not drawn.</text>
+<text x="580" y="360" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">A2 to A15, 3, 8 to 17, 27 to 29, 31 to 43, 47 to 53: free.</text>
+<text x="580" y="375" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">Pins 14 to 17 (USART3 / USART2) are free.</text>
+<polyline points="60,960 110,960" fill="none" stroke="#000" stroke-width="1.8"/>
+<text x="120" y="964" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">used by the firmware</text>
+<polyline points="300,960 350,960" fill="none" stroke="#888888" stroke-width="0.9"/>
+<text x="360" y="964" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">reserved or not used</text>
+<text x="560" y="964" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">Source: firmware/mega_controller/include/config.h and src/main.cpp. Not bench verified (firmware README).</text>
+</svg>

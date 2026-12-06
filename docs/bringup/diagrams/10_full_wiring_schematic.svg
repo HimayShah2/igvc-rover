@@ -1,0 +1,274 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1760" height="960" viewBox="0 0 1760 960">
+<title>Figure 10. Full rover wiring schematic (Mega firmware pin map; nets with the same name are connected)</title>
+<defs><marker id="ah" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto"><path d="M0,0 L10,4 L0,8 z" fill="#000"/></marker></defs>
+<rect x="0" y="0" width="1760" height="960" fill="#ffffff"/>
+<text x="880.0" y="26" font-family="Helvetica, Arial, sans-serif" font-size="16" text-anchor="middle" font-weight="bold" fill="#000">Figure 10. Full rover wiring schematic (Mega firmware pin map; nets with the same name are connected)</text>
+<rect x="30" y="55" width="170" height="70" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="115.0" y="79.85" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" font-weight="bold" fill="#000">Battery</text>
+<text x="115.0" y="93.85" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">4S2P LiFePO4 12.8 V 12 Ah</text>
+<text x="115.0" y="107.85" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">BMS 40 A, 10 V cutoff</text>
+<rect x="225" y="70" width="70" height="40" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="260.0" y="87.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">XT90-S</text>
+<text x="260.0" y="100.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">anti-spark</text>
+<rect x="320" y="70" width="80" height="40" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="360.0" y="87.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">Main fuse</text>
+<text x="360.0" y="100.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">30 A blade</text>
+<rect x="425" y="70" width="90" height="40" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="470.0" y="87.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">Master</text>
+<text x="470.0" y="100.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">switch 40 A+</text>
+<polyline points="200,90 225,90" fill="none" stroke="#000" stroke-width="3"/>
+<polyline points="295,90 320,90" fill="none" stroke="#000" stroke-width="3"/>
+<polyline points="400,90 425,90" fill="none" stroke="#000" stroke-width="3"/>
+<polyline points="515,90 1710,90" fill="none" stroke="#000" stroke-width="3"/>
+<text x="560" y="82" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" font-weight="bold" fill="#000">+12.8 V main bus (12 AWG from battery)</text>
+<text x="210" y="62" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">12 AWG</text>
+<polyline points="115,125 115,150" fill="none" stroke="#000" stroke-width="3"/>
+<polyline points="115,150 115,158" fill="none" stroke="#000" stroke-width="1.3"/>
+<polyline points="106,158 124,158" fill="none" stroke="#000" stroke-width="1.3"/>
+<polyline points="109,162 121,162" fill="none" stroke="#000" stroke-width="1.3"/>
+<polyline points="112,166 118,166" fill="none" stroke="#000" stroke-width="1.3"/>
+<text x="125" y="160" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">battery - to star ground stud</text>
+<polyline points="640,90 640,130" fill="none" stroke="#000" stroke-width="3"/>
+<circle cx="640" cy="90" r="3.5" fill="#000"/>
+<rect x="580" y="130" width="120" height="50" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4"/>
+<text x="640.0" y="145.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">E-stop relay</text>
+<text x="640.0" y="158.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">contacts 40 A class</text>
+<text x="640.0" y="171.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">(ASSUMED wiring)</text>
+<polyline points="640,180 640,250 1205,250" fill="none" stroke="#000" stroke-width="3"/>
+<text x="700" y="242" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">Drive rail (14 AWG), TVS + 2200 uF at the rail (BOM)</text>
+<polyline points="755,250 755,262" fill="none" stroke="#000" stroke-width="3"/>
+<rect x="720" y="262" width="70" height="24" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="755.0" y="277.85" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">15 A</text>
+<polyline points="755,286 755,300" fill="none" stroke="#000" stroke-width="3"/>
+<circle cx="755" cy="250" r="3.5" fill="#000"/>
+<polyline points="905,250 905,262" fill="none" stroke="#000" stroke-width="3"/>
+<rect x="870" y="262" width="70" height="24" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="905.0" y="277.85" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">15 A</text>
+<polyline points="905,286 905,300" fill="none" stroke="#000" stroke-width="3"/>
+<circle cx="905" cy="250" r="3.5" fill="#000"/>
+<polyline points="1055,250 1055,262" fill="none" stroke="#000" stroke-width="3"/>
+<rect x="1020" y="262" width="70" height="24" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="1055.0" y="277.85" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">15 A</text>
+<polyline points="1055,286 1055,300" fill="none" stroke="#000" stroke-width="3"/>
+<circle cx="1055" cy="250" r="3.5" fill="#000"/>
+<polyline points="1205,250 1205,262" fill="none" stroke="#000" stroke-width="3"/>
+<rect x="1170" y="262" width="70" height="24" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="1205.0" y="277.85" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">15 A</text>
+<polyline points="1205,286 1205,300" fill="none" stroke="#000" stroke-width="3"/>
+<rect x="690" y="300" width="130" height="190" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="755.0" y="353.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">BTS7960 module 1</text>
+<text x="755.0" y="366.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">LEFT (ASSUMED)</text>
+<text x="755.0" y="379.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000"></text>
+<text x="755.0" y="392.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">RPWM &lt;- L_RPWM</text>
+<text x="755.0" y="405.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">LPWM &lt;- L_LPWM</text>
+<text x="755.0" y="418.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">R_EN, L_EN, VCC &lt;- 5V</text>
+<text x="755.0" y="431.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">GND (logic) &lt;- GND</text>
+<text x="755.0" y="444.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">B- -&gt; star ground</text>
+<text x="695" y="314" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" font-weight="bold" fill="#000">B+</text>
+<polyline points="735,490 735,520" fill="none" stroke="#000" stroke-width="2.5"/>
+<polyline points="775,490 775,520" fill="none" stroke="#000" stroke-width="2.5"/>
+<text x="735" y="503" font-family="Helvetica, Arial, sans-serif" font-size="9" text-anchor="middle" fill="#000">M+</text>
+<text x="775" y="503" font-family="Helvetica, Arial, sans-serif" font-size="9" text-anchor="middle" fill="#000">M-</text>
+<rect x="690" y="520" width="130" height="50" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="755.0" y="542.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">Left motors 1 + 2</text>
+<text x="755.0" y="555.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">(2 in parallel)</text>
+<rect x="840" y="300" width="130" height="190" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="905.0" y="353.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">BTS7960 module 2</text>
+<text x="905.0" y="366.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">LEFT (ASSUMED)</text>
+<text x="905.0" y="379.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000"></text>
+<text x="905.0" y="392.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">RPWM &lt;- L_RPWM</text>
+<text x="905.0" y="405.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">LPWM &lt;- L_LPWM</text>
+<text x="905.0" y="418.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">R_EN, L_EN, VCC &lt;- 5V</text>
+<text x="905.0" y="431.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">GND (logic) &lt;- GND</text>
+<text x="905.0" y="444.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">B- -&gt; star ground</text>
+<text x="845" y="314" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" font-weight="bold" fill="#000">B+</text>
+<polyline points="885,490 885,520" fill="none" stroke="#000" stroke-width="2.5"/>
+<polyline points="925,490 925,520" fill="none" stroke="#000" stroke-width="2.5"/>
+<text x="885" y="503" font-family="Helvetica, Arial, sans-serif" font-size="9" text-anchor="middle" fill="#000">M+</text>
+<text x="925" y="503" font-family="Helvetica, Arial, sans-serif" font-size="9" text-anchor="middle" fill="#000">M-</text>
+<rect x="840" y="520" width="130" height="50" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="905.0" y="548.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">Left motor 3</text>
+<rect x="990" y="300" width="130" height="190" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="1055.0" y="353.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">BTS7960 module 3</text>
+<text x="1055.0" y="366.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">RIGHT (ASSUMED)</text>
+<text x="1055.0" y="379.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000"></text>
+<text x="1055.0" y="392.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">RPWM &lt;- R_RPWM</text>
+<text x="1055.0" y="405.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">LPWM &lt;- R_LPWM</text>
+<text x="1055.0" y="418.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">R_EN, L_EN, VCC &lt;- 5V</text>
+<text x="1055.0" y="431.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">GND (logic) &lt;- GND</text>
+<text x="1055.0" y="444.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">B- -&gt; star ground</text>
+<text x="995" y="314" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" font-weight="bold" fill="#000">B+</text>
+<polyline points="1035,490 1035,520" fill="none" stroke="#000" stroke-width="2.5"/>
+<polyline points="1075,490 1075,520" fill="none" stroke="#000" stroke-width="2.5"/>
+<text x="1035" y="503" font-family="Helvetica, Arial, sans-serif" font-size="9" text-anchor="middle" fill="#000">M+</text>
+<text x="1075" y="503" font-family="Helvetica, Arial, sans-serif" font-size="9" text-anchor="middle" fill="#000">M-</text>
+<rect x="990" y="520" width="130" height="50" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="1055.0" y="542.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">Right motors 1 + 2</text>
+<text x="1055.0" y="555.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">(2 in parallel)</text>
+<rect x="1140" y="300" width="130" height="190" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="1205.0" y="353.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">BTS7960 module 4</text>
+<text x="1205.0" y="366.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">RIGHT (ASSUMED)</text>
+<text x="1205.0" y="379.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000"></text>
+<text x="1205.0" y="392.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">RPWM &lt;- R_RPWM</text>
+<text x="1205.0" y="405.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">LPWM &lt;- R_LPWM</text>
+<text x="1205.0" y="418.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">R_EN, L_EN, VCC &lt;- 5V</text>
+<text x="1205.0" y="431.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">GND (logic) &lt;- GND</text>
+<text x="1205.0" y="444.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">B- -&gt; star ground</text>
+<text x="1145" y="314" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" font-weight="bold" fill="#000">B+</text>
+<polyline points="1185,490 1185,520" fill="none" stroke="#000" stroke-width="2.5"/>
+<polyline points="1225,490 1225,520" fill="none" stroke="#000" stroke-width="2.5"/>
+<text x="1185" y="503" font-family="Helvetica, Arial, sans-serif" font-size="9" text-anchor="middle" fill="#000">M+</text>
+<text x="1225" y="503" font-family="Helvetica, Arial, sans-serif" font-size="9" text-anchor="middle" fill="#000">M-</text>
+<rect x="1140" y="520" width="130" height="50" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="1205.0" y="548.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">Right motor 3</text>
+<text x="690" y="590" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">Motors: 6x Rhino IG32 12 V, no encoder. 14 AWG, twisted pair, 0.1 uF across each motor.</text>
+<text x="690" y="604" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">Module split 2 + 1 motors per side is ASSUMED (4 modules bought, firmware allows either).</text>
+<polyline points="1375,90 1375,120" fill="none" stroke="#000" stroke-width="3"/>
+<circle cx="1375" cy="90" r="3.5" fill="#000"/>
+<rect x="1340" y="120" width="70" height="24" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="1375.0" y="135.85" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">7.5 A</text>
+<polyline points="1375,144 1375,170" fill="none" stroke="#000" stroke-width="3"/>
+<rect x="1300" y="170" width="150" height="60" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="1375.0" y="197.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">Buck 5.1 V</text>
+<text x="1375.0" y="210.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">10 A class</text>
+<text x="1385" y="112" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">16 AWG</text>
+<polyline points="1330,230 1330,238" fill="none" stroke="#000" stroke-width="1.3"/>
+<polyline points="1321,238 1339,238" fill="none" stroke="#000" stroke-width="1.3"/>
+<polyline points="1324,242 1336,242" fill="none" stroke="#000" stroke-width="1.3"/>
+<polyline points="1327,246 1333,246" fill="none" stroke="#000" stroke-width="1.3"/>
+<polyline points="1375,230 1375,300" fill="none" stroke="#000" stroke-width="2.5"/>
+<text x="1385" y="262" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">18 AWG, 5.1 V</text>
+<rect x="1300" y="300" width="150" height="100" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="1375.0" y="334.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">Raspberry Pi 5</text>
+<text x="1375.0" y="347.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">16 GB, Ubuntu 24.04</text>
+<text x="1375.0" y="360.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">5 V into the 5 V pins</text>
+<text x="1375.0" y="373.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">(config.txt ASSUMED)</text>
+<polyline points="1615,90 1615,120" fill="none" stroke="#000" stroke-width="3"/>
+<circle cx="1615" cy="90" r="3.5" fill="#000"/>
+<rect x="1580" y="120" width="70" height="24" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="1615.0" y="135.85" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">10 A</text>
+<polyline points="1615,144 1615,170" fill="none" stroke="#000" stroke-width="3"/>
+<rect x="1530" y="170" width="170" height="60" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="1615.0" y="197.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">Buck 6.0 to 7.4 V</text>
+<text x="1615.0" y="210.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">+ 2200 uF at output</text>
+<text x="1625" y="112" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">16 AWG</text>
+<polyline points="1560,230 1560,238" fill="none" stroke="#000" stroke-width="1.3"/>
+<polyline points="1551,238 1569,238" fill="none" stroke="#000" stroke-width="1.3"/>
+<polyline points="1554,242 1566,242" fill="none" stroke="#000" stroke-width="1.3"/>
+<polyline points="1557,246 1563,246" fill="none" stroke="#000" stroke-width="1.3"/>
+<polyline points="1615,230 1615,290" fill="none" stroke="#000" stroke-width="2.5"/>
+<text x="1625" y="262" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">14 AWG</text>
+<rect x="1530" y="290" width="170" height="80" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4"/>
+<text x="1615.0" y="314.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">5x RKI-1248 servos</text>
+<text x="1615.0" y="327.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">arm OFF in the PoC</text>
+<text x="1615.0" y="340.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">servo rail never shared</text>
+<text x="1615.0" y="353.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">with the Pi</text>
+<text x="1530" y="386" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">Servo signal: Mega 22, 23, 24, 26</text>
+<rect x="1530" y="450" width="170" height="70" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="1615.0" y="475.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">RPLiDAR C1/M1/R2</text>
+<text x="1615.0" y="488.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">USB, /dev/ttyRPLIDAR</text>
+<text x="1615.0" y="501.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">5 V from Pi USB</text>
+<polyline points="1450,420 1615,420 1615,450" fill="none" stroke="#555555" stroke-width="2.5"/>
+<text x="1460" y="414" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">USB (RPLiDAR)</text>
+<rect x="400" y="300" width="220" height="560" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="510" y="322" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" font-weight="bold" fill="#000">Arduino Mega 2560</text>
+<text x="510" y="337" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">5 V logic, firmware config.h</text>
+<polyline points="620,361 640,361" fill="none" stroke="#000" stroke-width="1.3"/>
+<text x="610" y="365" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="end" fill="#000">5 -&gt; L_RPWM (OC3A)</text>
+<polyline points="620,381 640,381" fill="none" stroke="#000" stroke-width="1.3"/>
+<text x="610" y="385" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="end" fill="#000">2 -&gt; L_LPWM (OC3B)</text>
+<polyline points="620,401 640,401" fill="none" stroke="#000" stroke-width="1.3"/>
+<text x="610" y="405" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="end" fill="#000">6 -&gt; R_RPWM (OC4A)</text>
+<polyline points="620,421 640,421" fill="none" stroke="#000" stroke-width="1.3"/>
+<text x="610" y="425" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="end" fill="#000">7 -&gt; R_LPWM (OC4B)</text>
+<polyline points="620,456 640,456" fill="none" stroke="#000" stroke-width="1.3"/>
+<text x="610" y="460" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="end" fill="#000">5V pin -&gt; net 5V</text>
+<polyline points="620,476 640,476" fill="none" stroke="#000" stroke-width="1.3"/>
+<text x="610" y="480" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="end" fill="#000">GND -&gt; net GND</text>
+<text x="645" y="361" font-family="Helvetica, Arial, sans-serif" font-size="9" text-anchor="start" fill="#000">net names</text>
+<text x="412" y="365" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">30  E-STOP</text>
+<text x="412" y="405" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">20  SDA</text>
+<text x="412" y="425" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">21  SCL</text>
+<text x="412" y="500" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">19  RX1</text>
+<text x="412" y="520" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">18  TX1 (open)</text>
+<text x="412" y="590" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">A1  battery</text>
+<text x="412" y="660" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">A0  grip current</text>
+<text x="412" y="720" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">22  waist</text>
+<text x="412" y="740" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">23  shoulder</text>
+<text x="412" y="760" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">24  elbow</text>
+<text x="412" y="780" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">26  gripper</text>
+<text x="412" y="800" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">25  wrist: unused</text>
+<rect x="30" y="340" width="240" height="50" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="150.0" y="362.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">E-stop mushroom switch</text>
+<text x="150.0" y="375.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">normally closed, to GND</text>
+<polyline points="270,361 400,361" fill="none" stroke="#000" stroke-width="1.3"/>
+<text x="280" y="355" font-family="Helvetica, Arial, sans-serif" font-size="9" text-anchor="start" fill="#000">pin 30, INPUT_PULLUP</text>
+<polyline points="150,390 150,398" fill="none" stroke="#000" stroke-width="1.3"/>
+<polyline points="141,398 159,398" fill="none" stroke="#000" stroke-width="1.3"/>
+<polyline points="144,402 156,402" fill="none" stroke="#000" stroke-width="1.3"/>
+<polyline points="147,406 153,406" fill="none" stroke="#000" stroke-width="1.3"/>
+<rect x="30" y="400" width="240" height="50" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="150.0" y="422.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">BNO085 IMU</text>
+<text x="150.0" y="435.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">I2C 0x4A / 0x4B, VIN, GND</text>
+<polyline points="270,401 400,401" fill="none" stroke="#000" stroke-width="1.3"/>
+<polyline points="270,421 400,421" fill="none" stroke="#000" stroke-width="1.3"/>
+<text x="280" y="396" font-family="Helvetica, Arial, sans-serif" font-size="9" text-anchor="start" fill="#000">SDA</text>
+<text x="280" y="440" font-family="Helvetica, Arial, sans-serif" font-size="9" text-anchor="start" fill="#000">SCL</text>
+<text x="30" y="466" font-family="Helvetica, Arial, sans-serif" font-size="9" text-anchor="start" fill="#000">level shifter only if not 5 V tolerant (ASSUMED)</text>
+<rect x="30" y="480" width="100" height="70" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="80.0" y="505.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">MTF-02P</text>
+<text x="80.0" y="518.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">flow + ToF</text>
+<text x="80.0" y="531.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">5 V, 40 mA</text>
+<rect x="150" y="480" width="120" height="50" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4"/>
+<text x="210.0" y="502.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">2-ch level</text>
+<text x="210.0" y="515.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">shifter 3.3/5 V</text>
+<polyline points="130,496 150,496" fill="none" stroke="#000" stroke-width="1.3"/>
+<polyline points="270,496 400,496" fill="none" stroke="#000" stroke-width="1.3"/>
+<text x="280" y="490" font-family="Helvetica, Arial, sans-serif" font-size="9" text-anchor="start" fill="#000">MicoLink TX</text>
+<text x="280" y="532" font-family="Helvetica, Arial, sans-serif" font-size="9" text-anchor="start" fill="#000">TX1 not used</text>
+<text x="30" y="566" font-family="Helvetica, Arial, sans-serif" font-size="9" text-anchor="start" fill="#000">sensor TX 3.3 V -&gt; shifter -&gt; RX1 pin 19. 5 V source ASSUMED</text>
+<rect x="30" y="580" width="240" height="60" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="150.0" y="600.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">Battery divider</text>
+<text x="150.0" y="613.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">30 k to bus, 10 k to GND</text>
+<text x="150.0" y="626.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">100 nF at the pin</text>
+<polyline points="270,586 400,586" fill="none" stroke="#000" stroke-width="1.3"/>
+<text x="280" y="580" font-family="Helvetica, Arial, sans-serif" font-size="9" text-anchor="start" fill="#000">ratio 4.0 (placeholder)</text>
+<polyline points="150,580 150,565" fill="none" stroke="#000" stroke-width="1.3"/>
+<text x="30" y="662" font-family="Helvetica, Arial, sans-serif" font-size="9" text-anchor="start" fill="#000">top leg goes to +12.8 V after the main fuse (Figure 3)</text>
+<rect x="30" y="676" width="240" height="36" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4"/>
+<text x="150.0" y="691.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">Grip current sensor</text>
+<text x="150.0" y="704.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">ACS712-class, not bought</text>
+<polyline points="270,656 400,656" fill="none" stroke="#000" stroke-width="1.3"/>
+<rect x="30" y="716" width="240" height="96" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4"/>
+<text x="150.0" y="748.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">Arm servo signal lines</text>
+<text x="150.0" y="761.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">orange wires to the servos</text>
+<text x="150.0" y="774.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">servo ground joined to Mega GND</text>
+<text x="150.0" y="787.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">(arm off in the PoC)</text>
+<polyline points="270,720 400,720" fill="none" stroke="#000" stroke-width="1.1"/>
+<polyline points="270,740 400,740" fill="none" stroke="#000" stroke-width="1.1"/>
+<polyline points="270,760 400,760" fill="none" stroke="#000" stroke-width="1.1"/>
+<polyline points="270,780 400,780" fill="none" stroke="#000" stroke-width="1.1"/>
+<rect x="450" y="835" width="100" height="25" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="500.0" y="851.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">USB-B</text>
+<polyline points="500,860 500,905 1160,905 1160,620 1375,620 1375,400" fill="none" stroke="#555555" stroke-width="2.5"/>
+<text x="520" y="899" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">USB A-B cable + ferrite, 115200 8N1, /dev/ttyMEGA. Mega is powered from this cable (about 100 mA)</text>
+<polyline points="1300,440 1300,448" fill="none" stroke="#000" stroke-width="1.3"/>
+<polyline points="1291,448 1309,448" fill="none" stroke="#000" stroke-width="1.3"/>
+<polyline points="1294,452 1306,452" fill="none" stroke="#000" stroke-width="1.3"/>
+<polyline points="1297,456 1303,456" fill="none" stroke="#000" stroke-width="1.3"/>
+<text x="1320" y="452" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">every ground symbol = star ground stud (Figure 12)</text>
+<rect x="1180" y="640" width="540" height="150" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="1195" y="660" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" font-weight="bold" fill="#000">Legend</text>
+<polyline points="1195,676 1255,676" fill="none" stroke="#000" stroke-width="3"/>
+<text x="1265" y="680" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">power, 12.8 V and buck rails</text>
+<polyline points="1195,696 1255,696" fill="none" stroke="#000" stroke-width="1.3"/>
+<text x="1265" y="700" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">signal wire</text>
+<polyline points="1195,716 1255,716" fill="none" stroke="#555555" stroke-width="2.5"/>
+<text x="1265" y="720" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">USB cable</text>
+<polyline points="1195,736 1255,736" fill="none" stroke="#000" stroke-width="1.3" stroke-dasharray="6,4"/>
+<rect x="1195" y="746" width="60" height="22" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4"/>
+<text x="1265" y="760" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">dashed box = ASSUMED wiring, not bought, or off for the PoC</text>
+<text x="1195" y="780" font-family="Helvetica, Arial, sans-serif" font-size="9" text-anchor="start" fill="#000">Wire gauges: BOM_FINAL section 4. Not bench verified. Figures 4 to 7 show single parts.</text>
+<text x="30" y="940" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">Source: firmware/mega_controller/include/config.h (pins), docs/BOM_FINAL.md and docs/INVENTORY_FINAL.md (parts, fuses, wire). docs/wiring_guide.md (ESP32 design) is NOT followed.</text>
+</svg>
