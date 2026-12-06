@@ -1,14 +1,19 @@
 # Agent Coding Rules — IGVC Rover Project
 
-> **READ GROUND_TRUTH.md FIRST.** If you haven't read it, stop and read it now.
+> **READ `CLAUDE.md` (repo root) FIRST, then `GROUND_TRUTH.md` in this folder.** If you haven't read them, stop and read them now.
+> `CLAUDE.md` (byte-identical to `AGENTS.md`) is the master. If this file disagrees with it, `CLAUDE.md` wins. Decision history: `docs/DECISIONS.md`.
+> Unknown fact (pin, datasheet value, rule)? Write **ASSUMED** or **not verified** and ask. Never invent hardware or an API.
 
 ## Rule 1: No Guessing Hardware Capabilities
 
 - RPi 5 has **NO GPU/CUDA**. Never write CUDA code, never reference `torch.cuda`, never assume GPU inference.
-- ESP32-WROOM-32 has **2 cores**, **520KB SRAM**, **4MB flash** (typical). No Linux, no filesystem, no threads in the Python sense.
-- ESP32 GPIOs 34-39 are **INPUT ONLY**. Never assign PWM output to these pins.
-- ESP32 GPIO 0, 2, 5, 12, 15 have **boot-mode side effects**. Document any use.
-- BNO085 uses **I2C** at 400kHz max. Not SPI. Not UART. Unless you rewire.
+- The low-level board is **one Arduino Mega 2560** (ATmega2560, 16 MHz, 8-bit AVR, **8 KB SRAM**, 5 V logic, 4 hardware UARTs). It is not Linux: no threads, no filesystem, no dynamic allocation, no large buffers, no ROS client library.
+- Mega pins are 5 V logic and drive signal inputs only (BTS7960 inputs, servo signal lines, divider into an analog pin). Never power a load from a pin. Level-shift any 3.3 V-only part (the MTF-02P goes through a level shifter).
+- Mega `analogWrite()` runs at 490/980 Hz. The 20 kHz motor PWM needs timer register setup (Timer3/Timer4). The Servo library takes Timer5: keep motor PWM off pins 44-46. Timer0 (pins 4, 13) is `millis`.
+- **There are NO wheel encoders.** Never write code that needs encoder ticks. Speed = MTF-02P flow sensor + IMU (`speed_source:=flow`); the heading is the BNO085 yaw only.
+- The real arm is 3-DOF + gripper and the PoC runs without it (`arm_enabled` default `false`).
+- Retired ESP32 facts (history, do NOT apply): 2 cores, 520 KB SRAM, GPIO34-39 input-only, boot-mode pins 0/2/5/12/15, `ledcWrite`.
+- BNO085 uses **I2C** at 400kHz max (the Mega firmware runs it at 100 kHz). Not SPI. Not UART. Unless you rewire.
 
 ## Rule 2: ROS 2 Jazzy Syntax (Common Mistakes to Avoid)
 
@@ -207,42 +212,35 @@ rosidl_generate_interfaces(${PROJECT_NAME}
 ament_package()
 ```
 
-## Rule 3: ESP32 / PlatformIO Syntax
+## Rule 3: Arduino Mega / PlatformIO Syntax
 
-### platformio.ini (CORRECT)
+The firmware is `firmware/mega_controller` (PlatformIO, `board = megaatmega2560`, `framework = arduino`). Its pins are in `include/config.h` and are PROPOSED until the board is wired. The firmware compiles and its frame layer is tested on the host; it is NOT bench-verified.
+
+### platformio.ini (as in the repo)
 ```ini
-[env:esp32]
-platform = espressif32
-board = esp32dev
+[env:megaatmega2560]
+platform = atmelavr
+board = megaatmega2560
 framework = arduino
 monitor_speed = 115200
-upload_speed = 921600
 lib_deps =
-    # Add libraries here
+    sparkfun/SparkFun BNO080 Cortex Based IMU@^1.1.12
+    arduino-libraries/Servo@^1.2.2
+build_flags =
+    -Wall
 ```
 
 ### WRONG patterns:
 ```cpp
-// WRONG: using std::thread on ESP32 Arduino — use FreeRTOS tasks
-std::thread t(func);
-
-// WRONG: using Serial.begin() with wrong baud for USB-CDC
-// ESP32-WROOM uses CP2102/CH340 USB-UART, NOT native USB-CDC
-
-// WRONG: assuming analogWrite exists on ESP32
-analogWrite(pin, val);  // NOT available on ESP32 Arduino
-// CORRECT: use ledcWrite
-ledcAttach(pin, freq, resolution);
-ledcWrite(pin, dutyCycle);
-
-// WRONG: using attachInterrupt with just pin number
-attachInterrupt(pin, isr, RISING);  // Works on Arduino Uno, not ESP32
-// CORRECT on ESP32:
-attachInterrupt(digitalPinToInterrupt(pin), isr, RISING);
-// Actually on ESP32 Arduino core 3.x, attachInterrupt(pin, ...) works directly
-// but the ISR MUST be declared with IRAM_ATTR:
-void IRAM_ATTR encoderISR() { /* ... */ }
+// WRONG: ESP32 / FreeRTOS code on the Mega (std::thread, xTaskCreate, ledcAttach, ledcWrite, IRAM_ATTR, WiFi, SPIFFS)
+// WRONG: dynamic allocation or big buffers (new, malloc, String, std::vector): 8 KB SRAM total
+// WRONG: analogWrite() for the 20 kHz motor PWM: it runs at 490/980 Hz. Set Timer3/Timer4 registers (see config.h PWM_TOP).
+// WRONG: motor PWM on pins 44-46 while the Servo library is used (Timer5)
+// WRONG: wiring a 3.3 V-only part to a Mega pin without a level shifter
+// WRONG: reading encoder ticks: there are none (frame 0x01 carries ticks = 0)
 ```
+Interrupts on the Mega: use `attachInterrupt(digitalPinToInterrupt(pin), isr, mode)`; keep the ISR short and the shared variables `volatile`.
+Retired: the ESP32 PlatformIO environment (`espressif32`, `esp32dev`) is in `archive/esp32/`.
 
 ## Rule 4: Python Version Gotchas (3.12 on Noble)
 
@@ -264,11 +262,11 @@ f'{"hello"}'
 
 1. **Always validate START_BYTE** before parsing
 2. **Always validate CHECKSUM** before accepting frame
-3. **Always validate MSG_ID** is known before processing
+3. **Always validate MSG_ID** is known before processing (known IDs: `0x01`, `0x02`, `0x03`, `0x04`, `0x10`, `0x11`, `0x12`, `0x20`; see CLAUDE.md section 5)
 4. **Always validate LEN** matches expected payload size for that MSG_ID
 5. **Never assume a complete frame arrives in one read()** — implement buffered parsing
 6. **Use struct.pack/unpack in Python** with '<' (little-endian) format
-7. **Use memcpy or union in C++** for float ↔ byte conversion — NEVER use pointer casting on ESP32 (alignment issues)
+7. **Use memcpy or union in C++** for float ↔ byte conversion — NEVER use pointer casting on the Mega (use packed structs with `memcpy`; the AVR is little-endian, the same as the wire format)
 
 ```python
 # Python serial frame packing example (CORRECT)
@@ -306,9 +304,10 @@ def parse_frame(buffer: bytes) -> tuple:
 ```
 
 ```cpp
-// ESP32 serial frame packing example (CORRECT)
+// Mega serial frame packing example (CORRECT shape; the real code is firmware/mega_controller/include/protocol.h)
 #define START_BYTE 0xAA
 
+// Note: the real rover has no encoders, so the firmware sends ticks = 0 here.
 void sendEncoderState(int32_t ticks[6], uint32_t seq, uint8_t estop) {
     uint8_t msg_id = 0x01;
     uint8_t len = 29;  // 6*4 + 4 + 1
@@ -318,7 +317,7 @@ void sendEncoderState(int32_t ticks[6], uint32_t seq, uint8_t estop) {
     buf[1] = msg_id;
     buf[2] = len;
     
-    // Copy tick data (little-endian native on ESP32)
+    // Copy tick data (little-endian native on the AVR)
     memcpy(&buf[3], ticks, 24);
     memcpy(&buf[27], &seq, 4);
     buf[31] = estop;
@@ -362,9 +361,13 @@ ros2 topic echo /pose
 # Check TF tree
 ros2 run tf2_tools view_frames
 
-# Flash ESP32
-cd ~/igvc_rover_ws/firmware/esp32_motor_controller
-pio run --target upload --upload-port /dev/ttyUSB0
+# Flash the Mega (from the repo root; the udev alias is /dev/ttyMEGA)
+cd firmware/mega_controller
+pio run                                              # compile only
+pio run --target upload --upload-port /dev/ttyMEGA
+
+# Static checks before every commit (zero errors allowed)
+python3 tools/validation/validate_workspace.py
 ```
 
 ## Rule 7: Git Commit Convention
@@ -382,10 +385,10 @@ Subsystems: localization, perception, planning, control, firmware, bringup, desc
 
 ## Rule 8: Safety-Critical Code Rules
 
-1. **E-stop MUST work even if ROS crashes** — implemented in ESP32 firmware, hardware interrupt
-2. **cmd_vel timeout** — if no command received in 500ms, ESP32 sets all motor PWM to 0
-3. **Maximum velocity clamp** — ESP32 firmware MUST clamp v and ω to configured limits
-4. **Watchdog timer** — ESP32 must have a hardware watchdog; if main loop hangs, motors stop
+1. **E-stop MUST work even if ROS crashes**: a normally-closed switch on Mega pin 30 to GND; an open circuit latches the E-stop in the firmware. The Pi can also latch it with frame `0x12`. Not bench-tested yet.
+2. **cmd_vel timeout**: if no valid `0x10` frame arrives in 500 ms, the Mega sets all motor PWM (left pins 5/2, right pins 6/7) to 0.
+3. **Maximum velocity clamp**: the Mega firmware must clamp v and omega to the configured limits (verify in `main.cpp`; not bench-verified).
+4. **Watchdog**: the 500 ms command watchdog above is implemented. The AVR hardware watchdog is OFF (`USE_HW_WDT`); enable it only after checking that the bootloader clears it after reset.
 5. **Never publish /cmd_vel without safety checks** — planner must verify pose is valid before commanding
 
 ---
