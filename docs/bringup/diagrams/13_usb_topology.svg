@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1300" height="760" viewBox="0 0 1300 760">
+<title>Figure 13. USB topology of the Raspberry Pi 5 (USB devices only)</title>
+<defs><marker id="ah" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto"><path d="M0,0 L10,4 L0,8 z" fill="#000"/></marker></defs>
+<rect x="0" y="0" width="1300" height="760" fill="#ffffff"/>
+<text x="650.0" y="26" font-family="Helvetica, Arial, sans-serif" font-size="16" text-anchor="middle" font-weight="bold" fill="#000">Figure 13. USB topology of the Raspberry Pi 5 (USB devices only)</text>
+<rect x="500" y="250" width="300" height="220" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="650.0" y="321.85" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" font-weight="bold" fill="#000">Raspberry Pi 5</text>
+<text x="650.0" y="335.85" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">Ubuntu 24.04, ROS 2 Jazzy</text>
+<text x="650.0" y="349.85" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">user in group dialout</text>
+<text x="650.0" y="363.85" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">5 V from the buck (not USB-PD)</text>
+<text x="650.0" y="377.85" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000"></text>
+<text x="650.0" y="391.85" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">USB ports: which port is used</text>
+<text x="650.0" y="405.85" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">is ASSUMED (not in the repo)</text>
+<rect x="40" y="90" width="360" height="150" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="220.0" y="119.85" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" font-weight="bold" fill="#000">Arduino Mega 2560</text>
+<text x="220.0" y="133.85" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">USB A-B cable + ferrite (BOM)</text>
+<text x="220.0" y="147.85" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">CH340 clone 1a86:7523 or</text>
+<text x="220.0" y="161.85" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">original 2341:0042</text>
+<text x="220.0" y="175.85" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">udev: /dev/ttyMEGA, 115200 8N1</text>
+<text x="220.0" y="189.85" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">serial_bridge_node port</text>
+<text x="220.0" y="203.85" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">carries ALL frames (0x01 to 0x20)</text>
+<text x="220.0" y="217.85" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">powers the Mega (about 100 mA)</text>
+<polyline points="400,165 500,290" fill="none" stroke="#555555" stroke-width="2.5"/>
+<rect x="40" y="330" width="360" height="150" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="220.0" y="380.85" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" font-weight="bold" fill="#000">RPLiDAR C1 / M1 / R2</text>
+<text x="220.0" y="394.85" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">USB, CP2102 10c4:ea60</text>
+<text x="220.0" y="408.85" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">udev: /dev/ttyRPLIDAR, /dev/rplidar</text>
+<text x="220.0" y="422.85" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">sllidar_node, 460800 baud (C1, R2)</text>
+<text x="220.0" y="436.85" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">/scan 10 Hz</text>
+<polyline points="400,405 500,400" fill="none" stroke="#555555" stroke-width="2.5"/>
+<rect x="900" y="90" width="360" height="150" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4"/>
+<text x="1080.0" y="140.85" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" font-weight="bold" fill="#000">USB webcam (optional)</text>
+<text x="1080.0" y="154.85" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">FINGERS 722 owned, 720p</text>
+<text x="1080.0" y="168.85" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">needs a driver node for /camera/image_raw</text>
+<text x="1080.0" y="182.85" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">not in the repo (ASSUMED package)</text>
+<text x="1080.0" y="196.85" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">CSI camera is preferred: no USB load</text>
+<polyline points="900,165 800,290" fill="none" stroke="#555555" stroke-width="2.5"/>
+<rect x="900" y="330" width="360" height="150" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4"/>
+<text x="1080.0" y="387.85" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" font-weight="bold" fill="#000">Gamepad (teleop only)</text>
+<text x="1080.0" y="401.85" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">teleop.launch.py, joy_dev_id:=0</text>
+<text x="1080.0" y="415.85" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">not used in a mission</text>
+<text x="1080.0" y="429.85" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">never together with the full stack</text>
+<polyline points="900,405 800,400" fill="none" stroke="#555555" stroke-width="2.5"/>
+<rect x="40" y="560" width="1220" height="150" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
+<text x="1150.0" y="638.85" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" font-weight="bold" fill="#000">NOT on USB</text>
+<text x="60" y="612" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">BNO085 IMU: I2C on Mega pins 20 / 21, reaches the Pi inside Mega frame 0x20.</text>
+<text x="60" y="626" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">MTF-02P flow + ToF: UART on Mega Serial1 pin 19 through a level shifter, reaches the Pi inside Mega frame 0x04.</text>
+<text x="60" y="640" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">Battery voltage: Mega A1, frame 0x03. Arm servos and motors: Mega pins only. E-stop switch: Mega pin 30.</text>
+<text x="60" y="654" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">Camera Module 3 (CSI) would use the CSI ribbon, not USB. Not bought yet.</text>
+<text x="40" y="740" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">Source: tools/99-igvc-rover.rules, docs/INVENTORY_FINAL.md, firmware/mega_controller/include/config.h. Dashed = optional.</text>
+</svg>

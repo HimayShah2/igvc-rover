@@ -15,6 +15,8 @@ Audience: the owner, and teammates who wire and power the rover for the first ti
 
 **Files used by this guide on other branches.** `docs/real_rover/{README,DEPLOY,BRINGUP_AND_TEST}.md` and `tools/real/check_*.py` exist only on the `real-rover` branch. Read them with `git show origin/real-rover:<path>`. This guide says "real-rover branch" where it uses them.
 
+**Other guides in this folder.** Index and reading order: [README.md](README.md). Setup: [SETUP_DEV_PC.md](SETUP_DEV_PC.md), [SETUP_RASPBERRY_PI.md](SETUP_RASPBERRY_PI.md), [SETUP_FIRMWARE.md](SETUP_FIRMWARE.md). Wiring and harness: [WIRING_HARNESS.md](WIRING_HARNESS.md) (Figures 10 to 13). Daily start and stop: [STARTUP_SHUTDOWN.md](STARTUP_SHUTDOWN.md).
+
 ## Contents
 
 1. [System overview](#1-system-overview)
@@ -96,6 +98,8 @@ Facts read from the code that differ from the `CLAUDE.md` table:
 ---
 
 ## 2. Power
+
+Full wiring schematic, Mega pin-out, cable table, ground plan: [WIRING_HARNESS.md](WIRING_HARNESS.md) (Figures 10 to 13).
 
 ![Figure 2: power tree](diagrams/02_power_tree.svg)
 
@@ -501,6 +505,8 @@ The full stack **drives by itself** once `/pose` exists (the state machine takes
 ---
 
 ## 9. Software install and build on the Pi
+
+Full step-by-step guides: [SETUP_RASPBERRY_PI.md](SETUP_RASPBERRY_PI.md) and [SETUP_FIRMWARE.md](SETUP_FIRMWARE.md). The short version follows.
 
 Full steps: `docs/real_rover/DEPLOY.md` (real-rover branch: `git show origin/real-rover:docs/real_rover/DEPLOY.md`). Short version:
 
@@ -916,6 +922,8 @@ No hardware was available. Not run: the Mega firmware on a board, the 20 kHz PWM
 
 ### Appendix F. Related documents
 
+* This folder: [README.md](README.md), [SETUP_DEV_PC.md](SETUP_DEV_PC.md), [SETUP_RASPBERRY_PI.md](SETUP_RASPBERRY_PI.md), [SETUP_FIRMWARE.md](SETUP_FIRMWARE.md), [STARTUP_SHUTDOWN.md](STARTUP_SHUTDOWN.md), [WIRING_HARNESS.md](WIRING_HARNESS.md)
+* New diagrams: [Figure 10](diagrams/10_full_wiring_schematic.svg), [Figure 11](diagrams/11_mega_pinout.svg), [Figure 12](diagrams/12_ground_star.svg), [Figure 13](diagrams/13_usb_topology.svg)
 * [Tuning guide](../REAL_ROVER_TUNING_GUIDE.md)
 * [Mega protocol](../mega_protocol.md)
 * [Wiring guide (old, ESP32 era)](../wiring_guide.md)
