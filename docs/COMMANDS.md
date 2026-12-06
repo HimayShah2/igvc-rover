@@ -115,6 +115,8 @@ Launch arguments (`name:=value`):
 | `sim_flow` | `true` | simulated optical-flow sensor publishes `/vo_speed` (the pose speed source: there are no wheel encoders). `false` turns it off (also `IGVC_SIM_FLOW=0`) |
 | `arm_enabled` | `false` | `true` = start the arm nodes and the payload stage. The PoC runs without the arm |
 | `use_camera_speed` | `false` | `true` = also run `visual_odometry_node` (a second `/vo_speed` publisher: do not combine with the sim flow sensor) |
+| `compress_camera` | `false` | `true` = start the `image_transport` republisher that makes `/camera/image_annotated/compressed` (JPEG; needs `ros-jazzy-image-transport` and `ros-jazzy-compressed-image-transport`) |
+| `camera_jpeg_quality` | `80` | JPEG quality 1..100 of that topic |
 
 Examples:
 
@@ -157,7 +159,13 @@ ros2 launch igvc_bringup rover_bringup.launch.py
 | `speed_source` | `flow` | `flow` or `fused`. There is no `encoders` mode: the rover has no wheel encoders and the node raises an error for it |
 | `use_battery_voltage` | `false` | use `/battery_voltage` in the motor model |
 | `use_camera_speed` | `false` | run `visual_odometry_node` (camera ground speed on `/vo_speed`) |
+| `use_sim_time` | `false` | listed by `--show-args` (declared in the included `sensors.launch.py`) |
+| `enable_lidar` | `true` | start `sllidar_node` (also from `sensors.launch.py`) |
+| `enable_camera_driver` | `false` | start `camera_ros` (CSI camera; not a USB webcam driver) |
+| `compress_camera` | `true` | JPEG republisher for `/camera/image_annotated/compressed` (on by default on the rover; `false` in `simulation.launch.py`) |
+| `camera_jpeg_quality` | `80` | JPEG quality |
 
+The last five rows come from the included `sensors.launch.py`; `--show-args` lists them. Passing them to `rover_bringup.launch.py` was not run here. Node parameters (`scan_match_enabled`, `enable_flow_vo`, `route_file`, `require_route`) are NOT launch arguments: put them in a copy of `rover_params.yaml` and pass `params_file:=<copy>`.
 Sensors only, or teleop with a joystick:
 
 ```bash
@@ -168,7 +176,7 @@ ros2 launch igvc_bringup sensors.launch.py
 ros2 launch igvc_bringup teleop.launch.py joy_dev_id:=0
 ```
 
-Parameters to tune live: edit `src/igvc_bringup/config/rover_params.yaml` (the simulation uses the same file).
+Parameters: edit a copy of `src/igvc_bringup/config/rover_params.yaml` and pass `params_file:=<copy>`, or use the tuning GUI (`tools/tuning/igvc_tuner`, [docs/bringup/TUNING_GUI.md](bringup/TUNING_GUI.md): 178 parameters with help, geometry and mounts, live views, calibration scripts, start / stop, E-stop). Values set live are not kept; "Export to config" in the GUI writes them to the YAML. Not run on the real rover.
 
 ---
 
@@ -293,6 +301,8 @@ All scripts are in `tools/validation/robust/`. Each one starts and stops its own
 | Boundary | `python3 tools/validation/robust/s7_boundary.py` | stays inside the (assumed) fence |
 | Endurance | `python3 tools/validation/robust/s8_endurance.py` | 3 min loop |
 | Localization drift | `python3 tools/validation/robust/loc_drift.py` | pose error vs ground truth |
+| PoC benchmark maps (the PoC acceptance) | `python3 tools/validation/robust/poc_bench.py 1 --headless` (`all` = 6 maps) | full mission on a benchmark map, judged on ground truth; takes the Gazebo lock itself |
+| Other suites | `s1b_lane.py`, `s1c_lane_course.py`, `s2c_decision_zone.py`, `s4_grasp.py`, `s5_parking.py`, `s10_ramp_sweep.py`, `s11_lane_return.py`, `s13_lidar_fix.py`, `s14_curve_dynamic.py`, `odo_fused.py`, `vo_probe.py`, `flow_calib.py` | see the docstring at the top of each file (`tools/validation/robust/README.md`). Do not rely on `--help`: `s9_envs.py` treats it as an env name and tries to run every env |
 | E-stop / IMU data path | `python3 tools/validation/robust/data_path.py` | rates, no-encoder ticks = 0, signs |
 | URDF static check | `python3 tools/validation/robust/s0_conformance.py --static-only` | no Gazebo |
 
@@ -360,7 +370,7 @@ Failure report again for a finished batch (writes `eNN/FAILURE.md`, `path.png`, 
 python3 tools/validation/robust/s9_failure_report.py /tmp/s9_batch
 ```
 
-S9 variables: `S9_LOGS=<dir>`, `S9_WORLD=<sdf>`, `S9_TIMEOUT_S`, `S9_CONTACT_CLR` (default 0.02 m), `S9_LAMP_OFFSET`, `S9_LANE_ESTIMATOR=1`.
+S9 variables: `S9_LOGS=<dir>`, `S9_WORLD=<sdf>`, `S9_TIMEOUT_S`, `S9_CONTACT_CLR` (default 0.02 m), `S9_LAMP_OFFSET`, `S9_LANE_ESTIMATOR=0` (skips `lane_estimator_node`, which runs by default).
 
 A full S9 run takes several minutes per env. While you fix code, use the short stage tests in section 7 first.
 

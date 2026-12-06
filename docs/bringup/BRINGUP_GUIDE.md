@@ -111,7 +111,7 @@ Full wiring schematic, Mega pin-out, cable table, ground plan: [WIRING_HARNESS.m
 |---|---|---|
 | Battery | Pro-Range IFR32650 4S2P LiFePO4, 12.8 V nominal, 12 Ah, 3C = 36 A continuous, 14.6 V full, 10 V cutoff | INVENTORY section 1 |
 | BMS | 40 A continuous | BOM section 5 |
-| Main fuse | 30 A blade (BOM). The old wiring guide says 40 A. Use 30 A until you decide otherwise | BOM section 4; wiring guide |
+| Main fuse | 30 A blade (BOM). The old wiring guide says 40 A. Use 30 A until you decide otherwise; BOM section 4 now says a 50 deg climb needs more (size OPEN) | BOM section 4; wiring guide |
 | Branch fuses | 15 A per BTS7960 driver, 7.5 A Pi buck input, 10 A servo buck input | BOM section 4 |
 | Wire | 12 AWG battery to bus; 14 AWG to drivers and motors; 16 AWG servo-buck input; 18 AWG Pi side; 14 AWG servo output | BOM section 4 |
 | Pi 5 rail | 5.1 V, 5 A (25.5 W). Input about 2.2 A at 12.8 V | BOM section 6 |
@@ -131,15 +131,15 @@ Rules:
 | Load | Current | Basis |
 |---|---|---|
 | 6 motors, flat, typical | 9 A | BOM section 4, **ASSUMED** 1.5 A per motor |
-| 6 motors, 30 deg ramp | 13.8 A | BOM model (analogue of RMCS-5030) |
-| 6 motors, 50 deg ramp | 19.2 A | BOM model |
+| 6 motors, 30 deg ramp | about 25.7 A | BOM section 4 model [E]: 0.8 A + 6.7 A x torque / 3.923 N.m per motor (Rhino listing numbers) |
+| 6 motors, 50 deg ramp | about 36.9 A | same model [E] |
 | 6 motors, max load | 6 x 7.5 A = 45 A | INVENTORY: Rhino IG32 listing, "7.5 A max load" |
-| 6 motors, stall | **not documented** | IG32 stall current is not stated. The BOM 12 A per motor / 72 A figure is a model of a different motor (RMCS-5030 analogue). Measure it (BOM risk 2) |
+| 6 motors, stall | **not documented** | IG32 stall current is not stated. The old 12 A per motor / 72 A figure was a model of a different motor (RMCS-5030 analogue) and was removed from the BOM. Measure it (BOM risk 2) |
 | Pi 5 + LiDAR + Mega + webcam | 2.2 A at the bus (Pi 5.1 V x 5 A) | BOM section 6 |
 | Servos (arm, off in PoC) | stall not stated; realistic peak 7 to 8 A (**ASSUMED**, INVENTORY) | INVENTORY section 2 |
-| System, 50 deg ramp | about 22 A | BOM section 4 |
+| System, 50 deg ramp | about 40 A | BOM section 4 [E] |
 
-The 45 A max load is above the 36 A (3C) battery rating and above a 30 A fuse. That is on purpose for stall (the fuse and BMS trip), but it means a long climb at max load can trip the fuse. Watch the current with a panel meter (BOM section 7.5).
+The 45 A max load is above the 36 A (3C) battery rating and above a 30 A fuse, and so is the modelled 50 deg climb (about 40 A, [E]; BOM sections 4 and 5 list the fuse size as OPEN). A fuse and BMS that trip on stall also trip on a long climb at max load. Watch the current with a panel meter (BOM section 7.5).
 
 ### 2.3 Battery voltage divider
 
@@ -252,9 +252,9 @@ To drive only one side, choose $v = \omega W/2$ so that $v_L = 0$:
 *Figure 5. BNO085 on the Mega I2C bus.*
 
 * Mega pins: SDA = 20, SCL = 21. Address `0x4A`, alternate `0x4B` (the firmware tries both). I2C runs at 100 kHz with a 25 ms timeout.
-* UNVERIFIED (`CLAUDE.md` section 1): the breakout may not be 5 V tolerant on I2C. If it is not, use a level shifter (INVENTORY lists 2). Also check the SRAM budget: the firmware README gives RAM about 12 % at compile time, so the library fits.
+* UNVERIFIED (`CLAUDE.md` section 1): the breakout may not be 5 V tolerant on I2C. If it is not, use a level shifter (INVENTORY lists 2). Also check the SRAM budget: `pio run` on 2026-12-06 gave RAM 15.7 % (1290 of 8192 bytes) and flash 7.6 %, so the library fits (compile size only: stack use at run time is not measured).
 * Firmware enables rotation vector, gyro and accelerometer at 20 ms (50 Hz). Frame `0x20` is sent at up to 100 Hz by repeating the latest sample. Frame `0x20` is NOT sent if the BNO085 was silent for more than 100 ms.
-* Rotation vector type: `config.h` sets `IMU_USE_GAME_ROTATION_VECTOR 0` (full fusion, uses the magnetometer). `docs/mega_protocol.md` says 1. The code wins: 0. Try 1 only if the heading jumps near steel (tuning guide section 4).
+* Rotation vector type: `config.h` sets `IMU_USE_GAME_ROTATION_VECTOR 0` (full fusion, uses the magnetometer). `docs/mega_protocol.md` agrees (default 0). Try 1 only if the heading jumps near steel (tuning guide section 4).
 * The firmware reports the accelerometer WITH gravity. `flow_accel_has_gravity: True` matches. This is read from the code, not tested.
 * Mount: flat, rigid, x forward, y left, z up, away from motors and battery cables. The URDF has no rotation for `imu_link`.
 
@@ -483,7 +483,7 @@ Used only when $|v_{model}| \ge 0.05$ and flow quality is at least 0.3. Low-pass
 | Horizon | 3 s | code |
 | Safety margin | 0.07 m (`safety_margin`) | code |
 | Goal tolerance | 0.07 m | code |
-| Braking assumed | `max_decel` = 1.2 m/s^2 in code, not overridden by `rover_params.yaml`. `CLAUDE.md` and the tuning guide say 0.8 | code vs docs |
+| Braking assumed | `max_decel` = 1.2 m/s^2 in code, not overridden by `rover_params.yaml`. `CLAUDE.md` and the tuning guide now say 1.2 too. The old value 0.8 was a stale comment in the code | code |
 | Lane cue | `/lane_offset_v2`, soft goal shift only. LiDAR keeps the veto | code |
 | Obstacle memory | whole run; a point goes only when the LiDAR sees the spot empty | code |
 
@@ -491,7 +491,7 @@ A rollout is rejected if it cannot stop before contact:
 
 $$d_{stop} = \frac{v^2}{2a}$$
 
-| $v$ (m/s) | $d_{stop}$, $a = 1.2$ (in effect) | $d_{stop}$, $a = 0.8$ (docs) |
+| $v$ (m/s) | $d_{stop}$, $a = 1.2$ (in effect) | $d_{stop}$, $a = 0.8$ (old docs, not used) |
 |---|---|---|
 | 0.6 | 0.150 m | 0.225 m |
 | 0.3 | 0.038 m | 0.056 m |
@@ -500,7 +500,7 @@ Measure the real stopping distance (tuning guide section 3d). If the real value 
 
 `rover_params.yaml` still holds retired `apf_*` values and `max_linear_speed` 1.5 m/s. The rollout planner does not read them. Do not tune them.
 
-The full stack **drives by itself** once `/pose` exists (the state machine takes the first waypoint). Do the first runs with the wheels off the ground.
+The full stack **drives by itself** once `/pose` exists (the state machine takes the first waypoint). On master `task_state_machine_node` has `require_route` default `false`: with no `route_file` it drives the built-in SIMULATOR arena course. Give a `route_file` on the rover (the `real-rover` branch sets `require_route` true, so with no route it logs an ERROR and stays IDLE). Do the first runs with the wheels off the ground.
 
 ---
 
@@ -633,7 +633,7 @@ ros2 topic echo /imu/data --once
 ```
 
 * Expected: `/imu/data` about 100 Hz (the script minimum is 80 Hz), `/battery_voltage` about 5 Hz. The gravity check passes: +9.81 on +Z with the rover flat and still. Turn the rover by hand 90 degrees to the left: yaw must increase.
-* Note: `DECISIONS.md` records 50 to 70 Hz measured on a board. If you see that, the script fails at 80 Hz. Frame `0x20` carries 50 Hz of fresh data anyway (reports are enabled at 20 ms). Record the real rate. Open item (Appendix D).
+* Note: a 2026-11-29 commit message claims 50 to 70 Hz on a board; `DECISIONS.md` marks that claim unverified (no wired board exists). If you see that rate, the script fails at 80 Hz. Frame `0x20` carries 50 Hz of fresh data anyway (reports are enabled at 20 ms). Record the real rate. Open item (Appendix D).
 * Compare `ros2 topic echo /battery_voltage --once` with the multimeter. Set `BATTERY_DIVIDER_RATIO` (section 2.3) if it differs by more than 0.1 V.
 * If `/imu/data` is silent: SDA 20 / SCL 21, address `0x4A` or `0x4B`, 5 V tolerance, pull-ups. The Mega sends no IMU frame if the BNO085 is silent for more than 100 ms. It restarts the sensor after 500 ms of silence.
 
@@ -877,7 +877,7 @@ Exit 0 = pass, 1 = fail, 2 = inconclusive. A pass applies only to the property c
 | `camera_focal_px`, `camera_hfov` | same | 453.4 px, 1.229 rad | **ASSUMED** | |
 | `max_v`, `max_w` | `local_planner_node` | 0.6, 1.4 | below real top speed? | |
 | `safety_margin` | same | 0.07 m | keep | |
-| `max_decel` | same | 1.2 m/s^2 | docs say 0.8 | |
+| `max_decel` | same | 1.2 m/s^2 | docs corrected to 1.2 (2026-12-06) | |
 | `scan_match_enabled` | `checkpoint_correction_node` | true | set false until real map | |
 | `start_yaw` | `pose_estimator_node` | 0.0 | set at the venue | |
 
@@ -900,7 +900,7 @@ Exit 0 = pass, 1 = fail, 2 = inconclusive. A pass applies only to the property c
 
 ### Appendix D. Contradictions in the repo
 
-**Status 2026-12-06.** A doc sync fixed items 1 to 7 and 9 to 13 in the files named (CLAUDE.md, AGENTS.md, COMMANDS.md, mega_protocol.md, DECISIONS.md, CALIBRATION.md, real-rover branch docs). The list below is kept as history. Still open: item 8 (`wheel_base` 0.720 in `rover_params.yaml` is read by no node in `src/`; the geometry truth is `robot_geometry.yaml` `wheelbase` 0.754), item 14 (IMU rate: 50 to 70 Hz is a 2026-11-29 claim that is not verified; the checker minimum is 80 Hz) and item 15 (`CLAUDE.md` now says USB webcam; the repo still has only the CSI driver launch).
+**Status 2026-12-06 (after the doc audit).** The doc sync and the audit fixed items 1 to 7, 9 to 13 in the files named (CLAUDE.md, AGENTS.md, COMMANDS.md, mega_protocol.md, DECISIONS.md, CALIBRATION.md, real-rover branch docs). The list below is kept as history. Still open: item 5 (the launch-file comment is code), item 8 (`wheel_base` 0.720 in `rover_params.yaml` is read by no node in `src/`; the geometry truth is `robot_geometry.yaml` `wheelbase` 0.754), item 14 (IMU rate: 50 to 70 Hz is a 2026-11-29 claim that is not verified; the checker minimum is 80 Hz) and item 15 (`CLAUDE.md` now says USB webcam; the repo still has only the CSI driver launch).
 
 1. (Fixed 2026-12-06: the guide is archived in `archive/2026-12-06/docs/wiring_guide.md`.) It was the ESP32 design (GPIO 18/19/22/23, encoders, MG996R, 40 A fuse, 20 Ah). The firmware config uses Mega pins 5/2/6/7, no encoders, RKI-1248. The Mega is the truth.
 2. `CLAUDE.md`: 6 RMCS-5030 with 39,524 CPR encoders, 3 BTS7960, 6 PWM channels, MG996R. INVENTORY and DECISIONS: Rhino IG32, no encoder, 4 BTS7960 modules, 2 PWM pairs.
@@ -915,7 +915,7 @@ Exit 0 = pass, 1 = fail, 2 = inconclusive. A pass applies only to the property c
 11. `tools/bringup/CALIBRATION.md` uses encoder ticks. There are no encoders.
 12. Real-rover `BRINGUP_AND_TEST.md` step 3.3: single `false` clears the E-stop. The code needs true, then false.
 13. Fuses and battery: wiring guide 40 A / 20 Ah; BOM 30 A / 12 Ah; INVENTORY 12 Ah.
-14. IMU rate: `check_topic_rates.py` minimum 80 Hz; DECISIONS records 50 to 70 Hz on a board.
+14. IMU rate: `check_topic_rates.py` minimum 80 Hz; a 2026-11-29 commit message claims 50 to 70 Hz on a board (DECISIONS marks it unverified).
 15. `CLAUDE.md`: camera "RPi Camera Module 3". INVENTORY: a USB webcam is owned. Only the CSI driver is in the repo.
 
 ### Appendix E. What this guide could not confirm

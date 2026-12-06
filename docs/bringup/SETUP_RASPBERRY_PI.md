@@ -59,7 +59,7 @@ git switch real-rover
 bash tools/setup_ros2_jazzy.sh          # ros-jazzy-ros-base, colcon, rosdep. Needs sudo
 ```
 
-Or follow the official ROS 2 Jazzy page for Ubuntu 24.04 (arm64). Then the packages the real workspace needs (`docs/real_rover/DEPLOY.md` section 2, read from the `package.xml` files, the launch files and the imports):
+Or follow the official ROS 2 Jazzy page for Ubuntu 24.04 (arm64). Then the packages the real workspace needs (`docs/real_rover/DEPLOY.md` section 2, read from the `package.xml` files, the launch files and the imports). `ros-jazzy-image-transport` and `ros-jazzy-compressed-image-transport` are `exec_depend` of `igvc_bringup` since 2026-12-06: `sensors.launch.py` starts the JPEG republisher by default (`compress_camera:=true`); without them that node fails to start (pass `compress_camera:=false` to skip it). The two package names were checked on the development PC only, not on arm64:
 
 ```bash
 sudo apt update
@@ -68,13 +68,14 @@ sudo apt install -y \
   ros-jazzy-robot-state-publisher ros-jazzy-joint-state-publisher ros-jazzy-xacro \
   ros-jazzy-tf2-ros ros-jazzy-sensor-msgs-py ros-jazzy-cv-bridge \
   ros-jazzy-joy ros-jazzy-teleop-twist-joy \
+  ros-jazzy-image-transport ros-jazzy-compressed-image-transport \
   ros-jazzy-rosidl-default-generators ros-jazzy-rosidl-default-runtime \
   python3-numpy python3-opencv python3-yaml python3-serial python3-pyzbar libzbar0
 ```
 
 Optional:
 * `ros-jazzy-rviz2`: only for a screen on the Pi. `igvc_description/package.xml` lists it, so `rosdep install` wants it. `colcon build` does not need it (**ASSUMED**).
-* `ros-jazzy-camera-ros` (CSI camera, `docs/camera_recommendations.md`) or `ros-jazzy-v4l2-camera` (USB webcam). Not checked for arm64. `camera_ros` was not found installed even on the development PC.
+* `ros-jazzy-camera-ros` (CSI camera, `docs/camera_recommendations.md`) or `ros-jazzy-v4l2-camera` (USB webcam). The three driver packages (`camera_ros`, `v4l2_camera`, `usb_cam`) exist in the Jazzy apt index on amd64 (2026-12-06); arm64 is not checked, and `camera_ros` is not installed on the development PC.
 * `ultralytics`, `scipy`: not imported by the real packages (grep result in DEPLOY.md). Skip them.
 * Do not run `pip install -r requirements.txt` on the system Python: Ubuntu 24.04 refuses it (externally managed).
 
@@ -121,7 +122,7 @@ source install/setup.bash
 
 Expected: no errors. The only known warnings are `-Wpedantic` "zero-size array" in the `sllidar_ros2` vendor SDK. A build on the Pi was not done. On the development PC (x86_64) the real-rover branch built 9 packages with 0 errors (`DEPLOY.md`).
 
-If you must build `master` on the Pi: `colcon build --symlink-install --packages-skip igvc_simulation` (**ASSUMED**: no real package depends on it, per `docs/real_rover/README.md`). Prefer `real-rover`: on `master`, `rover_bringup.launch.py` always starts `rviz2` through `display.launch.py`, which needs a display. The real-rover branch makes it a launch argument that defaults to false.
+If you must build `master` on the Pi: `colcon build --symlink-install --packages-skip igvc_simulation` (**ASSUMED**: no real package depends on it, per `docs/real_rover/README.md`). Prefer `real-rover` (it ignores the simulation package and sets the real-rover parameter defaults). On `master`, `rover_bringup.launch.py` starts no `rviz2` (it passes `rviz:=false` to `display.launch.py`).
 
 Add to `~/.bashrc`:
 

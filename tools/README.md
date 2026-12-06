@@ -38,7 +38,7 @@ All stage commands launch `igvc_simulation/simulation.launch.py gui:=true` and r
 | **Traffic — Red STOP Sign** | `./tools/run_gazebo_gui.sh stop` | `(22.7, 1.5, 0.15, 0.0)` | Textured octagonal `stop_sign` (`sign_stop.png`) |
 | **Traffic — 3-Lens Signal** | `./tools/run_gazebo_gui.sh signal` | `(25.2, 3.0, 0.15, 0.0)` | 3-lens `traffic_signal` mast (red/amber/green) |
 | **Stage 5 — Dynamic Obstacle** | `./tools/run_gazebo_gui.sh stage5` | `(14.5, 0.0, 0.15, 0.0)` | Oscillating `dynamic_obstacle` patrolling across path |
-| **Stage 6 — Arm Grasp (sim 4-DOF; the PoC has no arm: `arm_enabled` defaults to false)** | `./tools/run_gazebo_gui.sh stage6` | `(34.55, 0.0, 0.15, 0.0)` | `payload_pedestal` & graspable `payload_object` canister |
+| **Stage 6 — Arm Grasp (the PoC has no arm: `arm_enabled` defaults to false; the simulator URDF keeps a wrist joint that the software holds fixed)** | `./tools/run_gazebo_gui.sh stage6` | `(34.55, 0.0, 0.15, 0.0)` | `payload_pedestal` & graspable `payload_object` canister |
 | **Stage 7 — Parking Bay** | `./tools/run_gazebo_gui.sh stage7` | `(39.5, -5.0, 0.15, 0.0)` | 4-pylon precision parking bay (`42.0, -5.0`) |
 | **Underpass & Turn Signs** | `./tools/run_gazebo_gui.sh underpass` | `(44.5, 0.0, 0.15, 0.0)` | Overhead `underpass` + left/right arrow signs |
 

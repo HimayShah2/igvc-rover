@@ -11,13 +11,14 @@
 ## Current state (2026-12-06)
 
 - **Hardware**: Raspberry Pi 5 + **one Arduino Mega 2560** (replaced the two ESP32 boards, 2026-11-27). **No wheel encoders** (Rhino IG32 motors, open loop). Speed = MTF-02P optical flow + ToF fused with the IMU. Heading = BNO085 yaw only. Mega firmware compiles and its protocol is tested on the host; it is **NOT bench-verified** on a wired board.
-- **Acceptance for the PoC**: the **6 PoC benchmark maps** (`tools/validation/robust/poc_bench.py`, maps from `tools/sim/poc_maps.py`, no payload zone). All 6 pass = PoC done. Not all 6 have passed yet (no recorded all-pass run in the repo).
+- **Acceptance for the PoC**: the **6 PoC benchmark maps** (`tools/validation/robust/poc_bench.py`, maps from `tools/sim/poc_maps.py`, no payload zone). All 6 pass = PoC done. Map 1 passes and maps 2 to 6 do not all pass (owner report 2026-12-06; no recorded all-pass run in the repo). The PoC is NOT done.
 - **The PoC runs without the arm** (`arm_enabled` default `false`, decision 2026-12-05). The arm code is kept.
 - **Planner**: rollout (DWA/DWB) planner. APF was retired on 2026-11-26.
 - **QR codes** select the route only (LEFT / RIGHT / STRAIGHT; parser `igvc_planning/qr_route.py`). They do not correct the pose. A **LiDAR landmark fix** corrects drift (x, y only).
 - **Bridge ramps are flush with the deck** in the simulator (2026-12-06). Ramp and bridge faults come first, moving obstacles second.
-- **Crossing movers**: wait-and-dash (`igvc_planning/crossing_wait.py`: stop before the band, confirm motion at rest, learn the period, dash after it passes). The fix is **in progress and NOT yet verified in Gazebo**. Movers exist only on straight sections.
-- **Next steps**: flush-ramp and bridge faults, then the mover wait-and-dash fix, then the 6 PoC maps, then the real-rover bring-up in `docs/bringup/BRINGUP_GUIDE.md`.
+- **Crossing movers**: wait-and-dash (`igvc_planning/crossing_wait.py`: stop before the band, confirm motion at rest, learn the period, dash 0.2 s after it passes). Fixed in commit 7192818 (robust patrol estimate, never stops inside the band, no timeout handoff); owner report 2026-12-06: S9 passes (not re-run in the doc audit). On PoC maps 2 and 5 the rover holds before the mover until the run times out (short patrols). A `movers_enabled` switch is PLANNED, not implemented. Movers exist only on straight sections.
+- **Tuning GUI** (`tools/tuning/igvc_tuner`, 178 parameters, live views, calibration runner, start / stop, E-STOP): tested on a PC against the simulator, not on the real rover (`docs/bringup/TUNING_GUI.md`).
+- **Next steps**: flush-ramp and bridge faults, then the remaining PoC map failures (maps 2 to 6; the mover hold on maps 2 and 5), then the real-rover bring-up in `docs/bringup/BRINGUP_GUIDE.md`.
 
 ---
 
@@ -79,10 +80,10 @@
 | 4.2 | Static obstacles: side choice, back-off, detour, boundary polygon | 🧪 | — | Simulator only (`tools/validation/robust/s1_navigation.py`, `s7_boundary.py`) |
 | 4.3 | Local-minima escape | 🧪 | — | Escape waypoint, detour latch, geometric back-off. A rolling-grid A* is planned, not written. |
 | 4.4 | `task_state_machine_node` | 🧪 | — | Traffic rules (stop sign 3 s, RED/AMBER wait for GREEN), QR route choice, parking |
-| 4.5 | Crossing movers: wait-and-dash | 🟡 | — | `crossing_wait.py`; uncommitted fix in progress, NOT yet verified in Gazebo. Movers only on straights. |
+| 4.5 | Crossing movers: wait-and-dash | 🟡 | — | `crossing_wait.py`, fixed in 7192818; S9 passes (owner report 2026-12-06). PoC maps 2 and 5 still hold before the mover until timeout. Movers only on straights. `movers_enabled` switch PLANNED, not written. |
 | 4.6 | Bridge ramps flush with the deck, ramp and bridge faults | 🟡 | — | Simulated ramps made flush on 2026-12-06 (the owner says the real ramps are flush); faults come before movers |
 | 4.7 | Teleop (keyboard/joystick) | ⬜ | — | `teleop.launch.py` exists; not run on the real rover |
-| 4.8 | Arm IK and one-shot pick and place | 🧪 | — | Simulator only; **off for the PoC** (`arm_enabled:=true` turns it on). Real arm is 3-DOF, link lengths pending. |
+| 4.8 | Arm IK and one-shot pick and place | 🧪 | — | Simulator only; **off for the PoC** (`arm_enabled:=true` turns it on). The code drives a 3-DOF arm (`arm_dof` 3, wrist fixed); link lengths of the real arm are pending (ASSUMED 0.15 / 0.14 / 0.08 m). |
 | 4.9 | Drive all 6 motors open loop | ⬜ | — | Skid steer; 2 PWM pairs, all motors on a side get the same duty |
 
 ## Phase 5: Integration & Testing
@@ -90,7 +91,7 @@
 | # | Task | Status | Owner | Notes |
 |---|------|--------|-------|-------|
 | 5.1 | Full system launch on the real rover | ⬜ | — | `ros2 launch igvc_bringup rover_bringup.launch.py` |
-| 5.2 | **PoC benchmark maps: all 6 pass** | 🟡 | — | **The PoC acceptance.** `python3 tools/validation/robust/poc_bench.py all` (Gazebo, one suite at a time). Not all 6 recorded as passing. |
+| 5.2 | **PoC benchmark maps: all 6 pass** | 🟡 | — | **The PoC acceptance.** `python3 tools/validation/robust/poc_bench.py all` (Gazebo, one suite at a time). Map 1 passes; maps 2 to 6 do not all pass (owner report 2026-12-06). |
 | 5.3 | Terrain challenge (ramp / bridge) | 🟡 | — | Simulator ramp sweep `s10_ramp_sweep.py`; real ramp angle and tyre friction unknown |
 | 5.4 | Decision zone: QR to route | 🧪 | — | LEFT / RIGHT / STRAIGHT parser; simulator only |
 | 5.5 | Grasp test | ⬜ | — | Out of scope for the PoC (arm off) |
