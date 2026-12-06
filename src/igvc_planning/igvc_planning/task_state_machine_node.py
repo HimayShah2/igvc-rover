@@ -234,6 +234,9 @@ class TaskStateMachineNode(Node):
             (38.0, 1.6, "Rejoin Course"),
         ]
 
+        # STRAIGHT keeps the main route: no branch waypoints. Fill this list later to give a straight branch its own path.
+        self.branch_straight_waypoints = []
+
         self.current_pose = None
         self.yaw_rate = YawRate()
         self.pose_hist = PoseHistory(2.0)
@@ -625,8 +628,8 @@ class TaskStateMachineNode(Node):
         dist_m = float(msg.x)
 
         # Handle Decision Zone Route Selection (PoC Task 4 & Finale Task 4). QR codes select the route only (no pose correction).
-        # qr_route reads a plain tag (LEFT / RIGHT / 1 / 2 / BRANCH_A / BRANCH_B) or multi-field text (key=value or JSON:
-        # route=..., zone=...). ARROW_LEFT / ARROW_RIGHT are traffic signs, never route tags. NOT TESTED with multi-field boards.
+        # qr_route reads a plain tag (LEFT / RIGHT / STRAIGHT in many spellings, 1 / 2 / BRANCH_A / BRANCH_B) or multi-field text (key=value or JSON:
+        # route=..., zone=...). ARROW_LEFT / ARROW_RIGHT are traffic signs, never route tags. Only the parser is unit tested.
         tokens = set(re.split(r'[^A-Z0-9]+', tag))
         is_arrow = 'ARROW' in tokens
         route = parse_route(msg.tag_id)
@@ -769,8 +772,12 @@ class TaskStateMachineNode(Node):
         self.get_logger().info(f'Decision Zone Tag Scanned: "{tag}" -> Selecting {side} branch route.')
         if side == 'LEFT':
             self.inject_branch(self.branch_left_waypoints)
-        else:
+        elif side == 'RIGHT':
             self.inject_branch(self.branch_right_waypoints)
+        elif self.branch_straight_waypoints:
+            self.inject_branch(self.branch_straight_waypoints)
+        else:
+            self.get_logger().info('Decision Zone: STRAIGHT, keeping the main route (no branch waypoints).')
         self.decision_made = True
         self.pending_decision_branch = None
         self._advance()
