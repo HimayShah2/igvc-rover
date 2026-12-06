@@ -154,3 +154,90 @@ def update_yaml_text(text, changes):
             pad = ' ' * spaces + pad.lstrip(' ')
         text = text[:m.start()] + m.group(1) + new + pad + text[m.end():]
     return text
+
+
+# =============================================================================================== help texts
+# Same three parts as tuner_catalog.HELP. Sources: REAL_ROVER_TUNING_GUIDE step 1 (TG 1), 9, 10; frames.md (REP 103); calibration.md.
+AXES = 'REP 103 axes: x forward, y left, z up, origin base_link = centre of the wheel axles on the ground.'
+POSE_NOTE = 'No node reads this yet (the nodes assume 0); only the URDF (RViz, simulator) shows it.'
+HELP = {
+    'wheel_radius': ('Wheel radius. It scales the motor-model speed, the simulator and (through the Mega header) the firmware. Too large: the model thinks the rover is faster.',
+                     'Measure the wheel diameter and divide by 2. Better: roll the wheel one full turn on the floor, radius = distance / (2 x pi) (TG 1).',
+                     'Set the radius BEFORE the track width (calibration.md: radius first; the track measurement depends on it). Then run gen_firmware_geometry.py and flash the Mega.'),
+    'wheel_width': ('Wheel width. Adds to the track to give the overall width of the footprint.', 'Measure the tyre width with a ruler.', 'Then check footprint_width = track_width + wheel_width.'),
+    'track_width': ('Left wheel centre to right wheel centre. Used by the firmware kinematics (Mega header) and the URDF.',
+                    'Tape-measure from the centre of the left wheel to the centre of the right wheel (TG 1). Better: turn in place 5 full turns and compare the yaw (calibration.md, for a drive controller; the rover has none, so use the IMU yaw as the reference).',
+                    'Set it AFTER wheel_radius. Then run gen_firmware_geometry.py, flash the Mega, and update footprint_width.'),
+    'wheelbase': ('Front axle to rear axle. URDF only (the nodes do not read it).', 'Tape-measure from the front axle centre to the rear axle centre (TG 1). Note: rover_params.yaml has a stale wheel_base 0.720 that nothing reads.', 'Then update footprint_length = wheelbase + 2 x wheel_radius.'),
+    'chassis_length': ('Length of the body box (without wheels). URDF and simulator only.', 'Tape-measure the body (TG 1).', ''),
+    'chassis_width': ('Width of the body box. URDF and simulator only.', 'Tape-measure the body (TG 1).', ''),
+    'chassis_height': ('Height of the body box above the wheel-radius line. URDF and simulator only.', 'Tape-measure the body (TG 1).', ''),
+    'footprint_length': ('Overall length of the rover with anything that sticks out. The planner uses it for every collision check and the LiDAR self mask uses it. Too small: contacts. Too large: the rover refuses gaps it fits.',
+                         'Measure the overall outer length with the arm in stow pose, bumpers and cables (TG 1). Check: wheelbase + 2 x wheel_radius.',
+                         'After wheelbase and wheel_radius. Restart local_planner_node and lidar_obstacle_node.'),
+    'footprint_width': ('Overall width of the rover with anything that sticks out. Used like footprint_length.',
+                        'Measure the overall outer width (TG 1). Check: track_width + wheel_width.', 'After track_width and wheel_width.'),
+    'lidar_x': ('LiDAR centre ahead of base_link. Wrong value: obstacles appear shifted forward or back in the planner and the landmark fix.',
+                'Tape-measure from the mid-axle point on the ground (base_link) to the LiDAR centre, along x forward (TG 1, 8; ' + AXES + ').',
+                'Set it before the LiDAR orientation check (TG 8.2: a box 1 m ahead must show 1 m ahead in /scan). Six nodes use it: one Save to YAML sets all.'),
+    'lidar_y': ('Sideways offset of the LiDAR (+ = left). ' + POSE_NOTE, 'Tape-measure to the left of the centre line (' + AXES + ').', ''),
+    'lidar_z': ('Height of the LiDAR scan plane above the ground. Used by the landmark fix.', 'Tape-measure from the floor to the LiDAR scan plane (TG 1).', ''),
+    'lidar_roll': ('Roll of the scan plane. ' + POSE_NOTE, 'Measure with a phone level or protractor. REP 103: roll + = right side down.', ''),
+    'lidar_pitch': ('Pitch of the scan plane. ' + POSE_NOTE, 'Measure with a phone level. REP 103: pitch + = nose down.', ''),
+    'lidar_yaw': ('Yaw of the LiDAR zero angle. ' + POSE_NOTE,
+                  'Put a box 1 m ahead, then 1 m to the left; /scan must show it ahead, then left (TG 8.2). If it is mirrored or rotated, fix the mount yaw here and `inverted` in rover_params.yaml. REP 103: yaw + = turn left.', ''),
+    'lidar_self_margin': ('LiDAR returns inside the footprint grown by this margin are the rover itself and are dropped. Too small: wheels show as obstacles. Too large: close obstacles vanish.',
+                          'With nothing near the rover, no points may appear inside the footprint; raise the margin if wheels or rods show up (TG 8.3).', 'After the footprint is right.'),
+    'imu_x': ('BNO085 position ahead of base_link. ' + POSE_NOTE, 'Tape-measure from the mid-axle point on the ground (' + AXES + ').', ''),
+    'imu_y': ('BNO085 position left of base_link. ' + POSE_NOTE, 'Tape-measure to the left of the centre line.', ''),
+    'imu_z': ('BNO085 height. ' + POSE_NOTE, 'Tape-measure from the floor.', ''),
+    'imu_roll': ('IMU mount roll. ' + POSE_NOTE, 'Read the mount against the base axes; the gravity check python3 .agents/skills/ros2-troubleshooting/scripts/check_imu_gravity.py must give +9.81 on +Z after TF (TG 4.3).', ''),
+    'imu_pitch': ('IMU mount pitch. ' + POSE_NOTE, 'Same gravity check (TG 4.3). REP 103: pitch + = nose down.', ''),
+    'imu_yaw': ('IMU mount yaw. ' + POSE_NOTE, 'Gravity does not show yaw. Turn the rover left by hand: yaw must increase (frames.md).', ''),
+    'camera_x': ('Camera lens ahead of base_link, for the ground projection of lane, signs and QR range. Wrong value: the tape appears at the wrong distance.',
+                 'Tape-measure from the mid-axle point on the ground to the camera lens along x forward (TG 1, 9). ' + AXES, 'Before camera_pitch is checked (TG 9.2).'),
+    'camera_y': ('Camera sideways offset (+ = left). ' + POSE_NOTE, 'Tape-measure to the left of the centre line.', ''),
+    'camera_z': ('Camera lens height above the ground. A wrong value moves the ground points forward or back.', 'Tape-measure from the floor to the lens (TG 1, 9).', 'Before camera_pitch is checked (TG 9.2).'),
+    'camera_roll': ('Camera roll. ' + POSE_NOTE, 'Check with a spirit level on the camera; a tilted horizon in /camera/image_raw shows it. REP 103: roll + = right side down.', ''),
+    'camera_pitch': ('Camera nose-down angle. Critical for lane detection: a 0.02 rad error moves the tape about 0.1 m at 2 m range.',
+                     'Measure the mount angle, then verify (TG 9.2): two tape strips 1.76 m apart, rover centred, /lane_offset_v2 x about 0; move the rover 0.3 m left, x about +0.3 (+-0.05). REP 103: pitch + = nose down.',
+                     'Do not change it without redoing TG 9.2 and the view-window test (TG 9.3). Edit with camera_x and camera_z set first.'),
+    'camera_yaw': ('Camera yaw. ' + POSE_NOTE, 'No documented method. Look for a straight lane that appears bent in the image.', ''),
+    'camera_hfov': ('Horizontal field of view. Sets the width of the ground view for lane detection and the tape map.',
+                    'Calibrate the camera with a checkerboard (camera_calibration package), then hfov = 2 x atan((camera_width_px / 2) / camera_focal_px) (TG 9.1; guide formula in robot_geometry.yaml).', 'Set it together with camera_focal_px.'),
+    'camera_focal_px': ('Focal length in pixels. Sets the QR range, the payload range and the arm mask.',
+                        'From the checkerboard calibration (camera_calibration package), fx in the camera matrix (TG 9.1). The file notes focal = (width / 2) / tan(hfov / 2).', 'Set it together with camera_hfov.'),
+    'camera_width_px': ('Image width the camera driver delivers.', 'Read it from /camera/image_raw (ros2 topic echo --once, field width).', 'Set before camera_focal_px.'),
+    'camera_height_px': ('Image height the camera driver delivers.', 'Read it from /camera/image_raw (field height).', 'Set before camera_focal_px.'),
+    'arm_base_x': ('Arm base ahead of base_link. The arm view and the grasp use it.', 'Tape-measure from the mid-axle point on the ground to the arm base (TG 1).', 'Arm off for the PoC. Edit before the arm tests (TG 10).'),
+    'arm_base_z': ('Arm base height = the deck top.', 'Tape-measure from the floor to the deck top (TG 1).', 'Arm off for the PoC.'),
+    'arm_waist_z': ('Waist joint above the arm base.', 'Tape-measure on the arm.', 'Arm off for the PoC.'),
+    'arm_shoulder_z': ('Shoulder joint above the waist joint.', 'Tape-measure on the arm.', 'Arm off for the PoC.'),
+    'arm_upper_arm_length': ('Shoulder to elbow. The inverse kinematics use it: a wrong value misses the payload.', 'Measure the real extrusion rod, joint centre to joint centre (TG 1).', 'Set with arm_forearm_length. Arm off for the PoC.'),
+    'arm_forearm_length': ('Elbow to wrist. Used like the upper arm length.', 'Measure the real extrusion rod, joint centre to joint centre (TG 1).', 'Set with arm_upper_arm_length. Arm off for the PoC.'),
+    'arm_wrist_to_grasp': ('Wrist joint to the grasp centre between the fingers (inverse kinematics only).', 'Measure from the wrist joint to the point between the closed fingers.', 'Arm off for the PoC.'),
+}
+assert set(HELP) == set(ITEMS_BY_KEY), set(HELP) ^ set(ITEMS_BY_KEY)
+
+
+def help_set_text(it):
+    live = sorted({n for n, par, lv in it.targets if lv})
+    rest = sorted({n for n, par, lv in it.targets if not lv})
+    parts = []
+    if live:
+        parts.append('Live on: %s (press Apply to running nodes).' % ', '.join(live))
+    if rest or it.readers:
+        parts.append('Restart needed: %s.' % '; '.join(rest + list(it.readers)))
+    if not it.targets:
+        parts.append('No node parameter: Save to YAML, then restart the readers above.')
+    parts.append('Editor range %g to %g %s (not a hard limit). Change by steps of %g%s.' % (it.lo, it.hi, it.unit, it.step, (' ' + it.unit) if it.unit else ''))
+    parts.append('Save to YAML writes robot_geometry.yaml (diff and .bak).')
+    order = HELP[it.key][2]
+    if order:
+        parts.append('Order: ' + order)
+    return ' '.join(parts)
+
+
+def help_for(it):
+    what, find, _ = HELP[it.key]
+    return what, find, help_set_text(it)

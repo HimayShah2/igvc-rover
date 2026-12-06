@@ -343,7 +343,16 @@ class ParamRow:
         self.desc.setMinimumWidth(260)
         self.set_btn.clicked.connect(self.apply)
         self.def_btn.clicked.connect(self.fill_default)
-        self.widgets = [self.name, self.live_lbl, self.editor, self.unit, self._btns(), self.marker, self.result, self.desc]
+        self.help_btn = QtWidgets.QToolButton()
+        self.help_btn.setText('?')
+        self.help_btn.setToolTip('Help: what it does, how to find it, how to set it')
+        self.help_btn.clicked.connect(self.show_help)
+        namebox = QtWidgets.QWidget()
+        nh = QtWidgets.QHBoxLayout(namebox)
+        nh.setContentsMargins(0, 0, 0, 0)
+        nh.addWidget(self.name, 1)
+        nh.addWidget(self.help_btn, 0, QtCore.Qt.AlignTop)
+        self.widgets = [namebox, self.live_lbl, self.editor, self.unit, self._btns(), self.marker, self.result, self.desc]
         self._flash = None
 
     def _btns(self):
@@ -391,6 +400,10 @@ class ParamRow:
         elif p.kind == 'str':
             e.returnPressed.connect(self.apply)
         return e
+
+    def show_help(self):
+        what, find, how = C.help_for(self.p)
+        self.win.show_help('%s  (%s)' % (self.p.name, self.p.node), self.p.desc, what, find, how)
 
     # ---- values
     def editor_value(self):
@@ -595,7 +608,27 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tabs.addTab(self._build_monitor(), 'Live monitor')
         self.tabs.addTab(self._build_guided(), 'Guided tuning')
         self.tabs.addTab(self._build_profiles(), 'Profiles')
+        self.help_dock = QtWidgets.QDockWidget('Help', self)
+        self.help_dock.setFeatures(QtWidgets.QDockWidget.DockWidgetMovable | QtWidgets.QDockWidget.DockWidgetClosable)
+        self.help_view = QtWidgets.QTextBrowser()
+        self.help_view.setMinimumWidth(360)
+        self.help_dock.setWidget(self.help_view)
+        self.addDockWidget(QtCore.Qt.RightDockWidgetArea, self.help_dock)
+        self.help_view.setHtml('<h3>Help</h3><p>Click the <b>?</b> button next to a parameter. This panel then shows three parts:</p>'
+                               '<ol><li>What it does</li><li>How to find or calculate it</li><li>How to set it</li></ol>'
+                               '<p>Texts come from <code>tools/tuning/tuner_catalog.py</code> and <code>tuner_geometry.py</code>. '
+                               'The same texts are in <code>docs/bringup/TUNING_PARAMETERS.md</code>.</p>')
         self.statusBar().showMessage('Starting.')
+
+    def show_help(self, title, short, what, find, how):
+        import html
+        e = html.escape
+        self.help_dock.show()
+        self.help_view.setHtml(
+            '<h3>%s</h3><p style="color:#555">%s</p>'
+            '<p><b>1. What it does</b><br>%s</p><p><b>2. How to find or calculate it</b><br>%s</p><p><b>3. How to set it</b><br>%s</p>'
+            % (e(title), e(short), e(what), e(find), e(how)))
+        self.help_title = title
 
     def _build_topbar(self):
         f = QtWidgets.QFrame()
@@ -1540,7 +1573,7 @@ class GeoRow:
         self.win, self.item = win, item
         self.label = QtWidgets.QLabel('<b>%s</b><br><span style="color:#555; font-size:11px">%s</span>' % (item.key, item.desc))
         self.label.setWordWrap(True)
-        self.label.setMinimumWidth(330)
+        self.label.setMinimumWidth(300)
         self.label.setTextFormat(QtCore.Qt.RichText)
         self.label.setToolTip(item.desc)
         self.editor = QtWidgets.QDoubleSpinBox()
@@ -1574,8 +1607,21 @@ class GeoRow:
         self.desc.setWordWrap(True)
         self.desc.setMinimumWidth(220)
         self.editor.valueChanged.connect(self._changed)
-        self.widgets = [self.label, self.editor, self.unit, self.file_lbl, self.live_lbl, self.used]
+        self.help_btn = QtWidgets.QToolButton()
+        self.help_btn.setText('?')
+        self.help_btn.setToolTip('Help: what it does, how to find it, how to set it')
+        self.help_btn.clicked.connect(self.show_help)
+        namebox = QtWidgets.QWidget()
+        nh = QtWidgets.QHBoxLayout(namebox)
+        nh.setContentsMargins(0, 0, 0, 0)
+        nh.addWidget(self.label, 1)
+        nh.addWidget(self.help_btn, 0, QtCore.Qt.AlignTop)
+        self.widgets = [namebox, self.editor, self.unit, self.file_lbl, self.live_lbl, self.used]
         self.file_value = None
+
+    def show_help(self):
+        what, find, how = G.help_for(self.item)
+        self.win.show_help('%s  (robot_geometry.yaml)' % self.item.key, self.item.desc, what, find, how)
 
     def _changed(self, *_):
         self.update_marker()
@@ -1674,7 +1720,7 @@ def selftest(win, app, args):
         if not ok:
             fails.append(what)
 
-    win.resize(1500, 950)
+    win.resize(1900, 950)
     win.show()
     want = [n for n in args.expect.split(',') if n]
     wait_for(lambda: all(n in win.live_paths for n in want), 25, 'nodes ' + ','.join(want))
@@ -1785,18 +1831,28 @@ def selftest(win, app, args):
     if args.shots_dir:
         os.makedirs(args.shots_dir, exist_ok=True)
         win.step_list.setCurrentRow(5)
+        # help panel: click the ? of a planner parameter, check the three parts
+        for b in win.boxes[C.CATALOG_BY_KEY[(args.set_param.split('/')[0], 'max_decel')].node]:
+            r = [x for x in b.rows if x.p.name == 'max_decel']
+            if r:
+                r[0].help_btn.click()
+        pump(0.3)
+        htxt = win.help_view.toPlainText()
+        check(all(k in htxt for k in ('1. What it does', '2. How to find or calculate it', '3. How to set it', 'stopping distance')), 'help panel shows the three parts for max_decel')
         win.profile_out.setPlainText('Example: press "Save live values to profile" or "Diff profile vs live".')
         pump(2.0)
         names = ['connection', 'drive', 'localization', 'planner', 'lane', 'obstacles', 'signs', 'serial', 'geometry', 'monitor', 'guided', 'profiles']
         for i, nm in enumerate(names):
             win.tabs.setCurrentIndex(i)
+            if names[i] == 'geometry':
+                win.geo_rows['camera_pitch'].help_btn.click()
             h = 950
             w = win.tabs.widget(i)
             if isinstance(w, QtWidgets.QScrollArea):
                 h = min(3000, max(950, w.widget().sizeHint().height() + 230))
             elif names[i] == 'geometry':
                 h = 2150
-            win.resize(1500, h)
+            win.resize(1900, h)
             pump(0.8)
             path = os.path.join(args.shots_dir, 'tuner_%02d_%s.png' % (i, nm))
             win.grab().save(path)

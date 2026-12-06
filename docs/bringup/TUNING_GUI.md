@@ -93,6 +93,16 @@ pitch about y (+ = nose down), yaw about z (+ = turn left). The top view and the
 * y, roll, pitch and yaw of the LiDAR, IMU and camera are in the URDF only. The nodes still assume 0 for them, and the tab says so.
 * `rover_params.yaml` has a stale `wheel_base: 0.720` (the real file value is `wheelbase: 0.754`). No node reads it.
 
+### Help panel: what it does, how to find it, how to set it
+![Help](img/tuner_03_planner.png)
+
+Press the **?** button next to a parameter or geometry value. The panel on the right shows three parts: what it does (and what goes wrong when it is too high or too low),
+how to find or calculate it (the measurement, the script, the guide step; "No documented method" with a keep-the-default rule when the repo has none),
+and how to set it (live or restart, which node, the editor range, the step, and the order relative to other values). The one-line text stays as a tooltip.
+The texts are in `tools/tuning/tuner_catalog.py` and `tools/tuning/tuner_geometry.py`. The full list for every value, generated from the same data, is
+[TUNING_PARAMETERS.md](TUNING_PARAMETERS.md) (regenerate it with `python3 tools/tuning/gen_tuning_docs.py`; a test fails when it is out of date).
+The editor range is a sane limit of the GUI, not a limit of the node.
+
 ### Live monitor
 ![Monitor](img/tuner_09_monitor.png)
 
