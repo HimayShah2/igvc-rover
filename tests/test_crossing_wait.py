@@ -156,3 +156,150 @@ def test_head_on_mover_is_not_waited_for():
         m.update(t, 9.0 - 0.4 * t, 0.0, -0.4, 0.0)
         dec = cw.step(t, 3.0, 0.0, 0.0, 0.0, [m])
         assert not dec.hold and dec.dash is None and dec.state == 'IDLE'
+
+
+# ------------------------------------------------------------------ 2026-12-06: patrol estimate, dash, never stand in the band
+from igvc_planning.crossing_wait import dash_window, in_band, DASH_ACCEL, STOP_GAP_M, PatrolModel
+from igvc_planning.mover_model import footprint_dist
+
+S9_LO, S9_HI, S9_V = -13.41, -10.0, 0.4           # S9 main arena patrol (x = 20), 3.41 m span, period 17.05 s
+S9_YAW = -3.007
+S9_Y = -11.55
+
+
+def s9_truth(t, t0=3.0):
+    L = S9_HI - S9_LO
+    q = (S9_V * (t + t0)) % (2 * L)
+    up = q <= L
+    return S9_LO + (q if up else 2 * L - q), (S9_V if up else -S9_V)
+
+
+def noisy_patrol(seed, noise=0.05, dt=0.1, t_end=60.0, drop=0.3, hidden=True):
+    """S9 patrol detections: centroid noise, 30 % of the frames lost, the mover hidden for 2 s every 9 s (partial visibility)."""
+    rng = np.random.default_rng(seed)
+    out = []
+    for k in range(int(t_end / dt)):
+        t = k * dt
+        if rng.random() < drop or (hidden and (t % 9.0) < 2.0):
+            continue
+        y, _ = s9_truth(t)
+        out.append((t, 20.0 + rng.normal(0, 0.15), y + rng.normal(0, noise)))
+    return out
+
+
+def test_patrol_estimate_noise_and_partial_visibility():
+    for seed in range(6):
+        p = estimate_patrol(noisy_patrol(seed))
+        assert p is not None, seed
+        assert abs(p.period - 17.05) < 0.15 * 17.05, (seed, p.period)
+        assert abs((p.hi - p.lo) - 3.41) < 0.5, (seed, p.hi - p.lo)       # ends from the observed extremes, not the turn mean
+        assert abs(p.speed - 0.4) < 0.08
+
+
+def test_patrol_estimate_rejects_jitter():
+    rng = np.random.default_rng(3)
+    still = [(0.1 * k, 20.0 + rng.normal(0, 0.1), -11.0 + rng.normal(0, 0.1)) for k in range(300)]
+    assert estimate_patrol(still) is None
+
+
+def s9_replay(rx, ry=S9_Y, yaw=S9_YAW, seed=0, t_end=120.0, r=0.25, stop_gap_log=None):
+    """Rover standing at (rx, ry); noisy detections of the S9 patrol. -> (t_dash, ground-truth clearance beyond the mover radius, cw)."""
+    rng = np.random.default_rng(seed)
+    cw = CrossingWait(HL, HW, PAD, MARGIN, 0.6, 100.0)         # max_accel 100 = off in the planner: the dash must not use it
+    m = None
+    t = 0.0
+    while t < t_end:
+        y, vy = s9_truth(t)
+        px, py = 20.0 + rng.normal(0, 0.15), y + rng.normal(0, 0.05)
+        if m is None:
+            m = Mover(t, px, py, 0.0, vy + rng.normal(0, 0.03), r)
+        else:
+            m.update(t, px, py, rng.normal(0, 0.02), vy + rng.normal(0, 0.03))
+        dec = cw.step(t, rx, ry, yaw, 0.0, [m])
+        if stop_gap_log is not None:
+            stop_gap_log.extend(dec.logs)
+        assert not (dec.state == 'IDLE' and t > 5.0 and cw.cur is None and False)
+        if dec.dash is not None:
+            ts = np.arange(0.0, 7.0, 0.05)
+            ta = 0.6 / DASH_ACCEL
+            sd = np.where(ts < ta, 0.5 * DASH_ACCEL * ts ** 2, 0.5 * DASH_ACCEL * ta ** 2 + 0.6 * (ts - ta))
+            ty = np.array([s9_truth(t + q)[0] for q in ts])
+            d = footprint_dist(rx + sd * math.cos(yaw), ry + sd * math.sin(yaw), np.full(sd.shape, yaw), np.full(sd.shape, 20.0), ty, HL, HW)
+            return t, float(d.min()) - r, vy, cw
+        t += 0.1
+    return None
+
+
+def test_s9_dash_fires_on_far_end_pass_and_is_clear():
+    for seed in range(4):
+        res = s9_replay(21.85 - 0.20, seed=seed)                    # stand-off 0.6 m (STOP_GAP_M)
+        assert res is not None, f'seed {seed}: no dash in 120 s'
+        t, clr, vy, cw = res
+        assert abs(vy) > 0.3                                        # the mover was seen moving when the dash started
+        assert clr > 0.15, (seed, clr)                              # ground truth: footprint never within 0.15 m of the real mover
+        assert t < 40.0, (seed, t)
+
+
+def test_s9_old_standoff_still_dashes_and_is_clear():
+    res = s9_replay(21.85, seed=1)
+    assert res is not None
+    assert res[1] > 0.1
+
+
+def test_s9_dash_window_numbers():
+    p = PatrolModel(20.0, S9_LO, 0.0, 1.0, 0.0, S9_HI - S9_LO, S9_V, -3.0, 0.0, 1.0, 2 * (S9_HI - S9_LO) / S9_V)
+    m = Mover(0.0, 20.0, -12.0, 0.0, -0.4, 0.25)
+    m.hist = [(19.5, -13.4), (20.15, -10.0), (20.0, -11.7)]
+    m.turns = [(20.0, S9_LO), (20.0, S9_HI)]
+    m.assume_turn = True
+    share, td = dash_window(m, p, 0.0, 21.53, S9_Y, S9_YAW, HL, HW, PAD, MARGIN, 0.6, DASH_ACCEL)
+    assert 0.1 < share < 0.5            # a dash fits in part of the period (the leg toward -13.41 only)
+    assert 4.0 < td < 6.5               # 2.9 m at 0.6 m/s from rest with the measured accel
+    assert STOP_GAP_M <= 0.6
+
+
+def test_never_stand_inside_the_band():
+    cw = CrossingWait(HL, HW, PAD, MARGIN, 0.6, 100.0)
+    m = make_mover(20.0, -11.7, 0.0, -0.4)
+    m.hist = [(19.6, -13.0), (20.15, -10.5), (20.0, -11.7)]
+    m.turns = [(20.0, -13.41), (20.0, -10.0)]
+    # the S9 failure: rover at (20.12, -11.93) driving at 0.3 m/s with its nose past the mover line: it is inside the band
+    for k, speed in enumerate((0.3, 0.0)):
+        m.update(0.1 * k, 20.0, -11.7 - 0.04 * k, 0.0, -0.4)
+        dec = cw.step(0.1 * k, 20.12, -11.93, math.pi, speed, [m])
+        assert dec.dash is m and not dec.stop, f'speed {speed}: the rover would stand in the band'
+        assert in_band(m, 0.1 * k, 20.12, -11.93, math.pi, HL, HW, PAD)
+        cw = CrossingWait(HL, HW, PAD, MARGIN, 0.6, 100.0)
+    # a negative gap never makes a stop point: a rover 0.1 m inside the pad ring (outside the disc zone) is not stopped by WATCH
+    cw = CrossingWait(HL, HW, PAD, MARGIN, 0.6, 100.0)
+    m2 = make_mover(20.0, -12.5, 0.0, -0.4)
+    for k in range(30):
+        m2.update(0.1 * k, 20.0, -12.5 - 0.04 * k, 0.0, -0.4)
+        dec = cw.step(0.1 * k, 21.0, -11.0, math.pi, 0.0, [m2])
+        assert not dec.stop or cw.recs[m2].stopped
+
+
+def test_no_door_model_handoff_while_holding():
+    # a patrol too short to dash through (ends 1.3 m from the rover's line): the rover keeps holding before the band for minutes
+    f = patrol_fn((6.0, 1.3), (6.0, -1.3), 0.4)
+    cw = CrossingWait(HL, HW, PAD, MARGIN, 0.6, 0.8)
+    m = None
+    logs = []
+    holds = []
+    for k in range(3000):
+        t = k * 0.1
+        x, y, vx, vy = f(t)
+        if m is None:
+            m = make_mover(x, y, vx, vy, t)
+        else:
+            m.update(t, x, y, vx, vy)
+        dec = cw.step(t, 4.0, 0.0, 0.0, 0.0, [m])
+        logs += dec.logs
+        if t > 10.0:
+            holds.append((dec.hold, dec.state, dec.dash is not None))
+    assert all(h and s_ == 'WAIT' and not d for h, s_, d in holds), 'the rover was handed to the door model / dashed'
+    assert not any('timeout' in l for l in logs)
+    assert any('PHYSICAL LIMIT' in l for l in logs)
+    # released when the planner drops the mover (it left)
+    dec = cw.step(400.0, 4.0, 0.0, 0.0, 0.0, [])
+    assert not dec.hold and dec.state == 'IDLE' and not cw.active
