@@ -43,7 +43,7 @@ The SVG files are hand-written. They were checked as valid XML and for text that
 
 ## Files that exist only on the `real-rover` branch
 
-`docs/real_rover/README.md`, `docs/real_rover/DEPLOY.md`, `docs/real_rover/BRINGUP_AND_TEST.md`, `tools/real/check_serial_ports.py`, `tools/real/check_topic_rates.py`, `tools/real/check_estop.py`. Read one with `git show origin/real-rover:<path>`, for example:
+`docs/real_rover/README.md`, `docs/real_rover/DEPLOY.md`, `docs/real_rover/BRINGUP_AND_TEST.md`, `docs/real_rover/ROUTE_AND_MAP.md`, `tools/real/check_serial_ports.py`, `tools/real/check_topic_rates.py`, `tools/real/check_estop.py`. Read one with `git show origin/real-rover:<path>`, for example:
 
 ```bash
 git show origin/real-rover:docs/real_rover/DEPLOY.md

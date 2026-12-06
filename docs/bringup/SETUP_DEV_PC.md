@@ -108,7 +108,7 @@ source install/setup.bash
 
 * The repo uses `~/igvc-rover-master` in its commands (`docs/COMMANDS.md`). Any path works.
 * Packages built: `igvc_msgs`, `igvc_description`, `igvc_localization`, `igvc_perception`, `igvc_planning`, `igvc_control`, `igvc_simulation`, `igvc_bringup`, `bno08x_ros2_driver`, `sllidar_ros2`. `sllidar_ros2` shows `-Wpedantic` "zero-size array" warnings from the vendor SDK. They are known.
-* One package: `colcon build --symlink-install --packages-select igvc_planning`.
+* One package and the workspace packages it depends on: `colcon build --symlink-install --packages-up-to igvc_planning` (`--packages-select` alone does not build the dependencies, `docs/COMMANDS.md` section 2).
 * With `--symlink-install` Python edits need no rebuild. Rebuild after you add a file or node, change `setup.py`, `package.xml`, a `.msg` file, or an installed launch, URDF or world file (`docs/COMMANDS.md` section 2).
 * A broken build: `rm -rf build install log && colcon build --symlink-install`.
 

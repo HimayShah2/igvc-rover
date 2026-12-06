@@ -174,7 +174,7 @@ The low-level firmware (the Mega; previously the ESP32 motor board, now retired)
    source /opt/ros/jazzy/setup.bash
    colcon build --symlink-install
    ```
-   Must compile with 0 warnings/errors.
+   Must compile with 0 errors and 0 warnings from our own packages. The vendored `sllidar_ros2` SDK gives known `-Wpedantic` "zero-size array" warnings (seen on 2026-12-06 and in `docs/bringup/BRINGUP_GUIDE.md` section 9).
 3. **Execution Validation**:
    Never claim a node or pipeline works without proving it:
    - Check topics: `ros2 topic list`

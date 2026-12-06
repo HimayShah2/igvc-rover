@@ -59,7 +59,7 @@ git switch real-rover
 bash tools/setup_ros2_jazzy.sh          # ros-jazzy-ros-base, colcon, rosdep. Needs sudo
 ```
 
-Or follow the official ROS 2 Jazzy page for Ubuntu 24.04 (arm64). Then the packages the real workspace needs (`docs/real_rover/DEPLOY.md` section 2, read from the `package.xml` files, the launch files and the imports). `ros-jazzy-image-transport` and `ros-jazzy-compressed-image-transport` are `exec_depend` of `igvc_bringup` since 2026-12-06: `sensors.launch.py` starts the JPEG republisher by default (`compress_camera:=true`); without them that node fails to start (pass `compress_camera:=false` to skip it). The two package names were checked on the development PC only, not on arm64:
+Or follow the official ROS 2 Jazzy page for Ubuntu 24.04 (arm64). Then the packages the real workspace needs (`docs/real_rover/DEPLOY.md` section 2, read from the `package.xml` files, the launch files and the imports). `ros-jazzy-image-transport` and `ros-jazzy-compressed-image-transport` are `exec_depend` of `igvc_bringup` since 2026-12-06: `sensors.launch.py` starts the JPEG republisher by default (`compress_camera:=true`); without them that node is expected to fail to start (inferred from the launch file, not run; pass `compress_camera:=false` to skip it). The two package names were checked on the development PC only, not on arm64:
 
 ```bash
 sudo apt update

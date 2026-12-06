@@ -201,7 +201,7 @@ Retired: `encoder_cpr 39524` and the RMCS-5030 numbers (no encoder is fitted).
 `task_state_machine_node` runs the mission. The enum `CompetitionState` in that node is the source; read it for changes.
 
 ```
-INIT → NAVIGATE → (DYNAMIC_STOP, TERRAIN_CROSSING, DECISION_ZONE, PAYLOAD_GRASP) → PARKING → RETURN_HOME → COMPLETED
+INIT → NAVIGATE → (DYNAMIC_STOP, TERRAIN_CROSSING, DECISION_ZONE, PAYLOAD_GRASP) → PARKING → (RETURN_HOME: in the enum, never entered, not implemented) → COMPLETED
   EMERGENCY_STOP (99) can be entered from any state.
 ```
 - NAVIGATE: follow the waypoints; the **rollout planner** (`local_planner_node`) avoids obstacles. APF is retired (2026-11-26).
