@@ -43,7 +43,7 @@ python3 tools/geometry/gen_firmware_geometry.py
 | `track_width` | 0.653 m | Left wheel centre to right wheel centre |
 | `wheelbase` | 0.754 m | Front axle to rear axle |
 | `footprint_length` / `footprint_width` | 0.954 / 0.733 m | The overall outer size, WITH anything that sticks out (arm in stow pose, bumpers, cables). The planner uses this for every collision check |
-| `lidar_x`, `lidar_z` | 0.425 / 0.15 m | LiDAR centre ahead of / above `base_link` (centre of the wheel axles, on the ground) |
+| `lidar_x`, `lidar_z` | 0.425 / 0.15 m | LiDAR centre ahead of / above `base_link`. In the URDF `base_link` is the point on the ground between the wheels (the wheel joints sit `wheel_radius` above it; `base_footprint` is at the same place). Frames follow REP 103: +x forward, +y left, +z up, +yaw counter-clockwise |
 | `camera_x`, `camera_z`, `camera_pitch` | 0.325 m / 0.40 m / 0.08 rad | Camera lens position, and the nose-down angle. **This is critical for lane detection**: a 0.02 rad pitch error moves the tape about 0.1 m at 2 m range |
 | `imu_x/y/z` | 0, 0, 0.20 | BNO085 position |
 | `arm_base_x`, `arm_base_z` | 0.275 / 0.35 m | Arm base position (the deck top) |
@@ -87,6 +87,8 @@ Without it, small speed commands do nothing, and the planner's slow manoeuvres (
 The rover has NO wheel encoders. Its speed estimate comes from the flow sensor + IMU, with a MOTOR MODEL as a backup.
 The model is in `pose_estimator_node` (`speed_fusion.py`, `flow_imu_fusion.py`):
 
+Note: on the real rover `/vo_speed` (the flow sensor) exists ONLY when `serial_bridge_node` runs with `enable_flow_vo: true` (default `false`; `rover_params.yaml` does not set it, and `rover_bringup.launch.py` does not either). Until then `speed_source:=flow` (the default) runs on the motor model + IMU only. The sensor axis signs, baud and level shifter are UNVERIFIED bench items. Nothing here ran on a real sensor.
+
   v_model = motor_gain × v_cmd × (V_batt / nominal_voltage) / (1 + motor_turn_k × |w_cmd|),  with lag motor_tau
 
 | Parameter | Now | Test |
@@ -114,7 +116,7 @@ Also check from the `straight` table:
 
 ### 3d. Acceleration
 `MOTOR_SLEW_PER_S` (`config.h`, 4.0 = full duty in 0.25 s). If the rover jerks, tips the arm, or the wheels slip at a start,
-lower it. The planner brakes at 0.8 m/s² (`CLAUDE.md` 4.C): a real stopping distance longer than the planner thinks causes
+lower it. The planner assumes it can brake at 1.2 m/s² (`max_decel` in `local_planner_node.py`, not overridden in `rover_params.yaml`; `CLAUDE.md` 4.C): a real stopping distance longer than the planner thinks causes
 contacts. Measure the stopping distance from 0.6 m/s with the E-stop and with a zero `/cmd_vel`.
 
 ---
@@ -232,7 +234,7 @@ error is < 3°. If it fails: first the flow scale (5), then the IMU heading (4),
 | `max_v` | 0.6 m/s | below the real top speed (step 3c) |
 | `max_w` | 1.4 rad/s | the real spin test (step 3c) |
 | `safety_margin` | 0.07 m | raise it if the real localization error (step 7) is large |
-| braking 0.8 m/s² | (in code) | the real stopping distance (step 3d) |
+| `max_decel` | 1.2 m/s² (default in `local_planner_node.py`) | the real stopping distance (step 3d) |
 | `tape_only_cap_m` / `lane_soft_cap_m` | 0.8 / 0.25 | keep them (user decision 2026-12-04: soft pass) |
 
 Note: `rover_params.yaml` still holds the RETIRED APF parameters (`apf_*`), and `max_linear_speed` 1.5 m/s /
@@ -245,7 +247,7 @@ Note: `rover_params.yaml` still holds the RETIRED APF parameters (`apf_*`), and 
 | File | Now | What to do at the venue |
 |---|---|---|
 | `src/igvc_bringup/config/landmark_map.yaml` | the SIM arena (generated) | survey the real fixed structures, or set `scan_match_enabled:=false` |
-| `src/igvc_bringup/config/checkpoint_map.yaml` | sim QR positions | measure the real QR tag positions in the course frame (start = origin, +x = start heading) |
+| `src/igvc_bringup/config/checkpoint_map.yaml` | empty (`checkpoints: {}`); nothing reads it: QR codes only select the route, never the pose | nothing to do. Do not enter QR tag positions: they are not used |
 | `start_yaw` (`pose_estimator_node`) | 0.0 | the rover heading at the start line in the course frame |
 
 ---

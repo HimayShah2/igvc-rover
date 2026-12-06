@@ -2,9 +2,9 @@
 
 > **Picking this up? Start with [docs/DECISIONS.md](docs/DECISIONS.md)** (why the design is what it is, and how this team works). The old status docs ([HANDOVER](archive/2026-12-06/docs/HANDOVER.md), [COMPETITION_COVERAGE](archive/2026-12-06/docs/COMPETITION_COVERAGE.md), [PLAN_NEXT_PHASE](archive/2026-12-06/docs/PLAN_NEXT_PHASE.md)) are archived, last updated 2026-11-28.
 >
-> **Status (2026-11-28, headless Gazebo only, NOT run on the real rover):** S1 navigation 12/12, S2 camera 23/23, S2c decision zone 7/7, S4b vision grasp 4/4, S5 parking 6/6, S12 grasp from driving 6/6, S9 full mission 2/2 (510 s and 517 s of 539 s). S3 moving obstacles 8/10, S4 arm 5/7, S7 boundary 2/3, S10 ramp sweep 5/10 (ramps up to 35 deg pass), S11 cone in lane 1/3. S2b sign actions 9/9 in 4 of 4 runs (2026-11-28, 752c319-beaffec) after two fixes: S2b stows the arm at the mission pose (the old side stow swung the red arm through the camera view and read as a near stop sign), and a GREEN light no longer ends a stop sign hold. S8 endurance has no result yet.
+> **Status (OLD: 2026-11-28, headless Gazebo only, NOT run on the real rover). These numbers are from before the encoder removal (2026-12-03/04), the 3-DOF arm, the no-arm PoC and the new benchmark maps. They are not the current state; re-run the suites before you quote them.** S1 navigation 12/12, S2 camera 23/23, S2c decision zone 7/7, S4b vision grasp 4/4, S5 parking 6/6, S12 grasp from driving 6/6, S9 full mission 2/2 (510 s and 517 s of 539 s). S3 moving obstacles 8/10, S4 arm 5/7, S7 boundary 2/3, S10 ramp sweep 5/10 (ramps up to 35 deg pass), S11 cone in lane 1/3. S2b sign actions 9/9 in 4 of 4 runs (2026-11-28, 752c319-beaffec) after two fixes: S2b stows the arm at the mission pose (the old side stow swung the red arm through the camera view and read as a near stop sign), and a GREEN light no longer ends a stop sign hold. S8 endurance has no result yet.
 
-This repository holds the ROS 2 stack, the microcontroller firmware, the Gazebo simulation and the test suites for a 6-wheel rocker-bogie rover for the GUJCOST Robofest 6.0 IGVC (senior category). The rover drives without GPS: LiDAR obstacle avoidance, camera signs and QR checkpoints, IMU heading, and a 4-DOF arm for the payload pick.
+This repository holds the ROS 2 stack, the microcontroller firmware, the Gazebo simulation and the test suites for a 6-wheel rocker-bogie rover for the GUJCOST Robofest 6.0 IGVC (senior category). The rover drives without GPS: LiDAR obstacle avoidance, camera signs, QR route selection (the QR code picks LEFT / RIGHT / STRAIGHT; it never corrects the pose), IMU heading, and an arm for the payload pick. **The PoC runs without the arm** (`arm_enabled` defaults to `false`; the arm code is kept). The real arm will be 3-DOF + gripper; the simulator arm is still 4-DOF.
 
 ---
 
@@ -16,14 +16,14 @@ The source of truth is section 1 of [CLAUDE.md](CLAUDE.md) (= [AGENTS.md](AGENTS
 | :--- | :--- | :--- |
 | Compute | Raspberry Pi 5, 16 GB, aarch64 | **No GPU, no CUDA.** All vision on CPU (optional Hailo-8L NPU). |
 | OS / middleware | Ubuntu 24.04.5 LTS, ROS 2 Jazzy | Python 3.12 (no `distutils`), `ament_python` / `ament_cmake`. |
-| Low-level MCU | **One Arduino Mega 2560** (ATmega2560, USB serial `/dev/ttyMEGA`, 115200 baud) | Replaces both ESP32 boards (decision 2026-11-27). Drives the motors, the 5 servos, the E-stop, the battery divider and (planned) the BNO085. Firmware: [firmware/mega_controller](firmware/mega_controller). The retired ESP32 firmware is archived in [archive/esp32](archive/esp32) (not built, not maintained). |
-| Drive motors | 6x RMCS-5030 planetary geared DC, 12 V, 60 RPM | **No encoders are fitted.** The drive is open loop: PWM duty = wheel speed / 0.628 m/s. Forward speed comes from a motor model and/or a flow sensor (section 3). |
-| Motor drivers | 3x BTS7960 | One PWM pair per side, fanned out to the three wheels of that side. 20 kHz target on Timer3/Timer4. |
+| Low-level MCU | **One Arduino Mega 2560** (ATmega2560, USB serial `/dev/ttyMEGA`, 115200 baud) | Replaces both ESP32 boards (decision 2026-11-27). Drives the motors (open loop), the arm servos, the E-stop, the battery divider and (planned) the BNO085; it also reads the MTF-02P flow sensor on a UART. Firmware: [firmware/mega_controller](firmware/mega_controller). The retired ESP32 firmware is archived in [archive/esp32](archive/esp32) (not built, not maintained). |
+| Drive motors | 6x Rhino IG32 planetary geared DC, 12 V, 60 RPM, 40 kg.cm (2026-12-01 quotation; `docs/INVENTORY_FINAL.md`) | **No encoders are fitted.** The drive is open loop: PWM duty = wheel speed / 0.628 m/s. Forward speed comes from the flow sensor fused with the IMU, with a motor model at low weight (section 3). (Older documents list RMCS-5030 motors with encoders: they are wrong.) |
+| Motor drivers | 4x BTS7960 43 A modules (one module = one motor channel) | Two PWM pairs only (left pins 5/2, right pins 6/7): one pair per side, fanned out to that side's modules. How the 4 modules split over the sides is ASSUMED (2 per side). 20 kHz target on Timer3/Timer4. |
 | Heading sensor | BNO085 9-DOF IMU | **Sole heading authority.** Planned on the Mega I2C (pins 20/21, `0x4A`); `imu_source:=i2c` or `bno08x_driver` can read it on the Pi instead. 5 V I2C tolerance not yet checked. |
-| Ground speed sensor | MicoAir MTF-02P optical flow + ToF (**under evaluation, not bought**) | Feeds `/vo_speed`. Hard to source; the team is still looking. The UART driver is not written (needs the datasheet). |
+| Ground speed sensor | MicoAir MTF-02P optical flow + ToF (in the 2026-12-01 quotation) | On Mega USART1 through a 3.3 V to 5 V level shifter (MicoLink). The Mega forwards it as frame `0x04`; `serial_bridge_node` publishes `/vo_speed` only with `enable_flow_vo:=true` (default `false`). Baud, level shifting and axis signs are UNVERIFIED: nothing ran on a real sensor. |
 | LiDAR | RPLiDAR C1 / M1 / R2, USB (`/dev/rplidar`) | Mounted with a 160 deg usable field of view. |
-| Camera | RPi Camera Module 3 Wide (to be procured) | 102 deg FoV, CSI-2. Signs, QR checkpoints, lane cue, payload. |
-| Arm | 5x MG996R (4-DOF arm + 3-finger gripper), 50 Hz from the Mega | Separate 5-6 V buck rail. Servo torque limit 1.10 N m. |
+| Camera | USB webcam FINGERS 722 (720p, field of view NOT published) per the quotation. The RPi Camera Module 3 Wide (102 deg, CSI-2) is only a recommendation, not bought. | Signs, QR route codes, lane cue, payload. The repo has only the CSI launch (`camera_ros`); a USB webcam needs `v4l2_camera` or `usb_cam` (ASSUMED). The simulator camera is a Camera 3 Wide stub. |
+| Arm (PoC: not fitted) | 5x RKI-1248 servos, 50 Hz from the Mega. Real arm: 3-DOF (waist, shoulder, elbow) + gripper, no wrist. The simulator arm is 4-DOF | Separate 6-7.4 V buck rail. RKI-1248 stall torque 1.52 N m at 6 V (the old 1.10 N m was the MG996R). Link lengths of the real arm are pending. |
 | Kinematics | Rocker-bogie, 6-wheel skid steer | Wheel radius 0.100 m, wheel separation 0.653 m, footprint 0.954 x 0.733 m, URDF mass about 14.7 kg. |
 
 ### 1.1 Hardware status: what is NOT verified
@@ -71,21 +71,21 @@ plus a skid-steer side-slip term: it integrates a point `icr_x` (0.04 m) ahead o
 
 | `speed_source` | What gives $v$ | Use |
 | :--- | :--- | :--- |
-| `encoders` | `/encoder_state` ticks | **Code default and simulator default.** The real rover has no encoders, so the Mega sends ticks = 0. Do not use it on the real rover. |
-| `fused` | `SpeedFusion`: motor model $v_{cmd}\cdot(V_{batt}/V_{nom})\cdot\text{turn}(\omega)$ with a first-order lag; scale corrected by `/vo_speed` behind quality, disagreement and health gates; zero-velocity update when the IMU says the rover stands still; $\cos(\text{pitch})$ correction on slopes | Real rover without a flow sensor. |
-| `flow` | `FlowImuFusion`: a 1-D Kalman filter over [v, accel bias]. Predict with the IMU forward acceleration (gravity removed with the IMU pitch); update with `/vo_speed` (chi-square gate, health state) and with the motor model at low weight | Real rover with the MTF-02P flow sensor. Simulator: `IGVC_SIM_FLOW=1` starts `sim_flow_sensor_node`. |
+| (`encoders`) | removed | **Not supported.** The node raises an error for it: the rover has no wheel encoders and `/encoder_state` ticks are always 0. |
+| `fused` | `SpeedFusion`: motor model $v_{cmd}\cdot(V_{batt}/V_{nom})\cdot\text{turn}(\omega)$ with a first-order lag; scale corrected by `/vo_speed` behind quality, disagreement and health gates; zero-velocity update when the IMU says the rover stands still; $\cos(\text{pitch})$ correction on slopes | Real rover without a flow sensor. Needs `/vo_speed` from the camera (`use_camera_speed:=true`) to correct the model. |
+| `flow` | `FlowImuFusion`: a 1-D Kalman filter over [v, accel bias]. Predict with the IMU forward acceleration (gravity removed with the IMU pitch); update with `/vo_speed` (chi-square gate, health state) and with the motor model at low weight | **Default** (launch files and node). Real rover with the MTF-02P flow sensor. Simulator: `sim_flow_sensor_node` starts by default (`sim_flow:=false` or `IGVC_SIM_FLOW=0` turns it off). On the real rover `/vo_speed` exists only with `enable_flow_vo:=true`; without it `flow` runs on the motor model + IMU only. |
 
-Simulator results (commit a26a8d4): S1 12/12 with `flow` (position error mean 0.111 m, max 0.208 m) vs `encoders` (0.026 / 0.091 m); S5 parking 4/6 with `flow` vs 6/6 with `encoders`. Most of the `flow` error is the simulated +3 % flow scale error, which nothing corrects yet.
+Simulator results (commit a26a8d4, historical: it compared `flow` with the simulator's former `encoders` mode, now removed): S1 12/12 with `flow` (position error mean 0.111 m, max 0.208 m); S5 parking 4/6 with `flow`. Most of the `flow` error is the simulated +3 % flow scale error, which nothing corrects yet.
 
-`/vo_speed` can also come from `visual_odometry_node` (camera ground speed, `use_camera_speed:=true`). It is off by default: in the simulator it was not better than the motor model.
+`/vo_speed` can also come from `visual_odometry_node` (camera ground speed, `use_camera_speed:=true`). It is off by default: in the simulator it was not better than the motor model. Run only ONE `/vo_speed` publisher at a time.
 
-### 3.2 QR checkpoint reset
+### 3.2 LiDAR landmark fix (QR codes are NOT a pose reset)
 
-When the camera decodes checkpoint $i$ (`/qr_detection` -> `checkpoint_correction_node`): $x \leftarrow x_{\text{tag},i}$, $y \leftarrow y_{\text{tag},i}$. The heading is NOT reset. A reset is blocked while `/slip_ratio` reports slip.
+`checkpoint_correction_node` matches the LiDAR scan to static landmarks (`scan_match.py`) and publishes `/checkpoint_correction`; `pose_estimator_node` then sets $x$, $y$. The heading is NOT reset (it stays the IMU yaw). A fix is blocked while `/slip_ratio` reports slip. The landmark map (`landmark_map.yaml`) is the ASSUMED simulator layout. QR codes only select the route (LEFT / RIGHT / STRAIGHT, `igvc_planning/qr_route.py`, used by `task_state_machine_node`); since 2026-12-03 they never correct the pose.
 
 ### 3.3 Slip ratio
 
-`slip_detector_node` compares the wheel-side speed (the motor model, `wheel_source:='model'`; or encoders if fitted) with the IMU speed: $s = |v_{wheel} - v_{imu}| / (v_{wheel} + \epsilon)$, published on `/slip_ratio`.
+`slip_detector_node` compares the wheel-side speed (the motor model: there are no encoders) with the ground speed from `/vo_speed`: $s = |v_{wheel} - v_{ground}| / (|v_{wheel}| + \epsilon)$, published on `/slip_ratio`.
 
 ### 3.4 Occupancy grid
 
@@ -113,7 +113,7 @@ Speed caps come from `/speed_limit` (signs), final headings from `/target_headin
 
 ### 5.1 Inverse kinematics
 
-Analytical 4-DOF solver (`/solve_ik` service, `igvc_control`). Link lengths: waist height $h_0 = 0.12$ m, $L_1 = 0.12$ m, $L_2 = 0.15$ m, $L_3 = 0.10$ m. For a target $(X, Y, Z)$ and approach pitch $\phi$:
+The PoC runs without the arm (`arm_enabled:=false`). Analytical 4-DOF solver (`/solve_ik` service, `igvc_control`); it matches the simulator arm. The real arm is 3-DOF + gripper, so this solver and its link lengths are NOT the real arm yet. Link lengths: waist height $h_0 = 0.12$ m, $L_1 = 0.12$ m, $L_2 = 0.15$ m, $L_3 = 0.10$ m. For a target $(X, Y, Z)$ and approach pitch $\phi$:
 
 $$\theta_1 = \text{atan2}(Y, X), \quad r_w = \sqrt{X^2+Y^2} - L_3\cos\phi, \quad z_w = Z - h_0 - L_3\sin\phi$$
 
@@ -146,9 +146,10 @@ One USB serial link, `/dev/ttyMEGA`, 115200 baud. `serial_bridge_node` opens tha
 
 | ID | Direction | Name | Payload |
 | :--- | :--- | :--- | :--- |
-| `0x01` | Mega -> Pi | EncoderState | `uint32 seq`, `int32 ticks[6]` (all 0: no encoders), `uint8 estop` |
+| `0x01` | Mega -> Pi | EncoderState | `int32 ticks[6]` (all 0: no encoders), `uint32 seq`, `uint8 estop` |
 | `0x02` | Mega -> Pi | ArmFeedback | `float32 joints[4]`, `uint8 gripper`, `float32 current` |
 | `0x03` | Mega -> Pi | Battery voltage | `float32` V, about 5 Hz (published on `/battery_voltage`) |
+| `0x04` | Mega -> Pi | Flow sample (MTF-02P) | 12 bytes `<IhhBBBB`, at most 25 Hz (`/vo_speed` only with `enable_flow_vo:=true`) |
 | `0x10` | Pi -> Mega | CmdVel | `float32 linear_x`, `float32 angular_z` |
 | `0x11` | Pi -> Mega | ArmCmd | `float32 angles[4]`, `uint8 gripper` |
 | `0x12` | Pi -> Mega | SoftEstop | `uint8` 1 = latch, 0 = clear; sent on change and at 2 Hz |
@@ -166,8 +167,8 @@ igvc-rover-master/
 │   ├── igvc_msgs/          # Custom interfaces (EncoderState, ArmCommand, ObstacleList, QRDetection, ...)
 │   ├── igvc_bringup/       # rover_bringup / sensors / teleop launch files, params, web dashboard
 │   ├── igvc_description/   # URDF/Xacro of the chassis and the arm
-│   ├── igvc_localization/  # pose estimator (encoders/fused/flow), slip detector, QR reset, occupancy grid
-│   ├── igvc_perception/    # camera_node (signs, QR, payload, arm mask), lane estimator, LiDAR clustering, VO
+│   ├── igvc_localization/  # pose estimator (flow/fused), slip detector, LiDAR landmark fix, occupancy grid
+│   ├── igvc_perception/    # camera_node (signs, QR route codes, payload, arm mask), lane estimator, LiDAR clustering, VO
 │   ├── igvc_planning/      # rollout local planner, dynamic obstacles, task state machine, grasp plan
 │   ├── igvc_control/       # serial bridge (single Mega port), IK service
 │   ├── igvc_simulation/    # Gazebo Harmonic arena, simulated Mega bridge, sim flow sensor
@@ -191,12 +192,12 @@ The frozen contract with publishers and subscribers is [CLAUDE.md](CLAUDE.md) se
 
 | Topic | Type | Purpose |
 | :--- | :--- | :--- |
-| `/encoder_state` | `igvc_msgs/EncoderState` | Tick deltas (0 on the real rover), seq, E-stop state |
+| `/encoder_state` | `igvc_msgs/EncoderState` | Seq and E-stop state; the tick fields are always 0 (no wheel encoders) |
 | `/imu/data` | `sensor_msgs/Imu` | BNO085 orientation and rates, 100 Hz |
 | `/scan` | `sensor_msgs/LaserScan` | RPLiDAR, 10 Hz |
 | `/camera/image_raw` | `sensor_msgs/Image` | Camera frames |
 | `/pose`, `/odometry/filtered_own` | `PoseStamped`, `Odometry` | Fused pose, 50 Hz |
-| `/vo_speed` | `geometry_msgs/Vector3Stamped` | Ground speed from the flow sensor / sim flow / camera VO |
+| `/vo_speed` | `geometry_msgs/Vector3Stamped` | Ground speed from the flow sensor (`enable_flow_vo:=true`) / sim flow (default on in the sim) / camera VO |
 | `/battery_voltage` | `std_msgs/Float32` | Mega frame `0x03`, for the motor model |
 | `/cmd_vel` | `geometry_msgs/Twist` | Planner output |
 | `/cmd_vel_plant` | `geometry_msgs/Twist` | Opt-in simulated motor plant (`IGVC_SIM_PLANT_RELAY=1`) |
@@ -204,7 +205,7 @@ The frozen contract with publishers and subscribers is [CLAUDE.md](CLAUDE.md) se
 | `/target_waypoint`, `/target_heading` | `PoseStamped`, `Vector3` | Goal and final heading |
 | `/speed_limit` | `std_msgs/Float32` | Sign speed cap |
 | `/lane_offset`, `/lane_offset_v2` | `geometry_msgs/Vector3` | Lane cue (offset, heading error, confidence) |
-| `/qr_detection`, `/checkpoint_correction` | `igvc_msgs` | QR checkpoint reset |
+| `/qr_detection`, `/checkpoint_correction` | `igvc_msgs` | QR route code (route choice only); LiDAR landmark position fix |
 | `/slip_ratio` | `igvc_msgs/SlipRatio` | Traction metric |
 | `/arm_cmd`, `/arm_feedback` | `igvc_msgs` | Arm targets and measured joints / grip current |
 | `/payload_target`, `/planner_pause` | `PointStamped`, `Bool` | Payload position, vision grasp drives `/cmd_vel` |
@@ -219,7 +220,7 @@ The frozen contract with publishers and subscribers is [CLAUDE.md](CLAUDE.md) se
 ```bash
 source /opt/ros/jazzy/setup.bash
 cd igvc-rover-master          # repository root
-colcon build --symlink-install
+colcon build --symlink-install           # one package: --packages-up-to <pkg> (not --packages-select alone)
 source install/setup.bash
 ```
 
@@ -237,13 +238,13 @@ sudo bash tools/setup_udev_rules.sh
 
 ### 8.3 Real rover
 
-The code default `speed_source` is still `encoders`; the real rover has none. Start it with:
+The launch and node default `speed_source` is `flow` (the rover has no encoders; `encoders` raises an error). Start it with:
 
 ```bash
-ros2 launch igvc_bringup rover_bringup.launch.py speed_source:=fused use_camera_speed:=false
+ros2 launch igvc_bringup rover_bringup.launch.py
 ```
 
-Use `speed_source:=flow` once the flow sensor and its driver exist. Other arguments: `imu_source` (`serial` / `bno08x_driver` / `i2c`), `use_battery_voltage` (default `false` until the divider is measured).
+Arguments (all declared by `rover_bringup.launch.py`): `speed_source` (`flow` default, or `fused`), `arm_enabled` (default `false`), `imu_source` (`serial` default / `bno08x_driver` / `i2c`), `use_battery_voltage` (default `false` until the divider is measured), `use_camera_speed` (default `false`), `params_file`, `checkpoint_file` (unused). The flow sensor publishes `/vo_speed` only after `enable_flow_vo: true` is set for `serial_bridge_node` (default `false`); until then `flow` runs on the motor model + IMU. Nothing here has run on the real rover.
 
 ### 8.4 Simulator
 
@@ -251,7 +252,7 @@ Use `speed_source:=flow` once the flow sensor and its driver exist. Other argume
 ros2 launch igvc_simulation simulation.launch.py
 ```
 
-`IGVC_SIM_FLOW=1` adds the simulated flow sensor; `IGVC_SIM_PLANT_RELAY=1` adds the battery/slip motor plant.
+The simulated flow sensor is ON by default (`sim_flow:=false` or `IGVC_SIM_FLOW=0` turns it off). `IGVC_SIM_PLANT_RELAY=1` adds the battery/slip motor plant. `arm_enabled` defaults to `false` here too.
 
 ---
 
@@ -260,12 +261,13 @@ ros2 launch igvc_simulation simulation.launch.py
 ```bash
 python3 tools/validation/validate_workspace.py   # static rules; zero errors before every commit
 python3 -m pytest tests                          # unit tests (source the workspace first)
+# the summary must say `N passed` with N > 0; an empty run is not a pass (docs/COMMANDS.md section 3, also the check_test_results.py checker for colcon test)
 ```
 
 Gazebo suites are in [tools/validation/robust](tools/validation/robust/README.md): S0 conformance, S1 navigation, S2 camera, S2b sign actions, S2c decision zone, S3 moving obstacles, S4/S4b arm and vision grasp, S5 parking, S6 E-stop/watchdog, S7 boundary, S8 endurance, S9 full mission, S10 ramp sweep, S11 cone in lane, S12 grasp from driving, plus `loc_drift`, `vo_probe` and `odo_fused`. Run **one suite at a time** (they share Gazebo):
 
 ```bash
-flock /tmp/gz.lock python3 tools/validation/robust/s1_navigation.py
+flock /tmp/gz.lock python3 tools/validation/robust/s1_navigation.py   # any one lock file, used by every caller; poc_bench.py and s9_batch.py lock /tmp/claude-1000/gz.lock themselves
 ```
 
 The older `stage_*.py` and `verify_*_suite.py` scripts from the original report are archived in `archive/2026-12-06/tools/validation/`.

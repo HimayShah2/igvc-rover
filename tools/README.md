@@ -1,6 +1,6 @@
 # Gazebo Harmonic 3D GUI — Stage Launch Guide
 
-Use the single helper script [run_gazebo_gui.sh](file:///home/himayspc/igvc-rover-master/tools/run_gazebo_gui.sh) to open `igvc_arena.sdf` in the Gazebo Harmonic 3D GUI and position `igvc_rover` directly at any stage.
+Use the single helper script [run_gazebo_gui.sh](run_gazebo_gui.sh) to open `igvc_arena.sdf` in the Gazebo Harmonic 3D GUI and position `igvc_rover` directly at any stage.
 
 ## Prerequisites
 
@@ -38,7 +38,7 @@ All stage commands launch `igvc_simulation/simulation.launch.py gui:=true` and r
 | **Traffic — Red STOP Sign** | `./tools/run_gazebo_gui.sh stop` | `(22.7, 1.5, 0.15, 0.0)` | Textured octagonal `stop_sign` (`sign_stop.png`) |
 | **Traffic — 3-Lens Signal** | `./tools/run_gazebo_gui.sh signal` | `(25.2, 3.0, 0.15, 0.0)` | 3-lens `traffic_signal` mast (red/amber/green) |
 | **Stage 5 — Dynamic Obstacle** | `./tools/run_gazebo_gui.sh stage5` | `(14.5, 0.0, 0.15, 0.0)` | Oscillating `dynamic_obstacle` patrolling across path |
-| **Stage 6 — 4-DOF Arm Grasp** | `./tools/run_gazebo_gui.sh stage6` | `(34.55, 0.0, 0.15, 0.0)` | `payload_pedestal` & graspable `payload_object` canister |
+| **Stage 6 — Arm Grasp (sim 4-DOF; the PoC has no arm: `arm_enabled` defaults to false)** | `./tools/run_gazebo_gui.sh stage6` | `(34.55, 0.0, 0.15, 0.0)` | `payload_pedestal` & graspable `payload_object` canister |
 | **Stage 7 — Parking Bay** | `./tools/run_gazebo_gui.sh stage7` | `(39.5, -5.0, 0.15, 0.0)` | 4-pylon precision parking bay (`42.0, -5.0`) |
 | **Underpass & Turn Signs** | `./tools/run_gazebo_gui.sh underpass` | `(44.5, 0.0, 0.15, 0.0)` | Overhead `underpass` + left/right arrow signs |
 
@@ -46,7 +46,7 @@ All stage commands launch `igvc_simulation/simulation.launch.py gui:=true` and r
 
 ## Visual Cockpit, Inspect-Only & RViz Modes
 
-- **Gazebo 3D + RViz2 Visual Cockpit (APF arrows, trajectory trail, HUD):**
+- **Gazebo 3D + RViz2 Visual Cockpit (display-only force arrows, trajectory trail, HUD; the real planner is the rollout planner, not APF):**
   ```bash
   ./tools/run_gazebo_gui.sh stage1 --visual
   ```

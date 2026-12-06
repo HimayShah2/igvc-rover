@@ -189,7 +189,7 @@ python3 tools/validation/robust/poc_bench.py --judge DIR                # judge 
 
 Facts about the PoC bench:
 * Default output: `/tmp/claude-1000/poc_bench` (`--out DIR` changes it). The folder name has the owner's user id inside. The script creates the folders itself. Per map: `mN/judge.txt`, plus `summary.txt`. Verdict = all rows PASS.
-* It takes the lock `/tmp/claude-1000/gz.lock` itself. The main `README.md` shows `flock /tmp/gz.lock`: that is a different file (Known doc errors, README of this folder).
+* It takes the lock `/tmp/claude-1000/gz.lock` itself. The main `README.md` example uses `flock /tmp/gz.lock`, a different file. Callers only exclude each other when they use the SAME lock file: to share the lock with `poc_bench.py`, run other suites under `flock /tmp/claude-1000/gz.lock` (create the folder first on a PC with another user id).
 * Before a run it regenerates `src/igvc_simulation/worlds/poc_bench_N.sdf` and `src/igvc_bringup/config/poc_routes/poc_bench_N*.yaml`. That can show up in `git status`.
 * The GUI run takes screenshots with `gz service`. It needs `gz` on `PATH` (source the ROS setup files).
 * Environment variables for every test: `IGVC_SIM_GUI=1` (show the window), `IGVC_TEST_SPEED_SOURCE=flow`, `IGVC_TEST_DOMAIN`, `IGVC_GZ_PARTITION`, `IGVC_SIM_REALISTIC_NOISE=1` (`docs/COMMANDS.md` section 7).

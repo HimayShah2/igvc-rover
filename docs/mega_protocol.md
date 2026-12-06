@@ -26,13 +26,13 @@ $$\text{CHECKSUM} = \text{MSG\_ID} \oplus \text{LEN} \oplus \bigoplus_{i=0}^{\te
 ## 2. Packet Dictionary (Matches Firmware & `serial_bridge_node.py`)
 
 ### 2.1 `0x01`: EncoderState (Mega $\to$ RPi 5 @ 50 Hz)
-Emits continuous wheel encoder tick increments, sequence counter, and hardware E-stop state.
+Frame name kept from the ESP32 era. The rover has NO wheel encoders: the Mega sends the six tick fields as 0. Only `sequence` and `estop_active` carry information. (The frame stays so the bridge and `/encoder_state` keep their layout.)
 
 * **Payload Length**: 29 Bytes (`<6iIB`)
 * **Binary Layout**:
   ```c
   struct __attribute__((packed)) EncoderStatePacket {
-      int32_t  tick_delta[6]; // Wheel tick deltas: LF, LM, LR, RF, RM, RR
+      int32_t  tick_delta[6]; // Always 0 (no wheel encoders); the layout order is LF, LM, LR, RF, RM, RR
       uint32_t sequence;      // Incrementing packet counter
       uint8_t  estop_active;  // 1 = Hardware E-stop triggered, 0 = Normal
   };
@@ -52,7 +52,7 @@ Emits current angular positions of the 4 arm joints (radians), gripper state, an
   ```
 
 ### 2.3 `0x10`: CmdVel Motion Target (RPi 5 $\to$ Mega @ 10–20 Hz)
-Dispatches commanded forward linear and angular velocity to the PID motor controller.
+Dispatches commanded forward linear and angular velocity to the open-loop motor drive: the Mega maps speed to PWM duty (duty = speed / 0.628 m/s, no speed feedback, slew-limited).
 
 * **Payload Length**: 8 Bytes (`<2f`)
 * **Binary Layout**:
@@ -77,7 +77,7 @@ Dispatches target joint angles (radians) and gripper state to the manipulator se
 
 ### 2.5 `0x20`: IMUData (Mega $\to$ RPi 5 @ 100 Hz)
 Streams fused orientation quaternions, gyroscope rates, and linear accelerations from the BNO085 sensor hub.
-By default (`IMU_USE_GAME_ROTATION_VECTOR=1`), the firmware enables **Game Rotation Vector** (gyro + accelerometer only, no magnetometer) to avoid magnetic interference from the 6 drive motors and steel frame; heading drifts ~0.5 deg/min.
+The default in `firmware/mega_controller/include/config.h` is `IMU_USE_GAME_ROTATION_VECTOR=0`: the standard **Rotation Vector** (full fusion, uses the magnetometer). Set it to 1 (a `-D` flag in `platformio.ini` or edit `config.h`) for the **Game Rotation Vector** (gyro + accelerometer only, no magnetometer) if the 6 drive motors or the steel frame disturb the heading; then the heading drifts (about 0.5 deg/min is a datasheet-class figure, NOT measured on this rover). Neither mode has run on a wired board.
 
 * **Payload Length**: 40 Bytes (`<10f`)
 * **Binary Layout**:
@@ -112,10 +112,11 @@ One Arduino Mega 2560 provides motor PWM, arm servos, the BNO085 IMU and the bat
 | Mega -> Pi | `0x01` | EncoderState (no encoders: ticks 0; `seq` and the E-stop byte are the point) | 50 Hz | 29 | 33 |
 | Mega -> Pi | `0x02` | ArmFeedback | 10 Hz | 21 | 25 |
 | Mega -> Pi | `0x20` | IMUData (BNO085) | 100 Hz | 40 | 44 |
-| Mega -> Pi | `0x03` | BatteryVoltage (new) | 5 Hz | 4 | 8 |
-| Mega -> Pi | `0x04` | FlowSample (MTF-02P optical flow + ToF, new) | at most 25 Hz | 12 | 16 |
+| Mega -> Pi | `0x03` | BatteryVoltage | 5 Hz | 4 | 8 |
+| Mega -> Pi | `0x04` | FlowSample (MTF-02P optical flow + ToF) | at most 25 Hz | 12 | 16 |
 | Pi -> Mega | `0x10` | CmdVel | 10-20 Hz | 8 | 12 |
 | Pi -> Mega | `0x11` | ArmCommand | event | 17 | 21 |
+| Pi -> Mega | `0x12` | SoftEstop | on change, and 2 Hz once `/estop` was seen | 1 | 5 |
 
 ### 4.1 `0x03`: BatteryVoltage (Mega -> Pi @ 5 Hz)
 * **Payload Length**: 4 Bytes (`<f`): battery voltage in volts (IEEE-754 float32), measured by a resistor divider into one Mega analog pin (10-bit ADC, 5 V reference). The divider ratio and the pin are hardware constants, to be set when the board is wired. Published by the bridge on `/battery_voltage` (`std_msgs/Float32`); the encoder-less speed estimate uses it to scale the motor model.
@@ -125,6 +126,9 @@ One Arduino Mega 2560 provides motor PWM, arm servos, the BNO085 IMU and the bat
 * **Payload** (12 bytes, little-endian, `<IhhBBBB`): `distance_mm` u32 (0 = invalid, minimum valid 10), `flow_vel_x` i16, `flow_vel_y` i16 (cm/s at 1 m height), `flow_quality` u8, `flow_status` u8, `dis_status` u8, `strength` u8. `time_ms`, `precision` and the reserved bytes are not forwarded.
 * **Pi side**: `serial_bridge_node` with `enable_flow_vo:=true` (default false) publishes `/vo_speed` (`geometry_msgs/Vector3Stamped`, frame `base_link`): `x = sign_x * flow_vel * 0.01 * height`, `height = distance_mm / 1000 - flow_height_offset_m`, `z = flow_quality / 255`. `z = 0` (ignore) when the distance is below 10 mm, the height is not positive, or `flow_status` is not in `flow_good_status` (not set = accept all). Parameters `flow_swap_axes`, `flow_sign_x`, `flow_sign_y`, `flow_height_offset_m`, `flow_good_status`. Pure code: `src/igvc_control/igvc_control/micolink_flow.py`. Use it with `speed_source:=flow`, and do NOT run the sim flow sensor or `visual_odometry_node` at the same time (one `/vo_speed` publisher).
 * **UNVERIFIED (bench items)**: the sensor UART baud (`MICOLINK_BAUD` in `config.h`, 115200 is a guess), the sensor TX logic level and the level shifter into the 5 V Mega RX1, the byte order of the sensor payload (little-endian assumed), the meaning of `flow_status` and `flow_quality`, the axis directions and signs of the sensor against the rover frame (REP 103: x forward, y left), and the height offset (sensor to ground contact plane).
+
+### 4.1b `0x12`: SoftEstop (Pi -> Mega)
+* **Payload Length**: 1 Byte: `1` = latch the software E-stop, `0` = clear. `serial_bridge_node` sends it on every `/estop` change and again at 2 Hz once `/estop` has been seen. The Mega latches on a `1` or on an open hardware circuit (pin 30), and clears only on a `0` frame while the pin reads healthy. To clear it from a terminal publish `true`, then `false` (a true to false edge is needed). Not bench-tested.
 
 ### 4.2 Link budget
 Mega -> Pi: 50 x 33 + 10 x 25 + 100 x 44 + 5 x 8 = 6,340 B/s against 11,520 B/s available at 115200 8N1 (55 %); with the flow frame (25 x 16 = 400 B/s) 6,740 B/s (58 %). Pi -> Mega: about 20 x 12 + a few arm commands = about 300 B/s. The two directions do not compete (full duplex). If the IMU rate is raised, move the link to 230400 baud on both ends.

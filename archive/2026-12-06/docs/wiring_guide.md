@@ -1,3 +1,5 @@
+> **ARCHIVED (2026-12-06). Do not wire from this file.** It is the old ESP32 design (ESP32 GPIO pins, 6x RMCS-5030 with encoders, MG996R servos, 40 A fuse, 20 Ah). The current wiring is `docs/bringup/WIRING_HARNESS.md` and `firmware/mega_controller/include/config.h`.
+
 # Complete Electrical Wiring & Power Distribution Guide
 > **GUJCOST Robofest 6.0 IGVC Rover — Traction, Logic & Signal Harnessing**
 > Built for High Electrical Isolation, Noise Immunity, and Safe Outdoor Operation.

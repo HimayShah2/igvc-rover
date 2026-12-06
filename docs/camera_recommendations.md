@@ -34,7 +34,7 @@
 - **FPS**: 30fps
 - **FoV**: 60°
 - **Why**: Cheapest reliable option, USB plug-and-play, well-supported by `v4l2_camera`
-- **Caveat**: Lower resolution, USB bandwidth shared with LiDAR and ESP32s
+- **Caveat**: Lower resolution, USB bandwidth shared with the LiDAR and the Mega
 
 ### Option 4: Logitech C920/C922 (USB)
 - **Price**: ₹5,000 – ₹7,000
@@ -56,7 +56,7 @@
 | **Score** | **9/10** | **7/10** | **6/10** | **7/10** |
 
 ## Recommendation
-**Buy the RPi Camera Module 3 (Wide)** — the 102° FoV is critical for seeing decision zone signs without having to rotate, and CSI-2 frees up USB bandwidth for LiDAR + ESP32s. The autofocus handles both QR codes at close range and signs at 2-3m distance.
+**Buy the RPi Camera Module 3 (Wide)** — the 102° FoV is critical for seeing decision zone signs without having to rotate, and CSI-2 frees up USB bandwidth for the LiDAR and the Mega. The autofocus handles both QR codes at close range and signs at 2-3m distance.
 
 If budget is very tight, the **Logitech C270** at ₹1,000 is a functional fallback.
 
@@ -83,3 +83,5 @@ sudo apt install ros-jazzy-v4l2-camera
 # Launch
 ros2 run v4l2_camera v4l2_camera_node --ros-args -p video_device:="/dev/video0"
 ```
+
+> **Status 2026-12-06.** This is a 2026-11 recommendation. The camera actually in the 2026-12-01 quotation is a FINGERS 722 USB webcam (720p, field of view NOT published; see `docs/INVENTORY_FINAL.md`). The RPi Camera Module 3 Wide is not bought. A USB webcam needs a driver (`v4l2_camera` or `usb_cam`): the repo only has the CSI launch (`camera_ros`, `enable_camera_driver`). Measure the real field of view before changing `camera_hfov` in `robot_geometry.yaml`.

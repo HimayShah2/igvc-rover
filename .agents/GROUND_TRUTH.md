@@ -1,245 +1,230 @@
 # IGVC Rover — Ground Truth Reference
 
-> **PURPOSE**: This file is the SINGLE SOURCE OF TRUTH for the entire project.
-> Every AI agent, every coding session, every code review MUST reference this
-> file before writing or modifying code. Any deviation from this document is a
-> BUG unless explicitly approved and this file is updated first.
+> **PURPOSE**: This file is a short ground-truth summary for AI agents and humans.
+> Read it before you write or change code.
+>
+> **PRIORITY**: `CLAUDE.md` (and its byte-identical twin `AGENTS.md`) in the repo root is the master ground truth.
+> If this file and `CLAUDE.md` disagree, **`CLAUDE.md` wins**. Then fix this file.
+> Decision history: `docs/DECISIONS.md`. Byte layout of the serial link: `docs/mega_protocol.md`.
+> Unknown fact? Write **ASSUMED** or **not verified**. Do not invent hardware, pins, datasheet values or APIs.
+>
+> **STATUS (2026-12-06)**: Nothing here was run on the real rover yet. The firmware compiles and its byte protocol is tested on the host against the Python bridge. It is NOT bench-verified on a wired board.
 
 ---
 
 ## 1. Hardware Manifest (EXACT — Do Not Guess)
 
-| Component | Exact Model | Qty | Interface | Notes |
-|-----------|-------------|-----|-----------|-------|
-| Main Compute | Raspberry Pi 5 16GB | 1 | — | Ubuntu 24.04 (Noble), aarch64 |
-| Motor Controller MCU | ESP32-WROOM-32 | 2+ | USB-Serial to RPi | Replaces STM32G474RE from original report |
-| IMU | BNO085 breakout | 1 | I2C (via dedicated ESP32) | 9-DOF, onboard quaternion fusion |
-| LiDAR | RPLiDAR C1/M1/R2 | 1 | USB direct to RPi | 2D scan, 360° |
-| Camera | TBD (to procure) | 1 | USB or CSI | See camera_recommendations.md |
-| Drive Motors | RMCS-5030 | 6 | Controlled via ESP32 GPIO/PWM | 12V, 60RPM, 39,524 CPR encoder |
-| Motor Drivers | BTS7960 dual H-bridge | 3 | Controlled via ESP32 GPIO | 43A peak/channel |
-| Arm Servos | MG996R-class | 5 | Controlled via ESP32 PWM | 4-DOF arm + 1 gripper |
-| Battery | 3S LiPo 11.1V | 1 | — | 5000-6000mAh provisional |
+| Component | Real part | Qty | Interface | Notes |
+|-----------|-----------|-----|-----------|-------|
+| Main compute | Raspberry Pi 5 16 GB (aarch64) | 1 | — | Ubuntu 24.04 (Noble), ROS 2 Jazzy. **No CUDA, no NVIDIA GPU.** (The original report said Jetson Orin Nano: we do NOT have one.) |
+| Low-level MCU | **One Arduino Mega 2560** (ATmega2560) | 1 | One USB-Serial link, `/dev/ttyMEGA`, 115200 8N1 | Replaced the two ESP32 boards (decision 2026-11-27). 8 KB SRAM, 5 V logic. |
+| IMU | BNO085 9-DOF breakout | 1 | I2C on the Mega (SDA 20, SCL 21), address `0x4A` (ALT `0x4B`) | UNVERIFIED: breakout 5 V tolerance on I2C. Onboard fusion gives the quaternion. |
+| LiDAR | RPLiDAR C1/M1/R2 | 1 | USB direct to the Pi | 2D scan. udev aliases `/dev/rplidar` and `/dev/ttyRPLIDAR`. Mounted with a partial 160 deg field of view. |
+| Camera | USB webcam FINGERS 722 (720p) is in the 2026-12-01 quotation; field of view NOT published | 1 | USB | RPi Camera Module 3 Wide (CSI) is only a recommendation, not bought. See `docs/camera_recommendations.md`. |
+| Drive motors | **Rhino IG32, 12 V planetary geared DC, NO encoder** | 6 | Open loop through 2 PWM pairs | Source: `docs/INVENTORY_FINAL.md`. 60 RPM no-load, 7.5 A max load, stall current not stated. (The RMCS-5030 with a 39,524 CPR encoder in older documents is NOT fitted.) |
+| Motor drivers | BTS7960 43 A modules | 4 | Mega PWM: left R/L = pins 5/2, right R/L = pins 6/7 | All motors of a side get the same duty. Split of the 4 modules over the sides is ASSUMED. See `docs/bringup/WIRING_HARNESS.md`. |
+| Arm servos | **RKI-1248** (6-8.4 V, 1.52 N·m at 6 V) | 5 | Mega pins 22-26, Servo library | Real arm is **3-DOF (waist, shoulder, elbow) + 1-DOF gripper**, no wrist (`ARM_HAS_WRIST 0`). The simulator model is still 4-DOF. Separate 6-7.4 V buck rail. **The PoC runs without the arm** (`arm_enabled` default `false`). |
+| Speed sensor | MicoAir MTF-02P optical flow + ToF | 1 | Mega USART1 (pin 19) through a level shifter, MicoLink | In the 2026-12-01 quotation. Baud, level shifter, axis signs UNVERIFIED. Nothing ran on a real sensor. |
+| Battery | 4S LiFePO4 12.8 V, 12 Ah (`docs/BOM_FINAL.md`; older docs say 3S LiPo or 20 Ah) | 1 | Divider (ratio 4.0, placeholder) into Mega A1 | Re-check with real prices. |
+| Side ToF sensors | planned on all 4 sides | 0 | — | NOT bought, NOT wired, no topic. A new topic needs the owner's OK. |
 
 ### Critical Hardware Facts (Anti-Hallucination)
-- **NO CUDA/GPU** on RPi 5. YOLOv8-nano MUST run on CPU or use Hailo-8L accelerator
-- **NO Jetson**. The original report references Jetson Orin Nano — we do NOT have one
-- **ESP32 replaces STM32**. ESP32-WROOM has different timer/peripheral architecture
-- **ESP32 has only 2 hardware timer groups (4 timers total)**. Cannot do 6 independent hardware quadrature channels natively — must use interrupt-based or multiplexed approach
-- **BNO085 is I2C**, address 0x4A (default) or 0x4B (ALT)
-- **RPLiDAR uses UART-over-USB** (shows as /dev/ttyUSBx)
-- **ESP32 connects as /dev/ttyUSBx or /dev/ttyACMx**
+- **NO CUDA/GPU** on the Pi 5. YOLOv8-nano runs on CPU (ONNX Runtime / PyTorch CPU / NCNN) or on the optional Hailo-8L.
+- **NO Jetson. NO ESP32 on the rover any more.** The ESP32 firmware is retired and archived in `archive/esp32/`.
+- **NO wheel encoders.** The Mega sends the six tick fields of frame `0x01` as 0. Speed comes from the MTF-02P flow sensor fused with the IMU (`speed_source:=flow`, the default), with a motor model at low weight. `speed_source:=encoders` is NOT supported (the node raises an error).
+- **IMU is the only heading source.** Wheels are not used for heading (skid-steer scrub).
+- **The Mega is not Linux.** Bare-metal AVR: no dynamic allocation, no large buffers, no ROS client library on it.
+- **BNO085 is I2C**, address `0x4A` (default) or `0x4B` (ALT).
+- **RPLiDAR is UART-over-USB** (shows as `/dev/ttyUSBx`; the udev rule gives the aliases).
+- **The Mega connects as `/dev/ttyMEGA`** (udev alias in `tools/99-igvc-rover.rules`).
 
 ## 2. Software Stack (EXACT Versions)
 
-| Software | Version | Why This Version |
-|----------|---------|-----------------|
-| OS | Ubuntu 24.04 LTS (Noble Numbat) | Running on RPi 5 |
-| ROS 2 | **Jazzy Jalisco** | Only LTS distro for Ubuntu 24.04 |
-| Python | 3.12 (system default on Noble) | Ships with Ubuntu 24.04 |
-| OpenCV | 4.x (via pip or apt) | Perception pipeline |
-| PlatformIO | Latest | ESP32 firmware build |
-| ESP-IDF | 5.x (via PlatformIO) | ESP32 framework |
-| Arduino Core | ESP32 Arduino 3.x | Alternative ESP32 framework |
+| Software | Version | Why |
+|----------|---------|-----|
+| OS | Ubuntu 24.04 LTS (Noble Numbat) | Matches the Pi 5 image |
+| ROS 2 | **Jazzy Jalisco** | Distro for Ubuntu 24.04 |
+| Simulator | Gazebo Harmonic (`ros_gz`) | Pairs with Jazzy |
+| Python | 3.12 (system default on Noble), no `distutils` | Ships with Ubuntu 24.04 |
+| OpenCV | 4.x (pip or apt) | Perception |
+| PlatformIO | latest | Mega firmware build (`firmware/mega_controller`, board `megaatmega2560`, Arduino framework) |
 
 ### ROS 2 Jazzy Facts (Anti-Hallucination)
 - Package prefix: `ros-jazzy-*` (NOT humble, NOT iron, NOT rolling)
 - Source setup: `source /opt/ros/jazzy/setup.bash`
-- Build tool: `colcon build`
-- Python packages use `ament_python` build type
-- C++ packages use `ament_cmake` build type
+- Build tool: `colcon build --symlink-install`
+- Python packages use `ament_python`; interface and C++ packages use `ament_cmake`
 - Message generation uses `rosidl_default_generators`
-- **setup.py format**: must use `from setuptools import setup` NOT `from catkin_pkg`
-- **package.xml format version**: 3 (ament)
-- **Launch files**: Python-based (`.launch.py`), NOT XML launch
+- `setup.py` uses `from setuptools import setup` (never `catkin_pkg`, never `distutils`)
+- `package.xml` format version 3
+- Launch files are Python (`.launch.py`), never XML
+- `rclpy` is Python only; `rclcpp` is C++ only
 
-## 3. ROS 2 Topic Contract (EXACT Names and Types)
+## 3. ROS 2 Topic Contract
 
-These topic names and message types are FROZEN. Do not rename without updating this file.
+The full frozen table (publishers, subscribers, rates, purpose) is **CLAUDE.md section 3**. Do not rename or add a topic without updating that table first (new topics need the owner's OK). This list is a summary only.
 
-| Topic | Message Type | Publisher Node | Subscriber Node(s) | Rate |
-|-------|-------------|---------------|-------------------|------|
-| `/encoder_state` | `igvc_msgs/msg/EncoderState` | `serial_bridge_node` | `pose_estimator_node` | 50 Hz |
-| `/imu/data` | `sensor_msgs/msg/Imu` | `serial_bridge_node` (IMU bridge) | `pose_estimator_node`, `slip_detector_node` | 100 Hz |
-| `/scan` | `sensor_msgs/msg/LaserScan` | `rplidar_node` (vendor) | `lidar_obstacle_node` | 10 Hz |
-| `/camera/image_raw` | `sensor_msgs/msg/Image` | `usb_cam` / `v4l2_camera` (vendor) | `camera_node` | 15-30 Hz |
-| `/pose` | `geometry_msgs/msg/PoseStamped` | `pose_estimator_node` | `local_planner_node`, `task_state_machine_node` | 50 Hz |
-| `/cmd_vel` | `geometry_msgs/msg/Twist` | `local_planner_node` | `serial_bridge_node` | 10-20 Hz |
-| `/obstacle_list` | `igvc_msgs/msg/ObstacleList` | `lidar_obstacle_node` | `local_planner_node`, `dynamic_obstacle_node` | 10 Hz |
-| `/dynamic_obstacles` | `igvc_msgs/msg/ObstacleList` | `dynamic_obstacle_node` | `task_state_machine_node` | 10 Hz |
-| `/target_waypoint` | `geometry_msgs/msg/PoseStamped` | `task_state_machine_node` | `local_planner_node` | Event |
-| `/arm_cmd` | `igvc_msgs/msg/ArmCommand` | `task_state_machine_node` | `serial_bridge_node` | Event |
-| `/arm_feedback` | `igvc_msgs/msg/ArmFeedback` | `serial_bridge_node` | `task_state_machine_node` | 10 Hz |
-| `/qr_detection` | `igvc_msgs/msg/QRDetection` | `camera_node` | `checkpoint_correction_node` | Event |
-| `/slip_ratio` | `igvc_msgs/msg/SlipRatio` | `slip_detector_node` | `task_state_machine_node` | 10 Hz |
-| `/checkpoint_correction` | `igvc_msgs/msg/CheckpointCorrection` | `checkpoint_correction_node` | `pose_estimator_node` | Event |
+| Topic | Message Type | Publisher | Notes |
+|-------|-------------|-----------|-------|
+| `/encoder_state` | `igvc_msgs/msg/EncoderState` | `serial_bridge_node` (rover) / `simulated_mega_bridge` (sim) | Only `seq` and `estop` carry data (ticks always 0). `pose_estimator_node` does NOT subscribe; `dashboard_node` does. |
+| `/imu/data` | `sensor_msgs/msg/Imu` | `serial_bridge_node` | 100 Hz; the heading source |
+| `/scan` | `sensor_msgs/msg/LaserScan` | `rplidar_node` | 10 Hz |
+| `/camera/image_raw` | `sensor_msgs/msg/Image` | `camera_driver_node` (`camera_ros`) / Gazebo bridge | 15-30 Hz |
+| `/pose` | `geometry_msgs/msg/PoseStamped` | `pose_estimator_node` | 50 Hz, odom frame |
+| `/odometry/filtered_own` | `nav_msgs/msg/Odometry` | `pose_estimator_node` | 50 Hz |
+| `/cmd_vel` | `geometry_msgs/msg/Twist` | `local_planner_node` | 10-20 Hz, to `serial_bridge_node` |
+| `/obstacle_list` | `igvc_msgs/msg/ObstacleList` | `lidar_obstacle_node` | 10 Hz |
+| `/dynamic_obstacles` | `igvc_msgs/msg/ObstacleList` | `dynamic_obstacle_node` | 10 Hz |
+| `/target_waypoint` | `geometry_msgs/msg/PoseStamped` | `task_state_machine_node` | Event |
+| `/target_heading`, `/speed_limit`, `/planner_pause` | `Vector3`, `Float32`, `Bool` | `task_state_machine_node` | Event |
+| `/arm_cmd` / `/arm_feedback` | `igvc_msgs/msg/ArmCommand` / `ArmFeedback` | `task_state_machine` / `serial_bridge_node` | Not used while `arm_enabled` is `false` |
+| `/payload_target` | `geometry_msgs/msg/PointStamped` | `camera_node` | Arm pick only |
+| `/qr_detection` | `igvc_msgs/msg/QRDetection` | `camera_node` | Route choice only (LEFT / RIGHT / STRAIGHT). **QR codes do NOT correct the pose** (removed 2026-12-03). |
+| `/checkpoint_correction` | `igvc_msgs/msg/CheckpointCorrection` | `checkpoint_correction_node` | x, y fix from a **LiDAR landmark match**; heading is never touched. The landmark map is the ASSUMED simulator layout. |
+| `/slip_ratio` | `igvc_msgs/msg/SlipRatio` | `slip_detector_node` | Motor model vs `/vo_speed` (no encoders) |
+| `/vo_speed` | `geometry_msgs/msg/Vector3Stamped` | `sim_flow_sensor_node` (sim) / `serial_bridge_node` with `enable_flow_vo:=true` (rover, default false) / `visual_odometry_node` | Ground speed; `z` = quality |
+| `/battery_voltage` | `std_msgs/msg/Float32` | `serial_bridge_node` (Mega frame `0x03`) / `simulated_mega_bridge` | 5 Hz |
+| `/lane_offset`, `/lane_offset_v2`, `/lane_tape_points` | `Vector3`, `Vector3`, `PointCloud2` | `lane_estimator_node` / `camera_node` | Camera lane cue = soft guidance; LiDAR keeps the veto |
+| `/estop` | `std_msgs/msg/Bool` | safety / test harness | `True` = latched brake |
 
-## 4. Custom Message Definitions (EXACT — Copy-Paste Safe)
+## 4. Custom Message Definitions (as in `src/igvc_msgs/msg/`)
+
+If a file in `src/igvc_msgs/msg/` differs from this list, the `.msg` file wins.
 
 ### EncoderState.msg
 ```
-int32[6] ticks          # Tick deltas for 6 motors since last message
-uint32 seq              # Sequence number for stale-data detection
-bool estop              # E-stop state: true = stopped
+int32[6] ticks          # Always 0 on the real rover (no wheel encoders). Order: FL, ML, RL, FR, MR, RR
+uint32 seq              # Sequence counter from the Mega
+bool estop              # Hardware E-stop: true = triggered / motors disarmed
 ```
 
 ### Obstacle.msg
 ```
-float32 x               # X position in base_link frame (meters)
-float32 y               # Y position in base_link frame (meters)
-float32 radius          # Approximate obstacle radius (meters)
+float32 x               # meters, base_link or odom frame
+float32 y
+float32 radius          # approximate radius (m)
 ```
 
 ### ObstacleList.msg
 ```
 std_msgs/Header header
-igvc_msgs/Obstacle[] obstacles
+Obstacle[] obstacles
 ```
 
 ### ArmCommand.msg
 ```
-float32[4] joint_angles   # Target angles for 4 joints (radians)
-bool gripper_close        # true = close gripper, false = open
+float32[4] joint_angles   # radians [base_yaw, shoulder_pitch, elbow_pitch, wrist_pitch] (the real arm has no wrist)
+bool gripper_close        # true = close, false = open
 ```
 
 ### ArmFeedback.msg
 ```
-float32[4] joint_positions  # Current joint angles (radians)
+float32[4] joint_positions  # radians, same order
 bool gripper_state          # true = closed
-float32 grip_current        # Gripper servo current draw (amps)
+float32 grip_current        # amps
 ```
 
 ### QRDetection.msg
 ```
 std_msgs/Header header
-string tag_id              # Raw QR/AprilTag content string
-float32 x                  # Detected tag position in camera frame (meters)
-float32 y                  # Detected tag position in camera frame (meters)
-uint8 checkpoint_id        # Mapped checkpoint ID (0-3), 255 = unknown
+string tag_id              # decoded QR text
+float32 x
+float32 y
+uint8 checkpoint_id
 ```
 
 ### CheckpointCorrection.msg
 ```
-float32 x                 # Corrected world-frame X position
-float32 y                 # Corrected world-frame Y position
-uint8 checkpoint_id       # Which checkpoint triggered this correction
+float32 x
+float32 y
+uint8 checkpoint_id        # 200 = LiDAR landmark fix
 ```
 
 ### SlipRatio.msg
 ```
-float32 ratio             # |v_encoder - v_imu| / (v_encoder + epsilon)
-bool traction_loss        # true if ratio exceeds threshold
+float32 ratio              # 0.0 = pure rolling, 1.0 = total slip
+bool traction_loss         # true above the threshold
 ```
 
-## 5. ESP32-RPi Serial Protocol (EXACT Byte Format)
+## 5. Mega-RPi Serial Protocol
+
+Frame: `[0xAA] [MSG_ID] [LEN] [PAYLOAD (LEN bytes)] [CHECKSUM]`. `CHECKSUM` = XOR of `MSG_ID`, `LEN` and every payload byte. All multi-byte values are little-endian. One USB-Serial port, `/dev/ttyMEGA`, 115200 8N1. Byte-accurate source: `docs/mega_protocol.md` and CLAUDE.md section 5.
+
+| MSG_ID | Direction | Content | LEN | Rate |
+|---|---|---|---|---|
+| `0x01` | Mega to Pi | EncoderState `<6iIB` (ticks always 0; `seq`, estop) | 29 | 50 Hz |
+| `0x02` | Mega to Pi | ArmFeedback `<4fBf` | 21 | 10 Hz |
+| `0x03` | Mega to Pi | Battery voltage `<f` (V) | 4 | 5 Hz |
+| `0x04` | Mega to Pi | MTF-02P flow + ToF sample (`<IhhBBBB`) | 12 | at most 25 Hz |
+| `0x10` | Pi to Mega | CmdVel `<2f` (v m/s, omega rad/s) | 8 | 10-20 Hz |
+| `0x11` | Pi to Mega | ArmCommand `<4fB` | 17 | Event |
+| `0x12` | Pi to Mega | SoftEstop (1 = latch, 0 = clear) | 1 | On change and 2 Hz |
+| `0x20` | Mega to Pi | IMUData `<10f` (quaternion w,x,y,z; gyro; accel). NOT sent while the BNO085 is silent for more than 100 ms | 40 | 100 Hz |
+
+The Mega applies a 500 ms watchdog on `0x10`: no valid frame in 500 ms sets all motor PWM to 0. The hardware E-stop is a normally-closed switch on pin 30 to GND; an open circuit latches it.
+
+## 6. Mega Pin Assignments (PROPOSED — NOT wired, NOT bench-verified)
+
+Source: `firmware/mega_controller/include/config.h`. Confirm against the real wiring (`docs/bringup/WIRING_HARNESS.md`) before you trust any pin.
 
 ```
-Frame: [0xAA] [MSG_ID] [LEN] [PAYLOAD (LEN bytes)] [CHECKSUM]
-
-START_BYTE:  0xAA (170 decimal)
-CHECKSUM:    XOR of all bytes from MSG_ID through last PAYLOAD byte
-
-MSG_ID values:
-  0x01 = Encoder State (MCU → RPi), 50 Hz
-         Payload: 6×int32 ticks (24 bytes) + uint32 seq (4 bytes) + uint8 estop (1 byte) = 29 bytes
-  
-  0x02 = Arm Feedback (MCU → RPi), 10 Hz
-         Payload: 4×float32 positions (16 bytes) + uint8 gripper (1 byte) + float32 current (4 bytes) = 21 bytes
-  
-  0x10 = Motion Command (RPi → MCU), 10-20 Hz
-         Payload: float32 v (4 bytes) + float32 omega (4 bytes) = 8 bytes
-  
-  0x11 = Arm Command (RPi → MCU), Event-triggered
-         Payload: 4×float32 angles (16 bytes) + uint8 gripper_cmd (1 byte) = 17 bytes
-
-  0x20 = IMU Data (IMU-ESP32 → RPi), 100 Hz
-         Payload: 4×float32 quaternion (16 bytes) + 3×float32 gyro (12 bytes) + 3×float32 accel (12 bytes) = 40 bytes
-
-All multi-byte values: LITTLE-ENDIAN (ESP32 native)
+Left drive   PWM R / L : pin 5 / pin 2   (Timer3, 20 kHz target)
+Right drive  PWM R / L : pin 6 / pin 7   (Timer4, 20 kHz target)
+Arm servos             : waist 22, shoulder 23, elbow 24, (wrist 25 only if ARM_HAS_WRIST 1), gripper 26
+Grip current ADC       : A0
+Battery divider ADC    : A1  (ratio 4.0, placeholder)
+Hardware E-stop        : pin 30 (normally closed to GND)
+BNO085 I2C             : SDA 20, SCL 21 (100 kHz, address 0x4A / 0x4B)
+MTF-02P                : Serial1, RX1 = pin 19 (level shifter needed, baud UNVERIFIED)
 ```
+Rules: Mega pins are 5 V logic and drive signal inputs only. The Servo library uses Timer5, so keep motor PWM off pins 44-46. Pins 4 and 13 (Timer0) are kept for `millis`.
+Retired ESP32 pin map (GPIO25/26/..., input-only GPIO34-39): see `archive/esp32/`. It does NOT apply.
 
-## 6. ESP32 Pin Assignments (Reference — Adjust to Your Wiring)
+## 7. Physical Constants
 
-### Motor Controller ESP32
-```
-Motor 1 (Front-Left):   PWM_A=GPIO25, PWM_B=GPIO26, ENC_A=GPIO34, ENC_B=GPIO35
-Motor 2 (Mid-Left):     PWM_A=GPIO27, PWM_B=GPIO14, ENC_A=GPIO36, ENC_B=GPIO39
-Motor 3 (Rear-Left):    PWM_A=GPIO12, PWM_B=GPIO13, ENC_A=GPIO32, ENC_B=GPIO33
-Motor 4 (Front-Right):  PWM_A=GPIO15, PWM_B=GPIO2,  ENC_A=GPIO4,  ENC_B=GPIO16
-Motor 5 (Mid-Right):    PWM_A=GPIO17, PWM_B=GPIO5,  ENC_A=GPIO18, ENC_B=GPIO19
-Motor 6 (Rear-Right):   PWM_A=GPIO21, PWM_B=GPIO22, ENC_A=GPIO23, ENC_B=GPIO0
-
-NOTE: GPIO34-39 are INPUT-ONLY on ESP32-WROOM. Good for encoders, cannot be used for PWM.
-NOTE: GPIO0, GPIO2 have boot-mode implications. Use with caution.
-NOTE: 6 motors × 2 encoder pins = 12 interrupt-capable GPIOs needed.
-      ESP32 supports interrupts on all GPIOs except input-only pins.
-      With 6 motors we may need TWO ESP32s for motor control, or use
-      I2C encoder counters (LS7366R) to offload counting.
-```
-
-### IMU Bridge ESP32
-```
-BNO085 SDA:  GPIO21
-BNO085 SCL:  GPIO22
-BNO085 RST:  GPIO23 (optional)
-BNO085 INT:  GPIO19 (optional, for interrupt-driven reads)
-I2C Address: 0x4A (SA0=low) or 0x4B (SA0=high)
-```
-
-## 7. Physical Constants (EXACT — From RMCS-5030 Datasheet)
+Single source: `src/igvc_description/config/robot_geometry.yaml`. Do not copy these numbers into code; read them with `igvc_description.geometry.geo()`. `tests/test_geometry_consistency.py` fails if files disagree.
 
 ```yaml
-wheel_radius: 0.05          # meters — MUST MEASURE YOUR ACTUAL WHEELS
-wheel_separation: 0.35      # meters — MUST MEASURE center-to-center of left-right wheels
-encoder_cpr: 39524          # Counts Per Revolution (output shaft, quadrature)
-max_motor_rpm: 60           # At 12V no-load
-gear_ratio: 1.0             # Already post-gearbox at output shaft
-max_linear_velocity: 0.314  # m/s = 2π × 0.05 × 60/60
-max_angular_velocity: 1.80  # rad/s = 2 × max_v / wheel_sep (approximate)
+wheel_radius: 0.10          # m (200 mm wheels; the report said 0.075)
+track_width: 0.653          # m, left-to-right wheel centre distance
+wheelbase: 0.754            # m
+footprint: 0.954 x 0.733    # m, planner footprint
+max_wheel_speed: 0.628      # m/s = 2*pi*0.10*60/60 (12 V, no load); open-loop duty = speed / 0.628
+planner_limits: v <= 0.6 m/s, |omega| <= 1.4 rad/s   # rollout planner, CLAUDE.md section 4.C
 ```
+Measure the real wheels and track on the real rover and change the YAML only. Hardware facts must come from the real part, not from CAD or a report.
+Retired: `encoder_cpr 39524` and the RMCS-5030 numbers (no encoder is fitted).
 
-## 8. Competition Task Flow (State Machine States)
+## 8. Competition Task Flow (State Machine)
 
-```
-INIT → NAVIGATE → [OBSTACLE_AVOIDANCE] → TERRAIN → DECISION_ZONE → GRASP → PARK → RETURN → DONE
-
-States:
-  INIT:               Calibrate IMU, verify sensors, wait for start signal
-  NAVIGATE:           Follow waypoint sequence, rollout-planner obstacle avoidance (APF retired 2026-11-26)
-  OBSTACLE_AVOIDANCE: Enhanced avoidance when obstacle_list is non-empty
-  TERRAIN:            Reduced speed, slip-detection active, careful traversal
-  DECISION_ZONE:      Read QR/sign, pick route branch
-  GRASP:              Trigger arm IK, approach object, close gripper
-  PARK:               Precision approach to final position (tight tolerance)
-  RETURN:             Navigate back to checkpoint 0 (world origin)
-  DONE:               Stop all actuators, signal completion
-
-  EMERGENCY_STOP:     Can be entered from ANY state via E-stop signal
-  DYNAMIC_OBSTACLE:   Substatus within any moving state: STOP → WAIT → RESUME
-```
-
-## 9. TF Tree (EXACT Frame Names)
+`task_state_machine_node` runs the mission. The enum `CompetitionState` in that node is the source; read it for changes.
 
 ```
-map
- └── odom
-      └── base_link
-           ├── lidar_link        (static, known mount offset)
-           ├── imu_link          (static, known mount offset)
-           ├── camera_link       (static, known mount offset)
-           ├── wheel_fl_link     (rotating)
-           ├── wheel_ml_link     (rotating)
-           ├── wheel_rl_link     (rotating)
-           ├── wheel_fr_link     (rotating)
-           ├── wheel_mr_link     (rotating)
-           ├── wheel_rr_link     (rotating)
-           └── arm_base_link     (static)
-                └── arm_joint1   (revolute - waist)
-                     └── arm_joint2   (revolute - shoulder)
-                          └── arm_joint3   (revolute - elbow)
-                               └── arm_joint4   (revolute - wrist)
-                                    └── gripper_link
+INIT → NAVIGATE → (DYNAMIC_STOP, TERRAIN_CROSSING, DECISION_ZONE, PAYLOAD_GRASP) → PARKING → RETURN_HOME → COMPLETED
+  EMERGENCY_STOP (99) can be entered from any state.
 ```
+- NAVIGATE: follow the waypoints; the **rollout planner** (`local_planner_node`) avoids obstacles. APF is retired (2026-11-26).
+- Traffic rules: stop sign = stop, hold 3 s, then drive on; RED/AMBER = hold until a confirmed GREEN.
+- DECISION_ZONE: a QR code selects the route (LEFT / RIGHT / STRAIGHT) through `igvc_planning/qr_route.py`.
+- Crossing movers: wait-and-dash (`igvc_planning/crossing_wait.py`, simulator only, being fixed).
+- PAYLOAD_GRASP: one-shot pick and place, off while `arm_enabled` is `false` (the PoC default).
+
+## 9. TF Tree (frames, REP 103 / REP 105)
+
+Axes (REP 103): +X forward, +Y left, +Z up, +yaw counter-clockwise. Frame IDs have no leading slash. `cmd_vel.linear.x > 0` must move the rover forward.
+
+```
+odom                       (pose_estimator_node publishes odom -> base_link)
+ └── base_link             (at ground level under the chassis centre)
+      ├── lidar_link       (static; lidar_x 0.425 m ahead, z 0.15)
+      ├── imu_link         (static)
+      ├── camera_link      (static; ASSUMED mount, camera_pitch 0.08 rad nose-down)
+      ├── wheel, rocker, bogie and diff_bar links (URDF, simulator model)
+      └── arm_base_link    (static, on the deck)
+           └── arm_link_1 .. arm_link_3 (arm_joint_1..3: waist, shoulder, elbow)
+                └── gripper_link (arm_joint_4: a wrist joint in the sim URDF, held fixed; the real arm has no wrist)
+```
+`base_footprint` is the URDF root, joined to `base_link`. No `map -> odom` publisher was found in `pose_estimator_node`: the pose lives in the odom frame (ASSUMED; check before you rely on a `map` frame). Link names come from `src/igvc_description/urdf/rover.urdf.xacro`; the URDF wins over this sketch. Verify any frame claim with a measurement (`ros2 run tf2_ros tf2_echo`, `view_frames`), not by reading code.
 
 ## 10. File Naming Conventions
 
@@ -249,11 +234,11 @@ Python nodes:       <purpose>_node.py
 Launch files:       <purpose>.launch.py
 Config files:       <purpose>.yaml
 Message files:      CamelCase.msg
-ESP32 source:       snake_case.cpp / snake_case.h
-Documentation:      snake_case.md
+Mega source:        firmware/mega_controller/src/*.cpp, include/*.h
+Documentation:      snake_case.md (existing docs keep their names)
 ```
 
 ---
 
-**LAST UPDATED**: 2026-11-19
+**LAST UPDATED**: 2026-12-06 (synced with CLAUDE.md at master 1abe14c)
 **MAINTAINER**: Himay Shah (24BEC129)

@@ -58,4 +58,4 @@ Drive motors: 6 x 7.5 A max load = 45 A. That is above the battery 3C rating (36
 - Webcam FOV: measure it (a ruler at a known distance), then set `camera_hfov`, `camera_width_px`, `camera_height_px`,
   `camera_focal_px` in robot_geometry.yaml. A narrower FOV changes the lane, sign and payload tuning and the arm-in-view mask.
 - On a full LiFePO4 pack (14.6 V) 100 % duty runs the motors 22 % above their 12 V rating; a firmware duty cap of 12 / V_batt is a follow-up.
-- CLAUDE.md still lists RMCS-5030 with encoders, 3x BTS7960 and MG996R.
+- (Fixed 2026-12-06: CLAUDE.md and AGENTS.md now list Rhino IG32 without encoders, 4 BTS7960 modules and RKI-1248.)

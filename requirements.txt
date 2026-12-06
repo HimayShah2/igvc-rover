@@ -1,3 +1,11 @@
+# NOTE (2026-12-06): do NOT run `pip install -r requirements.txt` on Ubuntu 24.04. Python 3.12 there is "externally managed"
+# (PEP 668) and pip refuses the install. The Python dependencies come from apt (names from docs/bringup/SETUP_DEV_PC.md and
+# docs/bringup/SETUP_RASPBERRY_PI.md):
+#   sudo apt install -y python3-numpy python3-opencv python3-yaml python3-serial python3-pyzbar libzbar0 python3-matplotlib python3-pytest
+#   (numpy -> python3-numpy, opencv -> python3-opencv, pyyaml -> python3-yaml, pyserial -> python3-serial, pyzbar -> python3-pyzbar + libzbar0)
+# This file is only a list of what the code imports. The packages below were NOT changed. transforms3d, ultralytics, scipy and rich
+# are listed here but no file in the repo imports them (BRINGUP_GUIDE Appendix D): do not install them for the rover.
+#
 # Python dependencies for IGVC Rover on Raspberry Pi 5 (ROS 2 Jazzy, Ubuntu 24.04)
 # System-installed ROS 2 packages are preferred, but these packages supply
 # specialized computer vision, math, communication, and kinematics utilities.
