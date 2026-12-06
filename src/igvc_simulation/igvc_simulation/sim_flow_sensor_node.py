@@ -9,8 +9,8 @@ no ros_gz bridge is added). Body-frame velocity comes from successive true poses
     world frame), else quality_nominal; quality also falls a little with speed (motion blur);
   - quality 0 for an implausible jump (teleport of the test harness: implied speed above max_speed_mps).
 Publishes geometry_msgs/Vector3Stamped on /vo_speed at rate_hz: x forward, y lateral (+ left), z quality [0, 1] (0 = ignore).
-Consumers: pose_estimator_node (speed_source 'flow', or 'fused' / StallGuard). Started by simulation.launch.py only with
-IGVC_SIM_FLOW=1 or sim_flow:=true. The real sensor needs a UART driver (MTF-02P datasheet; not in the repo).
+Consumers: pose_estimator_node (speed_source 'flow', or 'fused' / StallGuard). Started by simulation.launch.py BY DEFAULT
+(sim_flow:=true and IGVC_SIM_FLOW unset or not 0); sim_flow:=false or IGVC_SIM_FLOW=0 turns it off. On the real rover the MTF-02P is read by the Mega and forwarded as frame 0x04; serial_bridge_node publishes it on /vo_speed only when enable_flow_vo is true (default false; bench items UNVERIFIED).
 """
 import math
 import random

@@ -5,7 +5,8 @@ Publishes:
 - /rover_path (nav_msgs/msg/Path): Continuous historical driving trajectory.
 - /visual_markers (visualization_msgs/msg/MarkerArray):
   * 3D Obstacle safety envelopes & inflation radii.
-  * Real-time APF Force Field Vectors (Attractive = Green, Repulsive = Red, Resultant = Cyan).
+  * Illustrative force arrows (Attractive = Green, Repulsive = Red) computed here from /obstacle_list and /target_waypoint. They are NOT planner
+    output: the active planner is the rollout planner, APF is retired.
   * 3D Floating Status Text HUD above the rover (speed, heading, slip ratio, target waypoint).
   * Fixed 3D Checkpoint Pillars with Target Banners.
 """
@@ -229,7 +230,7 @@ class VisualTelemetryNode(Node):
                     rep_arrow.color = ColorRGBA(r=1.0, g=0.2, b=0.2, a=0.9)
                     markers.markers.append(rep_arrow)
 
-        # --- D. APF Attractive Force Arrow (Pointing from Rover to Waypoint) ---
+        # --- D. Illustrative attractive arrow (not planner output) (Pointing from Rover to Waypoint) ---
         if self.latest_target:
             tx = self.latest_target.pose.position.x
             ty = self.latest_target.pose.position.y

@@ -58,7 +58,7 @@ robot_geometry:
   camera_hfov: 1.2290       # rad, HORIZONTAL FOV (Gazebo camera sensor), ASSUMED 78 deg diagonal; set it and the focal together
   camera_focal_px: 453.4      # focal length in px (= camera_width_px/2 / tan(camera_hfov/2)); ASSUMED, calibrate on the real camera
 
-  # ---------------------------------------------------------------- arm (4-DOF: waist yaw, shoulder, elbow, wrist pitch)
+  # ---------------------------------------------------------------- arm (the sim URDF is 4-DOF: waist yaw, shoulder, elbow, wrist pitch; the REAL arm is 3-DOF, see arm_dof below)
   arm_base_x: 0.275         # arm_base_link ahead of base_link (was: chassis_length/2 - 0.10)
   arm_base_z: 0.35          # arm_base_link height = deck top (was: chassis_height + wheel_radius)
   arm_waist_z: 0.04         # waist joint above arm_base_link

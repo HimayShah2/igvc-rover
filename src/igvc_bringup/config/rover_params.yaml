@@ -3,12 +3,12 @@
     # ----------------------------------------------------
     # Chassis & Drive Geometry (Rocker-Bogie 6-Wheel Drive)
     # ----------------------------------------------------
-    wheel_radius: 0.100              # meters (200 mm diameter)
-    wheel_separation: 0.653          # track width (left-to-right centerline in meters)
-    wheel_base: 0.720                # wheelbase (front-to-rear axle distance in meters)
+    wheel_radius: 0.100              # meters (200 mm diameter). Read by pose_estimator_node, slip_detector_node, simulated_mega_bridge (they fall back to robot_geometry.yaml)
+    wheel_separation: 0.653          # UNUSED: no node reads this; real value lives in robot_geometry.yaml (track_width 0.653). Track width, left-to-right centerline in meters
+    wheel_base: 0.720                # UNUSED: no node reads this; real value lives in robot_geometry.yaml (wheelbase 0.754). Stale value 0.720 (front-to-rear axle distance in meters)
 
     # ----------------------------------------------------
-    # Kinematic Limits
+    # Kinematic Limits (UNUSED: no node reads the four keys below; the speed limits live in local_planner_node: max_v, max_w)
     # ----------------------------------------------------
     max_linear_speed: 1.5            # m/s
     max_angular_speed: 1.2           # rad/s
@@ -18,12 +18,13 @@
     # ----------------------------------------------------
     # Serial Bridge & IMU Hardware Interfaces
     # ----------------------------------------------------
+    # Only port and baud_rate are read (serial_bridge_node; rover_bringup.launch.py overrides port with find_mega_port()). serial_timeout_ms and the bno085_* keys are UNUSED: no node reads them.
     port: "/dev/ttyMEGA"               # the one Arduino Mega link (serial_bridge_node); every frame travels on it
     baud_rate: 115200
     serial_timeout_ms: 20
-    bno085_i2c_bus: "/dev/i2c-1"      # RPi 5 Hardware I2C bus 1 (Pin 3 SDA, Pin 5 SCL)
-    bno085_i2c_address: "0x4A"       # BNO085 standard address (ALT: 0x4B)
-    bno085_rate: 100                 # Hz (100 Hz - 400 Hz)
+    bno085_i2c_bus: "/dev/i2c-1"      # UNUSED (the real rover's BNO085 sits on the Mega; bno08x_driver takes i2c.bus from sensors.launch.py). Planned wiring: RPi 5 Hardware I2C bus 1 (Pin 3 SDA, Pin 5 SCL)
+    bno085_i2c_address: "0x4A"       # UNUSED (sensors.launch.py sets i2c.address for bno08x_driver). BNO085 standard address (ALT: 0x4B)
+    bno085_rate: 100                 # UNUSED: no node reads it
 
     # ----------------------------------------------------
     # RPLiDAR 2D Laser Scanner Configuration (Slamtec sllidar_ros2)
@@ -36,6 +37,7 @@
     angle_compensate: true
     scan_mode: "Standard"
     scan_frequency: 10.0
+    # UNUSED: lidar_serial_port, lidar_baud_rate, lidar_frame_id (the driver reads serial_port, serial_baudrate, frame_id; sensors.launch.py also sets those inline)
     lidar_serial_port: "/dev/ttyRPLIDAR"
     lidar_baud_rate: 460800
     lidar_frame_id: "lidar_link"
@@ -49,6 +51,7 @@
 
     # ----------------------------------------------------
     # Camera Perception & Tag Detection
+    # UNUSED: no node reads the camera_*, tag_family and yolo_* keys below (camera_ros gets width/height inline in sensors.launch.py; camera_node has no such parameters)
     # ----------------------------------------------------
     camera_device_id: "/dev/video0"
     camera_frame_id: "camera_link"
@@ -60,7 +63,8 @@
     yolo_confidence_threshold: 0.50
 
     # ----------------------------------------------------
-    # Local Planner: Artificial Potential Field (APF)
+    # UNUSED: the apf_k_* ... apf_perturbation_amplitude keys below. APF is retired; local_planner_node is a rollout planner and reads none of them.
+    # (Its own apf_enabled/apf_w/apf_range_m/apf_front_gain/apf_rear_gain are a repulsion term of the rollout score and are not set here.)
     # ----------------------------------------------------
     apf_k_attractive: 1.2            # Attractive gain toward goal
     apf_k_repulsive: 2.5             # Repulsive gain from obstacles
@@ -71,7 +75,7 @@
     apf_perturbation_amplitude: 0.8  # rad/s random perturbation
 
     # ----------------------------------------------------
-    # Manipulator Arm Kinematics (4-DOF + Gripper)
+    # Manipulator Arm Kinematics (UNUSED: no node reads these arm_* / gripper_* keys; the sim arm is 4-DOF, the real arm is planned as 3-DOF + gripper)
     # ----------------------------------------------------
     arm_link_lengths: [0.120, 0.150, 0.140, 0.080]  # Base-to-shoulder, upper-arm, forearm, wrist-to-grasp-centre (guide 8.1)
     arm_joint_limits_min: [-1.57, -0.78, -2.09, -1.57] # rad (matches URDF)
