@@ -151,7 +151,7 @@ class LaneEstimatorNode(Node):
         self.declare_parameter('assumed_width', 0.0)     # m; 0 = learn from frames that show both boundaries
         self.declare_parameter('hold_s', 1.0)
         self.declare_parameter('use_scan', True)       # ignore image regions the LiDAR says are occupied by obstacles
-        self.declare_parameter('lidar_x', 0.425)
+        self.declare_parameter('lidar_x', geo('lidar_x', 0.425))
         self.est = None
         self.obstacles = []
         self.scan_t = -1e9

@@ -1,0 +1,16 @@
+# Example IGVC tuner profile (a ROS 2 parameter file). The GUI saves and loads this format.
+# Real profiles in this folder are git-ignored; only this example is tracked.
+pose_estimator_node:
+  ros__parameters:
+    motor_gain: 0.92
+    motor_tau: 0.30
+    motor_turn_k: 0.05
+    flow_scale_init: 1.015
+local_planner_node:
+  ros__parameters:
+    max_v: 0.5
+    safety_margin: 0.08
+# Checklist progress of the guided tuning tab (ros2 ignores this section: no node has this name).
+igvc_tuner:
+  ros__parameters:
+    steps_done: ['0', '1', '2']

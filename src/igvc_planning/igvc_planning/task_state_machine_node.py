@@ -253,6 +253,7 @@ class TaskStateMachineNode(Node):
         self.declare_parameter('head_on_timeout_s', 8.0)
         self.declare_parameter('pass_through_lateral_m', 0.8)   # pass-through acceptance of a corner waypoint: max distance from the leg line
         self.declare_parameter('pass_through_radius_m', 1.2)    # ... and max distance to the waypoint
+        self.declare_parameter('lidar_x', geo('lidar_x', 0.425))   # m, lidar_link ahead of base_link (robot_geometry.yaml)
         self.declare_parameter('qr_route_radius_m', 8.0)   # a route QR is used only within this distance of the Decision Zone Entry
         self.decision_zone_no = 1                # 1-based number of the decision zone ahead (QR 'zone' field); the course has one or two
 
@@ -420,7 +421,7 @@ class TaskStateMachineNode(Node):
         if self.state != CompetitionState.PAYLOAD_GRASP or self.current_pose is None:
             return
         circles = lidar_to_world(self._rover_xyyaw(), [(float(o.x), float(o.y), float(o.radius)) for o in msg.obstacles],
-                                 geo('lidar_x', 0.425), float(self.get_parameter('pedestal_radius_m').value))
+                                 float(self.get_parameter('lidar_x').value), float(self.get_parameter('pedestal_radius_m').value))
         self.obs_mem.add(self.get_clock().now().nanoseconds * 1e-9, circles)
 
     def dyn_cb(self, msg: ObstacleList):

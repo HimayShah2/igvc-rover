@@ -60,3 +60,7 @@ tools/validation/results/*.json
 
 # generated test textures (s2c / s9_envs)
 src/igvc_simulation/textures/_tmp_*.png
+
+# IGVC tuner profiles (keep only the example)
+tools/tuning/profiles/*
+!tools/tuning/profiles/example_profile.yaml

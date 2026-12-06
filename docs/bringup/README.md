@@ -16,6 +16,7 @@ GUJCOST Robofest 6.0 rover: Raspberry Pi 5 + one Arduino Mega 2560, Ubuntu 24.04
 | Start and stop the simulator or the rover on a normal day | [STARTUP_SHUTDOWN.md](STARTUP_SHUTDOWN.md) | every day |
 | See why a part works as it does (power, PWM, E-stop, protocol, math) | [BRINGUP_GUIDE.md](BRINGUP_GUIDE.md) sections 2 to 8 | |
 | Find a symptom and its fix | [BRINGUP_GUIDE.md](BRINGUP_GUIDE.md) section 11 | |
+| Tune parameters, set geometry and sensor mounts, follow the tuning guide in a window | [TUNING_GUI.md](TUNING_GUI.md) | every tuning session |
 | List what is still unconfirmed | [BRINGUP_GUIDE.md](BRINGUP_GUIDE.md) appendices C, D, E | |
 
 Suggested order for a new teammate: SETUP_DEV_PC, then WIRING_HARNESS and SETUP_FIRMWARE, then SETUP_RASPBERRY_PI, then BRINGUP_GUIDE section 10, then STARTUP_SHUTDOWN part B.

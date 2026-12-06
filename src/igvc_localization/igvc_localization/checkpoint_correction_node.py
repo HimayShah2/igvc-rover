@@ -79,8 +79,11 @@ class CheckpointCorrectionNode(Node):
                           pole_min_inliers=int(gp('scan_match_pole_min_inliers')),
                           pole_min_eig=float(gp('scan_match_pole_min_eig')))
         self.sm_min_step, self.sm_max_tilt = float(gp('scan_match_min_step_m')), math.radians(float(gp('scan_match_max_tilt_deg')))
-        self.lidar_x = geo('lidar_x', 0.425)
-        self.lidar_h = geo('wheel_radius', 0.10) + 0.05    # scan plane height above the floor (as local_planner_node)
+        # Geometry as parameters (default = robot_geometry.yaml, same numbers as before); read once at start
+        self.declare_parameter('lidar_x', geo('lidar_x', 0.425))
+        self.declare_parameter('lidar_z', geo('lidar_z', geo('wheel_radius', 0.10) + 0.05))
+        self.lidar_x = float(self.get_parameter('lidar_x').value)
+        self.lidar_h = float(self.get_parameter('lidar_z').value)    # scan plane height above the floor
         self.gz = 0.0
         self.pose_hist = deque(maxlen=100)       # (t, x, y, yaw) from /pose, 2 s at 50 Hz
         self.tilt = 0.0
