@@ -29,7 +29,7 @@ Achieved speed / commanded speed at nominal voltage. From the straight-run test 
 Drive and inertia lag of the motor model. From the step test (guide 3c). Default `0.25` s. Restart needed.
 
 1. **What it does.** Lag between a speed command and the speed the rover reaches (drive and inertia). Too small: the model reacts faster than the rover. Too large: it reacts late.
-2. **How to find it.** motor_calibration.py --confirm step --speed 0.2: tau = time to reach 63 percent of the final yaw rate (TG 3c).
+2. **How to find it.** motor_calibration.py --confirm step --w 0.8: tau = time to reach 63 percent of the final yaw rate (TG 3c).
 3. **How to set it.** Restart needed. pose_estimator_node reads this value once, at start. Set it, then restart pose_estimator_node (a live Set is stored but not used). Editor range 0 to 2 s (not a hard node limit). Change by steps of 0.01 s. Order: With motor_gain. Then copy it to slip_detector_node.
 
 #### `motor_turn_k`

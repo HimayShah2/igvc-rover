@@ -64,3 +64,6 @@ src/igvc_simulation/textures/_tmp_*.png
 # IGVC tuner profiles (keep only the example)
 tools/tuning/profiles/*
 !tools/tuning/profiles/example_profile.yaml
+
+# tuner script logs
+tools/tuning/logs/

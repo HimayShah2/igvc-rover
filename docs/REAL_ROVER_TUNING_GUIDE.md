@@ -100,7 +100,7 @@ The model is in `pose_estimator_node` (`speed_fusion.py`, `flow_imu_fusion.py`):
 python3 tools/calibration/motor_calibration.py --confirm straight --speeds 0.1 0.2 0.3 --duration 4
 ```
 ```bash
-python3 tools/calibration/motor_calibration.py --confirm step --speed 0.2
+python3 tools/calibration/motor_calibration.py --confirm step --w 0.8
 ```
 ```bash
 python3 tools/calibration/motor_calibration.py --confirm spin --w 0.8 --duration 4

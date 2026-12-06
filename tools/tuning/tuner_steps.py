@@ -11,9 +11,9 @@ from tuner_profiles import REPO_ROOT
 IMU_GRAVITY = '.agents/skills/ros2-troubleshooting/scripts/check_imu_gravity.py'
 
 
-def cmd(label, command, moves=False, needs=None):
+def cmd(label, command, moves=False, needs=None, calib=None, sub=None):
     """needs: a repo-relative file that must exist for the button to work (None = a ros2 command)."""
-    return {'label': label, 'command': command, 'moves': moves, 'needs': needs}
+    return {'label': label, 'command': command, 'moves': moves, 'needs': needs, 'calib': calib, 'sub': sub}
 
 
 STEPS = [
@@ -46,11 +46,11 @@ STEPS = [
      'params': [('pose_estimator_node', 'motor_gain'), ('pose_estimator_node', 'motor_tau'), ('pose_estimator_node', 'motor_turn_k'),
                 ('pose_estimator_node', 'nominal_voltage'), ('slip_detector_node', 'motor_gain'), ('slip_detector_node', 'motor_tau')],
      'commands': [cmd('Straight test', 'python3 tools/calibration/motor_calibration.py --confirm straight --speeds 0.1 0.2 0.3 --duration 4',
-                      moves=True, needs='tools/calibration/motor_calibration.py'),
-                  cmd('Step test', 'python3 tools/calibration/motor_calibration.py --confirm step --speed 0.2',
-                      moves=True, needs='tools/calibration/motor_calibration.py'),
+                      moves=True, needs='tools/calibration/motor_calibration.py', calib='motor', sub='straight'),
+                  cmd('Step test', 'python3 tools/calibration/motor_calibration.py --confirm step --w 0.8',
+                      moves=True, needs='tools/calibration/motor_calibration.py', calib='motor', sub='step'),
                   cmd('Spin test', 'python3 tools/calibration/motor_calibration.py --confirm spin --w 0.8 --duration 4',
-                      moves=True, needs='tools/calibration/motor_calibration.py')]},
+                      moves=True, needs='tools/calibration/motor_calibration.py', calib='motor', sub='spin')]},
     {'id': '3d', 'title': 'Acceleration and stopping distance', 'guide': '3d',
      'todo': 'Measure the stopping distance from 0.6 m/s (E-stop and zero /cmd_vel). If it is longer than the planner thinks, lower max_decel. '
              'MOTOR_SLEW_PER_S is firmware.',
@@ -60,7 +60,7 @@ STEPS = [
              'Set flow_accel_has_gravity to what the firmware sends.',
      'params': [('pose_estimator_node', 'flow_accel_has_gravity'), ('pose_estimator_node', 'yaw_tare_at_start'),
                 ('pose_estimator_node', 'yaw_tare_samples'), ('serial_bridge_node', 'enable_imu_serial')],
-     'commands': [cmd('Gravity check on /imu/data', 'python3 ' + IMU_GRAVITY + ' --topic /imu/data', needs=IMU_GRAVITY),
+     'commands': [cmd('Gravity check on /imu/data', 'python3 ' + IMU_GRAVITY + ' --topic /imu/data', needs=IMU_GRAVITY, calib='imu'),
                   cmd('Echo /imu/data once', 'ros2 topic echo /imu/data --once')]},
     {'id': '5', 'title': 'Optical flow sensor (MTF-02P)', 'guide': '5',
      'todo': 'Check /vo_speed: push forward then x is positive, push left then y is positive, z above 0.3. Run flow_calib.py 3 times on the real floor and '
@@ -71,7 +71,7 @@ STEPS = [
      'commands': [cmd('Rate of /vo_speed', 'ros2 topic hz /vo_speed'),
                   cmd('Echo /vo_speed once', 'ros2 topic echo /vo_speed --once'),
                   cmd('Flow scale calibration (6 m run)', 'python3 tools/validation/robust/flow_calib.py real --distance 6.0',
-                      moves=True, needs='tools/validation/robust/flow_calib.py')]},
+                      moves=True, needs='tools/validation/robust/flow_calib.py', calib='flow')]},
     {'id': '6', 'title': 'Skid-steer side slip (icr_x)', 'guide': '6',
      'todo': 'Drive a taped circle of 2 m radius at 0.3 m/s. Tune icr_x (0 to 0.15) until the circle closes. Do this after steps 3 to 5.',
      'params': [('pose_estimator_node', 'icr_x')], 'commands': []},

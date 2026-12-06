@@ -368,7 +368,7 @@ _h(PE, 'motor_gain', 'Share of the commanded speed that the rover really reaches
    'tools/calibration/motor_calibration.py --confirm straight: gain = speed measured with the tape / commanded speed. Three runs, use the median (TG 3c).',
    'After the battery divider (TG 2) and the motor direction check (TG 3a). Then copy the value to slip_detector_node.')
 _h(PE, 'motor_tau', 'Lag between a speed command and the speed the rover reaches (drive and inertia). Too small: the model reacts faster than the rover. Too large: it reacts late.',
-   'motor_calibration.py --confirm step --speed 0.2: tau = time to reach 63 percent of the final yaw rate (TG 3c).', 'With motor_gain. Then copy it to slip_detector_node.')
+   'motor_calibration.py --confirm step --w 0.8: tau = time to reach 63 percent of the final yaw rate (TG 3c).', 'With motor_gain. Then copy it to slip_detector_node.')
 _h(PE, 'motor_turn_k', 'Forward speed lost in a turn: v_model = v / (1 + k x |w|). Too low: the model is too fast in turns. Too high: too slow.',
    'Drive an arc at a known v and w and measure the speed (TG 3c). From the formula: k = (v_cmd / v_measured - 1) / |w|. motor_calibration.py --confirm spin gives the spin behaviour.', 'After motor_gain.')
 _h(PE, 'nominal_voltage', 'Battery voltage at which motor_gain was measured. The model scales the speed by V_batt / nominal_voltage.',

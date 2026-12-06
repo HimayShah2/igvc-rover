@@ -6,7 +6,7 @@ The rover MOVES: it only does so with --confirm. Ctrl-C or any exit publishes a 
 
   python3 tools/calibration/motor_calibration.py --help
   python3 tools/calibration/motor_calibration.py --confirm straight --speeds 0.1 0.2 0.3 --duration 4
-  python3 tools/calibration/motor_calibration.py --confirm step --speed 0.2
+  python3 tools/calibration/motor_calibration.py --confirm step --w 0.8
   python3 tools/calibration/motor_calibration.py --confirm spin --w 0.8 --duration 4
 
 Tests (each prints a table):

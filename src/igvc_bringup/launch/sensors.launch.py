@@ -5,6 +5,7 @@ from launch.actions import DeclareLaunchArgument
 from launch.conditions import IfCondition, LaunchConfigurationEquals
 from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 
 def generate_launch_description():
     pkg_share = get_package_share_directory('igvc_bringup')
@@ -43,6 +44,15 @@ def generate_launch_description():
         'enable_camera_driver',
         default_value='false',
         description='Start camera_ros (libcamera) CSI-2 driver for RPi Camera Module 3 (off by default in sim)'
+    )
+
+    compress_camera_arg = DeclareLaunchArgument(
+        'compress_camera', default_value='true',
+        description='Start the image_transport republisher that makes /camera/image_annotated/compressed (JPEG) from /camera/image_annotated. '
+                    'Raw 640x360 BGR is about 7 MB/s: too heavy for Wi-Fi, so the tuning GUI on a laptop prefers the compressed topic (added 2026-12-06, user OK)'
+    )
+    jpeg_quality_arg = DeclareLaunchArgument(
+        'camera_jpeg_quality', default_value='80', description='JPEG quality 1..100 of /camera/image_annotated/compressed (lower = smaller, blurrier)'
     )
 
     # BNO08x Modern C++ SH-2 I2C Driver Node (active when imu_source == 'bno08x_driver')
@@ -128,6 +138,18 @@ def generate_launch_description():
         respawn_delay=2.0
     )
 
+    # 2c. JPEG copy of the annotated camera image for the laptop GUI over Wi-Fi (apt: ros-jazzy-image-transport-plugins)
+    camera_compress = Node(
+        package='image_transport',
+        executable='republish',
+        name='camera_annotated_compress',
+        output='screen',
+        parameters=[{'in_transport': 'raw', 'out_transport': 'compressed', 
+                     'out.compressed.jpeg_quality': ParameterValue(LaunchConfiguration('camera_jpeg_quality'), **{'value_type': int})}],
+        remappings=[('in', '/camera/image_annotated'), ('out/compressed', '/camera/image_annotated/compressed')],
+        condition=IfCondition(LaunchConfiguration('compress_camera')),
+    )
+
     # 3. LiDAR Obstacle Clustering Node
     lidar_obstacle_node = Node(
         package='igvc_perception',
@@ -153,11 +175,14 @@ def generate_launch_description():
         imu_source_arg,
         enable_lidar_arg,
         enable_camera_driver_arg,
+        compress_camera_arg,
+        jpeg_quality_arg,
         sllidar_node,
         bno08x_driver_node,
         bno085_i2c_node,
         camera_ros_node,
         camera_node,
+        camera_compress,
         lidar_obstacle_node,
         dynamic_obstacle_node
     ])

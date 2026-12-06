@@ -19,6 +19,9 @@ import sys
 import threading
 import time
 
+import numpy as np
+import signal
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
@@ -26,11 +29,16 @@ import tuner_catalog as C       # noqa: E402
 import tuner_profiles as P      # noqa: E402
 import tuner_steps as S         # noqa: E402
 import tuner_geometry as G      # noqa: E402
+import tuner_views as V         # noqa: E402
+import tuner_view_widgets as W  # noqa: E402
+import tuner_run as RUN         # noqa: E402
+import tuner_run_qt as RQ       # noqa: E402
 from tuner_catalog import monitor_state   # noqa: E402,F401
 
 from PyQt5 import QtCore, QtGui, QtWidgets   # noqa: E402
 
 REPO_ROOT = P.REPO_ROOT
+STOP = {'flag': False}          # set by SIGINT / SIGTERM: every loop of the test modes ends
 GREEN, AMBER, RED, GREY = '#2e7d32', '#ef8f00', '#c62828', '#757575'
 
 
@@ -129,13 +137,47 @@ class Backend:
 
     # ---- monitor
     def add_monitor(self, topic, msg_cls):
+        if topic in self.monitors and self.monitors[topic].msg_cls is msg_cls:
+            self.monitors[topic].active = True
+            return self.monitors[topic]
         mon = Monitor(self, topic, msg_cls)
         self.monitors[topic] = mon
         return mon
 
+    def topic_types(self):
+        """{topic: [type strings]} of the whole graph."""
+        return dict(self.node.get_topic_names_and_types())
+
+    def topic_counts(self, topic):
+        return self.node.count_publishers(topic), self.node.count_subscribers(topic)
+
+    def measure_topics(self, items, secs=3.0):
+        """items: [(topic, msg_cls)]. Raw subscriptions (no deserialisation) for `secs` seconds: {topic: (hz, bytes_per_s)}."""
+        stats = {}
+        subs = []
+        qos = self.QoSProfile(depth=10, reliability=self.Rel.BEST_EFFORT, durability=self.Dur.VOLATILE)
+        for topic, cls in items:
+            st = {'n': 0, 'b': 0}
+            stats[topic] = st
+
+            def cb(data, st=st):
+                st['n'] += 1
+                st['b'] += len(data)
+            try:
+                subs.append(self.node.create_subscription(cls, topic, cb, qos, raw=True))
+            except Exception:      # noqa: BLE001
+                pass
+        t0 = time.monotonic()
+        time.sleep(secs)
+        dt = max(time.monotonic() - t0, 1e-3)
+        for s_ in subs:
+            self.node.destroy_subscription(s_)
+        return {t: (st['n'] / dt, st['b'] / dt) for t, st in stats.items()}
+
     def shutdown(self):
         try:
             self.executor.shutdown(timeout_sec=1.0)
+            self.thread.join(timeout=2.0)
             self.node.destroy_node()
             self.rclpy.shutdown()
         except Exception:      # noqa: BLE001
@@ -177,15 +219,31 @@ class Monitor:
         self.qos_key = None
         self.qos_text = ''
         self.pubs = 0
+        self.hooks = []          # callables f(msg), run in an executor thread
+        self.active = True
 
     def _cb(self, msg):
         t = time.monotonic()
         self.last, self.last_t = msg, t
         self.times.append(t)
         self.count += 1
+        for f in self.hooks:
+            try:
+                f(msg)
+            except Exception:      # noqa: BLE001
+                pass
+
+    def close(self):
+        self.active = False
+        if self.sub is not None:
+            self.b.node.destroy_subscription(self.sub)
+            self.sub = None
+            self.qos_key = None
 
     def refresh_qos(self):
         b = self.b
+        if not self.active:
+            return
         infos = b.node.get_publishers_info_by_topic(self.topic)
         self.pubs = len(infos)
         latched = bool(infos) and all(i.qos_profile.durability == b.Dur.TRANSIENT_LOCAL and i.qos_profile.reliability == b.Rel.RELIABLE
@@ -519,7 +577,11 @@ class NodeBox(QtWidgets.QGroupBox):
         b3 = QtWidgets.QPushButton('Fill all with defaults')
         b3.setToolTip('Fills the editors with the YAML / code defaults. Nothing is sent until you press Set or Apply all changed.')
         b3.clicked.connect(lambda: [r.fill_default() for r in self.rows])
-        for b in (b1, b2, b3):
+        b4 = QtWidgets.QPushButton('Restart node')
+        b4.setToolTip('Stops and starts this node again with the values of this tab. Only for a node that the GUI started (Start && stop tab); '
+                      'a node of a launch file is restarted with its launch.')
+        b4.clicked.connect(lambda: win.restart_node(node))
+        for b in (b1, b2, b3, b4):
             head.addWidget(b)
         v.addLayout(head)
         grid = QtWidgets.QGridLayout()
@@ -544,12 +606,190 @@ class NodeBox(QtWidgets.QGroupBox):
                 r.apply()
 
 
+
+# =============================================================================================== data hub of the view tabs
+class Hub:
+    """Subscribes (through Monitor objects, QoS follows the publishers) to the existing topics of CLAUDE.md section 3 that the view tabs show,
+    and keeps the history. Handlers run in executor threads; the GUI thread only reads."""
+    SUBS = [
+        ('/scan', 'sensor_msgs/msg/LaserScan'), ('/obstacle_list', 'igvc_msgs/msg/ObstacleList'), ('/dynamic_obstacles', 'igvc_msgs/msg/ObstacleList'),
+        ('/map', 'nav_msgs/msg/OccupancyGrid'), ('/lane_tape_points', 'sensor_msgs/msg/PointCloud2'), ('/pose', 'geometry_msgs/msg/PoseStamped'),
+        ('/odometry/filtered_own', 'nav_msgs/msg/Odometry'), ('/imu/data', 'sensor_msgs/msg/Imu'), ('/vo_speed', 'geometry_msgs/msg/Vector3Stamped'),
+        ('/cmd_vel', 'geometry_msgs/msg/Twist'), ('/target_waypoint', 'geometry_msgs/msg/PoseStamped'), ('/homing_path', 'nav_msgs/msg/Path'),
+        ('/checkpoint_correction', 'igvc_msgs/msg/CheckpointCorrection'), ('/slip_ratio', 'igvc_msgs/msg/SlipRatio'),
+        ('/lane_offset_v2', 'geometry_msgs/msg/Vector3'), ('/battery_voltage', 'std_msgs/msg/Float32'), ('/payload_target', 'geometry_msgs/msg/PointStamped'),
+    ]
+    # preferred first: the JPEG copy (about 15 times smaller than the raw image, for Wi-Fi), then the annotated raw image, then the plain raw image
+    CAMERA = [('/camera/image_annotated/compressed', 'sensor_msgs/msg/CompressedImage'), ('/camera/image_annotated', 'sensor_msgs/msg/Image'),
+              ('/camera/image_raw', 'sensor_msgs/msg/Image')]
+
+    def __init__(self, backend):
+        import importlib
+        self.b = backend
+        try:
+            g = G.read_values()
+        except Exception:      # noqa: BLE001
+            g = {}
+        d = {'footprint_length': 0.954, 'footprint_width': 0.733, 'lidar_x': 0.425, 'camera_x': 0.325, 'camera_z': 0.4, 'camera_pitch': 0.08,
+             'camera_focal_px': 453.4, 'camera_width_px': 640}
+        self.geo = {k: float(g.get(k, v)) for k, v in d.items()}
+        self.lidar_x = self.geo['lidar_x']
+        self.footprint = (self.geo['footprint_length'], self.geo['footprint_width'])
+        self.series = {k: V.Series() for k in ('cmd_v', 'odom_v', 'vo_x', 'cmd_w', 'odom_w', 'vo_q', 'yaw', 'x', 'y', 'slip', 'batt')}
+        self.pose_hist = collections.deque(maxlen=800)
+        self.tape, self.trail = V.TapeAccumulator(), V.Trail()
+        self.homing, self.waypoints, self.checkpoints = [], [], []
+        self.dyn_vel, self._dyn_prev = [], None
+        self.show_overlay = True
+        self.errors = {}
+        self._imu_t = 0.0
+        self.mons = {}
+        handlers = {'/pose': self._pose_cb, '/odometry/filtered_own': self._odom_cb, '/imu/data': self._imu_cb, '/vo_speed': self._vo_cb,
+                    '/cmd_vel': self._cmd_cb, '/slip_ratio': lambda m: self.series['slip'].add(time.time(), m.ratio),
+                    '/battery_voltage': lambda m: self.series['batt'].add(time.time(), m.data), '/dynamic_obstacles': self._dyn_cb,
+                    '/lane_tape_points': self._tape_cb, '/homing_path': self._homing_cb, '/target_waypoint': self._wp_cb,
+                    '/checkpoint_correction': lambda m: self.checkpoints.append((float(m.x), float(m.y), int(m.checkpoint_id)))}
+        for topic, typ in self.SUBS + self.CAMERA:
+            pkg, _, name = typ.split('/')
+            try:
+                cls = getattr(importlib.import_module(pkg + '.msg'), name)
+            except Exception as e:      # noqa: BLE001
+                self.errors[topic] = 'cannot import %s: %s' % (typ, e)
+                continue
+            mon = backend.add_monitor(topic, cls)
+            if topic in handlers:
+                mon.hooks.append(handlers[topic])
+            self.mons[topic] = mon
+        self.camera_on = True
+        self.cam_topic = self.CAMERA[1][0]
+        for t, _ in self.CAMERA:                 # images are subscribed only when chosen (pick_camera): a raw image is heavy
+            if t in self.mons:
+                self.mons[t].active = False
+
+    # ---- access for the GUI thread
+    def last(self, topic):
+        m = self.mons.get(topic)
+        return None if m is None else m.last
+
+    def age(self, topic):
+        m = self.mons.get(topic)
+        a = None if m is None else m.age()
+        return 1e9 if a is None else a
+
+    def rate(self, topic):
+        m = self.mons.get(topic)
+        return 0.0 if m is None else m.rate_hz()
+
+    def pose(self):
+        return self.pose_hist[-1][1:4] if self.pose_hist else None
+
+    def set_camera(self, on):
+        self.camera_on = on
+        if not on:
+            for t, _ in self.CAMERA:
+                if t in self.mons:
+                    self.mons[t].close()
+        else:
+            self.cam_topic = None
+            self.pick_camera()
+
+    def pick_camera(self):
+        """Choose the lightest image topic that has a publisher (compressed, annotated, raw) and subscribe only to that one."""
+        if not self.camera_on:
+            return
+        chosen = None
+        for t, _ in self.CAMERA:
+            if t in self.mons and self.b.node.count_publishers(t) > 0:
+                chosen = t
+                break
+        chosen = chosen or self.CAMERA[1][0]
+        if chosen == self.cam_topic:
+            return
+        self.cam_topic = chosen
+        for t, _ in self.CAMERA:
+            if t in self.mons and t != chosen:
+                self.mons[t].close()
+        if chosen in self.mons:
+            self.mons[chosen].active = True
+
+    def camera_topic(self):
+        return self.cam_topic
+
+    # ---- handlers
+    def _pose_cb(self, m):
+        t = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
+        q = m.pose.orientation
+        yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+        self.pose_hist.append((t, m.pose.position.x, m.pose.position.y, yaw))
+        self.trail.add(m.pose.position.x, m.pose.position.y)
+        now = time.time()
+        self.series['x'].add(now, m.pose.position.x)
+        self.series['y'].add(now, m.pose.position.y)
+
+    def _odom_cb(self, m):
+        now = time.time()
+        self.series['odom_v'].add(now, m.twist.twist.linear.x)
+        self.series['odom_w'].add(now, m.twist.twist.angular.z)
+
+    def _cmd_cb(self, m):
+        now = time.time()
+        self.series['cmd_v'].add(now, m.linear.x)
+        self.series['cmd_w'].add(now, m.angular.z)
+
+    def _vo_cb(self, m):
+        now = time.time()
+        self.series['vo_x'].add(now, m.vector.x)
+        self.series['vo_q'].add(now, m.vector.z)
+
+    def _imu_cb(self, m):
+        now = time.time()
+        if now - self._imu_t >= 0.1:
+            self._imu_t = now
+            self.series['yaw'].add(now, V.yaw_deg(m.orientation))
+
+    def _dyn_cb(self, m):
+        now = time.time()
+        pose = self.pose()
+        cur = [(o.x, o.y) for o in m.obstacles]
+        if pose is None or not cur:
+            self.dyn_vel, self._dyn_prev = [None] * len(cur), None
+            return
+        world = V.base_to_world(V.lidar_circles_to_base([(x, y, 0.0) for x, y in cur], self.lidar_x)[:, :2], pose)
+        vel = [None] * len(cur)
+        if self._dyn_prev is not None:
+            vw = V.estimate_velocities(self._dyn_prev[1], world, now - self._dyn_prev[0])
+            c, s = math.cos(pose[2]), math.sin(pose[2])
+            vel = [None if v is None else (c * v[0] + s * v[1], -s * v[0] + c * v[1]) for v in vw]
+        self.dyn_vel, self._dyn_prev = vel, (now, world)
+
+    def _tape_cb(self, m):
+        from sensor_msgs_py import point_cloud2
+        arr = point_cloud2.read_points(m, field_names=('x', 'y'), skip_nans=True)
+        try:
+            pts = np.column_stack([arr['x'], arr['y']])
+        except (IndexError, TypeError, ValueError):
+            pts = np.array([[a[0], a[1]] for a in arr], dtype=float).reshape(-1, 2)
+        t = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
+        self.tape.add(pts, V.pose_at(list(self.pose_hist), t))
+
+    def _homing_cb(self, m):
+        self.homing = [(ps.pose.position.x, ps.pose.position.y) for ps in m.poses]
+
+    def _wp_cb(self, m):
+        p = (m.pose.position.x, m.pose.position.y)
+        if not self.waypoints or math.hypot(p[0] - self.waypoints[-1][0], p[1] - self.waypoints[-1][1]) > 1e-6:
+            self.waypoints.append(p)
+
+
 # =============================================================================================== main window
 class MainWindow(QtWidgets.QMainWindow):
-    def __init__(self, backend, profile_path=None):
+    def __init__(self, backend, profile_path=None, light=False):
         super().__init__()
         self.setWindowTitle('IGVC Rover Tuner')
         self.backend = backend
+        self.light = light
+        self.hub = Hub(backend)
+        self.registry = RQ.ProcessRegistry()
         self.inv = Invoker()
         self.pool = concurrent.futures.ThreadPoolExecutor(max_workers=6)
         self.nowheel = NoWheel()
@@ -571,6 +811,14 @@ class MainWindow(QtWidgets.QMainWindow):
         self.qos_timer = QtCore.QTimer(self)
         self.qos_timer.timeout.connect(self._refresh_qos)
         self.qos_timer.start(3000)
+        self.view_timer = QtCore.QTimer(self)
+        self.view_timer.timeout.connect(self.update_views)
+        self.cam_timer = QtCore.QTimer(self)
+        self.cam_timer.timeout.connect(self.update_camera)
+        self.topic_timer = QtCore.QTimer(self)
+        self.topic_timer.timeout.connect(self.update_topic_tree)
+        self.topic_timer.start(500)
+        self.set_light(self.light)
         self.refresh_nodes()
         self._refresh_qos()
         self.load_progress()
@@ -589,6 +837,15 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.inv.post(lambda: ok(res))
         self.pool.submit(run)
 
+    def shutdown(self):
+        for t in (self.timer, self.mon_timer, self.qos_timer, self.view_timer, self.cam_timer, self.topic_timer):
+            t.stop()
+        try:
+            self.pool.shutdown(wait=False, cancel_futures=True)
+        except Exception:      # noqa: BLE001
+            pass
+        self.registry.stop_all()
+
     def say(self, text):
         self.statusBar().showMessage(text, 15000)
 
@@ -606,6 +863,15 @@ class MainWindow(QtWidgets.QMainWindow):
             self.tab_index[tab] = self.tabs.addTab(w, '%s (%d)' % (tab, len(C.params_for_tab(tab))))
         self.tab_index['Geometry & mounts'] = self.tabs.addTab(self._build_geometry(), 'Geometry && mounts (%d)' % len(G.ITEMS))
         self.tabs.addTab(self._build_monitor(), 'Live monitor')
+        self.tabs.addTab(self._build_lidar(), 'LiDAR')
+        self.tabs.addTab(self._build_map(), 'Map')
+        self.tabs.addTab(self._build_plots(), 'Velocity && localization')
+        self.tabs.addTab(self._build_topics(), 'Topics')
+        self.tabs.addTab(self._build_camera(), 'Camera')
+        self.calib = RQ.CalibTab(self)
+        self.start_tab = RQ.StartTab(self)
+        self.tabs.addTab(self.calib, 'Calibration')
+        self.tabs.addTab(self.start_tab, 'Start && stop')
         self.tabs.addTab(self._build_guided(), 'Guided tuning')
         self.tabs.addTab(self._build_profiles(), 'Profiles')
         self.help_dock = QtWidgets.QDockWidget('Help', self)
@@ -663,8 +929,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self.clear_btn.setToolTip('Publishes true, then false on /estop. One false alone does not clear the latch.')
         self.clear_btn.clicked.connect(self.do_clear_estop)
         self.estop_lbl = QtWidgets.QLabel('E-stop: no event seen')
+        self.light_chk = QtWidgets.QCheckBox('Light mode')
+        self.light_chk.setToolTip('For ssh -X or slow Wi-Fi: no camera, slower plots and views. Set automatically when the GUI starts in an ssh session.')
+        self.light_chk.setChecked(self.light)
+        self.light_chk.toggled.connect(self.set_light)
         col = QtWidgets.QVBoxLayout()
         col.addWidget(self.estop_lbl)
+        col.addWidget(self.light_chk)
         h.addLayout(col)
         h.addWidget(self.estop_btn)
         h.addWidget(self.clear_btn)
@@ -688,8 +959,17 @@ class MainWindow(QtWidgets.QMainWindow):
         b2.clicked.connect(self.read_all)
         h.addWidget(b)
         h.addWidget(b2)
+        b3 = QtWidgets.QPushButton('Check connection')
+        b3.setToolTip('Lists the nodes of this ROS_DOMAIN_ID and which expected nodes are missing.')
+        b3.clicked.connect(self.check_connection)
+        h.addWidget(b3)
         h.addStretch(1)
         v.addLayout(h)
+        self.conn_out = QtWidgets.QPlainTextEdit()
+        self.conn_out.setReadOnly(True)
+        self.conn_out.setMaximumHeight(120)
+        self.conn_out.setPlainText('Press "Check connection" to test the link to the rover.')
+        v.addWidget(self.conn_out)
         self.node_list = QtWidgets.QTableWidget(0, 3)
         self.node_list.setHorizontalHeaderLabels(['Live node', 'Expected by the stack', 'Parameters in this GUI'])
         self.node_list.horizontalHeader().setStretchLastSection(True)
@@ -1115,6 +1395,420 @@ class MainWindow(QtWidgets.QMainWindow):
         c = S.cmd('TF tree check', 'python3 %s --no-global --sensors lidar_link,imu_link,camera_link' % shlex.quote(script))
         self.run_command(c)
 
+
+
+    # ---- running things inside the GUI
+    def estop_state_text(self):
+        e = self.hub.last('/estop')
+        return 'LATCHED (true on /estop)' if (e is not None and e.data) else ('clear (false on /estop)' if e is not None else 'unknown: no /estop message seen')
+
+    def open_calib(self, sid, sub=None):
+        self.tabs.setCurrentWidget(self.calib)
+        self.calib.select_id(sid)
+        if sub and self.calib.sub_combo is not None:
+            self.calib.sub_combo.setCurrentText(sub)
+
+    def run_here(self, c):
+        """Guided tuning 'Run here': a calibration script opens in the Calibration tab; any other command runs in a log window."""
+        if c.get('calib'):
+            self.open_calib(c['calib'], c.get('sub'))
+            return
+        import shlex
+        argv = shlex.split(c['command'])
+        if c['moves'] and QtWidgets.QMessageBox.warning(
+                self, 'The rover will move', 'This command MOVES the rover:\n%s\n\nE-stop state: %s\nIs the area clear? Is your hand on the E-stop?' % (c['command'], self.estop_state_text()),
+                QtWidgets.QMessageBox.Ok | QtWidgets.QMessageBox.Cancel) != QtWidgets.QMessageBox.Ok:
+            return
+        dlg = QtWidgets.QDialog(self)
+        dlg.setWindowTitle(c['label'])
+        dlg.resize(900, 500)
+        v = QtWidgets.QVBoxLayout(dlg)
+        pane = RQ.LogPane()
+        v.addWidget(pane, 1)
+        bar = QtWidgets.QHBoxLayout()
+        stop = QtWidgets.QPushButton('Stop')
+        st = QtWidgets.QLabel('running')
+        bar.addWidget(stop)
+        bar.addWidget(st, 1)
+        v.addLayout(bar)
+        mp = RQ.ManagedProcess(c['label'], argv, 'script', log_file=RUN.log_path('cmd'), parent=dlg)
+        self.registry.add(mp)
+        mp.output.connect(pane.add)
+        mp.finished.connect(lambda code, stopped: st.setText(RUN.exit_text(code, stopped)[0]))
+        stop.clicked.connect(mp.stop)
+        dlg.finished.connect(lambda _=0: mp.stop())
+        mp.start()
+        dlg.show()
+        self._cmd_dlg = dlg
+
+    def restart_node(self, node):
+        """Stop and start a node again with the values of the parameter tabs. Only for nodes that the GUI started itself."""
+        mp = self.start_tab.node_procs.get(node)
+        if mp is None or not mp.alive():
+            if node in self.live_paths:
+                QtWidgets.QMessageBox.information(
+                    self, 'Restart node', '%s was not started by this GUI (it belongs to a launch file or another terminal).\n\n'
+                    'Restart the whole launch on the Start && stop tab: the launch passes its arguments and parameter file, and the other nodes depend on it. '
+                    'A single ros2 run would lose them.' % node)
+            else:
+                QtWidgets.QMessageBox.information(self, 'Restart node', '%s is not running. Use "Start node" on the Start && stop tab.' % node)
+            return False
+        mp.finished.connect(lambda code, stopped, n=node: QtCore.QTimer.singleShot(500, lambda: self.start_tab.start_node(n)))
+        mp.stop()
+        self.say('restarting %s with the values of its parameter tab' % node)
+        return True
+
+    def closeEvent(self, ev):
+        live = self.registry.running()
+        if live:
+            names = ', '.join(m.title for m in live)
+            ans = QtWidgets.QMessageBox.question(
+                self, 'Stop what the GUI started?', 'The GUI started: %s.\n\nClosing the GUI stops these processes (their output goes to the GUI, so they cannot run on).\n'
+                'To keep a stack running start it from a terminal or a service.\n\nStop them and close?' % names, QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.Cancel)
+            if ans != QtWidgets.QMessageBox.Yes:
+                ev.ignore()
+                return
+            self.registry.stop_all()
+        ev.accept()
+
+    # ---- light mode, view timers
+    def set_light(self, on):
+        self.light = bool(on)
+        self.view_timer.start(2000 if self.light else 500)
+        if self.light:
+            self.cam_timer.stop()
+        else:
+            self.cam_timer.start(200)          # 5 Hz display limit
+        self.hub.set_camera(not self.light)
+        if hasattr(self, 'cam_view'):
+            self.cam_view.note = 'Light mode is on: the camera feed is off. Untick "Light mode" (top right) to see it.' if self.light else 'no frame yet'
+            if self.light:
+                self.cam_view.qimg = None
+                self.cam_view.update()
+        self.say('light mode %s' % ('on: camera off, views at 0.5 Hz' if self.light else 'off'))
+
+    def update_views(self):
+        cur = self.tabs.currentWidget()
+        if cur is self.lidar_view:
+            self.lidar_view.update()
+        elif cur is self.map_view:
+            self.map_view.update()
+        elif cur is self.plots_page:
+            for pl in self.plots:
+                pl.update()
+            self._update_plot_numbers()
+
+    def _view_page(self, widget, controls=None):
+        page = QtWidgets.QWidget()
+        v = QtWidgets.QVBoxLayout(page)
+        if controls is not None:
+            v.addLayout(controls)
+        v.addWidget(widget, 1)
+        return page
+
+    def _build_lidar(self):
+        self.lidar_view = W.LidarView(self.hub)
+        h = QtWidgets.QHBoxLayout()
+        h.addWidget(QtWidgets.QLabel('Real data from /scan, /obstacle_list and /dynamic_obstacles. The footprint and lidar_x come from robot_geometry.yaml.'))
+        h.addStretch(1)
+        b = QtWidgets.QPushButton('Reset view')
+        b.clicked.connect(lambda: (setattr(self.lidar_view, 'scale', 55.0), setattr(self.lidar_view, 'center', [0.0, 0.0]), self.lidar_view.update()))
+        h.addWidget(b)
+        return self._view_page(self.lidar_view, h)
+
+    def _build_map(self):
+        self.map_view = W.MapView(self.hub)
+        h = QtWidgets.QHBoxLayout()
+        h.addWidget(QtWidgets.QLabel('/map, accumulated /lane_tape_points, /pose trail, /target_waypoint, /homing_path, /checkpoint_correction.'))
+        h.addStretch(1)
+        chk = QtWidgets.QCheckBox('Follow rover')
+        chk.setChecked(True)
+        chk.toggled.connect(lambda v: (setattr(self.map_view, 'follow', v), self.map_view.update()))
+        self.map_follow_chk = chk
+        h.addWidget(chk)
+        bm = QtWidgets.QPushButton('Show /map area')
+        bm.setToolTip('The /map grid is a fixed window (default 20 x 20 m from origin_x / origin_y). Centre the view on it.')
+        bm.clicked.connect(lambda: (self.map_follow_chk.setChecked(False), self.map_view.show_map_area()))
+        h.addWidget(bm)
+        b = QtWidgets.QPushButton('Clear trail and tape')
+        b.clicked.connect(lambda: (self.hub.trail.pts.clear(), self.hub.tape.cells.clear(), self.hub.waypoints.clear(), self.hub.checkpoints.clear(), self.map_view.update()))
+        h.addWidget(b)
+        return self._view_page(self.map_view, h)
+
+    def _build_plots(self):
+        H = self.hub.series
+        specs = [('Linear speed', 'm/s', [('cmd_vel v', '#1565c0', H['cmd_v']), ('odom v', '#2e7d32', H['odom_v']), ('vo_speed x', '#ef6c00', H['vo_x'])]),
+                 ('Turn rate', 'rad/s', [('cmd_vel w', '#1565c0', H['cmd_w']), ('odom w', '#2e7d32', H['odom_w'])]),
+                 ('Flow quality', '0 to 1', [('vo_speed z', '#6a1b9a', H['vo_q'])]),
+                 ('IMU yaw', 'deg', [('yaw', '#c62828', H['yaw'])]),
+                 ('Position (/pose)', 'm', [('x', '#1565c0', H['x']), ('y', '#2e7d32', H['y'])]),
+                 ('Slip ratio', '', [('slip', '#c62828', H['slip'])]),
+                 ('Battery', 'V', [('battery', '#6d4c41', H['batt'])])]
+        page = QtWidgets.QWidget()
+        v = QtWidgets.QVBoxLayout(page)
+        self.plot_nums = QtWidgets.QLabel('')
+        self.plot_nums.setTextFormat(QtCore.Qt.RichText)
+        v.addWidget(self.plot_nums)
+        grid = QtWidgets.QGridLayout()
+        self.plots = []
+        for i, (t, u, ser) in enumerate(specs):
+            pl = W.TimePlot(t, u, ser)
+            self.plots.append(pl)
+            grid.addWidget(pl, i // 2, i % 2)
+        v.addLayout(grid, 1)
+        v.addWidget(QtWidgets.QLabel('Last 60 s, real time of arrival. cmd_vel = commanded, odom = /odometry/filtered_own twist, vo_speed = flow sensor.'))
+        self.plots_page = page
+        return page
+
+    def _update_plot_numbers(self):
+        H = self.hub.series
+        def f(k, fmt='%.3f'):
+            v = H[k].last()
+            return '-' if v is None else fmt % v
+        self.plot_nums.setText('<b>Now</b> &nbsp; cmd v %s m/s, w %s rad/s &nbsp; odom v %s m/s, w %s rad/s &nbsp; flow x %s m/s, quality %s &nbsp; yaw %s deg &nbsp; '
+                               'x %s y %s m &nbsp; slip %s &nbsp; battery %s V' % (f('cmd_v'), f('cmd_w'), f('odom_v'), f('odom_w'), f('vo_x'), f('vo_q', '%.2f'),
+                                                                                    f('yaw', '%.1f'), f('x', '%.2f'), f('y', '%.2f'), f('slip'), f('batt', '%.2f')))
+
+    # ---- topics tab
+    def _build_topics(self):
+        w = QtWidgets.QWidget()
+        self.topics_page = w
+        v = QtWidgets.QVBoxLayout(w)
+        h = QtWidgets.QHBoxLayout()
+        b1 = QtWidgets.QPushButton('Refresh list')
+        b1.clicked.connect(self.refresh_topics)
+        b2 = QtWidgets.QPushButton('Measure rate and bandwidth (3 s)')
+        b2.setToolTip('Subscribes raw to every listed topic for 3 s (not the camera images unless ticked) and shows Hz and bytes per second.')
+        b2.clicked.connect(self.measure_topics)
+        self.topic_img_chk = QtWidgets.QCheckBox('include image topics')
+        self.topic_pause = QtWidgets.QPushButton('Pause values')
+        self.topic_pause.setCheckable(True)
+        self.topic_filter = QtWidgets.QLineEdit()
+        self.topic_filter.setPlaceholderText('filter')
+        self.topic_filter.textChanged.connect(self._filter_topics)
+        for x in (b1, b2, self.topic_img_chk, self.topic_pause):
+            h.addWidget(x)
+        h.addWidget(self.topic_filter, 1)
+        v.addLayout(h)
+        split = QtWidgets.QSplitter(QtCore.Qt.Horizontal)
+        self.topic_table = QtWidgets.QTableWidget(0, 6)
+        self.topic_table.setHorizontalHeaderLabels(['Topic', 'Type', 'Pubs', 'Subs', 'Hz', 'Bandwidth'])
+        self.topic_table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
+        self.topic_table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
+        self.topic_table.setColumnWidth(0, 230)
+        self.topic_table.setColumnWidth(1, 230)
+        for c in (2, 3, 4):
+            self.topic_table.setColumnWidth(c, 50)
+        self.topic_table.itemSelectionChanged.connect(self.select_topic)
+        split.addWidget(self.topic_table)
+        right = QtWidgets.QWidget()
+        rv = QtWidgets.QVBoxLayout(right)
+        self.topic_title = QtWidgets.QLabel('Click a topic to see its latest message.')
+        rv.addWidget(self.topic_title)
+        self.topic_tree = QtWidgets.QTreeWidget()
+        self.topic_tree.setColumnCount(3)
+        self.topic_tree.setHeaderLabels(['Field', 'Type', 'Value'])
+        self.topic_tree.setColumnWidth(0, 220)
+        self.topic_tree.setColumnWidth(1, 200)
+        rv.addWidget(self.topic_tree, 1)
+        split.addWidget(right)
+        split.setSizes([620, 700])
+        v.addWidget(split, 1)
+        self.topic_rows = {}
+        self.topic_types_cache = {}
+        self.topic_sel = None
+        self.topic_mon = None
+        self._tree_key = None
+        self.refresh_topics()
+        return w
+
+    def refresh_topics(self):
+        def work():
+            types = self.backend.topic_types()
+            out = {}
+            for t, ty in types.items():
+                out[t] = (ty, self.backend.topic_counts(t))
+            return out
+        self.bg(work, self._on_topics, lambda e: self.say('cannot list topics: %s' % e))
+
+    def _on_topics(self, info):
+        self.topic_types_cache = {t: v[0] for t, v in info.items()}
+        names = sorted(info)
+        old = {t: (self.topic_table.item(r, 4).text() if self.topic_table.item(r, 4) else '', self.topic_table.item(r, 5).text() if self.topic_table.item(r, 5) else '')
+               for t, r in self.topic_rows.items()}
+        self.topic_table.setRowCount(len(names))
+        self.topic_rows = {}
+        for r, t in enumerate(names):
+            ty, (np_, ns_) = info[t]
+            rate = old.get(t, ('', ''))
+            for c, txt in enumerate([t, ', '.join(ty), str(np_), str(ns_), rate[0], rate[1]]):
+                self.topic_table.setItem(r, c, QtWidgets.QTableWidgetItem(txt))
+            self.topic_rows[t] = r
+        self._filter_topics()
+        if self.topic_sel in self.topic_rows:
+            self.topic_table.blockSignals(True)
+            self.topic_table.selectRow(self.topic_rows[self.topic_sel])
+            self.topic_table.blockSignals(False)
+
+    def _filter_topics(self, *_):
+        f = self.topic_filter.text().strip().lower()
+        for t, r in self.topic_rows.items():
+            self.topic_table.setRowHidden(r, bool(f) and f not in t.lower())
+
+    def measure_topics(self):
+        import importlib
+        items = []
+        for t, ty in self.topic_types_cache.items():
+            if not ty or (not self.topic_img_chk.isChecked() and ty[0] == 'sensor_msgs/msg/Image'):
+                continue
+            try:
+                from rosidl_runtime_py.utilities import get_message
+                items.append((t, get_message(ty[0])))
+            except Exception:      # noqa: BLE001
+                pass
+        self.say('measuring %d topics for 3 s ...' % len(items))
+
+        def done(res):
+            for t, (hz, bps) in res.items():
+                r = self.topic_rows.get(t)
+                if r is not None:
+                    self.topic_table.item(r, 4).setText(V.fmt_rate(hz))
+                    self.topic_table.item(r, 5).setText(V.fmt_bw(bps))
+            self.say('measured %d topics' % len(res))
+        self.bg(lambda: self.backend.measure_topics(items, 3.0), done, lambda e: self.say('measure failed: %s' % e))
+
+    def select_topic(self):
+        rows = self.topic_table.selectionModel().selectedRows()
+        if not rows:
+            return
+        t = self.topic_table.item(rows[0].row(), 0).text()
+        if t == self.topic_sel:
+            return
+        self.topic_sel = t
+        self._tree_key = None
+        if self.topic_mon is not None and self.topic_mon.topic not in self.hub.mons and self.topic_mon.topic not in [m[1] for m in self.mon]:
+            self.topic_mon.close()
+            self.backend.monitors.pop(self.topic_mon.topic, None)
+        self.topic_mon = None
+        self.topic_tree.clear()
+        ty = self.topic_types_cache.get(t, [])
+        if not ty:
+            self.topic_title.setText('%s: type unknown' % t)
+            return
+        try:
+            from rosidl_runtime_py.utilities import get_message
+            cls = get_message(ty[0])
+        except Exception as e:      # noqa: BLE001
+            self.topic_title.setText('%s (%s): cannot load the message type: %s. Is install/setup.bash sourced?' % (t, ty[0], e))
+            return
+        self.topic_title.setText('%s   (%s)   waiting for a message ...' % (t, ty[0]))
+        self.topic_mon = self.backend.add_monitor(t, cls)
+        self.bg(self.topic_mon.refresh_qos)
+
+    def update_topic_tree(self):
+        mon = self.topic_mon
+        if mon is None or self.topic_pause.isChecked() or self.tabs.currentWidget() is not self.topics_page:
+            return
+        if mon.last is None:
+            return
+        if self._tree_key == mon.count:
+            return
+        self._tree_key = mon.count
+        tree = V.msg_to_tree(mon.last, name=mon.topic)
+        self.topic_title.setText('%s   (%s)   %.1f Hz, %d messages, QoS %s' % (mon.topic, ', '.join(self.topic_types_cache.get(mon.topic, [])), mon.rate_hz(), mon.count, mon.qos_text))
+        self._fill_tree(tree)
+
+    def _fill_tree(self, tree):
+        expanded = set()
+
+        def collect(item, path):
+            for i in range(item.childCount()):
+                c = item.child(i)
+                pth = path + '/' + c.text(0)
+                if c.isExpanded():
+                    expanded.add(pth)
+                collect(c, pth)
+        collect(self.topic_tree.invisibleRootItem(), '')
+        first = self.topic_tree.topLevelItemCount() == 0
+        self.topic_tree.clear()
+
+        def add(parent, node, path):
+            it = QtWidgets.QTreeWidgetItem([node['name'], node['type'], node['value']])
+            parent.addChild(it) if parent is not None else self.topic_tree.addTopLevelItem(it)
+            pth = path + '/' + node['name']
+            for c in node['children']:
+                add(it, c, pth)
+            if pth in expanded or (first and path.count('/') < 3):
+                it.setExpanded(True)
+        add(None, tree, '')
+        if first:
+            self.topic_tree.topLevelItem(0).setExpanded(True)
+
+    # ---- camera tab
+    def _build_camera(self):
+        self.cam_view = W.CameraView(self.hub)
+        h = QtWidgets.QHBoxLayout()
+        chk = QtWidgets.QCheckBox('Overlays from /lane_offset_v2 and /payload_target')
+        chk.setChecked(True)
+        chk.toggled.connect(lambda v: setattr(self.hub, 'show_overlay', v))
+        h.addWidget(chk)
+        self.cam_info = QtWidgets.QLabel('')
+        h.addWidget(self.cam_info, 1)
+        return self._view_page(self.cam_view, h)
+
+    def update_camera(self):
+        if self.light or self.tabs.currentWidget() is not self.cam_view.parentWidget():
+            return
+        self._cam_tick = getattr(self, '_cam_tick', 0) + 1
+        if self._cam_tick % 10 == 1:
+            self.hub.pick_camera()
+        topic = self.hub.camera_topic()
+        msg = self.hub.last(topic)
+        if msg is None:
+            self.cam_view.note = 'no frame on %s yet (looking for /camera/image_annotated/compressed, /camera/image_annotated, /camera/image_raw)' % topic
+            self.cam_view.update()
+            return
+        hz = self.hub.rate(topic)
+        bps = hz * len(msg.data)
+        if topic.endswith('/compressed'):
+            qi = QtGui.QImage()
+            if not qi.loadFromData(bytes(msg.data)):
+                self.cam_view.note = 'cannot decode the %s image (format %s)' % (topic, msg.format)
+                self.cam_view.update()
+                return
+            note = '%s: %d x %d JPEG, %.1f Hz in, shown at most 5 Hz, about %s on the wire' % (topic, qi.width(), qi.height(), hz, V.fmt_bw(bps))
+            self.cam_view.set_qimage(qi.convertToFormat(QtGui.QImage.Format_RGB888), note)
+        else:
+            try:
+                rgb = V.image_to_rgb(msg.encoding, msg.width, msg.height, msg.step, msg.data)
+            except ValueError as e:
+                self.cam_view.note = str(e)
+                self.cam_view.update()
+                return
+            note = '%s: %d x %d %s, %.1f Hz in, shown at most 5 Hz, about %s on the wire (raw, uncompressed)' % (topic, msg.width, msg.height, msg.encoding, hz, V.fmt_bw(bps))
+            if topic == '/camera/image_raw':
+                note += '. /camera/image_annotated has no publisher (camera_node publish_debug_image off or node not running): no sign / QR / lane drawing.'
+            self.cam_view.set_frame(rgb, note)
+        self.cam_info.setText(note)
+
+    # ---- connection check
+    def check_connection(self):
+        def work():
+            paths = self.backend.node_paths()
+            return paths
+        def done(paths):
+            names = {p.split('/')[-1] for p in paths}
+            missing = [n for n in C.EXPECTED_NODES if n not in names]
+            lines = ['ROS_DOMAIN_ID = %s' % os.environ.get('ROS_DOMAIN_ID', '0 (not set)'),
+                     'ROS_AUTOMATIC_DISCOVERY_RANGE = %s' % os.environ.get('ROS_AUTOMATIC_DISCOVERY_RANGE', 'not set (default SUBNET)'),
+                     'ROS_STATIC_PEERS = %s' % os.environ.get('ROS_STATIC_PEERS', 'not set'),
+                     '%d nodes found: %s' % (len(paths), ', '.join(sorted(names)) or 'none'),
+                     ('All %d expected nodes are up.' % len(C.EXPECTED_NODES)) if not missing else 'Missing expected nodes: %s' % ', '.join(missing)]
+            if not paths:
+                lines.append('No node at all: check the domain id on both computers, then the network (docs/bringup/TUNING_GUI.md, Troubleshooting).')
+            self.conn_out.setPlainText('\n'.join(lines))
+        self.bg(work, done, lambda e: self.conn_out.setPlainText('check failed: %s' % e))
+
     # ---- monitor tab
     def _build_monitor(self):
         w = QtWidgets.QWidget()
@@ -1149,9 +1843,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _refresh_qos(self):
         def work():
-            for mon, *_ in self.mon:
-                if mon is not None:
-                    mon.refresh_qos()
+            for mon in list(self.backend.monitors.values()):
+                mon.refresh_qos()
         self.bg(work)
 
     def update_monitor(self):
@@ -1233,7 +1926,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 flow.addWidget(b, i // 3, i % 3)
             v.addLayout(flow)
         if s['commands']:
-            v.addWidget(QtWidgets.QLabel('<b>Scripts and commands</b> (run in a terminal; the rover MOVES where marked):'))
+            v.addWidget(QtWidgets.QLabel('<b>Scripts and commands</b> (Run here = runs inside the GUI with live output; the rover MOVES where marked):'))
             for c in s['commands']:
                 ok = S.command_available(c)
                 line = QtWidgets.QHBoxLayout()
@@ -1245,13 +1938,13 @@ class MainWindow(QtWidgets.QMainWindow):
                 cmd.setReadOnly(True)
                 cmd.setCursorPosition(0)
                 cmd.setFont(QtGui.QFont('monospace'))
-                run = QtWidgets.QPushButton('Run in terminal')
+                run = QtWidgets.QPushButton('Run here')
                 cp = QtWidgets.QPushButton('Copy')
                 run.setEnabled(ok)
                 if not ok:
                     run.setToolTip('Script not found: %s (it exists only on another branch)' % c['needs'])
                     cmd.setText(c['command'] + '   [script not found in this checkout]')
-                run.clicked.connect(lambda _=False, c=c: self.run_command(c))
+                run.clicked.connect(lambda _=False, c=c: self.run_here(c))
                 cp.clicked.connect(lambda _=False, c=c: QtWidgets.QApplication.clipboard().setText(c['command']))
                 line.addWidget(lab)
                 line.addWidget(cmd, 1)
@@ -1700,12 +2393,16 @@ def selftest(win, app, args):
     def pump(sec):
         end = time.time() + sec
         while time.time() < end:
+            if STOP['flag']:
+                raise KeyboardInterrupt
             app.processEvents()
             time.sleep(0.02)
 
     def wait_for(cond, timeout, what):
         end = time.time() + timeout
         while time.time() < end:
+            if STOP['flag']:
+                raise KeyboardInterrupt
             app.processEvents()
             if cond():
                 return True
@@ -1841,7 +2538,7 @@ def selftest(win, app, args):
         check(all(k in htxt for k in ('1. What it does', '2. How to find or calculate it', '3. How to set it', 'stopping distance')), 'help panel shows the three parts for max_decel')
         win.profile_out.setPlainText('Example: press "Save live values to profile" or "Diff profile vs live".')
         pump(2.0)
-        names = ['connection', 'drive', 'localization', 'planner', 'lane', 'obstacles', 'signs', 'serial', 'geometry', 'monitor', 'guided', 'profiles']
+        names = ['connection', 'drive', 'localization', 'planner', 'lane', 'obstacles', 'signs', 'serial', 'geometry', 'monitor', 'lidar', 'map', 'velocity', 'topics', 'camera', 'calibration', 'start', 'guided', 'profiles']
         for i, nm in enumerate(names):
             win.tabs.setCurrentIndex(i)
             if names[i] == 'geometry':
@@ -1861,6 +2558,292 @@ def selftest(win, app, args):
     return 1 if fails else 0
 
 
+def simcheck(win, app, args):
+    """Run against the real stack (simulator): parameters against `ros2 param list`, live sets verified by a separate `ros2 param get`,
+    every view with real data (screenshots), GUI rates against `ros2 topic hz`, camera bandwidth."""
+    import re
+    import subprocess
+
+    def pump(sec):
+        end = time.time() + sec
+        while time.time() < end:
+            if STOP['flag']:
+                raise KeyboardInterrupt
+            app.processEvents()
+            time.sleep(0.02)
+
+    def sh(cmd, timeout=40):
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=os.environ).stdout.strip()
+
+    fails = []
+
+    def check(ok, what):
+        print(('PASS ' if ok else 'FAIL ') + what, flush=True)
+        if not ok:
+            fails.append(what)
+
+    win.resize(1900, 950)
+    win.show()
+    end = time.time() + 60
+    while time.time() < end and not all(n in win.live_paths for n in ('local_planner_node', 'camera_node', 'pose_estimator_node', 'lane_estimator_node', 'lidar_obstacle_node', 'task_state_machine_node', 'slip_detector_node', 'occupancy_grid_mapping_node')):
+        pump(0.5)
+    pump(1.5)
+    print('live nodes:', sorted(win.live_paths), flush=True)
+    done = {}
+    win.read_all(lambda: done.setdefault('a', True))
+    end = time.time() + 30
+    while time.time() < end and 'a' not in done:
+        pump(0.1)
+    rows = [r for bs in win.boxes.values() for b in bs for r in b.rows]
+    ok_rows = [r for r in rows if r.state == 'ok']
+    missing = [(r.p.node, r.p.name) for r in rows if r.state == 'missing']
+    offline = sorted({r.p.node for r in rows if r.state == 'offline'})
+    print('GUI rows read: %d ok, %d missing on a running node, nodes not running: %s' % (len(ok_rows), len(missing), offline), flush=True)
+    check(len(ok_rows) > 100 and not missing, 'GUI catalogue rows exist on the running nodes (none missing)')
+
+    # (b) three live sets, verified by a separate ros2 param get process
+    for node, name in [x.split('/') for x in args.sim_params.split(',')]:
+        row = win.row(node, name)
+        old = row.live
+        new = (old + 1) if row.p.kind == 'int' else round(old + row.p.step * 3, 6)
+        res = {}
+        win.set_param(row, new, lambda ok, why, v: res.update(ok=ok, v=v))
+        end = time.time() + 15
+        while time.time() < end and not res:
+            pump(0.1)
+        got = sh(['ros2', 'param', 'get', '/' + node, name])
+        print('set %s/%s %r -> %r | ros2 param get: %s' % (node, name, old, new, got), flush=True)
+        m = re.search(r'(-?\d+\.?\d*(?:e-?\d+)?)\s*$', got)
+        check(bool(res.get('ok')) and m is not None and abs(float(m.group(1)) - new) < 1e-6, 'live set %s/%s verified by a separate ros2 param get' % (node, name))
+        back = {}
+        win.set_param(row, old, lambda ok, why, v: back.update(ok=ok))
+        end = time.time() + 15
+        while time.time() < end and not back:
+            pump(0.1)
+
+    # (c) views with real data
+    win.tabs.setCurrentWidget(win.topics_page)
+    win.refresh_topics()
+    pump(25)
+    h = win.hub
+    scan = h.last('/scan')
+    print('DATA lidar: scan rays %s, obstacles %s, dynamic %s' % (len(scan.ranges) if scan else None, len(h.last('/obstacle_list').obstacles) if h.last('/obstacle_list') else None,
+                                                                 len(h.last('/dynamic_obstacles').obstacles) if h.last('/dynamic_obstacles') else None), flush=True)
+    m = h.last('/map')
+    print('DATA map: %s, tape cells %d, trail %d, waypoints %d, homing %d, checkpoints %d' % (('%dx%d' % (m.info.width, m.info.height)) if m else None, len(h.tape.cells),
+                                                                                       len(h.trail.pts), len(h.waypoints), len(h.homing), len(h.checkpoints)), flush=True)
+    print('DATA plots: ' + ', '.join('%s=%d' % (k, len(v.d)) for k, v in h.series.items()), flush=True)
+    check(scan is not None and len(h.trail.pts) > 0 and len(h.series['cmd_v'].d) > 0, 'lidar scan, pose trail and cmd_vel series have real data')
+    # topics tab: select /pose and look at the tree
+    win.tabs.setCurrentWidget(win.topics_page)
+    r = win.topic_rows.get(args.tree_topic)
+    if r is not None:
+        win.topic_table.selectRow(r)
+        pump(3)
+    print('DATA topics: %d rows, selected %s tree items %d' % (win.topic_table.rowCount(), win.topic_sel, win.topic_tree.topLevelItemCount()), flush=True)
+    # measure
+    win.measure_topics()
+    pump(6)
+    rates = {t: win.topic_table.item(rw, 4).text() for t, rw in win.topic_rows.items() if win.topic_table.item(rw, 4).text()}
+    print('GUI measured rates (Hz):', {k: rates[k] for k in sorted(rates) if k in ('/scan', '/pose', '/cmd_vel', '/imu/data', '/obstacle_list', '/map')}, flush=True)
+    bw = {t: win.topic_table.item(rw, 5).text() for t, rw in win.topic_rows.items() if win.topic_table.item(rw, 5).text()}
+    # camera bandwidth and frame
+    win.tabs.setCurrentWidget(win.cam_view.parentWidget())
+    pump(3)
+    topic = h.camera_topic()
+    cm = h.last(topic)
+    print('CAMERA topic %s, frame %s, enc %s, rate %.1f Hz' % (topic, ('%dx%d' % (cm.width, cm.height)) if cm else None, cm.encoding if cm else None, h.rate(topic)), flush=True)
+    items = [(topic, type(cm))] if cm else []
+    for t_ in ('/camera/image_annotated', '/camera/image_annotated/compressed'):
+        if t_ != topic and win.backend.node.count_publishers(t_) > 0:
+            from rosidl_runtime_py.utilities import get_message
+            items.append((t_, get_message(win.topic_types_cache.get(t_, ['sensor_msgs/msg/Image'])[0])))
+    meas = win.backend.measure_topics(items, 4.0) if items else {}
+    print('CAMERA bandwidth measured (one topic at a time is not needed: raw subscriptions):', {k: (round(v[0], 1), V.fmt_bw(v[1])) for k, v in meas.items()}, flush=True)
+    check(cm is not None and win.cam_view.qimg is not None, 'camera frame shown')
+    # (d) compare with ros2 topic hz
+    for t in ('/scan', '/pose', '/cmd_vel'):
+        hzout = sh(['timeout', '12', 'ros2', 'topic', 'hz', t, '--window', '40'], timeout=30)
+        mm = re.findall(r'average rate: ([0-9.]+)', hzout)
+        gui = h.rate(t) if t in h.mons else win.mon[[m_[1] for m_ in win.mon].index(t)][0].rate_hz()
+        print('RATE %s: GUI %.1f Hz | ros2 topic hz %s' % (t, gui, mm[-1] if mm else hzout[-80:]), flush=True)
+        check(bool(mm) and abs(float(mm[-1]) - gui) <= 0.25 * float(mm[-1]) + 1.0, 'GUI rate of %s matches ros2 topic hz' % t)
+
+    # screenshots of every tab with data
+    os.makedirs(args.shots_dir, exist_ok=True)
+    names = ['connection', 'drive', 'localization', 'planner', 'lane', 'obstacles', 'signs', 'serial', 'geometry', 'monitor', 'lidar', 'map', 'velocity', 'topics', 'camera']
+    win.resize(1900, 950)
+    for i, nm in enumerate(names):
+        if nm in ('drive', 'localization', 'lane', 'obstacles', 'signs', 'serial', 'planner', 'geometry', 'connection'):
+            continue
+        win.tabs.setCurrentIndex(i)
+        pump(2.5)
+        path = os.path.join(args.shots_dir, 'sim_%02d_%s.png' % (i, nm))
+        win.grab().save(path)
+        print('screenshot', path, flush=True)
+        if nm == 'map':
+            win.map_follow_chk.setChecked(False)
+            win.map_view.show_map_area()
+            pump(1.5)
+            path = os.path.join(args.shots_dir, 'sim_%02db_map_area.png' % i)
+            win.grab().save(path)
+            print('screenshot', path, flush=True)
+            win.map_follow_chk.setChecked(True)
+    print('RESULT:', 'FAILED %s' % fails if fails else 'ALL PASSED', flush=True)
+    return 1 if fails else 0
+
+
+def runcheck(win, app, args):
+    """Run things from the GUI code path: one node restart, the simulator start / stop with the Gazebo lock, three scripts of the Calibration tab
+    (one PASS, one INCONCLUSIVE, one stopped with Stop), then leftover checks with ps. Needs ROS_DOMAIN_ID and GZ_PARTITION of its own."""
+    import subprocess
+    fails = []
+
+    def check(ok, what):
+        print(('PASS ' if ok else 'FAIL ') + what, flush=True)
+        if not ok:
+            fails.append(what)
+
+    def pump(sec):
+        end = time.time() + sec
+        while time.time() < end:
+            if STOP['flag']:
+                raise KeyboardInterrupt
+            app.processEvents()
+            time.sleep(0.02)
+
+    def until(cond, timeout, what):
+        end = time.time() + timeout
+        while time.time() < end:
+            if STOP['flag']:
+                raise KeyboardInterrupt
+            app.processEvents()
+            if cond():
+                return True
+            time.sleep(0.05)
+        print('TIMEOUT', what, flush=True)
+        return False
+
+    def sh(cmd, timeout=40):
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=os.environ).stdout.strip()
+
+    def group_pids(pgid):
+        return sh(['pgrep', '-g', str(pgid)]).split()
+
+    from PyQt5 import QtWidgets as QW
+    msgs = []
+
+    def fake(ret):                      # a modal dialog would block the offscreen test: record the text and answer
+        return staticmethod(lambda *a, **k: (msgs.append(str(a[2]) if len(a) > 2 else ''), ret)[1])
+    QW.QMessageBox.warning = fake(QW.QMessageBox.Ok)
+    QW.QMessageBox.information = fake(QW.QMessageBox.Ok)
+    QW.QMessageBox.question = fake(QW.QMessageBox.Yes)
+    win.resize(1900, 950)
+    win.show()
+    pump(3)
+    st = win.start_tab
+
+    # ---- 1. one node restart from the GUI code path
+    node = 'lidar_obstacle_node'
+    check(node not in win.live_paths, '%s is not running before the test' % node)
+    mp1 = st.start_node(node)
+    check(mp1 is not None and until(lambda: node in win.live_paths, 40, 'node live'), 'GUI started %s with ros2 run (pid %s)' % (node, mp1.pid if mp1 else None))
+    pump(2)
+    win.read_node(node)
+    pump(3)
+    row = win.row(node, 'min_range')
+    row.set_editor(0.2)                                  # the value the restarted node must use
+    old_pid = mp1.pid
+    check(win.restart_node(node), 'restart_node accepted for a GUI-started node')
+    check(until(lambda: not mp1.alive(), 30, 'old stopped'), 'old process group %s is gone (signals %s)' % (old_pid, mp1.signals_sent))
+    check(until(lambda: node in st.node_procs and st.node_procs[node] is not mp1 and st.node_procs[node].alive() and node in win.live_paths, 40, 'new live'),
+          'node is back with a new pid %s' % (st.node_procs[node].pid if node in st.node_procs else None))
+    pump(4)
+    got = sh(['ros2', 'param', 'get', '/' + node, 'min_range'])
+    print('ros2 param get min_range after restart:', got, flush=True)
+    check('0.2' in got, 'the restarted node uses the value of the GUI (min_range 0.2) - checked with a separate ros2 param get')
+    # a node that the GUI did not start is not restarted by the single-node path
+    st.node_procs[node].stop()
+    check(until(lambda: not st.node_procs[node].alive(), 30, 'node stopped'), 'Stop ends the node (signals %s)' % st.node_procs[node].signals_sent)
+
+    # ---- 2. simulator start / stop with the Gazebo lock
+    st.list.setCurrentRow([l['id'] for l in RUN.LAUNCHES].index('sim'))
+    until(lambda: 'sim' in st.args_cache and st.arg_widgets, 40, 'launch args')
+    check('compress_camera' in st.arg_widgets and 'gui' in st.arg_widgets, 'form built from --show-args has %d arguments (gui, compress_camera, ...)' % len(st.arg_widgets))
+    st.arg_widgets['gui'].setChecked(False)
+    st.arg_widgets['compress_camera'].setChecked(True)
+    st.lock_edit.setText(args.lock)
+    pump(0.5)
+    print('command:', st.cmd_lbl.text(), flush=True)
+    mp = st.start_selected(confirm=False)
+    check(mp is not None and mp.alive(), 'simulator started by the GUI (pid %s)' % (mp.pid if mp else None))
+    up = until(lambda: 'task_state_machine_node' in win.live_paths and 'local_planner_node' in win.live_paths, 150, 'sim stack live')
+    check(up, 'simulator stack nodes are live: %s' % sorted(n for n in win.live_paths if not n.startswith('_')))
+    pump(25)
+    check('camera_annotated_compress' in win.live_paths or 'image_republisher' in win.live_paths, 'compress node of the launch is live (compress_camera:=true)')
+    # bandwidth before / after: raw annotated image against its JPEG copy (raw subscriptions, 8 s)
+    from rosidl_runtime_py.utilities import get_message
+    pairs = [('/camera/image_annotated', get_message('sensor_msgs/msg/Image')), ('/camera/image_annotated/compressed', get_message('sensor_msgs/msg/CompressedImage'))]
+    bw = win.backend.measure_topics(pairs, 8.0)
+    for t, (hz, bps) in bw.items():
+        print('BANDWIDTH %s: %.1f Hz, %s, %.0f kB per frame' % (t, hz, V.fmt_bw(bps), (bps / hz / 1e3) if hz else 0), flush=True)
+    check(bw['/camera/image_annotated'][1] > 3 * bw['/camera/image_annotated/compressed'][1] > 0, 'the compressed topic needs less than a third of the raw bandwidth')
+    win.tabs.setCurrentWidget(win.cam_view.parentWidget())
+    pump(6)
+    print('CAMERA note:', win.cam_view.note, flush=True)
+    check(win.hub.camera_topic() == '/camera/image_annotated/compressed' and 'JPEG' in win.cam_view.note, 'the Camera tab prefers the compressed topic')
+    win.grab().save(os.path.join(args.shots_dir, 'run_camera_compressed.png'))
+    dup = st.start_selected(confirm=False)
+    check(dup is None and any('already live' in m for m in msgs), 'a second copy of the stack is refused: "%s"' % (msgs[-1][:90].replace(chr(10), ' ') if msgs else ''))
+
+    # ---- 3. calibration tab: PASS, INCONCLUSIVE, STOPPED
+    ct = win.calib
+    win.tabs.setCurrentWidget(ct)
+    ct.select_id('qos')
+    ct.fields['--topic'].setText('/scan')
+    ct.run()
+    until(lambda: ct.mp is not None and not ct.mp.alive() and ct.mp.code is not None, 60, 'qos scan')
+    print('qos /scan:', ct.status.text(), flush=True)
+    check(ct.mp.code == 0, 'script 1 (check_qos_compat /scan) PASS, exit %s' % ct.mp.code)
+    ct.fields['--topic'].setText('/no_such_topic')
+    ct.run()
+    until(lambda: ct.mp is not None and not ct.mp.alive() and ct.mp.code is not None, 60, 'qos none')
+    check(ct.mp.code == 2, 'script 2 (check_qos_compat on a topic without nodes) INCONCLUSIVE, exit %s' % ct.mp.code)
+    ct.select_id('odom')
+    ct.fields['--wait-secs'].setText('60')
+    ct.run()
+    pump(5)
+    check(ct.mp.alive(), 'script 3 (check_odom_direction --wait-secs 60) is running, %.1f s' % ct.mp.elapsed())
+    os.makedirs(args.shots_dir, exist_ok=True)
+    win.grab().save(os.path.join(args.shots_dir, 'run_calibration_live.png'))
+    pgid = ct.mp.pid
+    ct.stop()
+    check(until(lambda: not ct.mp.alive(), 15, 'stopped'), 'script 3 stopped with Stop (signals %s), result %s' % (ct.mp.signals_sent, ct.status.text()))
+    check(ct.mp.stopped and group_pids(pgid) == [], 'no process of the script group %s is left' % pgid)
+    log = ct.mp.log_file
+    check(os.path.exists(log) and 'finished' in open(log).read(), 'log written: %s' % log)
+
+    # ---- 4. screenshots, then stop the simulator
+    win.tabs.setCurrentWidget(st)
+    st.table.selectRow(st.procs.index([x for x in st.procs if x[0] is mp][0]))
+    pump(2)
+    win.grab().save(os.path.join(args.shots_dir, 'run_start_stop_live.png'))
+    spid = mp.pid
+    members_before = group_pids(spid)
+    print('simulator group %d has %d processes before Stop' % (spid, len(members_before)), flush=True)
+    st.stop_selected()
+    check(until(lambda: not mp.alive(), 60, 'sim stopped'), 'simulator stopped by the GUI (signals %s, exit %s)' % (mp.signals_sent, mp.code))
+    pump(2)
+    left = group_pids(spid)
+    check(left == [], 'no process of the simulator group %d is left (ps: %s)' % (spid, left))
+    win.tabs.setCurrentWidget(st)
+    pump(1)
+    win.grab().save(os.path.join(args.shots_dir, 'run_start_stop_stopped.png'))
+    check(not [n for n in sh(['ros2', 'node', 'list']).split() if 'task_state_machine' in n], 'no simulator node is left on the domain')
+    print('RESULT:', 'FAILED %s' % fails if fails else 'ALL PASSED', flush=True)
+    return 1 if fails else 0
+
+
 def _slug(t):
     return ''.join(c.lower() if c.isalnum() else '_' for c in t).strip('_').replace('__', '_')
 
@@ -1872,30 +2855,60 @@ def main(argv=None):
     ap.add_argument('--selftest', action='store_true', help='run the automatic test and exit')
     ap.add_argument('--shots-dir', default=None, help='selftest: save a screenshot of every tab here')
     ap.add_argument('--expect', default='', help='selftest: comma separated nodes that must be live')
+    ap.add_argument('--simcheck', action='store_true', help='check against the running simulator (see docs/bringup/TUNING_GUI.md)')
+    ap.add_argument('--runcheck', action='store_true', help='test running scripts and launches from the GUI (needs its own ROS_DOMAIN_ID and GZ_PARTITION)')
+    ap.add_argument('--lock', default='/tmp/gz.lock', help='runcheck: Gazebo lock file')
+    ap.add_argument('--sim-params', default='camera_node/sign_arm_hist_s,camera_node/sign_arm_mask_pad_px,checkpoint_correction_node/scan_match_max_gyro')
+    ap.add_argument('--tree-topic', default='/pose')
+    ap.add_argument('--light', action='store_true', help='light mode: no camera, slow views (default when started in an ssh session)')
+    ap.add_argument('--full', action='store_true', help='full mode even in an ssh session')
     ap.add_argument('--set-param', default='local_planner_node/lane_gain', help='selftest: node/parameter to set and read back (a live float)')
     args = ap.parse_args(argv)
-    if args.selftest and not args.profile:
+    if (args.selftest or args.simcheck or args.runcheck) and not args.profile:
         args.profile = os.path.join(P.PROFILE_DIR, 'selftest.yaml')
 
+    if sys.platform.startswith('linux') and os.environ.get('QT_QPA_PLATFORM', '') not in ('offscreen', 'minimal', 'vnc') \
+            and not (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')):
+        sys.stderr.write('ERROR: there is no display (DISPLAY and WAYLAND_DISPLAY are not set).\n'
+                         '  On the laptop: start the GUI in a desktop session.\n'
+                         '  Over ssh: connect with  ssh -X pi@<ip>  (or ssh -Y), then start the GUI again.\n'
+                         '  The rover needs no screen: run the GUI on the laptop with the same ROS_DOMAIN_ID (docs/bringup/TUNING_GUI.md, section SSH).\n')
+        return 3
+    def _on_signal(signum, frame):
+        STOP['flag'] = True
+        QtWidgets.QApplication.quit()
+    signal.signal(signal.SIGINT, _on_signal)
+    signal.signal(signal.SIGTERM, _on_signal)
+    light = args.light or (bool(os.environ.get('SSH_CONNECTION')) and not args.full and not args.selftest)
     app = QtWidgets.QApplication(sys.argv[:1])
+    sig_tick = QtCore.QTimer()               # lets the Python signal handler run while Qt is in its event loop
+    sig_tick.timeout.connect(lambda: None)
+    sig_tick.start(200)
     try:
         backend = Backend()
     except Exception as e:      # noqa: BLE001
         QtWidgets.QMessageBox.critical(None, 'IGVC Tuner', 'Cannot start ROS 2 (rclpy): %s\n\nStart the GUI with tools/tuning/igvc_tuner so that '
                                        '/opt/ros/jazzy/setup.bash is sourced.' % e)
         return 2
-    win = MainWindow(backend, args.profile)
+    win = MainWindow(backend, args.profile, light)
     try:
-        if args.selftest:
+        if args.runcheck:
+            rc = runcheck(win, app, args)
+        elif args.simcheck:
+            rc = simcheck(win, app, args)
+        elif args.selftest:
             rc = selftest(win, app, args)
         else:
             win.resize(1500, 950)
             win.show()
             rc = app.exec_()
+    except KeyboardInterrupt:
+        rc = 143
     finally:
+        win.shutdown()
         win.close()
         backend.shutdown()
-    return rc
+    return 143 if STOP['flag'] and rc == 0 else rc
 
 
 if __name__ == '__main__':
