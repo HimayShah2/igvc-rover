@@ -22,7 +22,7 @@ Facts checked in the repo:
 
 * [Real-rover tuning guide](../REAL_ROVER_TUNING_GUIDE.md): values to measure on the rover, in order.
 * [Mega protocol](../mega_protocol.md): UART frames.
-* [Wiring guide](../wiring_guide.md): wiring.
+* [Wiring harness](../bringup/WIRING_HARNESS.md): wiring (the old ESP32-era wiring guide is archived).
 * [Mega firmware README](../../firmware/mega_controller/README.md): build and flash.
 * [Bring-up kit](../../tools/bringup/README.md) and [calibration steps](../../tools/bringup/CALIBRATION.md).
 

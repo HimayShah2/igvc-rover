@@ -3,7 +3,7 @@
 Do the steps IN ORDER. Stop at the first failure. Nothing in this file was run on the real rover (no hardware when written).
 Every value that the repo does not confirm is marked ASSUMED.
 
-Related: [tuning guide](../REAL_ROVER_TUNING_GUIDE.md) (values to measure), [wiring guide](../wiring_guide.md), [Mega protocol](../mega_protocol.md), [calibration](../../tools/bringup/CALIBRATION.md).
+Related: [tuning guide](../REAL_ROVER_TUNING_GUIDE.md) (values to measure), [wiring harness](../bringup/WIRING_HARNESS.md), [Mega protocol](../mega_protocol.md), [calibration](../../tools/bringup/CALIBRATION.md).
 
 Setup for every terminal:
 ```bash
@@ -20,7 +20,7 @@ Exit codes of all scripts in `tools/real/`: 0 = PASS, 1 = FAIL, 2 = inconclusive
 
 ## 1. Hardware E-stop and wiring (power off, then on)
 
-1. Check the E-stop switch: normally closed, between Mega pin 30 and GND ([wiring guide](../wiring_guide.md)). With no switch the Mega stays in E-stop (firmware README).
+1. Check the E-stop switch: normally closed, between Mega pin 30 and GND ([wiring harness](../bringup/WIRING_HARNESS.md)). With no switch the Mega stays in E-stop (firmware README).
 2. Power the Mega from USB only (motor battery OFF). Plug the LiDAR into the Pi.
 3. Command:
    ```bash
@@ -53,7 +53,7 @@ Exit codes of all scripts in `tools/real/`: 0 = PASS, 1 = FAIL, 2 = inconclusive
    python3 tools/real/check_estop.py
    ```
    Expected: `PASS start state`, `PASS latch`, `PASS clear`, exit 0. The script ends with `/estop` = False.
-3. Press the hardware switch while no script runs: `ros2 topic echo /encoder_state --field estop` must show `true`. Release it, then `ros2 topic pub --once /estop std_msgs/msg/Bool "{data: false}"`: it must go `false`.
+3. Press the hardware switch while no script runs: `ros2 topic echo /encoder_state --field estop` must show `true`. Release it, then clear the latch with a true to false edge. A single `false` does NOT clear it: the bridge sends the clear frame only on a true to false edge. Publish `true`, then `false`: `ros2 topic pub -t 1 -w 1 /estop std_msgs/msg/Bool "{data: true}"`, then `ros2 topic pub -t 1 -w 1 /estop std_msgs/msg/Bool "{data: false}"`. `/encoder_state` `estop` must then go `false`, and only if the pin reads healthy (50 ms).
 4. Exit 2 means no `/encoder_state` (bridge not running or the Mega is silent). Exit 1 with "stays True": the switch is open or pin 30 is not at GND.
 ASSUMED: the Mega reports its latch in the `estop` field of frame `0x01` (the firmware source has `estop_active` in that packet). Not seen on a board.
 

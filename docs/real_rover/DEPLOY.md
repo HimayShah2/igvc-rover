@@ -25,7 +25,7 @@ sudo apt install -y \
 ```
 Optional:
 * `ros-jazzy-rviz2`: only for a screen on the Pi or a remote viewer. `igvc_description/package.xml` lists it as a dependency. `colcon build` does not need it. `rosdep install` does. (ASSUMED: the build works without it.)
-* `ros-jazzy-camera-ros`: the CSI camera driver (`enable_camera_driver:=true`). ASSUMED to exist as an apt package for Jazzy on arm64. If it does not, build `camera_ros` from source with `libcamera`. The camera is not bought yet (CLAUDE.md section 1): a USB camera needs another driver node that publishes `/camera/image_raw`.
+* `ros-jazzy-camera-ros`: the CSI camera driver (`enable_camera_driver:=true` of `sensors.launch.py`, not forwarded by `rover_bringup.launch.py`). ASSUMED to exist as an apt package for Jazzy on arm64. If it does not, build `camera_ros` from source with `libcamera`. The camera is not bought yet (CLAUDE.md section 1): a USB camera needs another driver node that publishes `/camera/image_raw`.
 * `sllidar_ros2` and `bno08x_ros2_driver` are in `src/` (built with the workspace). `bno08x_driver` is only used with `imu_source:=bno08x_driver`. The default is `serial` (BNO085 on the Mega).
 * `adafruit_bno08x` (pip) is only for `imu_source:=i2c` (not the default). Not needed.
 * `ultralytics` and `scipy` in `requirements.txt`: not imported by the real packages (checked by grep). Skip them on the Pi. No CUDA.
@@ -80,7 +80,7 @@ Firmware is in `firmware/mega_controller/` (PlatformIO). See [its README](../../
 ```bash
 cd firmware/mega_controller && pio run && pio run -t upload
 ```
-Flash from any PC with the Mega on USB. The Pi does not need PlatformIO at run time. The pin map in `include/config.h` is PROPOSED and the firmware is not bench-verified (README of the firmware). Do the wiring check against [the wiring guide](../wiring_guide.md) first.
+Flash from any PC with the Mega on USB. The Pi does not need PlatformIO at run time. The pin map in `include/config.h` is PROPOSED and the firmware is not bench-verified (README of the firmware). Do the wiring check against [the wiring harness guide](../bringup/WIRING_HARNESS.md) first.
 
 ## 6. Network and `ROS_DOMAIN_ID`
 
@@ -93,17 +93,18 @@ Flash from any PC with the Mega on USB. The Pi does not need PlatformIO at run t
 ```bash
 ros2 launch igvc_bringup rover_bringup.launch.py
 ```
-Useful arguments (all from the launch files):
+Arguments of `rover_bringup.launch.py` (the only ones it declares; checked against the file on this branch):
 | Argument | Default | Meaning |
 |---|---|---|
 | `arm_enabled` | `false` | `true` only when the arm is fitted |
 | `imu_source` | `serial` | `serial` (BNO085 through the Mega), `bno08x_driver`, `i2c` |
 | `speed_source` | `flow` | `flow` or `fused`. There are no wheel encoders. `flow` without a flow sensor runs on the motor model + IMU only |
-| `enable_lidar` | `true` | `sllidar_ros2` on `/dev/ttyRPLIDAR`, 460800 baud (C1/R2) |
-| `enable_camera_driver` | `false` | `true` starts `camera_ros` |
+| `params_file` | `igvc_bringup/config/rover_params.yaml` | node parameters |
+| `checkpoint_file` | `igvc_bringup/config/checkpoint_map.yaml` | unused (QR codes only select the route) |
 | `use_battery_voltage` | `false` | set `true` after the battery divider is measured |
 | `use_camera_speed` | `false` | `visual_odometry_node` |
-| `rviz` | `false` | `true` also starts `rviz2` (needs a display) |
+
+`enable_lidar` (default `true`, `sllidar_ros2` on `/dev/ttyRPLIDAR`, 460800 baud) and `enable_camera_driver` (default `false`, `camera_ros`) are arguments of `sensors.launch.py`. `rover_bringup.launch.py` does NOT declare or forward them, so `rover_bringup.launch.py enable_lidar:=false` is not valid. To change them, launch `sensors.launch.py` yourself. `rviz` is an argument of `display.launch.py`; the full stack includes it with `rviz:=false` fixed. Use `ros2 launch igvc_bringup rover_bringup.launch.py --show-args` to list the real arguments.
 
 WARNING: the full stack drives the rover by itself as soon as `/pose` exists (the state machine takes the first waypoint). Do the first runs with the wheels off the ground. See `BRINGUP_AND_TEST.md`.
 
