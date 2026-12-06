@@ -6,7 +6,7 @@ Flow (one CrossingWait per planner):
          band (the planner keeps the band shut) and observes with the rover STILL. Seen to move while the rover is still ->
          CONFIRMED (WAIT). Not moving while the rover is still -> STATIC: it is dropped from the movers, the planner proceeds and
          treats it as a static obstacle.
-  WAIT   the period / patrol ends are learned (estimate_patrol, approximate: LiDAR resolution limits it). Dash trigger: the mover has
+  WAIT   the period / patrol ends are learned (estimate_patrol: robust, ends from the observed extremes of the mover along its axis). Dash trigger: the mover has
          just left the rover's path corridor (+ DASH_DELAY_S) AND dash_clear() says it cannot be back in the band before the rover's
          footprint has left it. Else wait for the next pass.
   DASH   the planner drives straight at max_v until the footprint is clear of the band.
@@ -28,8 +28,11 @@ MOVE_SEEN_M = 0.15        # m: net movement of the mover while the rover is stil
 STATIC_S = 3.0            # s: still and seen the whole time with no movement = static
 FRESH_S = 0.6             # s: a mover seen this recently is 'seen'
 DASH_DELAY_S = 0.2
-STOP_GAP_M = 0.8          # m: the rover stops (v = 0) when the gap from its nose to the band is this small
-WAIT_TIMEOUT_S = 40.0     # s: no dash in this time: hand back to the door model (a one-way mover that never returns)
+STOP_GAP_M = 0.60         # m: the rover stops (v = 0) when the gap from its nose to the band is this small. Was 0.8. The band already holds the
+                          # mover radius + dyn pad. 0.6 m makes the dash 0.2 m / 0.3 s shorter; 0.45 m made the 2D patrol case worse
+                          # (course_sim 'patrol 0.4 m/s': evade + contact), so 0.6 m is the smallest value that passes
+DASH_ACCEL = 0.64         # m/s^2: measured plant acceleration (S9 trace 2026-12-06: 0.22 -> 0.58 m/s in 0.57 s). The planner's own max_accel
+                          # is 100 (= off), so it must not be used for the dash timing
 DASH_MAX_S = 8.0
 RETURN_PAD_S = 0.5
 DASH_PAD_M = 0.10         # m: clearance pad around the mover in the dash check (the band uses the planner's wider dyn_pad)
@@ -62,20 +65,36 @@ class PatrolModel:
         return self.ox + s * self.ux, self.oy + s * self.uy
 
 
+def _median_filter(a, k=5):
+    h = k // 2
+    pad = np.concatenate([np.full(h, a[0]), a, np.full(h, a[-1])])
+    return np.array([np.median(pad[i:i + k]) for i in range(a.size)])
+
+
+def _tri(u):
+    """Triangle wave of the phase u (cycles): 0 -> 1 -> 0 over one cycle."""
+    u = np.mod(u, 1.0)
+    return np.where(u < 0.5, 2.0 * u, 2.0 - 2.0 * u)
+
+
 def estimate_patrol(samples, min_span_m=0.5, retreat_m=0.3):
-    """Approximate patrol from detections [(t, x, y), ...] (>= 2 turn points seen) -> PatrolModel or None. Axis = principal direction
-    of the positions; turns = direction reversals of at least retreat_m. Ends = mean of the turn points at each end, period = twice
-    the median time between consecutive turns. Meant to be approximate (a 2D LiDAR centroid drifts by the object radius)."""
+    """Approximate patrol from detections [(t, x, y), ...] -> PatrolModel or None.
+    Axis = principal direction of the positions. Turn points = direction reversals of at least retreat_m of the median-filtered
+    position (so centroid jitter is not a turn); one turn at each end is needed. Ends = ROBUST EXTREMES of the position along the
+    axis (3rd / 97th percentile, widened by the 3 % each tail cuts off a uniform sweep), not the mean of turn points. Speed = median
+    of the 1 s lag speeds. Period = 2 span / speed, which must agree with the time between turns (else jitter: None). Phase = the
+    triangle wave that fits the recent samples best; fits worse than 0.3 m are rejected."""
     if len(samples) < 8:
         return None
-    a = np.array(samples, dtype=float)
+    a = np.array(sorted(samples), dtype=float)
     t, x, y = a[:, 0], a[:, 1], a[:, 2]
     c = np.array([x.mean(), y.mean()])
     w, v = np.linalg.eigh(np.cov(np.vstack([x - c[0], y - c[1]])))
     if math.sqrt(max(float(w[1]), 0.0)) < 0.15 or (x.max() - x.min()) ** 2 + (y.max() - y.min()) ** 2 < min_span_m ** 2:
         return None
     ux, uy = float(v[0, 1]), float(v[1, 1])
-    s = (x - c[0]) * ux + (y - c[1]) * uy
+    s_raw = (x - c[0]) * ux + (y - c[1]) * uy
+    s = _median_filter(s_raw, 5)
     turns = []                                   # (t, s) of the extreme point of each reversal
     d, ext_i = 0, 0
     for i in range(1, len(s)):
@@ -93,24 +112,50 @@ def estimate_patrol(samples, min_span_m=0.5, retreat_m=0.3):
     if len(turns) < 2:
         return None
     mid = float(np.mean([r for _, r in turns]))
-    hi_s = [q for _, q in turns if q > mid]
-    lo_s = [q for _, q in turns if q <= mid]
-    if not hi_s or not lo_s:
+    if not any(q > mid for _, q in turns) or not any(q <= mid for _, q in turns):
         return None
-    lo, hi = float(np.mean(lo_s)), float(np.mean(hi_s))
-    half = float(np.median([turns[i][0] - turns[i - 1][0] for i in range(1, len(turns))]))
-    if half <= 0.3 or hi - lo < min_span_m:
+    p_lo, p_hi = np.percentile(s_raw, [3.0, 97.0])
+    span = float(p_hi - p_lo) / 0.94
+    centre = 0.5 * float(p_hi + p_lo)
+    lo, hi = centre - 0.5 * span, centre + 0.5 * span
+    if span < min_span_m:
         return None
-    dts = np.diff(t)
-    ok = (dts > 0.04) & (dts < 0.6)
-    if np.count_nonzero(ok) < 5:
+    # measured speed: median of |ds| / dt over about 1 s
+    sp = []
+    j = 0
+    for i in range(len(t)):
+        j = max(j, i + 1)
+        while j < len(t) and t[j] - t[i] < 1.0:
+            j += 1
+        if j >= len(t):
+            break
+        if t[j] - t[i] <= 2.5:
+            sp.append(abs(s[j] - s[i]) / (t[j] - t[i]))
+    if len(sp) < 5:
         return None
-    hint = float(np.median(np.abs(np.diff(s))[ok] / dts[ok]))      # measured speed along the axis
-    if hint < 0.1 or abs((hi - lo) / half - hint) > 0.35 * hint:
-        return None                                                  # turns that do not fit the measured speed: detection jitter
-    tl, sl = turns[-1]
-    dir0 = -1.0 if sl >= 0.5 * (lo + hi) else 1.0           # it leaves the end it turned at
-    return PatrolModel(float(c[0]), float(c[1]), ux, uy, lo, hi, (hi - lo) / half, float(tl), float(sl), dir0, 2.0 * half)
+    speed = float(np.median(sp))
+    if speed < 0.1:
+        return None
+    period = 2.0 * span / speed
+    half_turn = float(np.median([turns[i][0] - turns[i - 1][0] for i in range(1, len(turns))])) if len(turns) >= 3 else None
+    if half_turn is not None:
+        if half_turn <= 0.3 or abs(2.0 * half_turn - period) > 0.3 * period:
+            return None                                  # turns that do not fit span and speed: detection jitter
+        period = 0.5 * (period + 2.0 * half_turn)
+    # phase: triangle wave lo + span * tri((t - T0) / period) fitted to the last 1.5 periods of samples
+    keep = t >= t[-1] - 1.5 * period
+    tf, sf = t[keep], s_raw[keep]
+    if tf.size < 6:
+        return None
+    best = (1e9, 0.0)
+    for T0 in t[-1] - period + np.arange(0.0, period, 0.1):
+        r = np.abs(lo + span * _tri((tf - T0) / period) - sf)
+        cost = float(np.mean(np.minimum(r, 0.5)))
+        if cost < best[0]:
+            best = (cost, float(T0))
+    if best[0] > 0.3:
+        return None
+    return PatrolModel(float(c[0]), float(c[1]), ux, uy, float(lo), float(hi), 2.0 * span / period, best[1], float(lo), 1.0, float(period))
 
 
 # ------------------------------------------------------------------ geometry
@@ -191,6 +236,24 @@ def band_passed(m, now, rx, ry, yaw, half_l, half_w, pad):
     return bool(np.all(f[inside] < -half_l - m.r - min(pad, DASH_PAD_M))) if np.any(inside) else True
 
 
+def in_band(m, now, rx, ry, yaw, half_l, half_w, pad):
+    """True when the rover is IN the mover's band, not just near it: the rover centre lies within the mover radius of the nearest band
+    point inside its heading corridor (the nose is past the near edge of the stretch the mover sweeps). A rover waiting at its stand-off
+    (nose 0.07 m or more outside the padded band) is never 'in'."""
+    ba = band_ahead(m.band(now), rx, ry, yaw, half_l, half_w, m.r, pad)
+    return ba is not None and ba[0] < m.r
+
+
+def dash_window(m, patrol, now, rx, ry, yaw, half_l, half_w, pad, margin, v_max, accel, step=0.2):
+    """Share of one patrol period (0..1) at which a dash from the rover's pose would be clear (feasibility check) and the dash time."""
+    n = max(int(patrol.period / step), 1)
+    oks, td = 0, 0.0
+    for k in range(n):
+        ok, td = dash_clear(m, patrol, now + k * step, rx, ry, yaw, half_l, half_w, pad, margin, v_max, accel)
+        oks += int(ok)
+    return oks / n, td
+
+
 def rest_check(samples, still_t0, now, move_m=MOVE_SEEN_M, static_s=STATIC_S, fresh_s=FRESH_S):
     """Mover check with the rover STILL since still_t0. samples [(t, x, y)] of the mover. -> 'moving' | 'static' | 'unknown'."""
     s = [q for q in samples if q[0] >= still_t0]
@@ -218,6 +281,7 @@ class _Rec:
     period_logged: bool = False
     done_t: float = -1e9
     stopped: bool = False
+    limit_checked: bool = False
 
 
 @dataclass
@@ -233,7 +297,7 @@ class Decision:
 class CrossingWait:
     def __init__(self, half_l, half_w, pad, margin, max_v, accel):
         self.half_l, self.half_w, self.pad, self.margin = half_l, half_w, pad, margin
-        self.max_v, self.accel = max_v, accel
+        self.max_v, self.accel = max_v, min(accel, DASH_ACCEL)
         self.recs = {}
         self.cur = None            # Mover under watch / dash
 
@@ -264,17 +328,25 @@ class CrossingWait:
                             dec.logs.append(f'crossing_wait: patrol learned: period {p.period:.1f} s, ends {p.lo:.1f}..{p.hi:.1f} m, speed {p.speed:.2f} m/s')
         # pick the mover to handle: the crosser whose band is nearest ahead
         if self.cur is None:
-            best = None
+            best, esc = None, None
             for m in movers:
                 rec = self.recs[m]
-                if now - rec.done_t < 6.0 or not crosses_path(*m.axis(), yaw):
+                if now - rec.done_t < (3.0 if in_band(m, now, rx, ry, yaw, self.half_l, self.half_w, self.pad) else 6.0) or not crosses_path(*m.axis(), yaw):
                     continue
+                if in_band(m, now, rx, ry, yaw, self.half_l, self.half_w, self.pad):
+                    esc = m                                      # part of the footprint is in the band: drive on, never stand here
+                    break
                 ba = band_ahead(m.band(now), rx, ry, yaw, self.half_l, self.half_w, m.r, self.pad)
-                if ba is None or ba[0] < -self.half_l:           # the rover is already in the band: the door model gets it out
+                if ba is None or ba[0] < -self.half_l:           # beside / behind the band: the door model
                     continue
                 if best is None or ba[0] < best[0]:
                     best = (ba[0], m)
-            if best is not None:
+            if esc is not None:
+                self.cur = esc
+                rec = self.recs[esc]
+                rec.state, rec.t_enter, rec.still_t0, rec.t_exit, rec.side, rec.stopped = 'DASH', now, None, None, 0, False
+                dec.logs.append(f'crossing_wait: ESCAPE footprint inside the band of the mover at ({esc.x:.2f},{esc.y:.2f}): drive on at top speed until clear')
+            elif best is not None:
                 self.cur = best[1]
                 rec = self.recs[self.cur]
                 rec.state, rec.t_enter, rec.still_t0, rec.t_exit, rec.side, rec.stopped = 'WATCH', now, None, None, 0, False
@@ -287,9 +359,13 @@ class CrossingWait:
         if rec.state != 'DASH' and not crosses_path(*m.axis(), yaw):
             self.cur = None
             return dec                                           # turned out to move along the lane: an ordinary obstacle
+        if rec.state in ('WATCH', 'WAIT') and in_band(m, now, rx, ry, yaw, self.half_l, self.half_w, self.pad):
+            rec.state, rec.t_enter, rec.stopped, rec.t_exit = 'DASH', now, False, None       # never stand inside the band
+            dec.state = 'DASH'
+            dec.logs.append('crossing_wait: ESCAPE footprint inside the band: drive on at top speed until clear')
         if rec.state in ('WATCH', 'WAIT') and not rec.stopped:
             ba = band_ahead(m.band(now), rx, ry, yaw, self.half_l, self.half_w, m.r, self.pad)
-            if ba is not None and ba[0] - self.half_l - m.r - self.pad <= STOP_GAP_M:
+            if ba is not None and ba[0] - self.half_l - m.r - self.pad <= STOP_GAP_M:     # inside the pad ring is outside the disc zone: a stop there is fine
                 rec.stopped = True
         dec.stop = rec.stopped and rec.state in ('WATCH', 'WAIT')
         if speed < STILL_V:
@@ -340,12 +416,13 @@ class CrossingWait:
                         rec.t_exit = None
                 else:
                     rec.t_exit = None
-            if rec.state == 'WAIT' and now - rec.t_enter > max(WAIT_TIMEOUT_S, 3.0 * (rec.patrol.period if rec.patrol else 0.0)):
-                dec.logs.append('crossing_wait: WAIT timeout: back to the door model')
-                rec.done_t = now
-                self.cur = None
-                dec.hold, dec.state = False, 'IDLE'
-                return dec
+            if rec.patrol is not None and not rec.limit_checked:
+                rec.limit_checked = True
+                share, td = dash_window(m, rec.patrol, now, rx, ry, yaw, self.half_l, self.half_w, self.pad, self.margin, self.max_v, self.accel)
+                dec.logs.append(f'crossing_wait: dash feasibility: clear for {100.0 * share:.0f} % of the {rec.patrol.period:.1f} s period, dash {td:.1f} s'
+                                + ('' if share > 0.0 else ' (PHYSICAL LIMIT: no dash fits this patrol from here; the rover keeps waiting)'))
+            # No timeout hand-off to the door model: the rover keeps holding before the band. It is released only when the planner drops
+            # the mover (not seen for MOVER_KEEP_S / 3 periods: it left), see the top of step().
         if rec.state == 'DASH':
             dec.state, dec.dash = 'DASH', m
             if band_passed(m, now, rx, ry, yaw, self.half_l, self.half_w, self.pad) and now - rec.t_enter > 0.5:
