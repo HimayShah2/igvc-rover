@@ -182,7 +182,7 @@ class LiveVisionDashboard(Node):
             ("POSITION (X, Y)", f"({rx:+.2f}, {ry:+.2f}) m", (200, 220, 240)),
             ("SPEED (v)", f"{v:.2f} m/s", (0, 220, 255)),
             ("ANGULAR RATE (w)", f"{w:+.2f} rad/s", (0, 220, 255)),
-            ("ACTIVE STEERING", "POTENTIAL FIELD (APF)", (255, 180, 0)),
+            ("ACTIVE STEERING", "ROLLOUT PLANNER", (255, 180, 0)),
             ("E-STOP STATUS", "ARMED & SAFE", (0, 255, 100))
         ]
 

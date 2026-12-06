@@ -22,6 +22,8 @@ except Exception:
 class BNO085I2CNode(Node):
     """
     Direct Hardware I2C ROS 2 Driver for BNO085 on Raspberry Pi 5.
+    Used only with imu_source:=i2c. The default (and the planned real-rover wiring) is the BNO085 on the Mega's I2C, read by the Mega
+    and sent as frame 0x20 (imu_source:=serial); this node has never been run on the real rover.
     Connects to physical I2C pins (Pin 3: SDA, Pin 5: SCL).
     Default I2C Address: 0x4A (or 0x4B if DI/ALT pin pulled high).
     Publishes to /imu/data at 100 Hz.

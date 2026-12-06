@@ -2,7 +2,7 @@
 
     v = s * n(t)
 n(t)  nominal motor model: v_cmd * (V_batt / V_nom) * turn(w_cmd), through a first-order lag tau (drive + inertia).
-      turn(w) = 1 / (1 + turn_k * |w_cmd|) is the forward speed lost to skid-steer scrub in a turn (calibrated on the floor;
+      turn(w) = 1 / (1 + turn_k * |w_cmd|) is the forward speed lost to skid-steer scrub in a turn (to be calibrated on the real floor, not done yet;
       in the Gazebo plant it is fitted from tools/validation/robust/vo_probe.py arcs).
 s     speed scale. Without a camera s = k_cal (motor gain, the `motor_gain` parameter, learned slowly while the camera is good).
       Each accepted camera sample gives r = v_vo / n(t_sample), where t_sample is the middle of the camera's frame interval

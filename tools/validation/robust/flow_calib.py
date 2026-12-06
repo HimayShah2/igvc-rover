@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Flow sensor scale calibration (PX4 SENS_FLOW_SCALE style): drive a KNOWN straight distance, compare it with the distance the flow
-sensor integrates, print the value for `flow_scale_init` (pose_estimator_node parameter, rover_params.yaml).
+sensor integrates, print the value for `flow_scale_init` (pose_estimator_node parameter).
 
   scale = flow distance / true distance          (the filter divides the flow by it)
 
@@ -13,7 +13,7 @@ Two modes:
                    second mark, press Enter again. Flow distance = integral of /vo_speed.x (quality >= 0.3) over that time.
 
 Usage: flow_calib.py [sim|real] --distance 6.0 [--speed 0.3] [--runs 3]
-Output ends with:  flow_scale_init: <value>   (put it in rover_params.yaml under pose_estimator_node ros__parameters)
+Output ends with:  flow_scale_init: <value>   (set it as the flow_scale_init parameter of pose_estimator_node: rover_params.yaml has only a "/**" ros__parameters block)
 Env (sim): IGVC_TEST_DOMAIN / IGVC_GZ_PARTITION (harness).  The real mode needs the ROS 2 environment sourced and no Gazebo.
 """
 import argparse

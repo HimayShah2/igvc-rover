@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+"""Prints the id and length of every 0xAA-framed frame that arrives from the Arduino Mega (frame layout: docs/mega_protocol.md). It does not check the checksum.
+Usage: python3 tools/test_serial.py [PORT]. Default PORT is /dev/ttyUSB0; the Mega's usual alias is /dev/ttyMEGA (pass it explicitly).
+"""
 import time
 import struct
 import serial

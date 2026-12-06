@@ -11,7 +11,8 @@ except ImportError:  # geometry yaml package not installed: keep the built-in de
 
 class ArmIKSolverNode(Node):
     """
-    Closed-Form Inverse Kinematics for 4-DOF serial manipulator:
+    Closed-Form Inverse Kinematics for 4-DOF serial manipulator (the simulated arm). The real arm is planned as 3-DOF (no wrist,
+    link lengths pending), so this solver does not match the real arm yet:
     Waist (yaw), Shoulder (pitch), Elbow (pitch), Wrist (pitch).
     Implements closed-form equations from Robofest 6.0 IGVC Report Section 7.6 & Appendix 5.6:
 
