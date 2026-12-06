@@ -13,7 +13,7 @@ Owned and not in the quotation: Raspberry Pi 5, Arduino Mega 2560, BNO085, RPLiD
 | RKI-1248 servo | 5 | 6-8.4 V, stall 15.5 kg.cm (1.52 N.m) at 6 V, 19.5 kg.cm (1.91 N.m) at 8.4 V, 0.17 s/60 deg at 6 V, 180 deg, 60 g, 40x20x40.5 mm. Stall current not stated | `servo_effort_nm` 1.1 -> 1.52 (URDF effort, grasp torque check). Lift pose 0.88 N.m = 58 % of 1.52 |
 | Pro-Range IFR32650 4S2P LiFePO4 | 1 | 12.8 V nominal, 12 Ah, 3C = 36 A continuous, 14.6 V full, 10 V cutoff | Sim battery stays 12.0 V = motor rating (the motor model and the plant relay scale by V/12; a different sim value would bias the flow scale learning) |
 | MicoAir MTF-02P flow + ToF | 1 | 5 V, 40 mA, UART 115200 LVTTL, MicoLink/MAVLink/MSP, 50 Hz, ToF 2 cm-6 m (2 cm accuracy < 2 m), flow FOV 42 deg, works > 8 cm, max 7 m/s at 1 m, needs > 60 lux | Sim: 50 Hz, 0.08-6 m: matches. At the 0.12 m mount the max speed is about 7 x 0.12 = 0.84 m/s [E, linear in height]: above the 0.6 m/s cap, but thin. Mount higher if possible |
-| FINGERS 722 webcam | 1 | 720p (one retailer says FHD). **FOV not published** | Sim camera still 640x480, HFOV 1.48 rad (RPi Camera 3 Wide stub). Measure the FOV before changing it |
+| FINGERS 722 webcam | 1 | 720p (one retailer says FHD). **FOV not published** | Sim camera is 640x360 px, HFOV 1.229 rad (`robot_geometry.yaml`, an ASSUMED 78 deg diagonal). Measure the FOV before changing it |
 | 12 A 300 W buck, 7-32 V in, 0.8-28 V out | 2 | Cheap "12 A" modules run about 8 A continuous without a fan [E] | Rails, section 2 |
 | 16 mm mushroom E-stop, latching, 3-pin | 1 | Signal switch | Mega pin 30, NC to GND (config.h) |
 | SRA-12VDC-CL 20 A relay | 2 | 20 A contact | Section 3 |

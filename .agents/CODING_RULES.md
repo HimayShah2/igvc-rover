@@ -340,13 +340,13 @@ void sendEncoderState(int32_t ticks[6], uint32_t seq, uint8_t estop) {
 source /opt/ros/jazzy/setup.bash
 
 # Build entire workspace
-cd ~/igvc_rover_ws && colcon build --symlink-install
+cd ~/igvc-rover-master && colcon build --symlink-install   # the repo root (any path works)
 
 # Build single package
 colcon build --symlink-install --packages-select igvc_msgs
 
 # Source workspace overlay
-source ~/igvc_rover_ws/install/setup.bash
+source ~/igvc-rover-master/install/setup.bash
 
 # Run a node
 ros2 run igvc_localization pose_estimator_node

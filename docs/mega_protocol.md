@@ -95,9 +95,9 @@ The default in `firmware/mega_controller/include/config.h` is `IMU_USE_GAME_ROTA
 
 1. **500 ms Watchdog Timer**:
    The Mega enforces a 500 ms command watchdog on `0x10` (`/cmd_vel`) and on `0x11` (`/arm_cmd`).
-   * If no valid motion packet arrives within **500 milliseconds**, the Mega drives all motor PWM outputs to 0% duty cycle (neutral electronic brake).
-2. **Active-Low Hardware E-Stop**:
-   The physical Emergency Stop switch is wired normally-closed from Mega pin 30 to GND (internal pull-up). An open circuit latches the E-stop.
+   * If no valid `0x10` packet arrives within **500 milliseconds**, the Mega drives all motor PWM outputs to 0% duty cycle (neutral electronic brake). If `0x11` stops for 500 ms the arm servos hold their last pose (frozen, `main.cpp`); they are not driven to 0.
+2. **Normally-Closed Hardware E-Stop**:
+   The physical Emergency Stop switch is wired normally-closed from Mega pin 30 to GND (internal pull-up). Healthy = switch closed = pin LOW. An open circuit (pressed, cut wire) reads HIGH (`ESTOP_ACTIVE_LEVEL HIGH` in `config.h`) and latches the E-stop.
    * Then the Mega zeroes all motor PWM outputs, freezes the arm and sends `estop_active = 1` in `0x01`.
 
 
@@ -138,7 +138,7 @@ The bridge drops, without publishing and without losing the next good frame: byt
 
 ### 4.4 Safety on the Mega (implemented in `firmware/mega_controller`, compiles; behaviour NOT verified on a board)
 * 500 ms watchdog on `0x10`: no valid frame in 500 ms drives every motor PWM to 0.
-* Hardware E-stop input (normally closed, active-low with pull-up on a digital pin): pressed -> all PWM 0 and `estop_active = 1` in `0x01`.
+* Hardware E-stop input (pin 30, normally-closed switch to GND with the internal pull-up; healthy reads LOW, the E-stop level is HIGH): pressed or cut wire -> all PWM 0, arm frozen and `estop_active = 1` in `0x01`.
 * The Mega has 8 KB SRAM and 5 V logic; see CLAUDE.md section 1 for the constraints (timer PWM at 20 kHz, Servo library timer, BNO085 logic level and library size).
 
 ### 4.5 Firmware and tests

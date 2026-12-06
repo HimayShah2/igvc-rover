@@ -140,7 +140,7 @@ Rule used: the firmware config wins. The old guide is archived (`archive/2026-12
 | BTS7960 modules | 3 (dual) | 4 modules, 2 PWM pairs |
 | Servos | 5x MG996R on 6.0 V | 5x RKI-1248 on 6.0 to 7.4 V, arm off in the PoC |
 | Battery | 12.8 V 20 Ah | 12.8 V 12 Ah |
-| Main fuse | 40 A | 30 A (BOM). Confirm |
+| Main fuse | 40 A | 30 A (BOM first choice; BOM section 4 now says a 50 deg climb (about 40 A modelled) needs more: size OPEN). Confirm |
 | Servo buck fuse | 5 A | 10 A (BOM) |
 | E-stop position | inline on the main feed, cuts everything | cuts the drive rail only (relay) |
 | Pi supply | USB-PD port | 5 V pins from a 5.1 V buck (BOM) |

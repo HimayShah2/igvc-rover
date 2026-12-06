@@ -1,8 +1,8 @@
 # IGVC Rover: Next-Level Visual Simulation Architecture
 
 **Audience**: Software & Autonomy Engineers (CS Division)  
-**Environment**: ROS 2 Jazzy Jalisco on Ubuntu 24.04 (or Ubuntu 22.04 with Docker / Jazzy)  
-**Target Hardware Emulated**: Rocker-Bogie 6WD Rover + 4-DOF Arm + RPLiDAR C1 + BNO085 IMU + RPi Cam 3 Wide  
+**Environment**: ROS 2 Jazzy Jalisco on Ubuntu 24.04 (Ubuntu 22.04 with Docker was never tried: ASSUMED)  
+**Target Hardware Emulated**: Rocker-Bogie 6WD Rover + arm (the simulator model has a wrist joint that the software holds fixed: the real arm is 3-DOF; off by default, `arm_enabled:=true`) + RPLiDAR C1 + BNO085 IMU + RPi Cam 3 Wide stub  
 
 ---
 
@@ -11,12 +11,12 @@
 This visual simulation suite allows you to test, visualize, and debug the entire IGVC Autonomous Rover stack on your personal Linux laptop without needing physical hardware. 
 
 You can visually monitor:
-1. **Gazebo Harmonic 3D World**: High-fidelity competition terrain with start gates, boundary lanes, traffic cones, barrels, an inclined ramp (15°), a dark tunnel, traffic signs, QR code posts, and graspable canister payloads.
+1. **Gazebo Harmonic 3D World**: High-fidelity competition terrain with start gates, boundary lanes, traffic cones, barrels, a bridge with entry / exit ramps and an inclined ramp (about 12°, pitch 0.21 rad in `igvc_arena.sdf`), a dark tunnel, traffic signs, QR code posts, and graspable canister payloads.
 2. **RViz2 Visual Cockpit**:
    - 3D Rover URDF model with live rocker-bogie wheel rotation.
    - Rainbow-by-distance 2D LiDAR scan returns (`/scan`).
    - Dynamic 3D Obstacle safety cylinders with collision inflation boundaries.
-   - **Force vectors (display only)**: `visual_telemetry_node` still draws APF-style arrows (named `apf_*` in its code). They are an illustration computed in that node. The rover does NOT steer by them: the real planner is the rollout planner (`local_planner_node`, `CLAUDE.md` section 4.C; APF is retired). Do not tune from these arrows.
+   - **Force vectors (display only)**: `visual_telemetry_node` still draws APF-style arrows (named `apf_*` in its code). They are an illustration computed in that node. The rover does NOT steer by them: the real planner is the rollout planner (`local_planner_node`, `CLAUDE.md` section 4C; APF is retired). Do not tune from these arrows.
      - **Bright Green Arrow**: Attractive pull vector toward the active waypoint.
      - **Bright Red Arrows**: Repulsive push vectors from nearby obstacles.
      - **Bright Cyan Arrow**: Resultant commanded steering vector.
@@ -81,22 +81,21 @@ python3 tools/simulation/interactive_mission_controller.py
 
 ### Scenario 1: Autonomous Lane Following & Obstacle Slalom
 * **What you see in RViz**:
-  - The green arrow pulls the rover forward toward Checkpoint #2.
-  - As barrels and cones enter the 1.8m influence radius, red repulsive arrows push against the rover.
-  - The cyan resultant vector steers the rover through the gap between obstacles without stopping.
-* **Pass Criteria**: Clearance $\ge 0.40\text{ m}$ maintained from all barrels; zero collisions.
+  - The rover drives toward the active waypoint (`/target_waypoint`) and goes around barrels and cones with the rollout planner (`local_planner_node`).
+  - The green, red and cyan arrows of `visual_telemetry_node` are an illustration only (the old APF force law with its 1.8 m influence radius): the planner does not use them, so a red arrow does not explain why the rover turned.
+* **Pass criteria**: use the numbers of the stage suites, not this guide: no contact (`s1_navigation.py`, `s9_mission.py`: clearance not below 0.02 m while moving) and the tape rules in `tools/validation/robust/tape_check.py`. The old "clearance 0.40 m from all barrels" rule belonged to the APF planner and is not checked by any suite.
 
 ### Scenario 2: Dynamic Moving Obstacle Avoidance
 * **What you see**:
-  - In the 3D arena, the purple cylinder (`dynamic_obstacle`) at $x = 16.5\text{ m}$ does NOT move. Its TrajectoryFollower plugin (patrol $y = +2.0\text{ m}$ to $y = -1.4\text{ m}$) pushes with 25 N, which is below the ground friction of 44 N; raising the force makes the cylinder tumble.
-  - The moving-obstacle test `tools/validation/robust/s3_dynamic.py` (S3) moves a kinematic cylinder with the Gazebo set_pose service instead. Result: 2/8 cases pass (same direction ahead, parked in lane). Failing cases include a slow crossing (passed in three runs, failed in the last full run), a fast crossing, a crossing close to the start, head-on in lane, two crossing patrols and a 45 deg crossing.
-  - The planner handles moving obstacles by stop, measure, wait, cross.
+  - In the 3D arena, the purple cylinder (`dynamic_obstacle`, placed at (20.0, -10.0) in `igvc_arena.sdf`) may not move on its own: its TrajectoryFollower pushes with a force that is close to the ground friction, and a larger force makes the cylinder tumble (earlier note, 25 N against 44 N; not re-measured). The mission test worlds (`tools/sim/`) build their own movers.
+  - The moving-obstacle test `tools/validation/robust/s3_dynamic.py` (S3) moves a kinematic cylinder with the Gazebo set_pose service instead. The pass counts in older versions of this guide (2/8) were from before the wait-and-dash fix (`crossing_wait.py`, commit 7192818) and are not current: run the suite to get a number. Moving obstacles are only placed on straight sections (owner decision 2026-12-04).
+  - The planner handles a crossing mover by wait-and-dash: stop before the band, confirm motion at rest, learn the period, dash 0.2 s after it passes. On PoC benchmark maps 2 and 5 the rover holds before the mover until the run times out (short patrols).
 
-### Scenario 3: 15° Incline Ramp & Skid-Steer Slip
+### Scenario 3: Incline Ramp & Skid-Steer Slip
 * **What you see**:
-  - Rover approaches the grey ramp at $x = 19.5\text{ m}$ tilted upward at 15°.
-  - On the ramp, wheel slip increases. The floating 3D HUD displays: `Slip Ratio: 18.5%`.
-  - `slip_detector_node` triggers caution throttle scaling, preventing wheel burnout.
+  - Rover approaches the grey ramp at $x \approx 19.5\text{ m}$ ($y = -2.5\text{ m}$), tilted about 12° (pitch 0.21 rad in `igvc_arena.sdf`; the ramp-angle sweep `s10_ramp_sweep.py` covers other angles).
+  - On the ramp the wheels can slip. The floating 3D HUD shows `/slip_ratio` (the value `18.5 %` of earlier versions was an example, not a measurement). The slip detector needs `/vo_speed` (the simulated flow sensor is on by default): without it the ratio stays 0.
+  - `task_state_machine_node` enters `TERRAIN_CROSSING` when `traction_loss` is true and limits the speed.
 
 ### Scenario 4: Dark Tunnel Navigation (Loss of GPS / Low Light)
 * **What you see**:
@@ -109,13 +108,12 @@ python3 tools/simulation/interactive_mission_controller.py
   - At $x = 28.0\text{ m}$, the rover approaches a signpost with a divider wall.
   - The camera node detects the blue signboard, runs consensus verification, and selects the designated branch.
 
-### Scenario 6: Robotic Arm Pick-and-Place Demonstration
+### Scenario 6: Robotic Arm Pick-and-Place Demonstration (arm off by default)
+* **Start with the arm on**: `ros2 launch igvc_simulation visual_simulation.launch.py arm_enabled:=true` (the default is `false`: no arm nodes and no payload stage; `[4]` publishes `/arm_cmd` directly and was not checked with the arm off).
 * **In the Controller**: Press `[4]`.
 * **What you see in Gazebo & RViz**:
-  - Rover stops adjacent to the pedestal ($x = 35.0, y = 0.0$).
-  - Arm transitions: `POSTURE_HOME` $\to$ `POSTURE_READY` $\to$ `POSTURE_LOW_REACH`.
-  - Gripper closes on the red canister payload object.
-  - Arm lifts the payload, deposits it in the rear cargo bay, and returns to `POSTURE_HOME`.
+  - Rover stops adjacent to the pedestal ($x \approx 35.0, y \approx 0.0$).
+  - The arm reaches, closes the gripper on the red canister payload, lifts it and places it on the holding area beside the arm base on the deck (`grasp_plan.HOLDING_AREA`, ASSUMED; not "behind" the arm), then folds and stows. The sequence is the one-shot pick of `CLAUDE.md` section 4D (the older posture names `POSTURE_READY` / `POSTURE_LOW_REACH` are from the first version).
 
 ---
 

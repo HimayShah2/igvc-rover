@@ -46,6 +46,7 @@ sudo apt install -y \
   ros-jazzy-robot-state-publisher ros-jazzy-joint-state-publisher ros-jazzy-xacro \
   ros-jazzy-tf2-ros ros-jazzy-tf2-tools ros-jazzy-sensor-msgs-py ros-jazzy-cv-bridge \
   ros-jazzy-rviz2 ros-jazzy-joy ros-jazzy-teleop-twist-joy \
+  ros-jazzy-image-transport ros-jazzy-compressed-image-transport \
   ros-jazzy-rosidl-default-generators ros-jazzy-rosidl-default-runtime \
   python3-colcon-common-extensions python3-rosdep python3-pytest \
   python3-numpy python3-opencv python3-yaml python3-serial python3-pyzbar libzbar0 python3-matplotlib \
@@ -61,6 +62,7 @@ What each group is for:
 | `robot_state_publisher`, `joint_state_publisher`, `xacro` | `igvc_description` (URDF) | `package.xml`, launch files |
 | `rviz2` | `igvc_description` dependency, `rviz:=true`, `visual_simulation.launch.py` | `package.xml` |
 | `joy`, `teleop_twist_joy` | `teleop.launch.py` | launch file |
+| `image_transport`, `compressed_image_transport` | `republish` node of the `compress_camera` argument (`exec_depend` of `igvc_bringup` and `igvc_simulation`) | `package.xml`; installed on the development PC (`dpkg -l`) |
 | `tf2_tools` | `ros2 run tf2_tools view_frames` (`docs/COMMANDS.md`) | |
 | `cv_bridge`, `sensor_msgs_py`, `tf2_ros` | perception and localization nodes | imports, `package.xml` |
 | `python3-pyzbar`, `libzbar0` | QR decoding in `camera_node` | `docs/real_rover/DEPLOY.md` (real-rover branch) |
@@ -106,7 +108,7 @@ source install/setup.bash
 
 * The repo uses `~/igvc-rover-master` in its commands (`docs/COMMANDS.md`). Any path works.
 * Packages built: `igvc_msgs`, `igvc_description`, `igvc_localization`, `igvc_perception`, `igvc_planning`, `igvc_control`, `igvc_simulation`, `igvc_bringup`, `bno08x_ros2_driver`, `sllidar_ros2`. `sllidar_ros2` shows `-Wpedantic` "zero-size array" warnings from the vendor SDK. They are known.
-* One package: `colcon build --symlink-install --packages-select igvc_planning`.
+* One package and the workspace packages it depends on: `colcon build --symlink-install --packages-up-to igvc_planning` (`--packages-select` alone does not build the dependencies, `docs/COMMANDS.md` section 2).
 * With `--symlink-install` Python edits need no rebuild. Rebuild after you add a file or node, change `setup.py`, `package.xml`, a `.msg` file, or an installed launch, URDF or world file (`docs/COMMANDS.md` section 2).
 * A broken build: `rm -rf build install log && colcon build --symlink-install`.
 
@@ -139,7 +141,7 @@ Full autonomy stack with the Gazebo window (`docs/COMMANDS.md` section 4):
 ros2 launch igvc_simulation simulation.launch.py
 ```
 
-Launch arguments (`name:=value`), read from `simulation.launch.py`: `gui` (default true), `start_stack` (true), `world_file`, `rviz` (false), `sim_flow` (default TRUE in the launch file; `docs/COMMANDS.md` says false), `arm_enabled` (false), `use_camera_speed` (false).
+Launch arguments (`name:=value`), read from `simulation.launch.py`: `gui` (default true), `start_stack` (true), `world_file`, `rviz` (false), `sim_flow` (default TRUE), `arm_enabled` (false), `use_camera_speed` (false), `compress_camera` (false in the simulator), `camera_jpeg_quality` (80).
 
 ```bash
 ros2 launch igvc_simulation simulation.launch.py gui:=false            # no window
@@ -159,7 +161,7 @@ If the Gazebo window crashes under a Wayland session, the script sets `QT_QPA_PL
 
 What you should see (from the code and the docs, not re-measured today): a Gazebo window with the arena, `ros2 node list` showing the stack nodes, `ros2 topic hz /scan` near 10 Hz, `/pose` near 50 Hz. Details and the stop procedure: [STARTUP_SHUTDOWN.md](STARTUP_SHUTDOWN.md).
 
-Stop: `Ctrl+C` in the launch terminal, then check that nothing is left (STARTUP_SHUTDOWN section 2.3).
+Stop: `Ctrl+C` in the launch terminal, then check that nothing is left (STARTUP_SHUTDOWN part A.3).
 
 Do not use `ROS_DOMAIN_ID=43` for a manual run. The automatic tests use domain 43 and a Gazebo partition `robust_tests` (`IGVC_TEST_DOMAIN`, `IGVC_GZ_PARTITION`).
 
