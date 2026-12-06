@@ -1,6 +1,6 @@
 # First power-on and PoC test procedure
 
-Do the steps IN ORDER. Stop at the first failure. Nothing in this file was run on the real rover (no hardware when written).
+Do the steps IN ORDER. Stop at the first failure. Nothing in this file was run on the real rover (no hardware when written). The check scripts and the launch were run only on a development PC without the rover.
 Every value that the repo does not confirm is marked ASSUMED.
 
 Related: [tuning guide](../REAL_ROVER_TUNING_GUIDE.md) (values to measure), [wiring harness](../bringup/WIRING_HARNESS.md), [Mega protocol](../mega_protocol.md), [calibration](../../tools/bringup/CALIBRATION.md).
@@ -10,7 +10,7 @@ Setup for every terminal:
 source /opt/ros/jazzy/setup.bash && source ~/igvc-rover/install/setup.bash
 export ROS_DOMAIN_ID=10      # ASSUMED value, same on every machine
 ```
-Exit codes of all scripts in `tools/real/`: 0 = PASS, 1 = FAIL, 2 = inconclusive.
+Exit codes of the scripts in `tools/real/`: 0 = PASS, 1 = FAIL, 2 = inconclusive (`check_serial_ports.py`: 2 = bad arguments). `check_topic_rates.py` prints the measured rate and the minimum it needs (about 80 % of nominal: /scan 8 Hz, /imu/data 80 Hz, /battery_voltage 4 Hz, /camera/image_raw 10 Hz, /vo_speed 5 Hz; ASSUMED margin).
 
 ## 0. Safety
 
@@ -40,7 +40,7 @@ Exit codes of all scripts in `tools/real/`: 0 = PASS, 1 = FAIL, 2 = inconclusive
    ```bash
    python3 tools/real/check_topic_rates.py --window 5 --only /imu/data /battery_voltage
    ```
-   Expected: `PASS  /imu/data: ~100 Hz`, `PASS  /battery_voltage: ~5 Hz`, exit 0.
+   Expected: `PASS  /imu/data: <rate> Hz (minimum 80.0 Hz)` (nominal 100 Hz) and `PASS  /battery_voltage: <rate> Hz (minimum 4.0 Hz)` (nominal 5 Hz), exit 0.
    If `/imu/data` fails: BNO085 wiring on Mega SDA 20 / SCL 21, address `0x4A` or `0x4B`; 5 V tolerance of the breakout (UNVERIFIED in CLAUDE.md). The Mega does not send IMU frames when the BNO085 is silent for more than 100 ms.
    If `/battery_voltage` fails: the divider on pin A1. The ratio 4.0 is a placeholder until you measure it ([tuning guide section 2](../REAL_ROVER_TUNING_GUIDE.md)). Compare `ros2 topic echo /battery_voltage --once` with a multimeter.
 3. Heading check: `ros2 topic echo /imu/data --once`. Turn the rover by hand 90 degrees to the left. Yaw must increase (REP 103).
@@ -62,7 +62,7 @@ ASSUMED: the Mega reports its latch in the `estop` field of frame `0x01` (the fi
 ```bash
 python3 tools/real/check_topic_rates.py --window 5 --only /scan
 ```
-Expected: `PASS  /scan: ~10 Hz`. If it fails: `ls -l /dev/ttyRPLIDAR`, baud 460800 (C1/R2; A1 is 115200, A2 256000, see `rover_params.yaml`). With no device, `sllidar_node` logs `Error, unexpected error, code: 80008004` and is restarted every 2 s. That is the SDK message for a missing port.
+Expected: `PASS  /scan: <rate> Hz (minimum 8.0 Hz)` (nominal 10 Hz). With no LiDAR the script prints `FAIL  /scan: no messages` (exit 1; seen on the development PC). If it fails: `ls -l /dev/ttyRPLIDAR`, baud 460800 (C1/R2; A1 is 115200, A2 256000, see `rover_params.yaml`). With no device, `sllidar_node` logs `Error, unexpected error, code: 80008004` and is restarted every 2 s. That is the SDK message for a missing port.
 Mounting yaw and field of view: [calibration](../../tools/bringup/CALIBRATION.md). The planner assumes a partial 160 degree field of view (CLAUDE.md section 4.C).
 
 ## 5. Camera and flow sensor (when fitted)
@@ -84,18 +84,19 @@ Use the drivers only (`bench.launch.py`). Do NOT run teleop together with the fu
 ```bash
 ros2 launch igvc_bringup teleop.launch.py
 ```
-Hold LB (enable). Expected: wheels turn, left stick forward = all wheels forward; yaw stick left = left side slower. If a side is reversed: [tuning guide section 3a](../REAL_ROVER_TUNING_GUIDE.md). Release LB or pull the USB cable: the motors must stop within 0.5 s (watchdog; not verified on a board). Gamepad button numbers (4 = LB, 5 = RB) are ASSUMED for your gamepad.
+Hold LB (enable). `teleop.launch.py` sets scale 1.0 m/s linear, 1.5 m/s with RB (turbo) and 1.0 rad/s yaw. The rover's top speed is about 0.63 m/s (60 RPM, r 0.10 m), so full stick saturates the motors: push the stick gently. Expected: wheels turn, left stick forward = all wheels forward; yaw = the stick on axis 3 (the right stick horizontal on a typical gamepad; ASSUMED): left = left side slower. If a side is reversed: [tuning guide section 3a](../REAL_ROVER_TUNING_GUIDE.md). Release LB or pull the USB cable: the motors must stop within 0.5 s (watchdog; not verified on a board). Gamepad button numbers (4 = LB, 5 = RB) are ASSUMED for your gamepad.
 Then calibrate: [tuning guide sections 1 to 8](../REAL_ROVER_TUNING_GUIDE.md) (geometry, battery, motors, IMU, flow, `icr_x`, LiDAR).
 
 ## 7. Full stack, no motion test
 
 Stop `bench.launch.py` and teleop. Wheels off the ground.
 ```bash
-ros2 launch igvc_bringup rover_bringup.launch.py
+ros2 launch igvc_bringup rover_bringup.launch.py route_file:=/home/pi/routes/venue_a.yaml
 ```
-Expected nodes: `serial_bridge_node`, `sllidar_node`, `camera_node`, `lidar_obstacle_node`, `dynamic_obstacle_node`, `pose_estimator_node`, `checkpoint_correction_node`, `slip_detector_node`, `occupancy_grid_mapping_node`, `lane_estimator_node`, `local_planner_node`, `task_state_machine_node`, plus `robot_state_publisher` and `joint_state_publisher`.
+With NO `route_file` the wheels do not move (state machine IDLE, ERROR in the log): that is the safe test of the launch itself.
+Expected nodes (13 started in the 2026-12-06 launch run on the development PC with `enable_lidar:=false`, so with the LiDAR driver there are 14): `serial_bridge_node`, `sllidar_node`, `camera_node`, `camera_annotated_compress` (`republish`), `lidar_obstacle_node`, `dynamic_obstacle_node`, `pose_estimator_node`, `checkpoint_correction_node`, `slip_detector_node`, `occupancy_grid_mapping_node`, `lane_estimator_node`, `local_planner_node`, `task_state_machine_node`, plus `robot_state_publisher` and `joint_state_publisher`.
 Check: `ros2 node list`, `ros2 topic hz /pose` (50 Hz), `ros2 topic echo /pose --once`.
-The wheels will spin: the state machine drives to waypoint 1. Press E-stop to stop.
+With a route file the wheels will spin: the state machine drives to waypoint 1 once `/pose` exists. Press E-stop to stop.
 
 ## 8. Route for the venue
 
@@ -103,7 +104,7 @@ The state machine has NO built-in route on this branch (`require_route: true`). 
 ```bash
 ros2 launch igvc_bringup rover_bringup.launch.py route_file:=/home/pi/routes/venue_a.yaml
 ```
-The LiDAR landmark fix is off (`scan_match_enabled` false) and `landmark_map.yaml` is an empty template until you survey the venue (same document).
+The LiDAR landmark fix is off (`scan_match_enabled` false) and `landmark_map.yaml` is an empty template until you survey the venue (same document). Without the fix the pose drifts; nothing corrects it during a run.
 Odometry origin: the rover starts at the origin of the route with the IMU yaw zero. Put it there before launch.
 
 ## 9. PoC tests on the floor

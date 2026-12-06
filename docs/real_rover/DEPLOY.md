@@ -20,9 +20,12 @@ sudo apt install -y \
   ros-jazzy-robot-state-publisher ros-jazzy-joint-state-publisher ros-jazzy-xacro \
   ros-jazzy-tf2-ros ros-jazzy-sensor-msgs-py ros-jazzy-cv-bridge \
   ros-jazzy-joy ros-jazzy-teleop-twist-joy \
+  ros-jazzy-image-transport ros-jazzy-image-transport-plugins \
   ros-jazzy-rosidl-default-generators ros-jazzy-rosidl-default-runtime \
   python3-numpy python3-opencv python3-yaml python3-serial python3-pyzbar libzbar0
 ```
+`rover_bringup.launch.py` starts `camera_annotated_compress` (image_transport `republish`) by default (`compress_camera:=true`): the two `image-transport` packages above are needed for it (seen running on the development PC; the apt names on arm64 are ASSUMED).
+
 Optional:
 * `ros-jazzy-rviz2`: only for a screen on the Pi or a remote viewer. `igvc_description/package.xml` lists it as a dependency. `colcon build` does not need it. `rosdep install` does. (ASSUMED: the build works without it.)
 * `ros-jazzy-camera-ros`: the CSI camera driver (`enable_camera_driver:=true` of `sensors.launch.py`, not forwarded by `rover_bringup.launch.py`). ASSUMED to exist as an apt package for Jazzy on arm64. If it does not, build `camera_ros` from source with `libcamera`. The camera is not bought yet (CLAUDE.md section 1): a USB camera needs another driver node that publishes `/camera/image_raw`.
@@ -48,7 +51,7 @@ The udev rules are in `tools/99-igvc-rover.rules`. They make:
 * `/dev/ttyRPLIDAR` and `/dev/rplidar` for a CP2102 USB-serial chip (10c4:ea60), the RPLiDAR.
 * `/dev/ttyMEGA` for a CH340 clone Mega (1a86:7523) or an original Mega 2560 (2341:0042).
 
-Install them (do not use `tools/setup_udev_rules.sh` on the Pi as is: it has the path of the development PC inside):
+Install them (`tools/setup_udev_rules.sh` does the same three commands from its own folder, no fixed path; it needs `sudo`):
 ```bash
 sudo cp tools/99-igvc-rover.rules /etc/udev/rules.d/
 sudo udevadm control --reload-rules && sudo udevadm trigger
@@ -59,13 +62,12 @@ If a link is missing, read the real IDs with `udevadm info -a -n /dev/ttyUSB0 | 
 ## 4. Clone and build
 
 ```bash
-git clone <repo-url> ~/igvc-rover && cd ~/igvc-rover
-git switch real-rover
+git clone -b real-rover https://github.com/HimayShah2/igvc-rover.git ~/igvc-rover && cd ~/igvc-rover
 source /opt/ros/jazzy/setup.bash
 colcon build --symlink-install
 source install/setup.bash
 ```
-Build result on the development PC (x86_64) when this branch was made: 9 packages, 0 errors. The only warnings: `-Wpedantic` "zero-size array" in the `sllidar_ros2` vendor SDK. A build on the Pi was not done.
+Build result on the development PC (x86_64) when this branch was made: 9 packages, 0 errors (a rebuild on 2026-12-06 also finished 9 packages). The warnings seen then: `-Wpedantic` "zero-size array" in the `sllidar_ros2` vendor SDK. A build on the Pi was not done.
 `igvc_simulation` is skipped because of `src/igvc_simulation/COLCON_IGNORE`.
 
 Add to `~/.bashrc`:
@@ -84,27 +86,31 @@ Flash from any PC with the Mega on USB. The Pi does not need PlatformIO at run t
 
 ## 6. Network and `ROS_DOMAIN_ID`
 
-* One rover on a network: use a fixed domain, for example `export ROS_DOMAIN_ID=10` in `~/.bashrc` on the Pi and on the laptop (ASSUMED value; any 0-101 that nobody else uses). Never use 43 (the simulator test domain on the development PC) and 77 is used for dry runs.
-* Same subnet for Pi and laptop, UDP multicast allowed (Wi-Fi access points often block it). To keep traffic on the Pi only: `export ROS_LOCALHOST_ONLY=1` (Jazzy also knows `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`).
+* One rover on a network: use a fixed domain, for example `export ROS_DOMAIN_ID=10` in `~/.bashrc` on the Pi and on the laptop (ASSUMED value; any 0-101 that nobody else uses). Never use 43 (the simulator test domain on the development PC); 77 is used by the tuning GUI self-test.
+* Same subnet for Pi and laptop, UDP multicast allowed (Wi-Fi access points often block it). To keep traffic on the Pi only: `export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`. (`ROS_LOCALHOST_ONLY=1` still works in Jazzy but prints a deprecation warning, seen on 2026-12-06.)
 * Check from the laptop: `ros2 topic list` shows `/scan` when the rover runs.
 
 ## 7. Start the stack
 
 ```bash
-ros2 launch igvc_bringup rover_bringup.launch.py
+ros2 launch igvc_bringup rover_bringup.launch.py route_file:=/home/pi/routes/venue_a.yaml
 ```
-Arguments of `rover_bringup.launch.py` (the only ones it declares; checked against the file on this branch):
+Without `route_file` the state machine stays IDLE (ERROR in the log) and the rover does not move: see [ROUTE_AND_MAP.md](ROUTE_AND_MAP.md).
+Arguments seen in `ros2 launch igvc_bringup rover_bringup.launch.py --show-args` on this branch (2026-12-06):
 | Argument | Default | Meaning |
 |---|---|---|
 | `arm_enabled` | `false` | `true` only when the arm is fitted |
 | `imu_source` | `serial` | `serial` (BNO085 through the Mega), `bno08x_driver`, `i2c` |
 | `speed_source` | `flow` | `flow` or `fused`. There are no wheel encoders. `flow` without a flow sensor runs on the motor model + IMU only |
 | `params_file` | `igvc_bringup/config/rover_params.yaml` | node parameters |
-| `checkpoint_file` | `igvc_bringup/config/checkpoint_map.yaml` | unused (QR codes only select the route) |
+| `checkpoint_file` | empty | unused (QR codes only select the route) |
+| `route_file` | empty | YAML route for the venue. Required: empty = IDLE |
+| `scan_match_enabled` | `false` | LiDAR landmark fix. Only with a surveyed `landmark_map` |
+| `landmark_map` | `igvc_bringup/config/landmark_map.yaml` (empty template) | landmark map of the real venue |
 | `use_battery_voltage` | `false` | set `true` after the battery divider is measured |
 | `use_camera_speed` | `false` | `visual_odometry_node` |
 
-`enable_lidar` (default `true`, `sllidar_ros2` on `/dev/ttyRPLIDAR`, 460800 baud) and `enable_camera_driver` (default `false`, `camera_ros`) are arguments of `sensors.launch.py`. `rover_bringup.launch.py` does NOT declare or forward them, so `rover_bringup.launch.py enable_lidar:=false` is not valid. To change them, launch `sensors.launch.py` yourself. `rviz` is an argument of `display.launch.py`; the full stack includes it with `rviz:=false` fixed. Use `ros2 launch igvc_bringup rover_bringup.launch.py --show-args` to list the real arguments.
+The included launch files add more arguments, and launch arguments are global, so they work on the command line of `rover_bringup.launch.py` too: `enable_lidar` (default `true`, `sllidar_ros2` on `/dev/ttyRPLIDAR`, 460800 baud; `enable_lidar:=false` was run and starts no `sllidar_node`), `enable_camera_driver` (default `false`, `camera_ros`), `compress_camera` (default `true`), `camera_jpeg_quality` (default `80`), `use_sim_time` (default `false`) and `rviz`. `rviz` is listed, but `rover_bringup.launch.py` passes `rviz:=false` to `display.launch.py` as a fixed value, so `rviz:=true` has no effect here.
 
 WARNING: the full stack drives the rover by itself as soon as `/pose` exists (the state machine takes the first waypoint). Do the first runs with the wheels off the ground. See `BRINGUP_AND_TEST.md`.
 
@@ -121,7 +127,7 @@ Wants=network-online.target
 [Service]
 User=pi
 Environment=ROS_DOMAIN_ID=10
-ExecStart=/bin/bash -lc 'source /opt/ros/jazzy/setup.bash && source /home/pi/igvc-rover/install/setup.bash && exec ros2 launch igvc_bringup rover_bringup.launch.py'
+ExecStart=/bin/bash -lc 'source /opt/ros/jazzy/setup.bash && source /home/pi/igvc-rover/install/setup.bash && exec ros2 launch igvc_bringup rover_bringup.launch.py route_file:=/home/pi/routes/venue_a.yaml'
 Restart=on-failure
 RestartSec=3
 KillSignal=SIGINT

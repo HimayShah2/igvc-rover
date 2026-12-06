@@ -30,7 +30,7 @@ The description is plain text, but the node looks for these words in it. Use the
 
 | Word in the description | Effect |
 |---|---|
-| `Bridge Entry`, `Tunnel Entry`, `Decision Zone Entry`, `Parking Approach`, `Payload Approach` | the rover must be aligned to the heading first (turn on the spot at the waypoint) |
+| `Bridge Entry`, `Tunnel Entry`, `Decision Zone Entry`, `Parking Approach`, `Payload Approach`, `Payload Station` | the rover must be aligned to the heading first (turn on the spot at the waypoint) |
 | `Decision Zone Entry` | the QR route (LEFT / RIGHT) is read near here; the decision-zone logic starts |
 | `Parking Bay` | the parking routine runs at this waypoint |
 | `yaw=<degrees>` | wanted heading at this waypoint in the odom frame (for example `yaw=-90`) |
@@ -48,7 +48,7 @@ UNVERIFIED on a real rover: the file loader ran only in the launch test (`/tmp` 
   ```bash
   ros2 launch igvc_bringup rover_bringup.launch.py route_file:=/home/pi/routes/venue_a.yaml
   ```
-* `waypoints_json` (a JSON list, or `b64:` / `json:` prefix) also works and wins over the file. `route_file` is the normal way.
+* The node parameter `waypoints_json` (a JSON list, or `b64:` / `json:` prefix) wins over the file. `rover_bringup.launch.py` has NO argument for it: it can only be set in a parameter file. `route_file` is the way to use.
 * If the path is wrong the node stops at start with a Python error (file not found). That is on purpose.
 
 ## 4. LiDAR landmark fix (off until surveyed)
@@ -79,3 +79,7 @@ Check:
 ## 5. What is still simulator data on this branch
 
 The tuning values fitted in Gazebo are marked `UNMEASURED` in `src/igvc_bringup/config/rover_params.yaml`. Measure them with [REAL_ROVER_TUNING_GUIDE.md](../REAL_ROVER_TUNING_GUIDE.md).
+
+`planner_traversable_zones` is `[0, 0, 0, 0]` on this branch (off). The node default is the simulator bridge and ramp rectangle. Set a real rectangle in `rover_params.yaml` only after you measure the venue ramp. With all zeros the state machine sends nothing and the planner keeps its own zeros.
+
+The camera lane code, lane width (`lane_half_width` 0.88 m is the simulator tape spacing), `qr_code_side_m` and the camera mount are also simulator values: see the `UNMEASURED` marks in `rover_params.yaml`.
