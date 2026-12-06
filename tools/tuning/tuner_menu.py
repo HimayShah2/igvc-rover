@@ -24,7 +24,10 @@ BANNER = r"""
 MENU = """
 Select an Interactive Tuning Tool:
 
-  [1] (removed 2026-12-03: the motor PID tuner needed wheel encoders; the rover has none)
+  [1] GUI tuner (recommended): parameters of every node, geometry and mounts,
+      live topic monitor, guided real-rover tuning, profiles, E-stop
+      - Needs: python3-pyqt5, ROS 2 Jazzy, the same ROS_DOMAIN_ID as the rover
+      - Docs: docs/bringup/TUNING_GUI.md
 
   [2] 4-DOF Manipulator Joint Jogger & Gripper Calibrator
       - Individual joint keyboard jogger (Waist, Shoulder, Elbow, Wrist)
@@ -55,7 +58,7 @@ def main():
         choice = input(MENU).strip().lower()
 
         if choice == '1':
-            input('\nThe motor PID tuner was removed: the rover has no wheel encoders. Press Enter.')
+            subprocess.run([os.path.join(SCRIPT_DIR, 'igvc_tuner')])
         elif choice == '2':
             target = os.path.join(SCRIPT_DIR, 'interactive_arm_jogger.py')
             subprocess.run([sys.executable, target])

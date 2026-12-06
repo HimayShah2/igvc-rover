@@ -1,0 +1,10 @@
+[Desktop Entry]
+# Copy to ~/.local/share/applications/igvc_tuner.desktop and replace /home/USER/igvc-rover-master with your checkout.
+# Set the domain id of the rover in Exec (here 10, the value in docs/bringup).
+Type=Application
+Name=IGVC Rover Tuner
+Comment=Tune the IGVC rover parameters, watch topics, follow the tuning guide
+Exec=env ROS_DOMAIN_ID=10 /home/USER/igvc-rover-master/tools/tuning/igvc_tuner
+Icon=utilities-system-monitor
+Terminal=false
+Categories=Development;Robotics;

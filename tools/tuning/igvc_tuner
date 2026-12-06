@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# IGVC Rover Tuner launcher: sources ROS 2 Jazzy and the workspace, then starts the GUI.
+# Use the same ROS_DOMAIN_ID as the rover:   ROS_DOMAIN_ID=10 tools/tuning/igvc_tuner
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$HERE/../.." && pwd)"
+if [ -f /opt/ros/jazzy/setup.bash ]; then
+  # shellcheck disable=SC1091
+  source /opt/ros/jazzy/setup.bash
+else
+  echo "ERROR: /opt/ros/jazzy/setup.bash not found. Install ROS 2 Jazzy first (docs/bringup/SETUP_DEV_PC.md)." >&2
+  exit 1
+fi
+if [ -f "$ROOT/install/setup.bash" ]; then
+  # shellcheck disable=SC1091
+  source "$ROOT/install/setup.bash"
+else
+  echo "WARNING: $ROOT/install/setup.bash not found. Build first (colcon build --symlink-install); /slip_ratio and other igvc_msgs topics will not show." >&2
+fi
+if ! python3 -c "import PyQt5" 2>/dev/null; then
+  echo "ERROR: PyQt5 missing. Install it with:  sudo apt install python3-pyqt5" >&2
+  exit 1
+fi
+echo "ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-0 (not set)}"
+exec python3 "$HERE/igvc_tuner_gui.py" "$@"

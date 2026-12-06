@@ -204,7 +204,7 @@
   <joint name="lidar_joint" type="fixed">
     <parent link="base_link"/>
     <child link="lidar_link"/>
-    <origin xyz="${geo['lidar_x']} 0.0 ${geo['lidar_z']}" rpy="0 0 0"/>
+    <origin xyz="${geo['lidar_x']} ${geo['lidar_y']} ${geo['lidar_z']}" rpy="${geo['lidar_roll']} ${geo['lidar_pitch']} ${geo['lidar_yaw']}"/>
   </joint>
 
   <!-- BNO085 IMU LINK (Center of chassis) -->
@@ -217,7 +217,7 @@
   <joint name="imu_joint" type="fixed">
     <parent link="base_link"/>
     <child link="imu_link"/>
-    <origin xyz="${geo['imu_x']} ${geo['imu_y']} ${geo['imu_z']}" rpy="0 0 0"/>
+    <origin xyz="${geo['imu_x']} ${geo['imu_y']} ${geo['imu_z']}" rpy="${geo['imu_roll']} ${geo['imu_pitch']} ${geo['imu_yaw']}"/>
   </joint>
 
   <!-- CHASSIS CAMERA LINK (Top plate, front, lateral center, forward-facing) -->
@@ -246,7 +246,7 @@
     <parent link="base_link"/>
     <child link="camera_link"/>
     <!-- Pitched camera_pitch (yaml) downward so ground lane boundaries and elevated signs/QR are both in FoV -->
-    <origin xyz="${geo['camera_x']} 0.0 ${geo['camera_z']}" rpy="0 ${geo['camera_pitch']} 0"/>
+    <origin xyz="${geo['camera_x']} ${geo['camera_y']} ${geo['camera_z']}" rpy="${geo['camera_roll']} ${geo['camera_pitch']} ${geo['camera_yaw']}"/>
   </joint>
 
   <!-- 4-DOF MANIPULATOR ARM (waist, shoulder, elbow, wrist + gripper) -->

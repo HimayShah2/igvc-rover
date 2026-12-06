@@ -72,6 +72,7 @@ All nodes must communicate using these precise topic names and types. No unautho
 | `/imu/data` | `sensor_msgs/msg/Imu` | `serial_bridge_node` | `pose_estimator_node`, `slip_detector_node` | 100 Hz | Direct BNO085 orientation quaternion & angular vel |
 | `/scan` | `sensor_msgs/msg/LaserScan` | `rplidar_node` | `lidar_obstacle_node` | 10 Hz | 2D 360° laser range scan |
 | `/camera/image_raw` | `sensor_msgs/msg/Image` | `camera_driver_node` (`camera_ros`, real rover) / the Gazebo bridge (sim) | `camera_node` | 15–30 Hz | Raw RGB frames for QR and traffic sign detection |
+| `/camera/image_annotated/compressed` | `sensor_msgs/msg/CompressedImage` | `image_transport` `republish` (launch argument `compress_camera`, JPEG quality `camera_jpeg_quality`) | tuning GUI, remote viewers | Same as `/camera/image_annotated` | JPEG copy of `camera_node`'s annotated image (QR / sign / lane drawing) for Wi-Fi: the raw image is about 7 MB/s. Default on in `sensors.launch.py` (real rover), off in `simulation.launch.py`. Added 2026-12-06 (user OK) |
 | `/pose` | `geometry_msgs/msg/PoseStamped`| `pose_estimator_node`| `local_planner_node`, `task_state_machine_node`| 50 Hz | Continuous fused rover pose in world/odom frame |
 | `/cmd_vel` | `geometry_msgs/msg/Twist` | `local_planner_node` | `serial_bridge_node` | 10–20 Hz | Target linear ($v$) and angular ($\omega$) velocity |
 | `/obstacle_list` | `igvc_msgs/msg/ObstacleList` | `lidar_obstacle_node`| `local_planner_node`, `dynamic_obstacle_node` | 10 Hz | Polar-to-Cartesian clustered 2D obstacle centroids |

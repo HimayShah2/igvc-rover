@@ -40,14 +40,14 @@ def geo(name, default, logger=None):
     return load_geometry(logger).get(name, default)
 
 
-def lidar_self_mask(x, y, margin=None):
+def lidar_self_mask(x, y, margin=None, footprint_length=None, footprint_width=None, lidar_x=None):
     """True for LiDAR returns that hit the rover itself: wheels, the wheel-to-body rocker/bogie rods, chassis, mount.
     x, y: points in lidar_link (x forward, y left; same heading as base_link, lidar_x ahead of it), floats or numpy arrays.
     Every part of the rover lies inside the footprint rectangle (footprint_length x footprint_width around base_link), so any return
     inside it, grown by lidar_self_margin (range noise), is the rover's own body, never an obstacle."""
     import numpy as np
-    hl = geo('footprint_length', 0.954) / 2.0
-    hw = geo('footprint_width', 0.733) / 2.0
+    hl = (geo('footprint_length', 0.954) if footprint_length is None else footprint_length) / 2.0
+    hw = (geo('footprint_width', 0.733) if footprint_width is None else footprint_width) / 2.0
     m = geo('lidar_self_margin', 0.03) if margin is None else margin
-    bx = np.asarray(x, dtype=float) + geo('lidar_x', 0.425)
+    bx = np.asarray(x, dtype=float) + (geo('lidar_x', 0.425) if lidar_x is None else lidar_x)
     return (np.abs(bx) < hl + m) & (np.abs(np.asarray(y, dtype=float)) < hw + m)

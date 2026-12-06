@@ -29,11 +29,23 @@ robot_geometry:
   # ---------------------------------------------------------------- sensor mounts (in base_link)
   lidar_x: 0.425            # lidar_link ahead of base_link (= chassis_length/2 + 0.05)
   lidar_z: 0.15             # lidar_link height (was: wheel_radius + 0.05)
+  # Mount orientation and sideways offset. 0 = as before. ONLY the URDF reads these (RViz / simulator): the nodes still assume the sensor
+  # looks straight ahead with no sideways offset (the tuning GUI says so on the Geometry tab).
+  lidar_y: 0.0
+  lidar_roll: 0.0           # rad
+  lidar_pitch: 0.0          # rad
+  lidar_yaw: 0.0            # rad
   lidar_self_margin: 0.03   # LiDAR returns inside the footprint grown by this are the rover itself (wheels, rocker/bogie rods): dropped
   imu_x: 0.0                # imu_link (BNO085) position
   imu_y: 0.0
   imu_z: 0.20               # (was: wheel_radius + 0.10)
+  imu_roll: 0.0             # rad (URDF only)
+  imu_pitch: 0.0            # rad (URDF only)
+  imu_yaw: 0.0              # rad (URDF only)
   camera_x: 0.325           # camera_link ahead of base_link (= chassis_length/2 - 0.05)
+  camera_y: 0.0             # camera_link left of base_link (URDF only)
+  camera_roll: 0.0          # rad (URDF only)
+  camera_yaw: 0.0           # rad (URDF only)
   camera_z: 0.40            # camera_link height (was: chassis_height + wheel_radius + 0.05)
   camera_pitch: 0.08        # rad, nose-down. ASSUMED mount (checked on paper for 78 deg diagonal: nearest ground 0.81 m, top of view +17.1 deg, payload foot in view from 0.9 m); set the real mount to match
 
