@@ -61,6 +61,6 @@
 <text x="30" y="420" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" fill="#000">Duty &gt; 0 drives RPWM, duty &lt; 0 drives LPWM. The other input is cleared first.</text>
 <text x="30" y="438" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" fill="#000">Right side: pin 6 (OC4A) = RPWM, pin 7 (OC4B) = LPWM, same wiring.</text>
 <text x="30" y="456" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" fill="#000">R_IS / L_IS current-sense pins are not read by the firmware: leave open (ASSUMED).</text>
-<text x="30" y="474" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" fill="#000">Add 0.1 uF across each motor and from each lead to the case (docs/wiring_guide.md).</text>
+<text x="30" y="474" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" fill="#000">Add 0.1 uF across each motor and from each lead to the case (old archived wiring guide).</text>
 <text x="30" y="492" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" fill="#000">Module count per side (2 or 3) is not settled: see the BOM / INVENTORY notes.</text>
 </svg>

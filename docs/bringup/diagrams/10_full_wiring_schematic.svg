@@ -270,5 +270,5 @@
 <rect x="1195" y="746" width="60" height="22" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4"/>
 <text x="1265" y="760" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">dashed box = ASSUMED wiring, not bought, or off for the PoC</text>
 <text x="1195" y="780" font-family="Helvetica, Arial, sans-serif" font-size="9" text-anchor="start" fill="#000">Wire gauges: BOM_FINAL section 4. Not bench verified. Figures 4 to 7 show single parts.</text>
-<text x="30" y="940" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">Source: firmware/mega_controller/include/config.h (pins), docs/BOM_FINAL.md and docs/INVENTORY_FINAL.md (parts, fuses, wire). docs/wiring_guide.md (ESP32 design) is NOT followed.</text>
+<text x="30" y="940" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">Source: firmware/mega_controller/include/config.h (pins), docs/BOM_FINAL.md and docs/INVENTORY_FINAL.md (parts, fuses, wire). the archived ESP32-era wiring guide is NOT followed.</text>
 </svg>

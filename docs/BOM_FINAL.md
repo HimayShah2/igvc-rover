@@ -1,5 +1,7 @@
 # BOM_FINAL: GUJCOST Robofest 6.0 IGVC rover (sizing maths first, then purchase list)
 
+> **Superseded in part (2026-12-06).** `docs/INVENTORY_FINAL.md` (2026-12-03, from the 2026-12-01 quotation) wins where it differs: the motors are Rhino IG32 WITHOUT encoders (this file models an RMCS-5030, whose datasheet was never found), there are 4 BTS7960 modules on 2 PWM pairs (not 3), and the arm servos are RKI-1248 (not MG996R; the servo rail maths in section 6 used the MG996R). Section 0 below is the old ownership assumption.
+
 Date 2026-11-27. Budget Rs 40,000 for items still to buy. Tags: **[A]** = assumption, **[U]** = unverified number, **[E]** = price estimate (no live price fetched unless a source is named).
 Searches done: RMCS-5030 datasheet NOT found (analogues only); robu.in 4S 20 A BMS listed (price cut off), other Indian stores BMS Rs 130-495 (Quartz Components Rs 309 ex-GST).
 

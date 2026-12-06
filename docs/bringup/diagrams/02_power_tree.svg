@@ -90,6 +90,6 @@
 <polyline points="60,200 40,200 40,520 60,520" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4"/>
 <polyline points="210,550 250,550" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#ah)"/>
 <polyline points="430,550 470,550" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#ah)"/>
-<text x="60" y="625" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" fill="#000">Fuse ratings: the older docs/wiring_guide.md says 40 A main / 5 A servo; this figure follows BOM_FINAL (30 A / 10 A). Confirm before power-on.</text>
+<text x="60" y="625" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" fill="#000">Fuse ratings: the old archived ESP32-era wiring guide says 40 A main / 5 A servo; this figure follows BOM_FINAL (30 A / 10 A). Confirm before power-on.</text>
 <text x="60" y="648" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" fill="#000">Battery divider tap (A1) hangs on the main bus: see Figure 3.</text>
 </svg>

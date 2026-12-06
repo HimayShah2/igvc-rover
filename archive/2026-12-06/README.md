@@ -35,6 +35,7 @@ Evidence: a grep of the whole repo (not `archive/`, `install/`, `build/`, `log/`
 | `docs/UPDATES.md` | 2026-11-26 re-baseline log | old docs |
 | `docs/COMPETITION_COVERAGE.md` | status dated 2026-11-28 | old docs |
 | `docs/SPEC_CONFLICTS.md` | reconciliation of the original report; hardware now in `CLAUDE.md` section 1 | old docs |
+| `docs/wiring_guide.md` | ESP32 design (GPIO pins, encoders, MG996R, 40 A fuse, 20 Ah); the Mega wiring is `docs/bringup/WIRING_HARNESS.md` and `firmware/mega_controller/include/config.h` | old docs |
 | `docs/COMPLETE_SYSTEM_GUIDE.md` | original-report guide (STM32/ESP32 era); only advertised the old scripts below | old docs |
 | `docs/HARDWARE_COST_SPECS_AND_PCB_DESIGN.md` | ESP32-era cost and PCB design; only cited by `SPEC_CONFLICTS.md` | old docs |
 | `docs/hardware_procurement_guide.md` | old procurement guide; `docs/BOM_FINAL.md` now points to the archive path | old docs |
