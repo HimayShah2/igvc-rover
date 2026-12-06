@@ -14,7 +14,7 @@ class LidarObstacleNode(Node):
     Converts 2D LiDAR ranges into discrete clustered obstacles.
     1. Filter out invalid/inf/nan, out-of-range readings, and readings outside configurable scan angle sector.
     2. Convert polar (r, theta) -> Cartesian (x, y) in base_link / lidar_link.
-    3. Cluster adjacent points with Euclidean distance < cluster_gap_threshold.
+    3. Cluster adjacent points with Euclidean distance < gap_threshold (parameter, default 0.25 m).
     4. Compute centroid and bounding radius for each cluster.
     5. Publish igvc_msgs/ObstacleList at 10 Hz.
     """

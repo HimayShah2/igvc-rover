@@ -349,9 +349,10 @@ class LocalPlannerNode(Node):
       2. rolls out candidate constant-(v, w) arcs over a short horizon,
       3. rejects arcs whose swept rover footprint (0.954 x 0.733 m rectangle) would hit an obstacle
          or that cannot be stopped before the contact point,
-      4. picks the arc with the best weighted score of goal progress, end-heading, clearance and speed.
+      4. picks the arc with the best weighted score of goal progress, end-heading, clearance, speed and a small obstacle-repulsion
+         term (the apf_* parameters; they only rank safe arcs, never veto one).
 
-    The old artificial-potential-field force law is gone; a stall detector still injects an escape
+    The old artificial-potential-field force law (APF) is gone; a stall detector still injects an escape
     waypoint for the local-minimum case (report section 4.4).
     """
 
@@ -376,7 +377,7 @@ class LocalPlannerNode(Node):
         self.declare_parameter('speed_score_w', 0.15)      # rollout score weight of v / max_v
         # Stop accuracy (2026-12-05): the rover stopped 0.20-0.30 m short with 0.15 (rollout picks v = 0 near the goal, then it stops
         # commanding inside the tolerance). 0.07 m: the final creep (CREEP_V 0.06 m/s, goal_tol < dist < 0.6) closes the last decimetres.
-        # No overshoot: v_cap floor 0.15 m/s brakes in 0.014 m at 0.8 m/s^2, the stop command is given 0.07 m before the goal.
+        # No overshoot: v_cap floor 0.15 m/s brakes in 0.009 m at max_decel 1.2 m/s^2 (0.014 m at 0.8), the stop command is given 0.07 m before the goal.
         self.declare_parameter('goal_tolerance', 0.07)     # m
         self.declare_parameter('horizon_s', 3.0)
         self.declare_parameter('safety_margin', 0.07)      # m of free space kept around the footprint
@@ -419,9 +420,12 @@ class LocalPlannerNode(Node):
         self.declare_parameter('corridor_release_s', 4.0)      # s the corridor may stand still on the centre line before the normal planner gets a forward cycle
         self.declare_parameter('narrow_stop_margin', 0.02)     # m: the swept footprint along the tracked line must come this close to a LiDAR disc to stop it (not safety_margin: a wall beside the body is no obstacle ahead)
         self.declare_parameter('narrow_stop_release_s', 4.0)   # s a narrow-mode stop may hold on a straight line before the normal planner gets that cycle (forward arcs only)
-        # APF-style repulsion inside the rollout score (user 2026-12-03). Hard vetoes stay; this only ranks the safe arcs. Obstacles
-        # BEHIND / beside push harder than obstacles in front, so the net push always has a forward part: the rover is pushed past an
-        # obstacle instead of balancing in front of it (the classic APF local minimum).
+        # Repulsion SCORE TERM inside the rollout score (user 2026-12-03). The planner is NOT APF (retired): the apf_* names only keep the
+        # old term name. For each arc end the score loses apf_w * tanh(u / 5), where u = sum over remembered obstacles within apf_range_m of
+        # gain * (1/d - 1/apf_range_m)^2 and d = distance from the arc end to the obstacle centre minus HALF_W (min 0.05 m). The gain runs
+        # from apf_front_gain (obstacle straight ahead of the rover) to apf_rear_gain (straight behind), so obstacles behind / beside rank
+        # arcs harder than obstacles in front: the rover prefers arcs that move past an obstacle. It never vetoes an arc: only the hard
+        # footprint and stop rules do.
         self.declare_parameter('apf_enabled', True)
         self.declare_parameter('apf_w', 0.6)               # score weight of the repulsion
         self.declare_parameter('apf_range_m', 1.5)         # obstacles farther than this from the arc end do not push
@@ -462,7 +466,7 @@ class LocalPlannerNode(Node):
         self.declare_parameter('lane_soft_ahead_m', 2.5)
         self.declare_parameter('lane_soft_w', 4.0)
         # Standing still is not free (2026-12-04, S11 cone livelock measured): with the goal > 1 m away a v=0 candidate pays this, else
-        # its clearance/APF terms (it does not approach anything) beat every slow forward arc and the rover waits forever.
+        # its clearance and repulsion (apf_*) terms (it does not approach anything) beat every slow forward arc and the rover waits forever.
         self.declare_parameter('stand_still_pen', 0.4)
         # Cross a mover band fast (user 2026-12-04): an arc whose crossing enters a band with the door OPEN, or any arc while the
         # rover is inside a band, earns cross_speed_w * v / max_v, so the time spent in the mover's path is short.

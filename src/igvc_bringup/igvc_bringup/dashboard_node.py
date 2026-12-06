@@ -13,6 +13,12 @@ Architecture:
 - Virtual touch joystick & WASD teleoperation with 500 ms safety lease
 - Big Red Emergency Stop (E-Stop) hardware/software interrupt
 - Real-time diagnostic log stream
+
+STATUS (doc audit 2026-12-06): this is an older GCS page. No launch file starts it (only the console script in setup.py does). Its
+'APF' sliders and /api/apf write k_att, k_rep and influence_radius into rover_params.yaml; NO node reads those keys (APF is retired,
+local_planner_node is a rollout planner), so the sliders change nothing. The current tuning UI is tools/tuning. The params path in
+update_apf_params is hard-coded to one development machine. The rover has NO wheel encoders: encoder_active only means that
+/encoder_state frames (E-stop + sequence, ticks always 0) arrive.
 """
 
 import os
@@ -97,8 +103,8 @@ class GroundControlStationNode(Node):
                     },
                     {
                         'id': 3,
-                        'name': 'Stage 3: APF Slalom Nav',
-                        'desc': 'Dynamic 2D LiDAR clustering & Artificial Potential Field guidance',
+                        'name': 'Stage 3: Slalom Nav',
+                        'desc': 'Dynamic 2D LiDAR clustering & rollout-planner guidance',
                         'target': {'x': 20.0, 'y': -2.5, 'name': 'CP3: Terrain Ramp Entry'},
                         'status': 'PENDING'
                     },
@@ -558,7 +564,7 @@ class GroundControlStationNode(Node):
             lp['max_angular_velocity'] = round(w_max, 2)
             with open(params_file, 'w') as f:
                 yaml.dump(data, f, default_flow_style=False)
-            self.log_event(f"APF gains saved: k_att={k_att:.2f}, k_rep={k_rep:.2f}, d0={d0:.2f}m", "INFO")
+            self.log_event(f"Saved k_att={k_att:.2f}, k_rep={k_rep:.2f}, d0={d0:.2f}m to rover_params.yaml (no node reads them: APF is retired)", "INFO")
         except Exception as e:
             self.log_event(f"APF save error: {e}", "WARN")
 
@@ -567,7 +573,7 @@ class GroundControlStationNode(Node):
         cmd.linear.x = 0.15
         cmd.angular.z = 0.85
         self.cmd_pub.publish(cmd)
-        self.log_event("Manual APF escape perturbation injected.", "INFO")
+        self.log_event("Manual escape kick published on /cmd_vel (v=0.15, w=0.85).", "INFO")
 
     def execute_stage_action(self, action: str, stage_id: int = 1, signal: str = ""):
         stages_info = self.telemetry.get('stages', {})
@@ -1961,7 +1967,7 @@ canvas#apfCanvas {
         </div>
         <div style="display:grid; grid-template-columns: 1fr 1fr; gap:6px;">
           <div id="healthImu" class="hud-pill" style="text-align:center;">IMU BNO085: OK</div>
-          <div id="healthEnc" class="hud-pill" style="text-align:center;">6WD ENCODERS: OK</div>
+          <div id="healthEnc" class="hud-pill" style="text-align:center;">6WD LINK: OK (no wheel encoders)</div>
           <div id="healthCam" class="hud-pill" style="text-align:center;">CAMERA CSI-2: OK</div>
           <div id="healthLidar" class="hud-pill" style="text-align:center;">RPLIDAR: OK</div>
         </div>
@@ -2330,13 +2336,13 @@ canvas#apfCanvas {
       <div class="card">
         <div class="card-header">
           <div class="card-title">6WD Skid-Steer Differential Kinematics</div>
-          <span class="hud-pill">W=0.62m · r=0.115m</span>
+          <span class="hud-pill">W=0.653m · r=0.10m</span>
         </div>
         
         <div style="font-size:11px; color:var(--color-muted); line-height:1.6;">
           <div>Linear speed: <code style="color:var(--color-cool);">v_L = v - (ω·W)/2</code> &nbsp;|&nbsp; <code style="color:var(--color-cool);">v_R = v + (ω·W)/2</code></div>
           <div>Wheel RPM: <code style="color:var(--color-cool);">RPM = (v_side / r) × (60 / 2π)</code></div>
-          <div>Encoder: <code style="color:var(--color-cool);">39,524 CPR</code> quadrature on planetary gearbox output shaft</div>
+          <div>Wheel encoders: <code style="color:var(--color-cool);">none</code> (open loop; /encoder_state ticks are always 0)</div>
         </div>
 
         <div style="display:grid; grid-template-columns: 1fr 1fr; gap:8px; margin-top:4px;">

@@ -19,7 +19,7 @@ The IMU is the only heading source. Use it as the reference.
 2. Run the motor calibration (it moves the rover; limits 0.3 m/s, 1.5 rad/s, 5 s):
    ```bash
    python3 tools/calibration/motor_calibration.py --confirm straight --speeds 0.1 0.2 0.3 --duration 4
-   python3 tools/calibration/motor_calibration.py --confirm step --speed 0.2
+   python3 tools/calibration/motor_calibration.py --confirm step --w 0.8
    python3 tools/calibration/motor_calibration.py --confirm spin --w 0.8 --duration 4
    ```
    `straight` gives `motor_gain` (you measure the distance with a tape). `step` gives `motor_tau`. `spin` gives the yaw gain

@@ -1,6 +1,6 @@
 # Real-Rover Tuning Guide (sim → real)
 
-Written 2026-12-05. This guide lists what you must measure and set on the REAL rover, because the simulation guessed these
+Written 2026-12-05, audited against the code 2026-12-06 (nothing here was run on the real rover). This guide lists what you must measure and set on the REAL rover, because the simulation guessed these
 values. Do the steps IN ORDER: each step needs the steps before it.
 
 Every value below gives its file and its parameter. After each step, write the measured value in the "Record" table at the end.
@@ -127,7 +127,7 @@ contacts. Measure the stopping distance from 0.6 m/s with the E-stop and with a 
 2. Run the BNO085 calibration routine (move it in a figure 8, then on each axis) until the accuracy flags are high.
 3. Gravity check, on a level floor, rover still:
    ```bash
-   python3 ~/.claude/skills/ros2-troubleshooting/scripts/check_imu_gravity.py --topic /imu/data
+   python3 .agents/skills/ros2-troubleshooting/scripts/check_imu_gravity.py --topic /imu/data
    ```
    Pass = +9.81 on +Z after TF.
 4. Heading check: turn the rover by hand exactly 90° (tape on the floor) 4 times. The yaw must change by 90° ± 2° each time
@@ -218,12 +218,12 @@ error is < 3°. If it fails: first the flow scale (5), then the IMU heading (4),
 1. Servo zero: command 0 rad on each joint. Measure the real angle with a protractor. Correct the horn position, or add an
    offset in firmware.
 2. Direction: a positive command must move each joint the way the URDF says.
-3. Limits: drive each joint slowly to its limit (`arm_*_min/max`). The arm must not hit the deck, the camera or the LiDAR.
+3. Limits: drive each joint slowly to its limit (`arm_*_min` / `arm_*_max` in `robot_geometry.yaml`). The arm must not hit the deck, the camera or the LiDAR.
 4. Stow pose (`arm_stow_deg`): check it from the camera. The arm and the closed gripper must be OUT of the camera view.
 5. Grip current: `GRIP_AMPS_PER_VOLT` (`config.h`, 2.0, UNVERIFIED for the real sensor). Measure the current with nothing in
    the gripper, and with the payload gripped. Set `grip_min_current_a` (`task_state_machine_node`, now 0.30 A) halfway
    between the two.
-6. Servo rail: measure the voltage under load (all 5 servos moving). It must stay ≥ 6.0 V.
+6. Servo rail: measure the voltage under load (all arm servos moving: the 3-DOF arm + gripper uses 4 of the 5 bought). It must stay ≥ 6.0 V.
 
 ---
 
@@ -249,6 +249,7 @@ Note: `rover_params.yaml` still holds the RETIRED APF parameters (`apf_*`), and 
 | `src/igvc_bringup/config/landmark_map.yaml` | real-rover branch: EMPTY template (`segments: []`), fix off | survey the real fixed structures (see `docs/real_rover/ROUTE_AND_MAP.md`), then `scan_match_enabled:=true landmark_map:=...` |
 | `src/igvc_bringup/config/checkpoint_map.yaml` | empty (`checkpoints: {}`); nothing reads it: QR codes only select the route, never the pose | nothing to do. Do not enter QR tag positions: they are not used |
 | `start_yaw` (`pose_estimator_node`) | 0.0 | the rover heading at the start line in the course frame |
+| `route_file`, `require_route` (`task_state_machine_node`) | `route_file` empty, `require_route` false on master | write a route YAML (`waypoints: [[x, y, "description"], ...]`) from measured positions and set `route_file`. With `require_route` false and no route the node drives the built-in SIMULATOR arena course. The `real-rover` branch sets `require_route` true (no route = ERROR + IDLE). The `poc_bench_*` routes in `poc_routes/` fit the simulated maps only |
 
 ---
 

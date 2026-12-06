@@ -173,7 +173,7 @@ value on the live node (the parameters are read at start: restart the node), and
 Buttons for the launch files that exist: `rover_bringup.launch.py` (full stack, can drive), `sensors.launch.py`, `teleop.launch.py` (can drive), `tools/bringup/bench.launch.py`
 (wheels off the ground), `simulation.launch.py`, and the PoC bench maps (`poc_bench.py <n>`). The argument form is built from `ros2 launch ... --show-args`, so it shows what the file really has
 (for example `arm_enabled` false, `speed_source`, `use_battery_voltage`, `compress_camera`, `camera_jpeg_quality`; there is no `scan_match_enabled` or `rviz` argument on the rover launch: those are node
-parameters, see the parameter tabs). A `movers_enabled` argument will appear by itself when another worker adds it (TODO hook in `tuner_run.py`). Presets "PoC run", "Bench test wheels up", "Sim" and your own
+parameters, see the parameter tabs). A `movers_enabled` launch argument is PLANNED and does NOT exist yet (`--show-args` of the current launch files has none; there is only a TODO hook in `tuner_run.py` so that the form would show it once a launch file declares it). Presets "PoC run", "Bench test wheels up", "Sim" and your own
 (saved in `tools/tuning/profiles/start_presets.json`); an argument that the launch file does not have is skipped and reported.
 * Each start runs in its own process group (QProcess + `setsid`), with its own live log (ERROR red, WARN amber) and a status line. **Stop** sends SIGINT to that group (`ros2 launch` shuts its nodes down), SIGTERM after 10 s,
   SIGKILL after 5 s more. Only what the GUI started is ever signalled (no pkill, no killall).
@@ -263,7 +263,7 @@ Command by hand: `ros2 run image_transport republish --ros-args -p in_transport:
 | A chip is red but the node runs | The node name is different (a launch remap or a namespace). The chip looks for the plain node name |
 | `Cannot start ROS 2 (rclpy)` | Start with `tools/tuning/igvc_tuner`, not `python3 igvc_tuner_gui.py` from a shell without ROS |
 | A monitor row says `cannot import igvc_msgs` | `install/setup.bash` of the workspace was not sourced (build first) |
-| A monitor row stays red but `ros2 topic echo` shows data | A QoS mismatch is possible. Run `python3 ~/.claude/skills/ros2-troubleshooting/scripts/check_qos_compat.py --topic <topic>`. `ros2 topic echo` picks its own QoS and cannot show a mismatch |
+| A monitor row stays red but `ros2 topic echo` shows data | A QoS mismatch is possible. Run `python3 .agents/skills/ros2-troubleshooting/scripts/check_qos_compat.py --topic <topic>`. `ros2 topic echo` picks its own QoS and cannot show a mismatch |
 | `failed: ... type` on Set | The node holds another type (integer or float). The GUI uses the live type; report it |
 | A set value "does nothing" | The row is marked restart needed. Restart the node |
 | No terminal opens | Install `xterm`, or copy the command (button Copy) |
@@ -294,7 +294,7 @@ QT_QPA_PLATFORM=offscreen ROS_DOMAIN_ID=78 timeout -k 5 280 python3 tools/tuning
 QT_QPA_PLATFORM=offscreen ROS_DOMAIN_ID=78 GZ_PARTITION=tuner_runcheck timeout -k 5 700 python3 tools/tuning/igvc_tuner_gui.py --runcheck --lock /tmp/gz.lock --shots-dir docs/bringup/img
 ```
 
-Results of the last runs: 167 catalogue rows read from 9 running nodes and 0 missing (`ros2 param list` agrees); three live sets read back with a separate `ros2 param get`; GUI rates of `/scan`
+Results of the last recorded runs. 167 of the 178 catalogue rows were read in that run: the 11 rows of the Serial bridge tab are the likely gap (the simulator runs `simulated_mega_bridge`, not `serial_bridge_node`; 167 + 11 = 178, not checked). 167 catalogue rows read from 9 running nodes and 0 missing (`ros2 param list` agrees); three live sets read back with a separate `ros2 param get`; GUI rates of `/scan`
 (10.0 Hz), `/pose` (49.7 Hz) and `/cmd_vel` (10.0 Hz) match `ros2 topic hz` (9.99, 49.48, 9.98); `check_qos_compat.py` exits 0 for all 17 view topics that have a publisher in the simulator;
 a node restart from the GUI picked up a changed value (`min_range` 0.2, read back with `ros2 param get`); the simulator started and stopped from the GUI left no process in its group (`pgrep -g`);
 the Calibration tab ran `check_qos_compat` (PASS, 0), `check_qos_compat` on a topic without nodes (INCONCLUSIVE, 2) and `check_odom_direction --wait-secs 60`, stopped with Stop (SIGTERM, then SIGKILL).

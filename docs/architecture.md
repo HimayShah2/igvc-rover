@@ -72,6 +72,8 @@
 +-----------------------------------------------------------------------------------+
 ```
 
+> Note on the diagram (2026-12-06, doc audit): it is a simplified sketch and the box names are class-style names, not ROS node names. The real node names are `camera_node`, `lidar_obstacle_node`, `dynamic_obstacle_node`, `pose_estimator_node`, `checkpoint_correction_node`, `task_state_machine_node`, `local_planner_node`, `serial_bridge_node` and `arm_manipulator_node` (plus `arm_ik_solver_node`). There is no `BNO085IMUNode`: `/imu/data` comes from `serial_bridge_node` (the BNO085 on the Mega, default), or from `bno085_i2c_node` / `bno08x_driver` (`imu_source`). `/qr_detection` is read by `task_state_machine_node` (route choice), not by `checkpoint_correction_node`. The sketch leaves out `lane_estimator_node`, `slip_detector_node`, `occupancy_grid_mapping_node` and `visual_odometry_node`, and the flow sensor path (`/vo_speed`).
+
 ---
 
 ## 2. QoS (Quality of Service) Profiles & Rate Contracts
@@ -97,17 +99,6 @@ python3 .agents/skills/ros2-troubleshooting/scripts/check_qos_compat.py --topic 
 ```
 
 `ros2 topic echo` negotiates its own QoS and cannot answer this question.
-
---- | :--- | :---: | :---: | :---: | :---: |
-| `/cmd_vel` | `geometry_msgs/Twist` | 20 Hz | Reliable | Volatile | Keep Last (1) |
-| `/pose` | `geometry_msgs/PoseStamped` | 50 Hz | Reliable | Volatile | Keep Last (5) |
-| `/scan` | `sensor_msgs/LaserScan` | 10 Hz | Best Effort | Volatile | Keep Last (2) |
-| `/imu/data` | `sensor_msgs/Imu` | 100 Hz | Best Effort | Volatile | Keep Last (5) |
-| `/encoder_state` | `igvc_msgs/EncoderState`| 50 Hz (seq + E-stop only: no wheel encoders) | Reliable | Volatile | Keep Last (5) |
-| `/target_waypoint`| `geometry_msgs/PoseStamped`| Event-driven | Reliable | Transient Local | Keep Last (1) |
-| `/qr_detection` | `igvc_msgs/QRDetection` | Event-driven | Reliable | Volatile | Keep Last (10) |
-| `/arm_cmd` | `igvc_msgs/ArmCommand` | Event-driven | Reliable | Transient Local | Keep Last (1) |
-| `/arm_feedback` | `igvc_msgs/ArmFeedback` | 10 Hz | Reliable | Volatile | Keep Last (2) |
 
 ---
 
@@ -140,11 +131,11 @@ The master mission arbitrator ([task_state_machine_node.py](../src/igvc_planning
             │
             │ (Reached Parking Waypoint)
             ▼
-       [ 6. PARKING ]       ──> (Terminal Axis Precision Alignment <= 0.05m)
+       [ 6. PARKING ]       ──> (position within `park_tol_m` 0.08 m and yaw within `park_yaw_tol_rad` 0.10 rad, `task_state_machine_node`)
             │
             │ (Return Origin Waypoint)
             ▼
        [ 7. COMPLETED ]     ──> (Neutral Electronic Brake Disarmed)
 ```
 
-> Note on the diagram above (2026-12-06): it is a simplified picture. The real states in `CompetitionState` (`task_state_machine_node.py`) are INIT, NAVIGATE, DYNAMIC_STOP, TERRAIN_CROSSING (on slip), DECISION_ZONE, PAYLOAD_GRASP, PARKING, RETURN_HOME, COMPLETED and EMERGENCY_STOP. A traffic or STOP-sign hold is a timer flag inside the node (`traffic_stop`), not a separate state. A crossing mover is handled by the planner (`crossing_wait.py`, wait-and-dash). The QR code only selects the route; it never corrects the pose. The PoC runs without the arm, so PAYLOAD_GRASP is skipped when `arm_enabled` is false (parameter comment in `task_state_machine_node.py`).
+> Note on the diagram above (2026-12-06): it is a simplified picture. The real states in `CompetitionState` (`task_state_machine_node.py`) are INIT, IDLE (`require_route` is set and no route was given: nothing is published), NAVIGATE, DYNAMIC_STOP, TERRAIN_CROSSING (on slip), DECISION_ZONE, PAYLOAD_GRASP, PARKING, RETURN_HOME, COMPLETED and EMERGENCY_STOP. `RETURN_HOME` is in the enum but no code ever sets it (not implemented): the diagram's return-to-origin step is only a waypoint list entry. A traffic or STOP-sign hold is a timer flag inside the node (`traffic_stop`), not a separate state. A crossing mover is handled by the planner (`crossing_wait.py`, wait-and-dash). The QR code only selects the route; it never corrects the pose. The PoC runs without the arm, so PAYLOAD_GRASP is skipped when `arm_enabled` is false (parameter comment in `task_state_machine_node.py`).

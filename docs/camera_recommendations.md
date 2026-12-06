@@ -85,3 +85,5 @@ ros2 run v4l2_camera v4l2_camera_node --ros-args -p video_device:="/dev/video0"
 ```
 
 > **Status 2026-12-06.** This is a 2026-11 recommendation. The camera actually in the 2026-12-01 quotation is a FINGERS 722 USB webcam (720p, field of view NOT published; see `docs/INVENTORY_FINAL.md`). The RPi Camera Module 3 Wide is not bought. A USB webcam needs a driver (`v4l2_camera` or `usb_cam`): the repo only has the CSI launch (`camera_ros`, `enable_camera_driver`). Measure the real field of view before changing `camera_hfov` in `robot_geometry.yaml`.
+
+> **Checked 2026-12-06 (doc audit).** `apt-cache policy` on the development PC (amd64) lists `ros-jazzy-camera-ros` 0.8.1, `ros-jazzy-v4l2-camera` 0.7.3 and `ros-jazzy-usb-cam` 0.8.1: the three driver packages exist for Jazzy. Not checked: arm64 (the Pi), and that any of them works with the FINGERS 722. The prices, fields of view, resolutions and scores above are retail-listing figures from the 2026-11 recommendation, not measurements and not repo facts.

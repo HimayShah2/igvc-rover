@@ -24,7 +24,8 @@ How a direction is found (dictionaries below, extend the frozensets to add words
 
 ARROW_LEFT / ARROW_RIGHT are traffic signs, never route tags: a text with the WORD token ARROW gives no route.
 A Unicode arrow character IS a route direction.
-NOT TESTED with real QR boards on the rover or in Gazebo; only the pure parser is unit tested (tests/test_qr_route_dictionary.py).
+Tests: this pure parser has 83 unit tests (tests/test_qr_route_dictionary.py, count at 2026-12-06). The decision-zone behaviour that uses it runs
+in Gazebo in tools/validation/robust/s2c_decision_zone.py. NOT TESTED with printed QR boards on the real rover (the real rover has not run yet).
 """
 import json
 import re

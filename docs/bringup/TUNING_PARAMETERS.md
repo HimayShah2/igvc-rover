@@ -409,7 +409,7 @@ Length of every rollout arc. Default `3` s. Restart needed.
 Braking used in the stop check. Guide: 0.8. Use the measured stopping distance (guide 3d). Default `1.2` m/s^2. Restart needed.
 
 1. **What it does.** Braking used in the stop check of every arc. Too high: the planner thinks it can stop sooner than it can, so it touches obstacles. Too low: it stops far too early.
-2. **How to find it.** Measure the stopping distance from 0.6 m/s with the E-stop and with a zero /cmd_vel (TG 3d). max_decel = v^2 / (2 x stopping distance). CLAUDE.md names 0.8 m/s^2; the code default is 1.2.
+2. **How to find it.** Measure the stopping distance from 0.6 m/s with the E-stop and with a zero /cmd_vel (TG 3d). max_decel = v^2 / (2 x stopping distance). The code default and CLAUDE.md both say 1.2 m/s^2 (not measured on the rover yet).
 3. **How to set it.** Restart needed. local_planner_node reads this value once, at start. Set it, then restart local_planner_node (a live Set is stored but not used). Editor range 0.2 to 3 m/s^2 (not a hard node limit). Change by steps of 0.05 m/s^2. Order: After the acceleration check (TG 3d).
 
 #### `max_accel`

@@ -5,14 +5,15 @@ One Mega is the only low-level board (decision 2026-11-27; the old ESP32 code is
 
 ## Build and flash
 ```bash
-cd firmware/mega_controller && pio run                 # compile (RAM about 12 %, flash about 7 %)
+cd firmware/mega_controller && pio run                 # compile (RAM 15.7 %, flash 7.6 % on 2026-12-06)
 pio run -t upload                                      # flash the board on USB
 ```
 
 ## What is verified (no board needed)
-* Compiles without warnings for `megaatmega2560`.
+* Compiles without warnings for `megaatmega2560` (`pio run`, 2026-12-06: RAM 15.7 % = 1290 of 8192 bytes, flash 7.6 %; compile-time size only, the stack depth at run time is not measured).
 * `include/protocol.h` (the frame layer: build, checksum, resynchronising parser) is compiled with g++ and tested against the Python
   bridge in `tests/test_mega_firmware_protocol.py`: identical bytes both ways, and a good frame behind noise is never lost.
+* The host tests (`tests/test_mega_firmware_protocol.py`, `tests/test_micolink_flow.py`) gave `24 passed` on 2026-12-06.
 * The Pi side (`serial_bridge_node`) is tested with a pseudo-terminal in `tests/test_serial_bridge_single_port.py`.
 
 * `include/micolink.h` (MicoLink parser for the MTF-02P, forwarded as frame `0x04` from USART1 / Serial1 pin 19) is compiled with g++ and tested in `tests/test_micolink_flow.py`.
@@ -27,7 +28,7 @@ checking that your bootloader clears it after reset.
 ## Design notes
 * Open loop, no encoders: duty = wheel speed / 0.628 m/s (60 RPM, 0.10 m wheel, nominal 12 V). The Mega does NOT compensate for battery
   voltage; the Pi motor model (`speed_fusion.py`) scales by V_batt / V_nom, so doing it here too would count it twice.
-* Each side uses one R/L PWM pair fanned out to its three BTS7960 modules (all motors on a side get the same duty). Tie each module's
+* Each side uses one R/L PWM pair fanned out to its BTS7960 modules (4 modules bought; 2 per side is ASSUMED, `docs/bringup/WIRING_HARNESS.md`); all motors on a side get the same duty. Tie each module's
   R_EN and L_EN high. Keep motor PWM off pins 44-46 (Servo library uses Timer5) and 4/13 (Timer0 = millis).
 * `TRACK_WIDTH` and `WHEEL_RADIUS` in `config.h` must equal the values in `src/igvc_bringup/config` (the mech team's numbers go in one place,
   see archive/2026-12-06/docs/PLAN_NEXT_PHASE.md Phase H).

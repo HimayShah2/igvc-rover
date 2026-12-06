@@ -23,7 +23,7 @@
 | Camera | USB webcam FINGERS 722 (720p) is in the 2026-12-01 quotation; field of view NOT published | 1 | USB | RPi Camera Module 3 Wide (CSI) is only a recommendation, not bought. See `docs/camera_recommendations.md`. |
 | Drive motors | **Rhino IG32, 12 V planetary geared DC, NO encoder** | 6 | Open loop through 2 PWM pairs | Source: `docs/INVENTORY_FINAL.md`. 60 RPM no-load, 7.5 A max load, stall current not stated. (The RMCS-5030 with a 39,524 CPR encoder in older documents is NOT fitted.) |
 | Motor drivers | BTS7960 43 A modules | 4 | Mega PWM: left R/L = pins 5/2, right R/L = pins 6/7 | All motors of a side get the same duty. Split of the 4 modules over the sides is ASSUMED. See `docs/bringup/WIRING_HARNESS.md`. |
-| Arm servos | **RKI-1248** (6-8.4 V, 1.52 N·m at 6 V) | 5 | Mega pins 22-26, Servo library | Real arm is **3-DOF (waist, shoulder, elbow) + 1-DOF gripper**, no wrist (`ARM_HAS_WRIST 0`). The simulator model is still 4-DOF. Separate 6-7.4 V buck rail. **The PoC runs without the arm** (`arm_enabled` default `false`). |
+| Arm servos | **RKI-1248** (6-8.4 V, 1.52 N·m at 6 V) | 5 | Mega pins 22-26, Servo library | Real arm is **3-DOF (waist, shoulder, elbow) + 1-DOF gripper**, no wrist (`ARM_HAS_WRIST 0`). The code drives it as 3-DOF (`arm_dof` 3, wrist fixed at `arm_wrist_fixed`); the simulator URDF still has a wrist joint. Separate 6-7.4 V buck rail. **The PoC runs without the arm** (`arm_enabled` default `false`). |
 | Speed sensor | MicoAir MTF-02P optical flow + ToF | 1 | Mega USART1 (pin 19) through a level shifter, MicoLink | In the 2026-12-01 quotation. Baud, level shifter, axis signs UNVERIFIED. Nothing ran on a real sensor. |
 | Battery | 4S LiFePO4 12.8 V, 12 Ah (`docs/BOM_FINAL.md`; older docs say 3S LiPo or 20 Ah) | 1 | Divider (ratio 4.0, placeholder) into Mega A1 | Re-check with real prices. |
 | Side ToF sensors | planned on all 4 sides | 0 | — | NOT bought, NOT wired, no topic. A new topic needs the owner's OK. |
@@ -70,6 +70,7 @@ The full frozen table (publishers, subscribers, rates, purpose) is **CLAUDE.md s
 | `/imu/data` | `sensor_msgs/msg/Imu` | `serial_bridge_node` | 100 Hz; the heading source |
 | `/scan` | `sensor_msgs/msg/LaserScan` | `rplidar_node` | 10 Hz |
 | `/camera/image_raw` | `sensor_msgs/msg/Image` | `camera_driver_node` (`camera_ros`) / Gazebo bridge | 15-30 Hz |
+| `/camera/image_annotated/compressed` | `sensor_msgs/msg/CompressedImage` | `image_transport` `republish` (`compress_camera`: default true in `sensors.launch.py`, false in `simulation.launch.py`) | JPEG copy of `camera_node`'s annotated image for the tuning GUI over Wi-Fi |
 | `/pose` | `geometry_msgs/msg/PoseStamped` | `pose_estimator_node` | 50 Hz, odom frame |
 | `/odometry/filtered_own` | `nav_msgs/msg/Odometry` | `pose_estimator_node` | 50 Hz |
 | `/cmd_vel` | `geometry_msgs/msg/Twist` | `local_planner_node` | 10-20 Hz, to `serial_bridge_node` |
@@ -200,13 +201,13 @@ Retired: `encoder_cpr 39524` and the RMCS-5030 numbers (no encoder is fitted).
 `task_state_machine_node` runs the mission. The enum `CompetitionState` in that node is the source; read it for changes.
 
 ```
-INIT → NAVIGATE → (DYNAMIC_STOP, TERRAIN_CROSSING, DECISION_ZONE, PAYLOAD_GRASP) → PARKING → RETURN_HOME → COMPLETED
+INIT → NAVIGATE → (DYNAMIC_STOP, TERRAIN_CROSSING, DECISION_ZONE, PAYLOAD_GRASP) → PARKING → (RETURN_HOME: in the enum, never entered, not implemented) → COMPLETED
   EMERGENCY_STOP (99) can be entered from any state.
 ```
 - NAVIGATE: follow the waypoints; the **rollout planner** (`local_planner_node`) avoids obstacles. APF is retired (2026-11-26).
 - Traffic rules: stop sign = stop, hold 3 s, then drive on; RED/AMBER = hold until a confirmed GREEN.
 - DECISION_ZONE: a QR code selects the route (LEFT / RIGHT / STRAIGHT) through `igvc_planning/qr_route.py`.
-- Crossing movers: wait-and-dash (`igvc_planning/crossing_wait.py`, simulator only, being fixed).
+- Crossing movers: wait-and-dash (`igvc_planning/crossing_wait.py`, simulator only; fixed in 7192818, owner reports S9 passes; PoC maps 2 and 5 hold before the mover until timeout). A `movers_enabled` switch is PLANNED, not implemented.
 - PAYLOAD_GRASP: one-shot pick and place, off while `arm_enabled` is `false` (the PoC default).
 
 ## 9. TF Tree (frames, REP 103 / REP 105)
@@ -240,5 +241,5 @@ Documentation:      snake_case.md (existing docs keep their names)
 
 ---
 
-**LAST UPDATED**: 2026-12-06 (synced with CLAUDE.md at master 1abe14c)
+**LAST UPDATED**: 2026-12-06 (doc audit; synced with CLAUDE.md at master 7d949bb)
 **MAINTAINER**: Himay Shah (24BEC129)

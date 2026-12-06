@@ -31,9 +31,9 @@ Check that no other simulation runs on this PC (two simulations on one ROS domai
 | RViz cockpit demo | `ros2 launch igvc_simulation visual_simulation.launch.py` (`cockpit:=true` adds the OpenCV window) |
 | Start at a stage | `./tools/run_gazebo_gui.sh stage1` (`--no-stack`, `--visual`, `--cockpit`, `--software-gl`) |
 
-Arguments of `simulation.launch.py`: `gui`, `start_stack`, `world_file`, `rviz`, `sim_flow` (default true in the launch file), `arm_enabled` (default false), `use_camera_speed`.
+Arguments of `simulation.launch.py` (from `--show-args`, defaults in brackets): `gui` (true), `start_stack` (true), `world_file`, `rviz` (false), `sim_flow` (true), `arm_enabled` (false), `use_camera_speed` (false), `compress_camera` (false: the JPEG copy `/camera/image_annotated/compressed` is off in the simulator), `camera_jpeg_quality` (80).
 
-The full mission state machine is not part of the stack launch. To run it on top of a running simulation (`docs/COMMANDS.md` section 4):
+`task_state_machine_node` IS part of the stack (`start_stack:=true`, the default), so the full mission starts with the launch. With `start_stack:=false` only Gazebo and the bridges run; to start the mission node alone on top of that (`docs/COMMANDS.md` section 4):
 
 ```bash
 ros2 run igvc_planning task_state_machine_node --ros-args -p use_sim_time:=true
@@ -159,6 +159,8 @@ serial_bridge_node:
     enable_flow_vo: true           # only when the MTF-02P is wired. Default false
 ```
 
+`task_state_machine_node` has `require_route` default `false` on master: with no `route_file` it drives the built-in SIMULATOR arena course. Add `require_route: true` to its section so that a missing route gives an ERROR and the node stays IDLE (the `real-rover` branch sets it).
+
 Start:
 
 ```bash
@@ -175,7 +177,7 @@ ros2 launch igvc_bringup rover_bringup.launch.py params_file:=$HOME/rover_params
 | `params_file` | `rover_params.yaml` of the package | your copy |
 | `checkpoint_file` | `checkpoint_map.yaml` | not used since the QR pose correction was removed |
 
-Not launch arguments of `rover_bringup.launch.py`: `enable_lidar`, `enable_camera_driver`, `rviz`. The first two belong to `sensors.launch.py` (the full stack takes their defaults: LiDAR on, camera driver off). `rviz` exists only on the real-rover branch (default false); on `master` the full stack always starts `rviz2`. Run `ros2 launch igvc_bringup rover_bringup.launch.py --show-args` to see the real list.
+`rover_bringup.launch.py --show-args` also lists the arguments of the included `sensors.launch.py`: `use_sim_time` (false), `enable_lidar` (true), `enable_camera_driver` (false), `compress_camera` (true: the real rover publishes `/camera/image_annotated/compressed` by default) and `camera_jpeg_quality` (80). Passing them on the command line was not run here. There is no `rviz` argument: the launch starts no `rviz2` (it passes `rviz:=false` to the model launch). Parameters such as `scan_match_enabled` and `enable_flow_vo` are NOT launch arguments: put them in the params copy. Run `ros2 launch igvc_bringup rover_bringup.launch.py --show-args` to see the real list.
 
 Expected log line: `Connected to Arduino Mega on /dev/ttyMEGA`. Expected nodes (real-rover `BRINGUP_AND_TEST.md` step 7): `serial_bridge_node`, `sllidar_node`, `camera_node`, `lidar_obstacle_node`, `dynamic_obstacle_node`, `pose_estimator_node`, `checkpoint_correction_node`, `slip_detector_node`, `occupancy_grid_mapping_node`, `lane_estimator_node`, `local_planner_node`, `task_state_machine_node`, `robot_state_publisher`, `joint_state_publisher`.
 
@@ -192,7 +194,7 @@ Frozen topics only (`CLAUDE.md` section 3). Check with the real-rover script on 
 | Topic | Expected | Pass line (bring-up guide) |
 |---|---|---|
 | `/encoder_state` | about 50 Hz, `ticks` all 0, `seq` rising | step (c) |
-| `/imu/data` | about 100 Hz (DECISIONS records 50 to 70 Hz on a board; script minimum 80 Hz) | step (e) |
+| `/imu/data` | about 100 Hz (a 2026-11-29 commit message claims 50 to 70 Hz on a board, not verified; script minimum 80 Hz) | step (e) |
 | `/battery_voltage` | about 5 Hz, within 0.1 V of the multimeter | step (e) |
 | `/scan` | about 10 Hz | step (f) |
 | `/vo_speed` | at least 5 Hz, at most 25 Hz (flow on); `z` above 0.3 on the floor | step (g) |

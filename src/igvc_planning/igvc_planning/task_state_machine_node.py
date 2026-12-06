@@ -92,15 +92,16 @@ class TaskStateMachineNode(Node):
     """
     IGVC Robofest 6.0 Master Task State Machine (Report Section 4.5, 4.6, 4.7, 5.2):
     1. INIT: Verifies sensor health, waits for valid initial pose.
-    2. NAVIGATE: Follows primary waypoints under APF motion guidance.
+    2. NAVIGATE: Follows primary waypoints; local_planner_node (rollout planner) does the motion.
     3. DYNAMIC_STOP: Triggered when dynamic_obstacles detected; halts until clear for 1.5s.
     4. TERRAIN_CROSSING: Active when wheel slip detected; limits speed to maintain traction.
     5. DECISION_ZONE (Section 4.5): Decodes QR code to select Left vs Right branch waypoints,
        with retry loop and predefined fallback route.
-    6. PAYLOAD_GRASP (Section 5.7 & 7.6): Coordinates with arm_ik_solver to execute
-       open -> reach -> grasp -> lift sequence.
+    6. PAYLOAD_GRASP (Section 5.7 & 7.6): only with arm_enabled (default false: skipped). One-shot vision pick and place with
+       arm_ik_solver (FIND -> APPROACH -> SETTLE -> IK -> REACH: pick, lift, carry to the holding area, release, stow;
+       igvc_planning/grasp_plan.py); LEGACY fixed-pose sequence when the payload is never seen.
     7. PARKING: Tight tolerance final approach (< 0.08m error) into designated bay.
-    8. RETURN_HOME: Traverses in reverse back to Checkpoint 0 world origin.
+    8. RETURN_HOME: declared in CompetitionState but never entered by this node (no code sets it): NOT IMPLEMENTED.
     9. COMPLETED: Disarms motion and signals run completion.
     """
 

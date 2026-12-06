@@ -5,8 +5,8 @@ Starts:
 1. Gazebo Harmonic 3D World (with Obstacles, Ramp, Tunnel, Signs, Pedestal, Ground Lanes)
 2. Robot State Publisher & 3D Rover Spawner
 3. Simulated Arduino Mega bridge (E-stop, Watchdog, Arm Feedback)
-4. Full Autonomy Stack (Pose Estimation, Obstacle Clustering, APF Planner, Vision, Task FSM)
-5. Visual Telemetry Node (Historical Path Trail + 3D APF Force Vectors + Floating Text HUD)
+4. Full Autonomy Stack (Pose Estimation, Obstacle Clustering, rollout Planner, Vision, Task FSM)
+5. Visual Telemetry Node (Historical Path Trail + illustrative repulsion/attraction arrows (drawn from /obstacle_list and /target_waypoint; NOT planner output) + Floating Text HUD)
 6. RViz2 Visual Cockpit (with LaserScan Rainbow, Model, Markers, Camera Overlay)
 7. Optional 4-Quadrant Live Vision Cockpit Dashboard (OpenCV)
 """

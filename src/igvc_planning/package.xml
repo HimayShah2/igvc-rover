@@ -3,7 +3,7 @@
 <package format="3">
   <name>igvc_planning</name>
   <version>0.1.0</version>
-  <description>Artificial Potential Field (APF) local planner and competition task state machine</description>
+  <description>Rollout (sample-and-score) local planner and competition task state machine</description>
   <maintainer email="24BEC129@nirmauni.ac.in">Himay Shah</maintainer>
   <license>MIT</license>
 

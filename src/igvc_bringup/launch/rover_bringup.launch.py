@@ -61,7 +61,8 @@ def generate_launch_description():
 
     # Forward-speed source of pose_estimator_node. The rover has NO wheel encoders: 'flow' = downward optical-flow + ToF sensor
     # (/vo_speed) + IMU in a Kalman filter, motor model at low weight; 'fused' = motor model + camera ground speed + IMU stand-still.
-    # The MTF-02P UART driver is not written yet: until it publishes /vo_speed, 'flow' runs on the motor model + IMU only.
+    # The MTF-02P link is handled by serial_bridge_node (Mega frame 0x04 -> /vo_speed) only when its parameter enable_flow_vo is true (default false;
+    # this launch file does not set it). The axis map, signs and height offset are UNVERIFIED bench items. Until /vo_speed is published, 'flow' runs on the motor model + IMU only.
     speed_source_arg = DeclareLaunchArgument(
         'speed_source',
         default_value='flow',

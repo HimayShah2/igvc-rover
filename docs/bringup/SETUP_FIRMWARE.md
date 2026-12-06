@@ -24,7 +24,7 @@ The old ESP32 code is archived in `archive/esp32/`. Do not use it.
 
 The repo uses PlatformIO (`pio`), NOT `arduino-cli` and not the Arduino IDE. The firmware README says `pio run`. The `platformio.ini` has the board and the libraries, so PlatformIO downloads the AVR toolchain and the libraries itself on the first build (needs internet once).
 
-Install `pio`: the repo has no install line. Standard ways (**ASSUMED**, not run today): `pipx install platformio`, or `pip install platformio` inside a venv, or the PlatformIO extension of VS Code. On the owner's PC `pio --version` prints `PlatformIO Core, version 6.2.0`. Do not use `sudo pip` on Ubuntu 24.04.
+Install `pio`: the repo has no install line. Standard ways (**ASSUMED**, not run today): `pipx install platformio`, or `pip install platformio` inside a venv, or the PlatformIO extension of VS Code. On the owner's PC `pio --version` prints `PlatformIO Core, version 6.2.0` (confirmed 2026-12-06). Do not use `sudo pip` on Ubuntu 24.04.
 
 Libraries (from `lib_deps`, installed by `pio run`, nothing to do by hand):
 
@@ -44,7 +44,7 @@ cd firmware/mega_controller
 pio run
 ```
 
-* Expected: build SUCCESS, no warnings, RAM about 12 %, flash about 7 % (firmware README, from an earlier build; this task did not build it, because the owner's simulator regression was running).
+* Expected: build SUCCESS, no warnings, RAM 15.7 % (1290 of 8192 bytes), flash 7.6 % (19396 of 253952 bytes). Observed with `pio run` on the development PC on 2026-12-06 (PlatformIO Core 6.2.0, 0 warnings in the log). Compile size only: stack use at run time is not measured.
 * Targets: `pio run -t clean` removes the build.
 * The first build downloads packages. `~/.platformio` fills up (size not documented).
 
@@ -126,7 +126,7 @@ ros2 launch tools/bringup/bench.launch.py       # starts serial_bridge_node and 
 ```bash
 ros2 topic hz /encoder_state                    # about 50 Hz
 ros2 topic echo /encoder_state --once           # ticks all 0, seq rising, estop true or false
-ros2 topic hz /imu/data                         # about 100 Hz (DECISIONS.md records 50 to 70 Hz on a board)
+ros2 topic hz /imu/data                         # about 100 Hz (a 2026-11-29 commit message claims 50 to 70 Hz on a board; unverified)
 ros2 topic echo /battery_voltage --once         # compare with a multimeter
 ```
 
@@ -139,5 +139,5 @@ ros2 topic echo /battery_voltage --once         # compare with a multimeter
 
 * A flash and a boot on a real Mega (and on a CH340 clone).
 * 20 kHz on pins 5, 2, 6, 7 (scope), the 500 ms watchdog, the E-stop, servo motion, BNO085 on 5 V, the divider ratio, the grip current scale (firmware README list).
-* That the host tests pass today: not run in this task.
+* The host tests: `python3 -m pytest -q tests/test_mega_firmware_protocol.py tests/test_micolink_flow.py` gave `24 passed` on 2026-12-06 (doc audit, development PC). That proves the frame layer on the host, not the board.
 * The install method for `pio`.
