@@ -440,7 +440,7 @@ _h(LP, 'goal_tolerance', 'A waypoint counts as reached inside this distance. Too
    'Stop accuracy of the straight-run test: error under 0.15 m (TG 13.1). Default 0.07 m was tuned in the simulator.', '')
 _h(LP, 'horizon_s', 'Length of every rollout arc in seconds. Longer: sees further, costs more CPU on the Pi.', NODOC + 'Keep 3 s.', '')
 _h(LP, 'max_decel', 'Braking used in the stop check of every arc. Too high: the planner thinks it can stop sooner than it can, so it touches obstacles. Too low: it stops far too early.',
-   'Measure the stopping distance from 0.6 m/s with the E-stop and with a zero /cmd_vel (TG 3d). max_decel = v^2 / (2 x stopping distance). CLAUDE.md names 0.8 m/s^2; the code default is 1.2.', 'After the acceleration check (TG 3d).')
+   'Measure the stopping distance from 0.6 m/s with the E-stop and with a zero /cmd_vel (TG 3d). max_decel = v^2 / (2 x stopping distance). The code default and CLAUDE.md both say 1.2 m/s^2 (not measured on the rover yet).', 'After the acceleration check (TG 3d).')
 _h(LP, 'max_accel', 'Speed ramp-up limit. 100 = off.', NODOC + 'Keep 100 (off). TG 3d suggests lowering MOTOR_SLEW_PER_S in the firmware when the rover jerks.', '')
 _h(LP, 'approach_v_min', 'Slowest approach speed near a waypoint: v cap = max(approach_v_min, approach_gain x distance). Too low: crawls into every waypoint.', NODOC + 'Keep 0.15 m/s.', 'With approach_gain.')
 _h(LP, 'approach_gain', 'Approach speed cap per metre of goal distance.', NODOC + 'Keep 0.9 1/s.', 'With approach_v_min.')

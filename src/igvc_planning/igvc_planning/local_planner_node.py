@@ -377,7 +377,7 @@ class LocalPlannerNode(Node):
         self.declare_parameter('speed_score_w', 0.15)      # rollout score weight of v / max_v
         # Stop accuracy (2026-12-05): the rover stopped 0.20-0.30 m short with 0.15 (rollout picks v = 0 near the goal, then it stops
         # commanding inside the tolerance). 0.07 m: the final creep (CREEP_V 0.06 m/s, goal_tol < dist < 0.6) closes the last decimetres.
-        # No overshoot: v_cap floor 0.15 m/s brakes in 0.014 m at 0.8 m/s^2, the stop command is given 0.07 m before the goal.
+        # No overshoot: v_cap floor 0.15 m/s brakes in 0.009 m at max_decel 1.2 m/s^2 (0.014 m at 0.8), the stop command is given 0.07 m before the goal.
         self.declare_parameter('goal_tolerance', 0.07)     # m
         self.declare_parameter('horizon_s', 3.0)
         self.declare_parameter('safety_margin', 0.07)      # m of free space kept around the footprint
