@@ -1,7 +1,7 @@
 import math
 import numpy as np
 import rclpy
-from igvc_description.geometry import lidar_self_mask
+from igvc_description.geometry import geo, lidar_self_mask
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rcl_interfaces.msg import SetParametersResult
@@ -29,6 +29,15 @@ class LidarObstacleNode(Node):
         self.declare_parameter('scan_fov_deg', 360.0)   # Field of view (30° - 360°)
         self.declare_parameter('min_angle_deg', -180.0) # Lower angle limit (degrees)
         self.declare_parameter('max_angle_deg', 180.0)  # Upper angle limit (degrees)
+        # Rover geometry for the self-hit mask. Default = robot_geometry.yaml (same numbers as before); read once at start.
+        self.declare_parameter('footprint_length', geo('footprint_length', 0.954))
+        self.declare_parameter('footprint_width', geo('footprint_width', 0.733))
+        self.declare_parameter('lidar_x', geo('lidar_x', 0.425))
+        self.declare_parameter('lidar_self_margin', geo('lidar_self_margin', 0.03))
+        self.fp_len = float(self.get_parameter('footprint_length').value)
+        self.fp_wid = float(self.get_parameter('footprint_width').value)
+        self.lidar_x = float(self.get_parameter('lidar_x').value)
+        self.self_margin = float(self.get_parameter('lidar_self_margin').value)
 
         self.gap_th = float(self.get_parameter('gap_threshold').value)
         self.min_pts = int(self.get_parameter('min_cluster_points').value)
@@ -108,7 +117,7 @@ class LidarObstacleNode(Node):
            inside its azimuth shadow so it does not create phantom obstacles.
         """
         # The rover itself (wheels, rocker/bogie rods, chassis): any return inside the footprint (robot_geometry.yaml)
-        if lidar_self_mask(x, y):
+        if lidar_self_mask(x, y, self.self_margin, self.fp_len, self.fp_wid, self.lidar_x):
             return True
 
         # Arm / gripper occlusion sector ONLY when arm is tilted forward into scan plane

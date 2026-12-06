@@ -3,6 +3,11 @@ import rclpy
 from rclpy.node import Node
 from geometry_msgs.msg import PoseStamped
 from igvc_msgs.msg import Obstacle, ObstacleList
+try:
+    from igvc_description.geometry import geo
+except ImportError:  # geometry yaml package not installed: keep the built-in default
+    def geo(name, default, logger=None):
+        return default
 
 
 class DynamicObstacleNode(Node):
@@ -24,6 +29,8 @@ class DynamicObstacleNode(Node):
         self.declare_parameter('match_dist_limit', 0.60)      # meters
         self.declare_parameter('consecutive_frames_req', 4)   # Frames required to confirm motion
         self.declare_parameter('confirm_clear_frames', 15)    # ~1.5s clear before releasing lock
+        self.declare_parameter('lidar_x', geo('lidar_x', 0.425))   # m, lidar_link ahead of base_link (robot_geometry.yaml); read once
+        self.lidar_x = float(self.get_parameter('lidar_x').value)
 
         self.speed_th = self.get_parameter('speed_threshold').value
         self.match_dist = self.get_parameter('match_dist_limit').value
@@ -54,8 +61,8 @@ class DynamicObstacleNode(Node):
         if self.rover_pose is None:
             return ob.x, ob.y
         rx, ry, ryaw = self.rover_pose
-        # Convert lidar_link (+0.425m forward of base_link) to base_link before rotating into world frame
-        lx = ob.x + 0.425
+        # Convert lidar_link (lidar_x forward of base_link) to base_link before rotating into world frame
+        lx = ob.x + self.lidar_x
         ly = ob.y
         wx = rx + lx * math.cos(ryaw) - ly * math.sin(ryaw)
         wy = ry + lx * math.sin(ryaw) + ly * math.cos(ryaw)

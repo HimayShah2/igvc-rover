@@ -363,6 +363,10 @@ class LocalPlannerNode(Node):
     def __init__(self):
         super().__init__('local_planner_node')
         geo('footprint_length', 0.954, self.get_logger())   # warns once when robot_geometry.yaml is missing
+        # Footprint and LiDAR offset as parameters (default = robot_geometry.yaml = the class values above); read once: restart after a change
+        self.HALF_L = float(self.declare_parameter('footprint_length', geo('footprint_length', 0.954)).value) / 2.0
+        self.HALF_W = float(self.declare_parameter('footprint_width', geo('footprint_width', 0.733)).value) / 2.0
+        self.LIDAR_X = float(self.declare_parameter('lidar_x', geo('lidar_x', 0.425)).value)
         self.declare_parameter('max_v', 0.6)               # m/s (60 RPM x r 0.10 m = 0.628 m/s ceiling)
         self.declare_parameter('max_w', 1.4)               # rad/s
         # approach slow-down: v_cap = max(approach_v_min, approach_gain * goal distance). Was 0.12 / 0.9: the rover crawled into
@@ -588,7 +592,7 @@ class LocalPlannerNode(Node):
         self.declare_parameter('tape_map_enabled', True)
         self.declare_parameter('tape_confirm_hits', 3)        # frames that must see a cell before it is a wall (2 = a 70-130 ms glare artefact, audit)
         self.declare_parameter('tape_view_x', [0.8, 2.2])      # m ahead: band the camera reliably sees (cells there that stay unseen fade)
-        self.declare_parameter('tape_view_hfov', 1.229)        # rad, camera horizontal FOV (camera_node 16:9 stub)
+        self.declare_parameter('tape_view_hfov', geo('camera_hfov', 1.229))        # rad, camera horizontal FOV (camera_node 16:9 stub)
         self.declare_parameter('map_save_dir', '~/.ros/igvc_maps')   # after the run: map saved here (kept, never read back)
         self.tape = {}                     # cell -> [x, y, hits, last seen]
         self.pose_hist = []                # (stamp, x, y, yaw) for placing tape points at their image time

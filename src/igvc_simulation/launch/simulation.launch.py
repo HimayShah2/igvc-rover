@@ -6,6 +6,7 @@ from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 import xacro
 
 
@@ -35,6 +36,15 @@ def generate_launch_description():
     arm_enabled_arg = DeclareLaunchArgument(
         'arm_enabled', default_value='false',
         description='true = the manipulator is fitted: start the arm nodes and use the payload stage. Default false (PoC round, no arm)'
+    )
+
+    compress_camera_arg = DeclareLaunchArgument(
+        'compress_camera', default_value='false',
+        description='Start the image_transport republisher that makes /camera/image_annotated/compressed (JPEG) from /camera/image_annotated. '
+                    'Raw 640x360 BGR is about 7 MB/s: too heavy for Wi-Fi, so the tuning GUI on a laptop prefers the compressed topic (added 2026-12-06, user OK)'
+    )
+    jpeg_quality_arg = DeclareLaunchArgument(
+        'camera_jpeg_quality', default_value='80', description='JPEG quality 1..100 of /camera/image_annotated/compressed (lower = smaller, blurrier)'
     )
 
     declare_gui = DeclareLaunchArgument(
@@ -204,6 +214,18 @@ def generate_launch_description():
         condition=IfCondition(start_stack),
     )
 
+    camera_compress = Node(
+        package='image_transport',
+        executable='republish',
+        name='camera_annotated_compress',
+        output='screen',
+        parameters=[{'in_transport': 'raw', 'out_transport': 'compressed', 'use_sim_time': True,
+                     
+                     'out.compressed.jpeg_quality': ParameterValue(LaunchConfiguration('camera_jpeg_quality'), **{'value_type': int})}],
+        remappings=[('in', '/camera/image_annotated'), ('out/compressed', '/camera/image_annotated/compressed')],
+        condition=IfCondition(LaunchConfiguration('compress_camera')),
+    )
+
     lane_estimator = Node(
         package='igvc_perception',
         executable='lane_estimator_node',
@@ -270,6 +292,8 @@ def generate_launch_description():
 
     return LaunchDescription([
         arm_enabled_arg,
+        compress_camera_arg,
+        jpeg_quality_arg,
         declare_camera_speed,
         declare_gui,
         declare_stack,
@@ -285,6 +309,7 @@ def generate_launch_description():
         checkpoint_correction,
         slip_detector,
         camera_node,
+        camera_compress,
         lane_estimator,
         visual_odometry,
         sim_flow,

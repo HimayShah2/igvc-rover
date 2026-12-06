@@ -1,0 +1,609 @@
+"""Parameter catalogue of the IGVC tuning GUI (pure Python: no Qt, no rclpy).
+
+Every entry names a parameter that a node really declares with declare_parameter (tests/test_tuner_profiles.py checks it:
+name exists, literal default equal, restart flag equal to what the code does).
+Min / max / step are sane editor limits taken from the tuning guide and the code comments. They are not hard node limits.
+
+restart=True  : the node reads the value once (in __init__ or on its first image). Set it live: the node keeps the new value
+                but does NOT use it until the node restarts.
+restart=False : the node reads it again on every cycle (or has a set-parameters callback): live.
+"""
+from collections import OrderedDict
+
+TAB_DRIVE = 'Drive / motor model'
+TAB_LOC = 'Localization'
+TAB_PLANNER = 'Planner'
+TAB_LANE = 'Lane'
+TAB_OBST = 'Obstacles / movers'
+TAB_SIGNS = 'Signs & state machine'
+TAB_SERIAL = 'Serial bridge'
+
+TABS = [TAB_DRIVE, TAB_LOC, TAB_PLANNER, TAB_LANE, TAB_OBST, TAB_SIGNS, TAB_SERIAL]
+
+# The nodes whose red / green state the connection bar shows.
+EXPECTED_NODES = [
+    'serial_bridge_node', 'pose_estimator_node', 'local_planner_node', 'task_state_machine_node',
+    'lane_estimator_node', 'lidar_obstacle_node', 'dynamic_obstacle_node', 'camera_node',
+    'checkpoint_correction_node', 'slip_detector_node',
+]
+
+# Source file of every node that has parameters in the catalogue (relative to the repo root).
+NODE_SOURCES = {
+    'serial_bridge_node': 'src/igvc_control/igvc_control/serial_bridge_node.py',
+    'pose_estimator_node': 'src/igvc_localization/igvc_localization/pose_estimator_node.py',
+    'slip_detector_node': 'src/igvc_localization/igvc_localization/slip_detector_node.py',
+    'checkpoint_correction_node': 'src/igvc_localization/igvc_localization/checkpoint_correction_node.py',
+    'local_planner_node': 'src/igvc_planning/igvc_planning/local_planner_node.py',
+    'task_state_machine_node': 'src/igvc_planning/igvc_planning/task_state_machine_node.py',
+    'lane_estimator_node': 'src/igvc_perception/igvc_perception/lane_estimator_node.py',
+    'lidar_obstacle_node': 'src/igvc_perception/igvc_perception/lidar_obstacle_node.py',
+    'dynamic_obstacle_node': 'src/igvc_perception/igvc_perception/dynamic_obstacle_node.py',
+    'camera_node': 'src/igvc_perception/igvc_perception/camera_node.py',
+}
+
+# Parameters that the code reads again later but that only act at start (the value is used once, e.g. to build a projection
+# on the first camera image, or to set a timer period). The AST check cannot see this, so they are listed by hand.
+STARTUP_ONLY_EVEN_IF_READ_LATER = {
+    ('lane_estimator_node', n) for n in ('publish_rate_hz', 'cam_x', 'cam_z', 'cam_pitch', 'hfov', 'x_max', 'assumed_width')
+} | {('task_state_machine_node', 'arm_enabled')}      # arm_enabled: __init__ decides the stow / grasp set-up, later reads only gate it
+# Parameters read only in __init__ but kept live by an add_on_set_parameters_callback.
+LIVE_VIA_CALLBACK = {('local_planner_node', 'boundary_margin_m')}
+
+
+class Param:
+    """One tunable parameter. kind: 'float', 'int', 'bool', 'str', 'choice'."""
+    __slots__ = ('tab', 'node', 'name', 'kind', 'default', 'lo', 'hi', 'step', 'unit', 'desc', 'restart', 'choices', 'decimals')
+
+    def __init__(self, tab, node, name, kind, default, lo, hi, step, unit, desc, restart, choices=None):
+        self.tab, self.node, self.name, self.kind, self.default = tab, node, name, kind, default
+        self.lo, self.hi, self.step, self.unit, self.desc, self.restart = lo, hi, step, unit, desc, restart
+        self.choices = choices
+        self.decimals = _decimals(step) if kind == 'float' else 0
+
+    @property
+    def key(self):
+        return (self.node, self.name)
+
+
+def _decimals(step):
+    s = ('%.6f' % step).rstrip('0')
+    return max(1, len(s.split('.')[1])) if '.' in s else 1
+
+
+CATALOG = []
+
+
+def _f(tab, node, name, default, lo, hi, step, unit, desc, restart=True):
+    CATALOG.append(Param(tab, node, name, 'float', default, lo, hi, step, unit, desc, restart))
+
+
+def _i(tab, node, name, default, lo, hi, unit, desc, restart=True):
+    CATALOG.append(Param(tab, node, name, 'int', default, lo, hi, 1, unit, desc, restart))
+
+
+def _b(tab, node, name, default, desc, restart=True):
+    CATALOG.append(Param(tab, node, name, 'bool', default, None, None, None, '', desc, restart))
+
+
+def _s(tab, node, name, default, desc, restart=True):
+    CATALOG.append(Param(tab, node, name, 'str', default, None, None, None, '', desc, restart))
+
+
+def _c(tab, node, name, default, choices, desc, restart=True):
+    CATALOG.append(Param(tab, node, name, 'choice', default, None, None, None, '', desc, restart, choices))
+
+
+# ---------------------------------------------------------------- Drive / motor model (guide steps 3c, 6)
+T, N = TAB_DRIVE, 'pose_estimator_node'
+_c(T, N, 'speed_source', 'flow', ['flow', 'fused'], 'Where the forward speed comes from. The rover has no wheel encoders.')
+_f(T, N, 'motor_gain', 1.0, 0.1, 2.0, 0.01, '', 'Achieved speed / commanded speed at nominal voltage. From the straight-run test (guide 3c).')
+_f(T, N, 'motor_tau', 0.25, 0.0, 2.0, 0.01, 's', 'Drive and inertia lag of the motor model. From the step test (guide 3c).')
+_f(T, N, 'motor_turn_k', 0.0, 0.0, 2.0, 0.01, 's/rad', 'Speed lost in a turn: v / (1 + k * |w|). From an arc test (guide 3c).')
+_f(T, N, 'nominal_voltage', 12.0, 6.0, 30.0, 0.1, 'V', 'Battery voltage at which motor_gain was measured.')
+_b(T, N, 'use_battery_voltage', True, 'Scale the motor model by /battery_voltage. Turn on only after the divider check (guide 2).')
+_f(T, N, 'icr_x', 0.04, 0.0, 0.15, 0.005, 'm', 'Skid-steer side-slip point ahead of base_link. Tune until a taped circle closes (guide 6).')
+_b(T, N, 'pitch_correction', True, 'Horizontal distance = ground distance x cos(IMU pitch).', False)
+_f(T, N, 'cmd_timeout_s', 0.5, 0.1, 2.0, 0.05, 's', 'Motor model stops after this long without /cmd_vel. Same as the Mega watchdog.')
+_f(T, N, 'wheel_radius', 0.1, 0.03, 0.3, 0.001, 'm', 'Wheel radius. The file robot_geometry.yaml is the single source (guide 1).')
+N = 'slip_detector_node'
+_f(T, N, 'slip_threshold', 0.25, 0.0, 1.0, 0.01, '', 'Slip ratio at or above this counts as traction loss.')
+_f(T, N, 'motor_gain', 1.0, 0.1, 2.0, 0.01, '', 'Copy of the motor model gain. Keep equal to pose_estimator_node.')
+_f(T, N, 'motor_tau', 0.25, 0.0, 2.0, 0.01, 's', 'Copy of the motor model lag. Keep equal to pose_estimator_node.')
+_f(T, N, 'nominal_voltage', 12.0, 6.0, 30.0, 0.1, 'V', 'Copy of the nominal voltage. Keep equal to pose_estimator_node.')
+_f(T, N, 'q_min', 0.3, 0.0, 1.0, 0.05, '', 'Flow samples below this quality are ignored.')
+_f(T, N, 'vo_timeout', 0.5, 0.1, 3.0, 0.05, 's', 'No flow sample for this long: no slip estimate.')
+_f(T, N, 'tau_s', 0.5, 0.05, 5.0, 0.05, 's', 'Smoothing time of the slip ratio.')
+
+# ---------------------------------------------------------------- Localization (guide steps 4, 5, 7, 12)
+T, N = TAB_LOC, 'pose_estimator_node'
+_f(T, N, 'flow_scale_init', 1.0, 0.5, 1.5, 0.001, '', 'Start value of the flow scale. From flow_calib.py on the real floor (guide 5).')
+_f(T, N, 'flow_q_min', 0.3, 0.0, 1.0, 0.05, '', 'Flow samples below this quality are ignored. Raise it on a low-texture floor.')
+_f(T, N, 'flow_sigma', 0.03, 0.001, 0.5, 0.005, 'm/s', 'Flow noise at quality 1.')
+_f(T, N, 'flow_model_sigma', 0.12, 0.01, 1.0, 0.01, 'm/s', 'Motor-model noise. A larger value gives the flow sensor more weight.')
+_f(T, N, 'flow_timeout', 0.3, 0.05, 2.0, 0.05, 's', 'No accepted flow sample for this long: the model and the IMU carry the speed.')
+_b(T, N, 'flow_accel_has_gravity', True, 'True = the IMU acceleration includes gravity. Set it to what the firmware sends (guide 4.7).')
+_f(T, N, 'start_yaw', 0.0, -3.1416, 3.1416, 0.01, 'rad', 'Rover heading at the start line in the course frame (0 = facing +x).', False)
+_b(T, N, 'yaw_tare_at_start', True, 'Take the first IMU yaw as the start heading.', False)
+_i(T, N, 'yaw_tare_samples', 25, 1, 500, 'samples', 'IMU samples averaged for the start heading.', False)
+N = 'checkpoint_correction_node'
+_b(T, N, 'scan_match_enabled', True, 'LiDAR landmark fix. Turn off until a real landmark map exists (guide 12).')
+_s(T, N, 'landmark_map_file', '', 'Landmark map file. Empty = igvc_bringup/config/landmark_map.yaml (the sim arena).')
+_f(T, N, 'scan_match_period_s', 0.5, 0.1, 5.0, 0.1, 's', 'Time between two fix attempts.')
+_f(T, N, 'scan_match_gain', 0.5, 0.0, 1.0, 0.05, '', 'Fraction of the measured offset applied per fix.')
+_f(T, N, 'scan_match_search_m', 2.0, 0.2, 5.0, 0.1, 'm', 'Coarse search half-width.')
+_f(T, N, 'scan_match_gate_m', 0.15, 0.02, 0.6, 0.01, 'm', 'Point-to-feature association distance.')
+_i(T, N, 'scan_match_min_inliers', 15, 1, 200, 'points', 'Fewest matched points for a fix.')
+_f(T, N, 'scan_match_max_rms', 0.06, 0.005, 0.3, 0.005, 'm', 'Largest match error (RMS) for a fix.')
+_f(T, N, 'scan_match_min_eig', 8.0, 0.0, 100.0, 0.5, '', 'Information needed per direction before it is corrected.')
+_i(T, N, 'scan_match_pole_min_features', 3, 1, 20, 'posts', 'POLE mode: fewest separate posts.')
+_i(T, N, 'scan_match_pole_min_inliers', 6, 1, 100, 'points', 'POLE mode: fewest matched points.')
+_f(T, N, 'scan_match_pole_min_eig', 1.5, 0.0, 50.0, 0.1, '', 'POLE mode: information needed per direction.')
+_f(T, N, 'scan_match_min_step_m', 0.03, 0.0, 0.5, 0.005, 'm', 'Smaller offsets are not published.')
+_f(T, N, 'scan_match_max_tilt_deg', 2.5, 0.0, 15.0, 0.1, 'deg', 'No fix when the scan plane tilts more than this (ramps).')
+_f(T, N, 'scan_match_max_gyro', 0.3, 0.0, 3.0, 0.05, 'rad/s', 'No fix while turning faster than this.', False)
+_f(T, N, 'slip_block_ratio', 0.25, 0.0, 1.0, 0.01, '', 'No fix while /slip_ratio is at or above this.')
+_f(T, N, 'slip_hold_s', 3.0, 0.0, 30.0, 0.5, 's', 'No fix for this long after the last bad slip sample.')
+
+# ---------------------------------------------------------------- Planner (guide step 11)
+T, N = TAB_PLANNER, 'local_planner_node'
+_f(T, N, 'max_v', 0.6, 0.05, 1.0, 0.01, 'm/s', 'Top speed. Keep it BELOW the real top speed (guide 3c, 11).')
+_f(T, N, 'max_w', 1.4, 0.1, 3.0, 0.05, 'rad/s', 'Top turn rate. From the spin test (guide 3c).')
+_f(T, N, 'safety_margin', 0.07, 0.0, 0.5, 0.005, 'm', 'Free space kept around the footprint. Raise it if localization error is large.')
+_f(T, N, 'goal_tolerance', 0.07, 0.02, 0.5, 0.005, 'm', 'A waypoint counts as reached inside this distance.')
+_f(T, N, 'horizon_s', 3.0, 0.5, 6.0, 0.1, 's', 'Length of every rollout arc.')
+_f(T, N, 'max_decel', 1.2, 0.2, 3.0, 0.05, 'm/s^2', 'Braking used in the stop check. Guide: 0.8. Use the measured stopping distance (guide 3d).')
+_f(T, N, 'max_accel', 100.0, 0.1, 100.0, 0.1, 'm/s^2', 'Speed ramp-up limit. 100 = off.')
+_f(T, N, 'approach_v_min', 0.15, 0.02, 0.6, 0.01, 'm/s', 'Slowest approach speed near a waypoint.')
+_f(T, N, 'approach_gain', 0.9, 0.1, 3.0, 0.05, '1/s', 'Approach speed cap = gain x goal distance.')
+_f(T, N, 'speed_score_w', 0.15, 0.0, 2.0, 0.05, '', 'Rollout score weight of speed.')
+_f(T, N, 'speed_change_w', 0.0, 0.0, 2.0, 0.05, '', 'Rollout score weight of speed change. 0 = off.')
+_f(T, N, 'w_slew', 0.5, 0.0, 3.0, 0.05, 'rad/s', 'Largest turn-rate change per cycle before an arc pays steeply.', False)
+_f(T, N, 'stand_still_pen', 0.4, 0.0, 2.0, 0.05, '', 'Score penalty for standing still with a far goal.', False)
+_f(T, N, 'rev_accel', 0.25, 0.0, 2.0, 0.05, 'm/s^2', 'Ramp of the reverse speed. 0 = off.', False)
+_b(T, N, 'early_detour', True, 'Lean around parked obstacles without waiting for the 6 s stall.', False)
+_f(T, N, 'look_ext_w', 0.3, 0.0, 2.0, 0.05, '', 'Penalty for an arc whose straight continuation meets an obstacle. 0 = off.', False)
+_f(T, N, 'look_ext_m', 1.2, 0.0, 4.0, 0.1, 'm', 'Length of that straight continuation.', False)
+_b(T, N, 'apf_enabled', True, 'Repulsion term in the rollout score (ranks safe arcs only).', False)
+_f(T, N, 'apf_w', 0.6, 0.0, 3.0, 0.05, '', 'Score weight of the repulsion.', False)
+_f(T, N, 'apf_range_m', 1.5, 0.2, 4.0, 0.1, 'm', 'Obstacles farther than this do not push.', False)
+_f(T, N, 'apf_front_gain', 0.5, 0.0, 5.0, 0.1, '', 'Repulsion gain, obstacle straight ahead.', False)
+_f(T, N, 'apf_rear_gain', 2.0, 0.0, 5.0, 0.1, '', 'Repulsion gain, obstacle behind.', False)
+_f(T, N, 'obstacle_memory_s', 1e9, 1.0, 1e9, 1.0, 's', 'How long a LiDAR point is remembered. 1e9 = the whole run.')
+_f(T, N, 'memory_inside_shrink_m', 0.2, 0.0, 0.5, 0.01, 'm', 'A remembered point deeper than this inside the footprint is dropped.', False)
+_f(T, N, 'pose_jump_reset_m', 1.5, 0.2, 5.0, 0.1, 'm', 'A pose step above this drops all world-frame state.')
+_f(T, N, 'scan_timeout_s', 0.6, 0.1, 3.0, 0.1, 's', 'No /scan for this long: the rover holds still.', False)
+_f(T, N, 'boundary_margin_m', 0.1, 0.0, 1.0, 0.01, 'm', 'Distance kept from the boundary polygon edge.', False)
+_f(T, N, 'pitch_gate_deg', 1.0, 0.0, 10.0, 0.1, 'deg', 'Nose-down angle above which far LiDAR returns are ignored. 0 = off.')
+_b(T, N, 'corridor_mode', True, 'Two parallel walls: centre between them and drive straight.', False)
+_f(T, N, 'corridor_hold_s', 1.5, 0.0, 10.0, 0.1, 's', 'The last corridor command is held this long when the wall fit fails.', False)
+_f(T, N, 'corridor_release_s', 4.0, 0.5, 20.0, 0.5, 's', 'Longest standstill on the corridor centre line.')
+_f(T, N, 'narrow_entry_m', 1.5, 0.0, 5.0, 0.1, 'm', 'Distance before a narrow surface where line tracking starts.', False)
+_f(T, N, 'narrow_lookahead_m', 0.6, 0.1, 2.0, 0.05, 'm', 'Pure-pursuit look-ahead on a narrow surface.', False)
+_f(T, N, 'narrow_v', 0.25, 0.05, 0.6, 0.01, 'm/s', 'Speed on a narrow surface.', False)
+_f(T, N, 'narrow_stop_margin', 0.02, 0.0, 0.3, 0.005, 'm', 'A LiDAR disc this close ahead stops the narrow mode.', False)
+_f(T, N, 'narrow_stop_release_s', 4.0, 0.5, 20.0, 0.5, 's', 'Longest narrow-mode stop on a straight line.', False)
+
+# ---------------------------------------------------------------- Lane (guide step 9, planner lane terms)
+T, N = TAB_LANE, 'lane_estimator_node'
+_f(T, N, 'cam_pitch', 0.08, -0.5, 0.8, 0.005, 'rad', 'Camera nose-down angle. Critical: 0.02 rad moves the tape about 0.1 m at 2 m (guide 9.2).')
+_f(T, N, 'cam_x', 0.325, 0.0, 1.0, 0.005, 'm', 'Camera lens position ahead of base_link.')
+_f(T, N, 'cam_z', 0.4, 0.05, 1.0, 0.005, 'm', 'Camera lens height above the ground.')
+_f(T, N, 'hfov', 1.229, 0.5, 2.5, 0.005, 'rad', 'Camera horizontal field of view. From the checkerboard calibration (guide 9.1).')
+_f(T, N, 'x_max', 2.4, 1.0, 6.0, 0.1, 'm', 'Farthest ground distance the estimator uses.')
+_f(T, N, 'assumed_width', 0.0, 0.0, 4.0, 0.01, 'm', 'Real lane width. 0 = learn it (guide 9.5).')
+_f(T, N, 'max_rate_hz', 10.0, 1.0, 30.0, 1.0, 'Hz', 'Most camera frames processed per second.', False)
+_f(T, N, 'publish_rate_hz', 20.0, 5.0, 50.0, 1.0, 'Hz', 'Rate of /lane_offset_v2 between frames.')
+_f(T, N, 'hold_s', 1.0, 0.0, 10.0, 0.1, 's', 'How long the last lane is kept when the tape is lost.')
+_b(T, N, 'use_scan', True, 'Ignore image regions that the LiDAR says are obstacles.')
+_f(T, N, 'lidar_x', 0.425, 0.0, 1.0, 0.005, 'm', 'LiDAR position ahead of base_link.', False)
+N = 'local_planner_node'
+_b(T, N, 'lane_enabled', True, 'Use the camera lane cue as soft guidance (LiDAR rollouts keep the veto).', False)
+_f(T, N, 'lane_gain', 1.5, 0.0, 5.0, 0.1, '', 'Goal shift per metre of lane offset.', False)
+_f(T, N, 'lane_ki', 0.4, 0.0, 2.0, 0.05, '1/s', 'Integral gain of the lane offset (pulls out drift bias).', False)
+_f(T, N, 'lane_max_shift', 0.8, 0.0, 2.0, 0.05, 'm', 'Largest sideways goal shift.', False)
+_f(T, N, 'lane_goal_cone', 1.05, 0.1, 3.14, 0.05, 'rad', 'The lane cue acts only when the goal lies this close to the lane direction.', False)
+_f(T, N, 'lane_max_abs_lat', 0.9, 0.1, 3.0, 0.05, 'm', 'A reported offset beyond this is ignored.', False)
+_f(T, N, 'lane_score_w', 1.0, 0.0, 5.0, 0.1, '', 'Rollout score weight of the arc-end offset from the lane centre. 0 = off.')
+_f(T, N, 'lane_score_hw', 0.5, 0.0, 5.0, 0.1, '', 'Same for the arc-end heading against the lane.')
+_f(T, N, 'lane_cue_timeout_s', 0.5, 0.1, 3.0, 0.1, 's', 'An older lane sample is stale and not used.', False)
+_b(T, N, 'lane_edge_enabled', True, 'Treat the tape as a hard edge for the footprint.', False)
+_f(T, N, 'lane_half_width', 0.88, 0.3, 3.0, 0.01, 'm', 'Tape centre line to lane centre. Measure on the real course.', False)
+_f(T, N, 'lane_edge_margin_m', 0.05, 0.0, 0.3, 0.005, 'm', 'Closest the footprint may come to the tape centre line.', False)
+_f(T, N, 'lane_edge_hold_m', 3.0, 0.0, 10.0, 0.1, 'm', 'The lane edge is held this far after the last sighting.', False)
+_f(T, N, 'lane_edge_hold_s', 60.0, 1.0, 300.0, 1.0, 's', 'Time cap of that hold.', False)
+_f(T, N, 'lane_edge_stale_cone', 0.6, 0.0, 3.14, 0.05, 'rad', 'A held edge is ignored when the goal bearing differs by more. 0 = off.', False)
+_f(T, N, 'lane_carrot_m', 2.5, 0.0, 6.0, 0.1, 'm', 'Aim this far ahead along the lane arc. 0 = off.', False)
+_f(T, N, 'tape_only_cap_m', 0.8, 0.0, 2.0, 0.05, 'm', 'Soft pass past the tape margin with no LiDAR obstacle in the lane. 0 = off. Keep (guide 11).', False)
+_f(T, N, 'lane_soft_cap_m', 0.25, 0.0, 1.0, 0.01, 'm', 'Soft pass: how far past the tape margin the rover may cross. Keep (guide 11).', False)
+_f(T, N, 'lane_soft_w', 4.0, 0.0, 20.0, 0.5, '', 'Penalty per metre of that crossing.', False)
+_f(T, N, 'lane_soft_ahead_m', 2.5, 0.5, 6.0, 0.1, 'm', 'An obstacle this close ahead in the lane allows the soft pass.', False)
+_f(T, N, 'squeeze_pad_use_m', 0.03, 0.0, 0.05, 0.005, 'm', 'Part of the LiDAR cluster pad the cone side may use in a squeeze.', False)
+_b(T, N, 'tape_map_enabled', True, 'Keep seen tape points in a world-frame wall map.', False)
+_i(T, N, 'tape_confirm_hits', 3, 1, 10, 'frames', 'Frames that must see a tape cell before it is a wall.', False)
+_b(T, N, 'tape_curvature', True, 'Lane curvature from a circle fit to the tape map.', False)
+_b(T, N, 'goal_chord_curvature', True, 'Bend prior from a goal far off the lane direction.', False)
+_b(T, N, 'gap_aim', True, 'Shift the goal into the legal gap beside static obstacles.', False)
+
+# ---------------------------------------------------------------- Obstacles / movers
+T, N = TAB_OBST, 'lidar_obstacle_node'
+_f(T, N, 'min_range', 0.12, 0.0, 2.0, 0.01, 'm', 'Closer LiDAR returns are dropped.')
+_f(T, N, 'max_range', 8.0, 1.0, 30.0, 0.5, 'm', 'Farther LiDAR returns are dropped.')
+_f(T, N, 'gap_threshold', 0.25, 0.02, 1.0, 0.01, 'm', 'Distance gap that splits two clusters.')
+_i(T, N, 'min_cluster_points', 2, 1, 20, 'points', 'Fewest points for an obstacle cluster. Check a real cone at 3 m (guide 8.5).')
+_f(T, N, 'scan_fov_deg', 360.0, 30.0, 360.0, 1.0, 'deg', 'Field of view used. Set it to what the mount really sees (guide 8.4).')
+_f(T, N, 'min_angle_deg', -180.0, -180.0, 180.0, 1.0, 'deg', 'Lowest scan angle used.')
+_f(T, N, 'max_angle_deg', 180.0, -180.0, 180.0, 1.0, 'deg', 'Highest scan angle used.')
+N = 'dynamic_obstacle_node'
+_f(T, N, 'speed_threshold', 0.18, 0.02, 2.0, 0.01, 'm/s', 'A track faster than this is a mover.')
+_f(T, N, 'match_dist_limit', 0.6, 0.1, 2.0, 0.05, 'm', 'Largest distance to match a cluster to a track.')
+_i(T, N, 'consecutive_frames_req', 4, 1, 30, 'frames', 'Frames of motion needed to confirm a mover.')
+_i(T, N, 'confirm_clear_frames', 15, 1, 100, 'frames', 'Clear frames before the mover lock is released.')
+N = 'local_planner_node'
+_f(T, N, 'evade_hold_s', 2.5, 0.0, 10.0, 0.1, 's', 'The evade stays latched this long after the mover track is lost.')
+_f(T, N, 'cross_speed_w', 1.0, 0.0, 5.0, 0.1, '', 'Score weight of speed while crossing a mover band.', False)
+_b(T, N, 'yield_fsm', False, 'Old stop-wait-resume mover logic (replaced by the band model).', False)
+N = 'task_state_machine_node'
+_b(T, N, 'enable_dynamic_stop', False, 'Stop for any /dynamic_obstacles entry.')
+_f(T, N, 'head_on_timeout_s', 8.0, 1.0, 60.0, 0.5, 's', 'Longest wait at a waypoint for the heading to be reached.', False)
+
+# ---------------------------------------------------------------- Signs & state machine
+T, N = TAB_SIGNS, 'task_state_machine_node'
+_f(T, N, 'max_stop_dist_m', 0.75, 0.2, 5.0, 0.05, 'm', 'Camera range of a STOP sign at which the rover halts.')
+_f(T, N, 'max_signal_dist_m', 3.0, 0.5, 8.0, 0.1, 'm', 'Range at which a traffic signal is acted on.')
+_f(T, N, 'signal_hold_max_s', 60.0, 0.0, 300.0, 1.0, 's', 'Longest RED / AMBER hold if GREEN is never read. 0 = wait for GREEN only.')
+_f(T, N, 'max_arrow_dist_m', 2.0, 0.5, 8.0, 0.1, 'm', 'Range at which an arrow sign is acted on.')
+_f(T, N, 'max_speed_dist_m', 2.5, 0.5, 8.0, 0.1, 'm', 'Range at which a speed-limit sign is acted on.')
+_f(T, N, 'min_sign_dist_m', 0.35, 0.0, 2.0, 0.05, 'm', 'Closer sign reads are ignored.')
+_f(T, N, 'stop_extrapolate_s', 8.0, 0.0, 30.0, 0.5, 's', 'A STOP sign that left the view is acted on this long from its last range. 0 = off.', False)
+_i(T, N, 'sign_confirm_count', 2, 1, 10, 'reads', 'Reads needed to confirm a sign.')
+_f(T, N, 'sign_confirm_window_s', 0.8, 0.1, 10.0, 0.1, 's', 'Time window for those reads (STOP, RED, AMBER).')
+_f(T, N, 'sign_confirm_window_green_s', 5.0, 0.1, 20.0, 0.5, 's', 'Time window for GREEN (it is read less often).')
+_i(T, N, 'amber_slow_ticks', 10, 0, 100, 'ticks', 'Ticks of slow driving after AMBER.')
+_f(T, N, 'amber_slow_speed_mps', 0.2, 0.05, 0.6, 0.01, 'm/s', 'Speed during that slow phase.')
+_f(T, N, 'terrain_speed_mps', 0.3, 0.05, 0.6, 0.01, 'm/s', 'Speed cap while crossing terrain.')
+_f(T, N, 'decision_timeout_s', 20.0, 1.0, 120.0, 1.0, 's', 'No readable QR in the decision zone after this: take the default branch.')
+_b(T, N, 'decision_wait_only', True, 'Wait for the QR route without the old 5 s timeout.')
+_f(T, N, 'qr_route_radius_m', 8.0, 1.0, 30.0, 0.5, 'm', 'A route QR counts only within this distance of the decision zone.', False)
+_f(T, N, 'pass_through_lateral_m', 0.8, 0.1, 3.0, 0.05, 'm', 'Corner waypoint accepted within this distance of the leg line.', False)
+_f(T, N, 'pass_through_radius_m', 1.2, 0.1, 5.0, 0.05, 'm', '... and within this distance of the waypoint (corner acceptance).', False)
+_f(T, N, 'park_tol_m', 0.08, 0.01, 0.5, 0.01, 'm', 'Parking position tolerance.')
+_f(T, N, 'park_yaw_tol_rad', 0.1, 0.01, 0.6, 0.01, 'rad', 'Parking heading tolerance.')
+_f(T, N, 'park_timeout_s', 40.0, 5.0, 300.0, 1.0, 's', 'Parking gives up after this time.')
+_s(T, N, 'route_file', '', 'Route file for the mission (empty = built-in).')
+_s(T, N, 'checkpoint_file', '', 'Checkpoint file passed by the launch file.')
+_b(T, N, 'arm_enabled', False, 'Arm fitted. Off for the PoC (no stow, no pick and place).')
+_f(T, N, 'grip_min_current_a', 0.3, 0.0, 3.0, 0.05, 'A', 'Grip current below this after closing = nothing gripped. Halfway between empty and loaded (guide 10.5).', False)
+N = 'camera_node'
+_b(T, N, 'enable_sign_detection', True, 'Detect traffic signs in the camera image.')
+_b(T, N, 'enable_consensus_filter', True, 'Confirm a sign over several frames.')
+_i(T, N, 'consensus_window_size', 5, 1, 30, 'frames', 'Frames in the consensus window.')
+_b(T, N, 'enable_homography_warp', True, 'Straighten the QR code before decoding.')
+_f(T, N, 'qr_code_side_m', 0.221, 0.05, 1.0, 0.001, 'm', 'Printed QR code side (ASSUMED). Needed for the QR range.')
+_b(T, N, 'publish_debug_image', True, 'Publish the annotated debug image (costs CPU on the Pi).')
+_f(T, N, 'sign_red_ground_cut_m', 1.0, 0.3, 3.0, 0.05, 'm', 'Nearest visible ground. Red below this row is ignored.', False)
+_f(T, N, 'sign_ground_obj_max_h_m', 1.5, 0.3, 3.0, 0.05, 'm', 'A blue blob that fits a ground object this tall is not an arrow board.', False)
+_i(T, N, 'sign_arm_mask_pad_px', 40, 0, 200, 'px', 'Arm mask padding for sign detection.', False)
+_f(T, N, 'sign_arm_hist_s', 2.5, 0.0, 10.0, 0.1, 's', 'Sign detection masks every arm pose of this window.', False)
+
+# ---------------------------------------------------------------- Serial bridge (all read at start)
+T, N = TAB_SERIAL, 'serial_bridge_node'
+_s(T, N, 'port', '/dev/ttyMEGA', 'Serial port of the Arduino Mega.')
+_i(T, N, 'baud_rate', 115200, 9600, 2000000, 'baud', 'Serial speed. Must equal the firmware.')
+_b(T, N, 'enable_imu_serial', True, 'Publish /imu/data from the Mega 0x20 frames.')
+_b(T, N, 'arm_enabled', False, 'Send arm frames to the Mega. Off for the PoC.')
+_b(T, N, 'enable_flow_vo', False, 'Publish /vo_speed from the flow sensor frames (0x04). Turn on after the bench test (guide 5).')
+_f(T, N, 'flow_height_offset_m', 0.0, -0.5, 0.5, 0.005, 'm', 'Offset added to the flow sensor height.')
+_b(T, N, 'flow_swap_axes', False, 'Swap the flow x and y axes (mount rotated).')
+_f(T, N, 'flow_sign_x', 1.0, -1.0, 1.0, 1.0, '', 'Flow x sign: 1 or -1. Push the rover forward: x must be positive (guide 5.2).')
+_f(T, N, 'flow_sign_y', 1.0, -1.0, 1.0, 1.0, '', 'Flow y sign: 1 or -1. Push the rover left: y must be positive (guide 5.2).')
+_f(T, N, 'flow_pos_x', 0.0, -1.0, 1.0, 0.005, 'm', 'Flow sensor position ahead of base_link.')
+_f(T, N, 'flow_pos_y', 0.0, -1.0, 1.0, 0.005, 'm', 'Flow sensor position to the left of base_link.')
+
+CATALOG_BY_KEY = OrderedDict(((p.node, p.name), p) for p in CATALOG)
+assert len(CATALOG_BY_KEY) == len(CATALOG), 'duplicate catalogue entry'
+
+
+def params_for_tab(tab):
+    return [p for p in CATALOG if p.tab == tab]
+
+
+def params_for_node(node):
+    return [p for p in CATALOG if p.node == node]
+
+
+def tab_counts():
+    return OrderedDict((t, len(params_for_tab(t))) for t in TABS)
+
+
+def restart_names():
+    return [(p.node, p.name) for p in CATALOG if p.restart]
+
+
+def monitor_state(topic, lo, hz, last, pubs):
+    """('green'|'amber'|'red'|'grey', text). Pure function (tested)."""
+    if lo is None:
+        if topic == '/vo_speed':
+            if last is None or hz <= 0.0:
+                return 'red', 'no data'
+            return ('green', 'ok') if last.vector.z >= 0.3 else ('amber', 'low quality')
+        if topic == '/estop':
+            if last is None:
+                return 'grey', 'no event yet'
+            return ('red', 'E-STOP LATCHED') if last.data else ('green', 'clear')
+        return ('grey', 'no event yet') if last is None else ('grey', 'event')
+    if pubs == 0:
+        return 'red', 'no publisher'
+    ratio = hz / float(lo)
+    if hz <= 0.0:
+        return 'red', 'no data'
+    if ratio >= 0.9:
+        return 'green', 'ok'
+    if ratio >= 0.5:
+        return 'amber', 'slow'
+    return 'red', 'too slow'
+
+
+# =============================================================================================== help texts
+# One source for the GUI help panel and for docs/bringup/TUNING_PARAMETERS.md (generated by tools/tuning/gen_tuning_docs.py).
+# Three parts per parameter: what it does, how to find or calculate it, how to set it. "how to set" is composed from the catalogue
+# (live or restart, node, limits, step) plus an optional order note. Sources: docs/REAL_ROVER_TUNING_GUIDE.md (TG), docs/bringup/BRINGUP_GUIDE.md (BG),
+# CLAUDE.md (CM), the comments of declare_parameter in the node, ros2-troubleshooting references (frames.md, calibration.md).
+NODOC = 'No documented method. '
+HELP = {}
+
+
+def _h(node, name, what, find, order=''):
+    assert (node, name) in CATALOG_BY_KEY, (node, name)
+    HELP[(node, name)] = (what, find, order)
+
+
+PE, SL, CC, LP, TS, LE, LO, DO, CAM, SB = ('pose_estimator_node', 'slip_detector_node', 'checkpoint_correction_node', 'local_planner_node',
+                                           'task_state_machine_node', 'lane_estimator_node', 'lidar_obstacle_node', 'dynamic_obstacle_node',
+                                           'camera_node', 'serial_bridge_node')
+
+# ---- Drive / motor model
+_h(PE, 'speed_source', 'Chooses where the forward speed of the pose estimate comes from: "flow" (optical-flow sensor + IMU, the default) or "fused" (see the pose_estimator_node docstring). The rover has no wheel encoders, so "encoders" is refused at start.',
+   'Not measured. Keep "flow". Change it only after the flow sensor passes guide step 5 (TG 5).', 'After the flow sensor works (TG 5).')
+_h(PE, 'motor_gain', 'Share of the commanded speed that the rover really reaches at nominal voltage. The motor model feeds the speed filter when the flow sensor drops out. Too high: the model overestimates speed and the position runs ahead. Too low: it underestimates.',
+   'tools/calibration/motor_calibration.py --confirm straight: gain = speed measured with the tape / commanded speed. Three runs, use the median (TG 3c).',
+   'After the battery divider (TG 2) and the motor direction check (TG 3a). Then copy the value to slip_detector_node.')
+_h(PE, 'motor_tau', 'Lag between a speed command and the speed the rover reaches (drive and inertia). Too small: the model reacts faster than the rover. Too large: it reacts late.',
+   'motor_calibration.py --confirm step --w 0.8: tau = time to reach 63 percent of the final yaw rate (TG 3c).', 'With motor_gain. Then copy it to slip_detector_node.')
+_h(PE, 'motor_turn_k', 'Forward speed lost in a turn: v_model = v / (1 + k x |w|). Too low: the model is too fast in turns. Too high: too slow.',
+   'Drive an arc at a known v and w and measure the speed (TG 3c). From the formula: k = (v_cmd / v_measured - 1) / |w|. motor_calibration.py --confirm spin gives the spin behaviour.', 'After motor_gain.')
+_h(PE, 'nominal_voltage', 'Battery voltage at which motor_gain was measured. The model scales the speed by V_batt / nominal_voltage.',
+   'Keep 12.0, or set it to the battery voltage you read during the motor_gain test (TG 3c; the multimeter or /battery_voltage).', 'Set it before motor_gain is measured and keep the same battery state.')
+_h(PE, 'use_battery_voltage', 'Scales the motor model with /battery_voltage. Off: the model ignores a falling battery.',
+   'Check first: ros2 topic echo /battery_voltage --once must be within 0.1 V of the multimeter (TG 2). Then turn it on.', 'After BATTERY_DIVIDER_RATIO is set in config.h and flashed (TG 2).')
+_h(PE, 'icr_x', 'Skid-steer side-slip: distance of the point without sideways speed ahead of base_link. Shifts the position when the rover turns. Wrong value: a circle does not close.',
+   'TG 6: drive a taped circle of 2 m radius at 0.3 m/s and tune icr_x between 0 and 0.15 until the end pose meets the start. The default 0.04 comes from Gazebo, not from the real floor.', 'Last of the odometry values: after steps 3 to 5 (TG 6).')
+_h(PE, 'pitch_correction', 'Horizontal distance = ground distance x cos(IMU pitch). Matters on ramps.',
+   NODOC + 'Keep True.', '')
+_h(PE, 'cmd_timeout_s', 'The motor model assumes the rover has stopped after this long without /cmd_vel. It copies the Mega watchdog.',
+   'Keep equal to the firmware watchdog: 500 ms (CM section 5).', 'Change only together with the firmware watchdog.')
+_h(PE, 'wheel_radius', 'Wheel radius for the speed model. A wrong value scales every model speed.',
+   'Measure the wheel diameter and divide by 2. Better: roll the wheel one full turn on the floor, radius = distance / (2 x pi) (TG 1). Edit it in robot_geometry.yaml (Geometry tab); this row only shows the node copy.',
+   'Set the radius before the track width (calibration.md: radius first). After a change run gen_firmware_geometry.py and flash the Mega.')
+_h(SL, 'slip_threshold', 'Slip ratio at or above this counts as traction loss. Too low: false slip warnings. Too high: real slip is missed.',
+   NODOC + 'Keep 0.25 (CM section 3 gives the metric s = |v_enc - v_imu| / (v_enc + eps)).', 'After the motor model is calibrated.')
+_h(SL, 'motor_gain', 'Copy of the motor model gain inside the slip detector.', 'Use the same value as pose_estimator_node (TG 3c).', 'Set together with pose_estimator_node.')
+_h(SL, 'motor_tau', 'Copy of the motor model lag inside the slip detector.', 'Use the same value as pose_estimator_node (TG 3c).', 'Set together with pose_estimator_node.')
+_h(SL, 'nominal_voltage', 'Copy of the nominal voltage inside the slip detector.', 'Use the same value as pose_estimator_node.', 'Set together with pose_estimator_node.')
+_h(SL, 'q_min', 'Flow samples with a quality below this are ignored by the slip detector.', 'Use the same value as flow_q_min of pose_estimator_node (TG 5.4).', 'With flow_q_min.')
+_h(SL, 'vo_timeout', 'No flow sample for this long: the slip detector gives no estimate.', NODOC + 'Keep 0.5 s.', '')
+_h(SL, 'tau_s', 'Smoothing time of the slip ratio. Larger: calmer but slower to show slip.', NODOC + 'Keep 0.5 s.', '')
+
+# ---- Localization
+_h(PE, 'flow_scale_init', 'Start value of the flow-sensor scale (true speed / sensor speed). A 2 percent error is 2 m over a 100 m course.',
+   'python3 tools/validation/robust/flow_calib.py real --distance 6.0. Three runs on the real surface, use the median (TG 5.3).', 'After the flow sensor signs are right (TG 5.2).')
+_h(PE, 'flow_q_min', 'Flow samples below this quality are ignored. Too low: bad samples make the speed jump. Too high: good samples are thrown away.',
+   'Look at /vo_speed z on the competition surface: it must be above 0.3. Raise the value if the speed jumps on a low-texture surface (TG 5.4).', 'Test on grass, concrete and in shade (TG 5.2).')
+_h(PE, 'flow_sigma', 'Noise of the flow speed at quality 1. Smaller: the filter trusts the flow sensor more.',
+   NODOC + 'Keep 0.03 m/s (TG 5.4 only names it).', 'After flow_scale_init.')
+_h(PE, 'flow_model_sigma', 'Noise of the motor model in the speed filter. Larger: the flow sensor gets more weight (about 10 : 1 at 0.12).',
+   NODOC + 'Keep 0.12 m/s.', 'After motor_gain.')
+_h(PE, 'flow_timeout', 'No accepted flow sample for this long: the motor model and the IMU carry the speed.', NODOC + 'Keep 0.3 s.', '')
+_h(PE, 'flow_accel_has_gravity', 'Tells the speed filter whether the IMU acceleration still contains gravity. Wrong: the filter predicts +-9.8 m/s^2 on slopes.',
+   'Read what the firmware sends: raw accelerometer = True, linear acceleration = False (TG 4.7). UNVERIFIED on the real Mega.', 'Before the dead-reckoning check (TG 7).')
+_h(PE, 'start_yaw', 'Heading of the rover at the start line in the course frame (0 = facing +x). Wrong: every waypoint is rotated.',
+   'Measure the heading of the start line in the course frame at the venue (TG 12). Positive = turned left (REP 103).', 'Set at the venue, before the run.')
+_h(PE, 'yaw_tare_at_start', 'Takes the first IMU yaw as the start heading.', NODOC + 'Keep True.', '')
+_h(PE, 'yaw_tare_samples', 'IMU samples averaged for that start heading. More: calmer, but needs a longer still time at start.', NODOC + 'Keep 25.', '')
+_h(CC, 'scan_match_enabled', 'LiDAR landmark fix that resets the position drift. With a wrong landmark map it pulls the pose to a wrong place.',
+   'Turn it off until a real landmark map of the venue exists; survey the fixed structures for tools/geometry/gen_landmark_map.py (TG 12).', 'Venue work (TG 12).')
+_h(CC, 'landmark_map_file', 'Landmark map file. Empty = igvc_bringup/config/landmark_map.yaml, which is the simulator arena.',
+   'Survey the real fixed structures and write a map (TG 12). Otherwise turn scan_match_enabled off.', 'Before scan_match_enabled is turned on.')
+_h(CC, 'scan_match_period_s', 'Time between two landmark fix attempts.', NODOC + 'Keep 0.5 s.', '')
+_h(CC, 'scan_match_gain', 'Share of the measured offset applied per fix. 1.0 snaps at once, lower is smoother.', NODOC + 'Keep 0.5.', '')
+_h(CC, 'scan_match_search_m', 'Half-width of the coarse search for the match. Too small: a large drift is not found. Too large: more wrong matches.',
+   'About the largest position error you expect (TG 7 gives the dead-reckoning error: under 0.4 m). Default 2.0 m.', '')
+_h(CC, 'scan_match_gate_m', 'Largest distance between a LiDAR point and a map feature to count as a match.', NODOC + 'Keep 0.15 m.', '')
+_h(CC, 'scan_match_min_inliers', 'Fewest matched points for a fix. Too low: weak fixes. Too high: no fixes.', NODOC + 'Keep 15.', '')
+_h(CC, 'scan_match_max_rms', 'Largest match error (RMS) for a fix.', NODOC + 'Keep 0.06 m.', '')
+_h(CC, 'scan_match_min_eig', 'Information needed per direction before that direction is corrected (about the number of matched points along it).', NODOC + 'Keep 8.', '')
+_h(CC, 'scan_match_pole_min_features', 'POLE mode: fewest separate posts for a fix.', NODOC + 'Keep 3.', '')
+_h(CC, 'scan_match_pole_min_inliers', 'POLE mode: fewest matched points.', NODOC + 'Keep 6.', '')
+_h(CC, 'scan_match_pole_min_eig', 'POLE mode: information needed per direction.', NODOC + 'Keep 1.5.', '')
+_h(CC, 'scan_match_min_step_m', 'Offsets smaller than this are not published.', NODOC + 'Keep 0.03 m.', '')
+_h(CC, 'scan_match_max_tilt_deg', 'No fix when the scan plane tilts more than this (ramps and bridge ends).', NODOC + 'Keep 2.5 deg.', '')
+_h(CC, 'scan_match_max_gyro', 'No fix while the rover turns faster than this (the scan sweep is skewed).', NODOC + 'Keep 0.3 rad/s.', '')
+_h(CC, 'slip_block_ratio', 'No fix while /slip_ratio is at or above this.', 'Use the same level as slip_threshold of slip_detector_node.', '')
+_h(CC, 'slip_hold_s', 'No fix for this long after the last bad slip sample.', NODOC + 'Keep 3 s.', '')
+
+# ---- Planner
+_h(LP, 'max_v', 'Top speed of the planner. Too high: the controller has no headroom (the motors cannot reach it). Too low: the course takes longer.',
+   'Measure the real top speed with the straight test of motor_calibration.py (TG 3c). Reference: 60 RPM x r 0.10 m = 0.628 m/s at 100 percent duty. Keep max_v below it (TG 11).', 'After the motor model (TG 3c).')
+_h(LP, 'max_w', 'Top turn rate of the planner.', 'From the real spin test: motor_calibration.py --confirm spin --w 0.8 (TG 3c, 11).', 'After the motor model.')
+_h(LP, 'safety_margin', 'Free space kept around the footprint. Too low: contacts when localization is off. Too high: the rover refuses narrow gaps.',
+   'Raise it if the real localization error is large: use the error of the 20 m loop (TG 7, 11). Default 0.07 m.', 'After the dead-reckoning check (TG 7).')
+_h(LP, 'goal_tolerance', 'A waypoint counts as reached inside this distance. Too small: the rover circles a waypoint. Too large: stops short.',
+   'Stop accuracy of the straight-run test: error under 0.15 m (TG 13.1). Default 0.07 m was tuned in the simulator.', '')
+_h(LP, 'horizon_s', 'Length of every rollout arc in seconds. Longer: sees further, costs more CPU on the Pi.', NODOC + 'Keep 3 s.', '')
+_h(LP, 'max_decel', 'Braking used in the stop check of every arc. Too high: the planner thinks it can stop sooner than it can, so it touches obstacles. Too low: it stops far too early.',
+   'Measure the stopping distance from 0.6 m/s with the E-stop and with a zero /cmd_vel (TG 3d). max_decel = v^2 / (2 x stopping distance). CLAUDE.md names 0.8 m/s^2; the code default is 1.2.', 'After the acceleration check (TG 3d).')
+_h(LP, 'max_accel', 'Speed ramp-up limit. 100 = off.', NODOC + 'Keep 100 (off). TG 3d suggests lowering MOTOR_SLEW_PER_S in the firmware when the rover jerks.', '')
+_h(LP, 'approach_v_min', 'Slowest approach speed near a waypoint: v cap = max(approach_v_min, approach_gain x distance). Too low: crawls into every waypoint.', NODOC + 'Keep 0.15 m/s.', 'With approach_gain.')
+_h(LP, 'approach_gain', 'Approach speed cap per metre of goal distance.', NODOC + 'Keep 0.9 1/s.', 'With approach_v_min.')
+_h(LP, 'speed_score_w', 'Weight of speed in the rollout score. Higher: the planner prefers fast arcs.', NODOC + 'Keep 0.15.', '')
+_h(LP, 'speed_change_w', 'Weight of speed change in the rollout score. 0 = off.', NODOC + 'Keep 0 (off).', '')
+_h(LP, 'w_slew', 'Largest turn-rate change per cycle before an arc pays a steep penalty.', NODOC + 'Keep 0.5 rad/s.', '')
+_h(LP, 'stand_still_pen', 'Penalty for standing still with a far goal. Too low: the rover waits forever in front of a cone.', NODOC + 'Keep 0.4.', '')
+_h(LP, 'rev_accel', 'Ramp of the reverse speed. 0 = off.', NODOC + 'Keep 0.25 m/s^2.', '')
+_h(LP, 'early_detour', 'Lean around parked obstacles without waiting for the 6 s stall.', NODOC + 'Keep True.', '')
+_h(LP, 'look_ext_w', 'Penalty for an arc whose straight continuation meets an obstacle. 0 = off.', NODOC + 'Keep 0.3.', 'With look_ext_m.')
+_h(LP, 'look_ext_m', 'Length of that straight continuation.', NODOC + 'Keep 1.2 m.', 'With look_ext_w.')
+_h(LP, 'apf_enabled', 'Repulsion term in the rollout score. It only ranks safe arcs; hard vetoes stay.', NODOC + 'Keep True.', '')
+_h(LP, 'apf_w', 'Weight of that repulsion.', NODOC + 'Keep 0.6.', '')
+_h(LP, 'apf_range_m', 'Obstacles farther than this from the arc end do not push.', NODOC + 'Keep 1.5 m.', '')
+_h(LP, 'apf_front_gain', 'Repulsion gain for an obstacle straight ahead.', NODOC + 'Keep 0.5.', '')
+_h(LP, 'apf_rear_gain', 'Repulsion gain for an obstacle behind. Larger than the front gain on purpose: it pushes the rover past an obstacle.', NODOC + 'Keep 2.0.', '')
+_h(LP, 'obstacle_memory_s', 'How long a LiDAR point is remembered. 1e9 = the whole run; a point is dropped only when the LiDAR sees that spot empty or the pose jumps.', NODOC + 'Keep 1e9 (user decision 2026-12-03, CM section 4.C).', '')
+_h(LP, 'memory_inside_shrink_m', 'A remembered point deeper than this inside the footprint is a ghost and is dropped. Not shallower: the real body is smaller than the nominal footprint.', NODOC + 'Keep 0.2 m.', '')
+_h(LP, 'pose_jump_reset_m', 'A pose step above this between two ticks counts as a teleport: all world-frame memory is dropped.', 'Larger than the biggest landmark fix you allow (scan_match_search_m is 2.0).', '')
+_h(LP, 'scan_timeout_s', 'No /scan for this long: the rover holds still.', NODOC + 'Keep 0.6 s (the LiDAR is 10 Hz).', '')
+_h(LP, 'boundary_margin_m', 'Distance kept from the edge of boundary_polygon.', NODOC + 'Keep 0.10 m.', 'Only used when boundary_polygon is set.')
+_h(LP, 'pitch_gate_deg', 'Nose-down angle above which far LiDAR returns are ignored (floor hits on ramps). 0 = off.', NODOC + 'Keep 1.0 deg.', '')
+_h(LP, 'corridor_mode', 'Two parallel walls (tunnel): centre between them and drive straight.', NODOC + 'Keep True.', '')
+_h(LP, 'corridor_hold_s', 'The last corridor command is held this long when the wall fit fails.', NODOC + 'Keep 1.5 s.', '')
+_h(LP, 'corridor_release_s', 'Longest standstill on the corridor centre line before the normal planner gets a cycle.', NODOC + 'Keep 4 s.', '')
+_h(LP, 'narrow_entry_m', 'Distance before a narrow surface (bridge, ramp) where line tracking starts. Needs narrow_zones.', NODOC + 'Keep 1.5 m.', '')
+_h(LP, 'narrow_lookahead_m', 'Pure-pursuit look-ahead on a narrow surface.', NODOC + 'Keep 0.6 m.', '')
+_h(LP, 'narrow_v', 'Speed on a narrow surface.', NODOC + 'Keep 0.25 m/s.', '')
+_h(LP, 'narrow_stop_margin', 'A LiDAR disc this close along the tracked line stops the narrow mode.', NODOC + 'Keep 0.02 m.', '')
+_h(LP, 'narrow_stop_release_s', 'Longest narrow-mode stop on a straight line.', NODOC + 'Keep 4 s.', '')
+
+# ---- Lane
+_h(LE, 'cam_pitch', 'Camera nose-down angle used to project the image onto the ground. A 0.02 rad error moves the tape about 0.1 m at 2 m.',
+   'Measure the mount angle (guide 1), then check: two tape strips 1.76 m apart, rover centred, /lane_offset_v2 x must be about 0; move 0.3 m left and x must read about +0.3 (TG 9.2). Pitch + = nose down (REP 103, y left).',
+   'Edit it in robot_geometry.yaml camera_pitch (Geometry tab). Do not change it without redoing TG 9.2.')
+_h(LE, 'cam_x', 'Camera lens position ahead of base_link, for the ground projection.', 'Tape-measure from the middle of the wheel axles (on the ground) to the lens, along x forward (TG 1; frames.md).', 'Edit in the Geometry tab (camera_x).')
+_h(LE, 'cam_z', 'Camera lens height above the ground.', 'Tape-measure the lens height above the floor (TG 1).', 'Edit in the Geometry tab (camera_z).')
+_h(LE, 'hfov', 'Camera horizontal field of view, for the ground projection.', 'Calibrate the camera with a checkerboard (camera_calibration package) and compute hfov = 2 x atan((width / 2) / focal_px) (TG 9.1).', 'Set hfov and camera_focal_px together.')
+_h(LE, 'x_max', 'Farthest ground distance the lane estimator uses. Larger sees further but is less accurate.', NODOC + 'Keep 2.4 m (the simulator view ends about 2.41 m, TG 9.3).', '')
+_h(LE, 'assumed_width', 'Real lane width. With it the detector refuses a pair of lines of the wrong width at once. 0 = learn it from frames that show both lines.',
+   'Measure the tape-to-tape distance of the real course (TG 9.5). Its test lane is 1.76 m.', 'After the camera pose is checked (TG 9.2).')
+_h(LE, 'max_rate_hz', 'Most camera frames processed per second. Higher: more CPU on the Pi.', NODOC + 'Keep 10 Hz.', '')
+_h(LE, 'publish_rate_hz', 'Rate of /lane_offset_v2 between camera frames (the kept lane is re-predicted from /pose).', 'CM section 3 lists /lane_offset_v2 at 20 Hz.', '')
+_h(LE, 'hold_s', 'How long the last lane is kept when the tape is lost.', NODOC + 'Keep 1.0 s.', '')
+_h(LE, 'use_scan', 'Ignore image regions that the LiDAR reports as obstacles.', NODOC + 'Keep True.', '')
+_h(LE, 'lidar_x', 'LiDAR position ahead of base_link, used to place LiDAR points in the base frame.', 'Tape-measure from the mid-axle point on the ground to the LiDAR centre (TG 1).', 'Edit in the Geometry tab (lidar_x).')
+_h(LP, 'lane_enabled', 'Use the camera lane cue as soft guidance. The LiDAR rollouts keep the veto.', NODOC + 'Keep True.', '')
+_h(LP, 'lane_gain', 'Sideways goal shift per metre of lane offset. Higher: returns to the lane centre faster, can oscillate.', NODOC + 'Keep 1.5.', 'With lane_ki.')
+_h(LP, 'lane_ki', 'Integral gain of the lane offset: pulls out a slowly varying drift bias.', NODOC + 'Keep 0.4 1/s.', 'With lane_gain.')
+_h(LP, 'lane_max_shift', 'Largest sideways goal shift.', NODOC + 'Keep 0.8 m.', '')
+_h(LP, 'lane_goal_cone', 'The lane cue acts only when the goal lies within this angle of the lane direction (not at a turn-off).', NODOC + 'Keep 1.05 rad.', '')
+_h(LP, 'lane_max_abs_lat', 'A reported offset beyond this would put the rover outside the lane and is ignored.', 'About half the real lane width plus a little (lane width: TG 9.5).', '')
+_h(LP, 'lane_score_w', 'Rollout score weight of the arc-end offset from the lane centre. 0 = off.', NODOC + 'Keep 1.0.', 'With lane_score_hw.')
+_h(LP, 'lane_score_hw', 'Same for the arc-end heading against the lane.', NODOC + 'Keep 0.5.', 'With lane_score_w.')
+_h(LP, 'lane_cue_timeout_s', 'A lane sample older than this is stale and not used.', NODOC + 'Keep 0.5 s.', '')
+_h(LP, 'lane_edge_enabled', 'Treat the tape as a hard edge for the footprint (a rollout that crosses it is cut).', NODOC + 'Keep True.', '')
+_h(LP, 'lane_half_width', 'Distance from a tape centre line to the lane centre. Wrong value: the rover thinks it is outside the lane or has too much room.',
+   'Half of the tape-to-tape distance measured on the real course (TG 9.5). Sim value 0.88 m (a 1.76 m lane).', 'Same number as assumed_width / 2.')
+_h(LP, 'lane_edge_margin_m', 'Closest the footprint may come to the tape centre line. Too low: touches the tape. Too high: cannot pass a cone in a narrow lane.', NODOC + 'Keep 0.05 m (half tape width 0.045).', '')
+_h(LP, 'lane_edge_hold_m', 'The lane edge is held this far past the last sighting (an obstacle can hide the tape).', NODOC + 'Keep 3.0 m.', '')
+_h(LP, 'lane_edge_hold_s', 'Time cap of that hold.', NODOC + 'Keep 60 s.', '')
+_h(LP, 'lane_edge_stale_cone', 'A held edge is ignored when the goal bearing differs from the edge direction by more than this (U-turn). 0 = off.', NODOC + 'Keep 0.6 rad.', '')
+_h(LP, 'lane_carrot_m', 'Aim this far ahead along the lane arc instead of straight at a far goal. 0 = off.', NODOC + 'Keep 2.5 m.', '')
+_h(LP, 'tape_only_cap_m', 'Soft pass past the tape margin when no LiDAR obstacle is in the lane. 0 = off.', 'User decision 2026-12-04 (soft pass): keep the default 0.8 m (TG 11).', '')
+_h(LP, 'lane_soft_cap_m', 'How far past the tape margin the rover may cross while an obstacle blocks the lane.', 'User decision 2026-12-04: keep 0.25 m (TG 11).', '')
+_h(LP, 'lane_soft_w', 'Penalty per metre of that crossing.', NODOC + 'Keep 4.0.', '')
+_h(LP, 'lane_soft_ahead_m', 'An obstacle this close ahead in the lane allows the soft pass.', NODOC + 'Keep 2.5 m.', '')
+_h(LP, 'squeeze_pad_use_m', 'Part of the LiDAR cluster pad that the cone side may use in a squeeze.', NODOC + 'Keep 0.03 m.', '')
+_h(LP, 'tape_map_enabled', 'Keep every seen tape point in a world-frame wall map for the whole run.', NODOC + 'Keep True.', '')
+_h(LP, 'tape_confirm_hits', 'Camera frames that must see a tape cell before it becomes a wall. Too low: glare artefacts become walls.', NODOC + 'Keep 3.', '')
+_h(LP, 'tape_curvature', 'Lane curvature from a circle fit to the tape map.', NODOC + 'Keep True.', '')
+_h(LP, 'goal_chord_curvature', 'Bend prior from a goal far off the lane direction (only with an obstacle ahead).', NODOC + 'Keep True.', '')
+_h(LP, 'gap_aim', 'Shift the goal into the legal gap beside the static obstacles ahead.', NODOC + 'Keep True.', '')
+
+# ---- Obstacles / movers
+_h(LO, 'min_range', 'LiDAR returns closer than this are dropped. Too high: close obstacles are missed.', 'The RPLiDAR minimum range of your model plus the self-hit check: no points inside the footprint with nothing near (TG 8.3).', '')
+_h(LO, 'max_range', 'LiDAR returns farther than this are dropped.', NODOC + 'Keep 8 m (the sensor range of your model is the upper limit).', '')
+_h(LO, 'gap_threshold', 'Distance jump that splits two obstacle clusters.', NODOC + 'Keep 0.25 m.', '')
+_h(LO, 'min_cluster_points', 'Fewest points for an obstacle cluster. Too high: a thin cone leg or a black cone is missed.', 'Put a real cone 3 m ahead and check that it is seen (TG 8.5); lower the value if it is not.', '')
+_h(LO, 'scan_fov_deg', 'Field of view used. Anything outside is dropped.', 'Set it to what the mount really sees; the arm and the chassis may block parts (TG 8.4). Mounted rover: 160 deg in rover_params.yaml.', 'With min_angle_deg and max_angle_deg (a FOV below 359 deg overrides them).')
+_h(LO, 'min_angle_deg', 'Lowest scan angle used (only when the FOV is 360).', 'See scan_fov_deg (TG 8.4). Angles follow REP 103: 0 = forward, + = left.', '')
+_h(LO, 'max_angle_deg', 'Highest scan angle used (only when the FOV is 360).', 'See scan_fov_deg (TG 8.4).', '')
+_h(DO, 'speed_threshold', 'A tracked obstacle faster than this is a mover. Too low: wall jitter looks like a mover. Too high: slow movers are missed.', NODOC + 'Keep 0.18 m/s.', '')
+_h(DO, 'match_dist_limit', 'Largest distance to match a cluster to a track between two frames.', NODOC + 'Keep 0.6 m.', '')
+_h(DO, 'consecutive_frames_req', 'Frames of motion needed to confirm a mover.', NODOC + 'Keep 4.', '')
+_h(DO, 'confirm_clear_frames', 'Clear frames before the mover lock is released (15 frames = about 1.5 s).', NODOC + 'Keep 15.', '')
+_h(LP, 'evade_hold_s', 'The evade stays latched this long after the mover track is lost.', NODOC + 'Keep 2.5 s.', '')
+_h(LP, 'cross_speed_w', 'Score weight of speed while crossing a mover band: short time in the mover path.', NODOC + 'Keep 1.0.', '')
+_h(LP, 'yield_fsm', 'Old stop-wait-resume mover logic (replaced by the band and door model).', NODOC + 'Keep False.', '')
+_h(TS, 'enable_dynamic_stop', 'Stop for any entry of /dynamic_obstacles. Off: the planner handles movers.', NODOC + 'Keep False.', '')
+_h(TS, 'head_on_timeout_s', 'Longest wait at a waypoint for the final heading to be reached.', NODOC + 'Keep 8 s.', '')
+
+# ---- Signs & state machine
+_h(TS, 'max_stop_dist_m', 'Camera range of a STOP sign at which the rover halts. The camera is ahead of base_link, so the stop distance from the sign is larger.', 'Try a STOP sign: the rover must halt within 1 m of the sign (TG 13.4). The sim value 0.75 gave 1.3 to 1.4 m from the sign.', '')
+_h(TS, 'max_signal_dist_m', 'Range at which a traffic signal is acted on.', NODOC + 'Keep 3.0 m.', '')
+_h(TS, 'signal_hold_max_s', 'Longest RED/AMBER hold when GREEN is never read. 0 = wait for GREEN only.', NODOC + 'Keep 60 s.', '')
+_h(TS, 'max_arrow_dist_m', 'Range at which an arrow sign is acted on.', NODOC + 'Keep 2.0 m.', '')
+_h(TS, 'max_speed_dist_m', 'Range at which a speed-limit sign is acted on.', NODOC + 'Keep 2.5 m.', '')
+_h(TS, 'min_sign_dist_m', 'Sign reads closer than this are ignored.', NODOC + 'Keep 0.35 m.', '')
+_h(TS, 'stop_extrapolate_s', 'A STOP sign that left the (narrow) view is still acted on this long, from its last range minus the distance driven. 0 = off.', NODOC + 'Keep 8 s (sim result, poc_bench 2026-12-05).', '')
+_h(TS, 'sign_confirm_count', 'Reads needed to confirm a sign.', NODOC + 'Keep 2.', 'With sign_confirm_window_s.')
+_h(TS, 'sign_confirm_window_s', 'Time window for those reads (STOP, RED, AMBER).', NODOC + 'Keep 0.8 s.', 'With sign_confirm_count.')
+_h(TS, 'sign_confirm_window_green_s', 'Time window for GREEN, which is read only every 2 to 4 s.', NODOC + 'Keep 5 s.', '')
+_h(TS, 'amber_slow_ticks', 'Ticks of slow driving after AMBER.', NODOC + 'Keep 10.', '')
+_h(TS, 'amber_slow_speed_mps', 'Speed during that slow phase.', NODOC + 'Keep 0.2 m/s.', '')
+_h(TS, 'terrain_speed_mps', 'Speed cap while crossing terrain.', NODOC + 'Keep 0.3 m/s.', '')
+_h(TS, 'decision_timeout_s', 'No readable QR in the decision zone after this long: take the default branch (RIGHT).', NODOC + 'Keep 20 s.', '')
+_h(TS, 'decision_wait_only', 'Wait for the QR route without the old 5 s timeout.', NODOC + 'Keep True.', '')
+_h(TS, 'qr_route_radius_m', 'A route QR counts only within this distance of the decision zone entry.', NODOC + 'Keep 8 m.', '')
+_h(TS, 'pass_through_lateral_m', 'A corner waypoint is accepted when the rover passes within this distance of the leg line.', NODOC + 'Keep 0.8 m.', 'With pass_through_radius_m.')
+_h(TS, 'pass_through_radius_m', '... and within this distance of the waypoint.', NODOC + 'Keep 1.2 m.', 'With pass_through_lateral_m.')
+_h(TS, 'park_tol_m', 'Parking position tolerance.', 'Final check: parking position under 0.15 m and heading under 5 deg (TG 13.5). Default 0.08 m.', '')
+_h(TS, 'park_yaw_tol_rad', 'Parking heading tolerance.', 'See park_tol_m (TG 13.5: heading under 5 deg = 0.087 rad). Default 0.10 rad.', '')
+_h(TS, 'park_timeout_s', 'Parking gives up after this time.', NODOC + 'Keep 40 s.', '')
+_h(TS, 'route_file', 'Route file for the mission. Empty = built-in.', 'Write your own from measured positions (BG section on a route file; the poc_bench_* routes are for simulated maps).', 'Set before the node starts.')
+_h(TS, 'checkpoint_file', 'Checkpoint file passed by the launch file. Not used here.', NODOC + 'Leave empty.', '')
+_h(TS, 'arm_enabled', 'Arm fitted: stow at start, pick and place. Off for the PoC.', 'Turn on only with the arm fitted and tested (TG 10).', 'Set the same value on serial_bridge_node.')
+_h(TS, 'grip_min_current_a', 'Grip current below this after closing = nothing in the gripper = a real failure.', 'Measure the current with nothing in the gripper and with the payload; set it halfway between (TG 10.5). Default 0.30 A.', 'Only with the arm on.')
+_h(CAM, 'enable_sign_detection', 'Detect traffic signs in the camera image. Off saves CPU.', NODOC + 'Keep True.', '')
+_h(CAM, 'enable_consensus_filter', 'Confirm a sign over several frames before it is reported.', NODOC + 'Keep True.', 'With consensus_window_size.')
+_h(CAM, 'consensus_window_size', 'Frames in the consensus window.', NODOC + 'Keep 5.', 'With enable_consensus_filter.')
+_h(CAM, 'enable_homography_warp', 'Straighten the QR code before decoding.', NODOC + 'Keep True.', '')
+_h(CAM, 'qr_code_side_m', 'Printed QR code side (ASSUMED). It sets the QR range estimate.', 'Measure the printed QR code side with a ruler, without the quiet zone.', '')
+_h(CAM, 'publish_debug_image', 'Publish the annotated debug image. Costs CPU on the Pi.', NODOC + 'Turn off on the rover if the CPU is busy.', '')
+_h(CAM, 'sign_red_ground_cut_m', 'Nearest visible ground. Red below this image row is ignored when looking for a STOP sign.', 'About the nearest ground distance the camera sees (TG 9.3 measures the view window).', '')
+_h(CAM, 'sign_ground_obj_max_h_m', 'A blue blob that fits a ground-standing object this tall is not an arrow board.', NODOC + 'Keep 1.5 m.', '')
+_h(CAM, 'sign_arm_mask_pad_px', 'Padding of the arm mask for sign detection.', NODOC + 'Keep 40 px. Not needed with the arm off.', '')
+_h(CAM, 'sign_arm_hist_s', 'Sign detection masks every arm pose of this window (servo lag).', NODOC + 'Keep 2.5 s. Not needed with the arm off.', '')
+
+# ---- Serial bridge
+_h(SB, 'port', 'Serial port of the Arduino Mega.', 'Use the udev alias (BG, SETUP_RASPBERRY_PI): /dev/ttyMEGA. Port names like ttyUSB0 change between boots.', 'Before the stack starts.')
+_h(SB, 'baud_rate', 'Serial speed to the Mega. A mismatch gives no data.', 'Must equal the firmware: 115200 (SETUP_FIRMWARE).', 'Change firmware and bridge together.')
+_h(SB, 'enable_imu_serial', 'Publish /imu/data from the Mega 0x20 frames.', 'On when the BNO085 is wired to the Mega (BG section on the IMU).', '')
+_h(SB, 'arm_enabled', 'Send arm frames to the Mega. Off for the PoC.', 'Turn on only with the arm fitted (TG 10).', 'Same value as task_state_machine_node.')
+_h(SB, 'enable_flow_vo', 'Publish /vo_speed from the flow sensor frames (0x04). Default off.', 'Turn on after the bench test: /vo_speed rate, x positive when pushed forward, y positive when pushed left, z above 0.3 (TG 5.2).', 'Set before flow_scale_init.')
+_h(SB, 'flow_height_offset_m', 'Offset added to the flow sensor height.', 'Bench item (BG appendix B). Measure the sensor height above the floor with a ruler.', '')
+_h(SB, 'flow_swap_axes', 'Swap the flow x and y axes (sensor mounted rotated).', 'Push the rover forward by hand: x must be positive. If the forward push shows in y, swap (TG 5.2).', 'Before the signs.')
+_h(SB, 'flow_sign_x', 'Sign of the flow x axis (1 or -1).', 'Push the rover forward by hand: /vo_speed x must be positive (TG 5.2). If it is negative, set -1.', 'After flow_swap_axes.')
+_h(SB, 'flow_sign_y', 'Sign of the flow y axis (1 or -1).', 'Push the rover left by hand: /vo_speed y must be positive (TG 5.2). REP 103: y is left.', 'After flow_swap_axes.')
+_h(SB, 'flow_pos_x', 'Flow sensor position ahead of base_link.', 'Tape-measure from the mid-axle point on the ground to the sensor, x forward (BG appendix B bench item).', '')
+_h(SB, 'flow_pos_y', 'Flow sensor position to the left of base_link.', 'Tape-measure to the left of the centre line, y left (REP 103).', '')
+
+
+def help_set_text(p):
+    """Third part of the help: how to set it. Composed from the catalogue so it can never disagree with the restart flags."""
+    if p.restart:
+        how = 'Restart needed. %s reads this value once, at start. Set it, then restart %s (a live Set is stored but not used).' % (p.node, p.node)
+    else:
+        how = 'Live. Press Set: %s uses the new value on its next cycle.' % p.node
+    if p.kind in ('float', 'int'):
+        u = (' ' + p.unit) if p.unit else ''
+        rng = 'Editor range %g to %g%s (not a hard node limit). Change by steps of %g%s.' % (p.lo, p.hi, u, p.step, u)
+    elif p.kind == 'bool':
+        rng = 'True or False.'
+    elif p.kind == 'choice':
+        rng = 'One of: %s.' % ', '.join(p.choices)
+    else:
+        rng = 'Text.'
+    order = HELP[p.key][2]
+    return ' '.join(x for x in (how, rng, ('Order: ' + order) if order else '') if x)
+
+
+def help_for(p):
+    """(what, find, set) for a catalogue entry."""
+    what, find, _ = HELP[p.key]
+    return what, find, help_set_text(p)
