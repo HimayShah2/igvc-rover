@@ -83,6 +83,8 @@ def _wiring(args):
     os.environ['ROS_DOMAIN_ID'] = '97'
     from igvc_perception.lane_estimator_node import LaneEstimatorNode
     from igvc_perception.camera_node import CameraPerceptionNode
+    if rclpy.ok():          # another test left the default context initialised
+        rclpy.shutdown()
     rclpy.init(args=['--ros-args'] + args)
     try:
         nodes = {'lane': LaneEstimatorNode(), 'cam': CameraPerceptionNode()}
