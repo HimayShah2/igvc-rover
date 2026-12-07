@@ -66,7 +66,7 @@ def generate_launch_description():
         PythonLaunchDescriptionSource(
             os.path.join(pkg_description, 'launch', 'display.launch.py')
         ),
-        launch_arguments={'rviz': 'false'}.items()
+        launch_arguments={'rviz': 'false', 'with_arm': LaunchConfiguration('arm_enabled')}.items()
     )
 
     # 2. Hardware Bridge Node (Arduino Mega, one USB-Serial link)

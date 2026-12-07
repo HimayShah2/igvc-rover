@@ -4,10 +4,9 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration, PythonExpression
+from launch.substitutions import Command, FindExecutable, LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
-import xacro
 
 
 def generate_launch_description():
@@ -22,9 +21,12 @@ def generate_launch_description():
     bridge_config = os.path.join(pkg_sim, 'config', 'ros_gz_bridge.yaml')
     checkpoint_map = os.path.join(pkg_bringup, 'config', 'checkpoint_map.yaml')
 
-    # Process Xacro into robot_description XML
-    doc = xacro.process_file(xacro_file)
-    robot_description = {'robot_description': doc.toxml(), 'use_sim_time': True}
+    # Process Xacro into robot_description XML. with_arm follows arm_enabled: the PoC rover (arm_enabled false) has no arm links,
+    # joints, gripper or Gazebo arm controllers in the simulated model.
+    robot_description = {
+        'robot_description': ParameterValue(
+            Command([FindExecutable(name='xacro'), ' ', xacro_file, ' with_arm:=', LaunchConfiguration('arm_enabled')]), **{'value_type': str}),
+        'use_sim_time': True}
 
     # Launch Arguments
     arm_enabled = LaunchConfiguration('arm_enabled')

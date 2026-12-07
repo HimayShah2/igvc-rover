@@ -1,6 +1,9 @@
 <?xml version="1.0"?>
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="igvc_rover">
 
+  <!-- with_arm:=false removes the whole manipulator (links, joints, gripper, Gazebo joint controllers): the PoC rover has no arm (default true = unchanged) -->
+  <xacro:arg name="with_arm" default="true"/>
+
   <!-- ================= PROPERTIES ================= -->
   <!-- geometry numbers live in ../config/robot_geometry.yaml (single source; edit there) -->
   <xacro:property name="geo" value="${xacro.load_yaml('$(find igvc_description)/config/robot_geometry.yaml')['robot_geometry']}"/>
@@ -249,6 +252,7 @@
     <origin xyz="${geo['camera_x']} ${geo['camera_y']} ${geo['camera_z']}" rpy="${geo['camera_roll']} ${geo['camera_pitch']} ${geo['camera_yaw']}"/>
   </joint>
 
+  <xacro:if value="$(arg with_arm)">
   <!-- 4-DOF MANIPULATOR ARM (waist, shoulder, elbow, wrist + gripper) -->
   <link name="arm_base_link">
     <visual>
@@ -424,6 +428,7 @@
   <xacro:gripper_finger idx="1" yaw_angle="0.0"/>
   <xacro:gripper_finger idx="2" yaw_angle="2.0944"/>
   <xacro:gripper_finger idx="3" yaw_angle="4.1888"/>
+  </xacro:if>
 
   <!-- ================= GAZEBO HARMONIC SENSORS & PLUGINS ================= -->
 
@@ -592,6 +597,7 @@
     </plugin>
   </gazebo>
 
+  <xacro:if value="$(arg with_arm)">
   <!-- 4-DOF ARM JOINT POSITION CONTROLLERS -->
   <gazebo>
     <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
@@ -659,6 +665,8 @@
       <p_gain>20.0</p_gain><i_gain>0.2</i_gain><d_gain>1.0</d_gain>
     </plugin>
   </gazebo>
+
+  </xacro:if>
 
   <!-- GAZEBO DETACHABLE JOINT FOR RELIABLE 3D PAYLOAD GRASPING -->
 
