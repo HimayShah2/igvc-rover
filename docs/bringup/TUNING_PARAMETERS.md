@@ -748,6 +748,78 @@ How far ahead of the rover the opening is looked for. Default `2` m. Live.
 2. **How to find it.** The distance at which the LiDAR first returns curb or ramp points (log: n= becomes non-zero).
 3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.5 to 4 m (not a hard node limit). Change by steps of 0.1 m. Order: Keep 2 m; shorter reacts later, longer mixes in things beyond the bridge.
 
+#### `turn_cap_w_free`
+
+Turn rate up to which an arc may use full speed. Above it the speed limit falls linearly to turn_cap_v at max_w. 0 = no turn cap. Default `0.9` rad/s. Live.
+
+1. **What it does.** Turn rate up to which an arc may use full speed. Above it the speed limit falls linearly to turn_cap_v at max_w.
+2. **How to find it.** Log the commanded v and w (trace.csv cmd_v, cmd_w): a swing shows as v 0.6 with w near max_w (map 5, 2026-12-07).
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0 to 1.4 rad/s (not a hard node limit). Change by steps of 0.05 rad/s. Order: Keep 0.9 rad/s; lower slows every bend, 0 turns the cap off.
+
+#### `turn_cap_v`
+
+Speed limit of an arc that turns at max_w. A sharp turn is made at crawl speed, nearly on the spot, so the body does not swing wide. Default `0.2` m/s. Live.
+
+1. **What it does.** Speed limit of an arc that turns at max_w, so a sharp turn is nearly on the spot.
+2. **How to find it.** Watch the footprint corners in a full-rate turn: the swing radius is about v / max_w.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.05 to 0.6 m/s (not a hard node limit). Change by steps of 0.01 m/s. Order: Keep 0.2 m/s.
+
+#### `parking_slow_radius_m`
+
+Inside this distance to a goal that has a wanted heading (parking bay, pick bay) the speed is limited to parking_v_cap. 0 = off. Default `2.5` m. Live.
+
+1. **What it does.** Distance to a goal with a wanted heading (/target_heading) inside which parking_v_cap applies.
+2. **How to find it.** The distance at which the rover can still stop and turn to the bay yaw inside the lane: measure it on the real rover.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0 to 6 m (not a hard node limit). Change by steps of 0.1 m. Order: Keep 2.5 m.
+
+#### `parking_v_cap`
+
+Speed limit near a goal with a wanted heading. Default `0.3` m/s. Live.
+
+1. **What it does.** Speed limit near a goal with a wanted heading.
+2. **How to find it.** Slowest speed at which the rover still reaches the bay within the parking timeout.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.05 to 0.6 m/s (not a hard node limit). Change by steps of 0.01 m/s. Order: Keep 0.3 m/s.
+
+#### `tape_tilt_gate`
+
+Record no tape points while the rover is tilted (ramp, rocking): the down camera projects onto a flat floor that is not there. Default `True`. Live.
+
+1. **What it does.** Switch for the tilt gate on the tape map. On: no tape point is recorded while the rover is tilted.
+2. **How to find it.** Compare the tape map after a ramp run with the switch on and off (a ramp run with it off leaves tape cells metres off the real tape).
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. True or False. Order: Keep on.
+
+#### `tape_tilt_angle_rad`
+
+Pitch or roll from /imu/data above which no tape point is recorded. Default `0.05` rad. Live.
+
+1. **What it does.** Pitch or roll above which no tape point is recorded.
+2. **How to find it.** Pitch / roll from /imu/data on level ground at rest (noise) and on the ramp (about 0.2 rad).
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.01 to 0.3 rad (not a hard node limit). Change by steps of 0.005 rad. Order: Above the level-ground noise, far below the ramp angle: 0.05 rad.
+
+#### `tape_tilt_rate_rad_s`
+
+Pitch rate above which no tape point is recorded (a rover that starts to climb a ramp). 0 = off. Default `0.15` rad/s. Live.
+
+1. **What it does.** Pitch rate above which no tape point is recorded.
+2. **How to find it.** Pitch rate when the rover enters a ramp at crawl speed, from /imu/data.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0 to 1 rad/s (not a hard node limit). Change by steps of 0.01 rad/s. Order: About half of that rate; 0 turns it off.
+
+#### `tape_tilt_settle_s`
+
+No tape point is recorded for this long after the tilt ends. Default `0.8` s. Live.
+
+1. **What it does.** Time after the tilt ends during which no tape point is recorded.
+2. **How to find it.** Time the body needs to stop rocking after a ramp, from /imu/data pitch.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0 to 5 s (not a hard node limit). Change by steps of 0.1 s. Order: Keep 0.8 s.
+
+#### `sensor_use_log_s`
+
+Period of the "sensor use:" counter line in the planner log (also written at shutdown). 0 = off. Default `30` s. Restart needed.
+
+1. **What it does.** Period of the "sensor use:" counter line in the planner log.
+2. **How to find it.** Not measured: it is a log period.
+3. **How to set it.** Restart needed. local_planner_node reads this value once, at start. Set it, then restart local_planner_node (a live Set is stored but not used). Editor range 0 to 300 s (not a hard node limit). Change by steps of 5 s. Order: Keep 30 s.
+
 #### `narrow_shift_alpha`
 
 Low-pass gain of the measured shift per planner cycle (10 Hz). 1 = no filtering. Default `0.4`. Live.

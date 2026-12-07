@@ -93,6 +93,8 @@ def _node():
     n.narrow_on, n.narrow_line, n.narrow_stop_t, n.prev_target = False, None, None, (13.0, -2.5)
     from igvc_planning.narrow_centre import LineShift
     n.nshift, n.scan_t, n.scan_pts = LineShift(), None, np.zeros((0, 2))
+    from igvc_planning.sensor_use import SensorUse
+    n.sensor_use = SensorUse()
     return n
 
 

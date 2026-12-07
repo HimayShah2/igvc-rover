@@ -187,8 +187,15 @@ class LaneEstimatorNode(Node):
         if self.get_parameter('use_scan').value:
             self.create_subscription(LaserScan, '/scan', self.scan_cb, qos_profile_sensor_data)
         self.create_timer(1.0 / float(self.get_parameter('publish_rate_hz').value), self.tick)
+        self.frames = {'frames': 0, 'fits': 0, 'tape_msgs': 0}       # sensor-use counters: camera frames processed / with a lane fit / tape clouds sent
+        self.create_timer(30.0, self.log_use)
         self.last_pub_t = -1e9
         self.get_logger().info('lane_estimator_node up (output %s)' % self.get_parameter('output_topic').value)
+
+    def log_use(self):
+        c = self.frames
+        self.get_logger().info('sensor use (lane_estimator): camera=%s frames=%d lane_fits=%d tape_clouds=%d' % (
+            'down' if self.down else 'front', c['frames'], c['fits'], c['tape_msgs']))
 
     def tick(self):
         """Republish the lane seen from the CURRENT pose between camera frames (the planner must not act on a stale offset)."""
@@ -253,13 +260,17 @@ class LaneEstimatorNode(Node):
         obs = self.obstacles if (t - self.scan_t) < 0.5 else None     # a stale scan is worse than none
         fresh = (t - self.pose_t) < 0.5                            # no fresh pose: fall back to a short hold
         pose_img = self._pose_at(msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9) if fresh else None
+        self.frames['frames'] += 1
         o = self.est.estimate(img, obs, self.memory.prior(pose_img) if pose_img is not None else None)
         self.memory.clear(o.get('stale', ()))
         if pose_img is not None and o['conf'] >= 0.35:
             self.memory.add(o['sel'], pose_img)
+        if o['conf'] >= 0.35:
+            self.frames['fits'] += 1
         if o['conf'] >= 0.35 and o.get('sel'):
             pts = [(float(px), float(py), 0.0) for k in ('L', 'R') if k in o['sel'] and len(o['sel'][k]) for px, py in o['sel'][k]]
             if pts:
+                self.frames['tape_msgs'] += 1
                 self.tape_pub.publish(point_cloud2.create_cloud_xyz32(Header(stamp=msg.header.stamp, frame_id='base_link'), pts))
         is_pair = bool(o.get('pair', o['left'] is not None and o['right'] is not None))
         lat, hdg, conf = self.tracker.update(t, o['lat'], o['hdg'], o['conf'], is_pair, pose_img, o.get('kappa', 0.0), bool(o.get('curved')) and not o.get('circle'))   # a circle read (one short arc, radius poorly fixed) may refresh a fresh lock but never start one
@@ -281,6 +292,7 @@ def main(args=None):
     except KeyboardInterrupt:
         pass
     finally:
+        node.log_use()
         node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()
