@@ -33,6 +33,7 @@ from igvc_planning.approach_limits import turn_speed_cap, parking_speed_cap
 from igvc_planning.sensor_use import SensorUse, arc_cut_source
 from igvc_planning.tilt_gate import TiltGate, quat_roll_pitch
 from igvc_planning.narrow_centre import BackoffGuard, LineShift, guard_hit, measure_offset, shift_from_measure, shift_line
+from igvc_planning.mover_definition import MoverLimits, judge, place_ok
 from igvc_planning.mover_model import Mover, motion_from_history, on_straight_wall, ray_state, door_open, timed_clearance, band_clearance, MOVER_KEEP_S, CROSS_COS_MAX
 
 
@@ -609,7 +610,32 @@ class LocalPlannerNode(Node):
         self.cw = CrossingWait(self.HALF_L, self.HALF_W, self.dyn_pad, self.margin, self.max_v, self.a_acc)
         self.cw_dec = CwDecision()
         self.cw_static = []                # (x, y) of movers found static at rest: not made movers again
+        self.yaw_rate_hist = []            # (t, |yaw rate| rad/s) of the last 4 s: no mover is measured while the rover turns
+        self.mover_lim = MoverLimits()
+        self.unsure_near = False           # an unsure mover (class limit within mover_unsure_deg) is within mover_unsure_range_m: speed cap
         self.declare_parameter('yield_fsm', False)   # old stop-wait-resume FSM (replaced by the band + door model)
+        # Mover definition (mover_definition.py, user 2026-12-06). movers_enabled False (PoC): /dynamic_obstacles is ignored, no track,
+        # band, wait or dash exists; every obstacle is an ordinary LiDAR-memory obstacle.
+        self.declare_parameter('movers_enabled', False)
+        self.declare_parameter('mover_min_diameter_m', 0.1)       # m: compact cluster size, smallest
+        self.declare_parameter('mover_max_diameter_m', 0.8)       # m: compact cluster size, largest
+        self.declare_parameter('mover_view_half_angle_rad', 1.2)  # rad: the cluster must lie within this bearing of the LiDAR axis (fully in view)
+        self.declare_parameter('mover_view_max_range_m', 5.8)     # m: ... and within this range
+        self.declare_parameter('mover_corridor_margin_m', 1.0)    # m beyond the lane half width where a mover still counts
+        self.declare_parameter('mover_max_rover_turn_rad_s', 0.3) # rad/s: no mover is measured while the rover turns faster than this
+        self.declare_parameter('mover_min_disp_m', 0.3)           # m: net displacement ...
+        self.declare_parameter('mover_min_span_s', 1.0)           # s: ... within at least this time
+        self.declare_parameter('mover_min_speed', 0.15)           # m/s
+        self.declare_parameter('mover_max_speed', 0.6)            # m/s
+        self.declare_parameter('mover_max_step_speed', 1.2)       # m/s: a single step between two sightings above this = the track jumped (ID swap)
+        self.declare_parameter('mover_max_dir_spread_deg', 30.0)  # deg: spread of the step directions
+        self.declare_parameter('mover_max_path_rms_m', 0.12)      # m: rms of the straight-line fit of the path
+        self.declare_parameter('mover_cross_min_deg', 37.0)       # deg: crossing class starts (angle between mover velocity and rover heading)
+        self.declare_parameter('mover_cross_max_deg', 143.0)      # deg: crossing class ends; beyond = head-on = static obstacle
+        self.declare_parameter('mover_unsure_deg', 8.0)           # deg: within this of a class limit = unsure (slow, band shut, no dash)
+        self.declare_parameter('mover_unsure_speed_cap', 0.25)    # m/s: speed cap while an unsure mover is within mover_unsure_range_m
+        self.declare_parameter('mover_unsure_range_m', 3.0)       # m
+        self.declare_parameter('mover_unsure_hold_s', 20.0)       # s: an unsure mover that stays unsure this long becomes a static obstacle
 
         self.dt = 0.15
         self.steps = int(round(self.T / self.dt))
@@ -719,6 +745,10 @@ class LocalPlannerNode(Node):
                                  QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         # /planner_pause (latched): True = another node (the vision grasp) drives /cmd_vel; the planner then publishes nothing
         self.paused = False
+        # /estop (std_msgs/Bool): True = latched by the safety source / test harness / the Mega (serial_bridge_node merges both). While True the
+        # planner publishes a zero /cmd_vel and holds; on False it plans again from the current pose.
+        self.estop = False
+        self.create_subscription(Bool, '/estop', self.estop_cb, 10)
         self.create_subscription(Bool, '/planner_pause', self.pause_cb,
                                  QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.cmd_pub = self.create_publisher(Twist, '/cmd_vel', 10)
@@ -1013,17 +1043,51 @@ class LocalPlannerNode(Node):
         self.obstacles = msg.obstacles
 
     def dyn_cb(self, msg):
+        if not self.get_parameter('movers_enabled').value:
+            self.dyn_pending = None
+            return                       # movers off: /dynamic_obstacles is not used
         cur = [(float(o.x), float(o.y), float(o.radius)) for o in msg.obstacles]
         if cur == self.dyn_last_raw:
             return                       # dynamic_obstacle_node re-sends its last detection (lidar frame) for ~1.5 s: stale, not a sighting
         self.dyn_last_raw = cur
         self.dyn_pending = cur
 
+    def _mover_limits(self):
+        g = lambda n: float(self.get_parameter(n).value)      # noqa: E731
+        return MoverLimits(min_diameter_m=g('mover_min_diameter_m'), max_diameter_m=g('mover_max_diameter_m'),
+                           view_half_angle_rad=g('mover_view_half_angle_rad'), view_max_range_m=g('mover_view_max_range_m'),
+                           corridor_margin_m=g('mover_corridor_margin_m'), max_rover_turn_rad_s=g('mover_max_rover_turn_rad_s'),
+                           min_disp_m=g('mover_min_disp_m'), min_span_s=g('mover_min_span_s'), min_speed=g('mover_min_speed'),
+                           max_speed=g('mover_max_speed'), max_step_speed=g('mover_max_step_speed'),
+                           max_dir_spread_deg=g('mover_max_dir_spread_deg'), max_path_rms_m=g('mover_max_path_rms_m'),
+                           cross_min_deg=g('mover_cross_min_deg'), cross_max_deg=g('mover_cross_max_deg'), unsure_deg=g('mover_unsure_deg'))
+
+    def _judge_track(self, tr, rx, ry, yaw, now):
+        """mover_definition.judge for a track with a >= 4 point world history: -> Verdict."""
+        lim = self.mover_lim
+        wh = tr['wh']
+        c, s = math.cos(yaw), math.sin(yaw)
+        bx = c * (tr['x'] - rx) + s * (tr['y'] - ry) - self.LIDAR_X
+        by = -s * (tr['x'] - rx) + c * (tr['y'] - ry)
+        turn = max([r for t_, r in self.yaw_rate_hist if t_ >= wh[0][0]] + [0.0])
+        lane = (self.lane_lat_err, self.lane_conf) if now - self.lane_t < 1.0 else None
+        place = place_ok(tr['x'], tr['y'], (rx, ry, yaw), self.boundary, lane, float(self.get_parameter('lane_half_width').value), lim)
+        return judge(wh, 2.0 * tr.get('r0', 0.1), math.atan2(by, bx), math.hypot(bx, by), turn, place, yaw, lim)
+
     def _update_dyn(self, rx, ry, yaw, now):
         """Track /dynamic_obstacles (lidar frame) in the world frame. A 2D LiDAR sees a different arc of a cylinder as the viewpoint
         changes, so a centroid measured from a MOVING rover drifts like the rover itself. Velocity is therefore learned only while the
         rover is (nearly) stationary: a new track is 'unmeasured' (vok False) until it has 4 such updates. A track survives 3 s
         without a detection."""
+        if self.last_yaw is not None and 1e-3 < now - self.last_yaw[1] < 0.5:
+            self.yaw_rate_hist.append((now, abs(math.atan2(math.sin(yaw - self.last_yaw[0]), math.cos(yaw - self.last_yaw[0]))) / (now - self.last_yaw[1])))
+        while self.yaw_rate_hist and now - self.yaw_rate_hist[0][0] > 4.0:
+            self.yaw_rate_hist.pop(0)
+        if not self.get_parameter('movers_enabled').value:
+            if self.dyn_tracks or self.movers:
+                self.dyn_tracks, self.movers = [], []
+            return
+        self.mover_lim = self._mover_limits()
         c, s = math.cos(yaw), math.sin(yaw)
         still = self.meas_speed < 0.08 and not self.tilted   # tilted scan plane: wall hit points shift, no velocity learning
         if still and self.last_yaw is not None and now - self.last_yaw[1] > 1e-3:
@@ -1046,7 +1110,7 @@ class LocalPlannerNode(Node):
                     if d < bd and tr['t'] != now:
                         best, bd = tr, d
                 if best is None:
-                    self.dyn_tracks.append(dict(x=wx, y=wy, vx=0.0, vy=0.0, r=max(orad, 0.2), t=now, n=1, ns=0, vok=False, ref=(wx, wy, now), a0=(wx, wy, now), stat=False))
+                    self.dyn_tracks.append(dict(x=wx, y=wy, vx=0.0, vy=0.0, r=max(orad, 0.2), r0=orad, t=now, n=1, ns=0, vok=False, ref=(wx, wy, now), a0=(wx, wy, now), stat=False))
                 else:
                     if still:
                         m0 = best.setdefault('m0', (wx, wy, now))   # first still sample: net displacement check below
@@ -1079,7 +1143,7 @@ class LocalPlannerNode(Node):
                     else:
                         best.pop('m0', None)
                         best['ref'] = (wx, wy, now)             # moving rover: restart the baseline, keep the old velocity
-                    best.update(x=wx, y=wy, r=max(orad, 0.2), t=now, n=best['n'] + 1)
+                    best.update(x=wx, y=wy, r=max(orad, 0.2), r0=orad, t=now, n=best['n'] + 1)
                     # Static while DRIVING (2026-12-03, S1 cones+barrels: 7 unmeasured cone/barrel tracks kept 'could move' regions
                     # and stopped the rover 16 s): velocity is learned only while the rover stands still, so a cone seen while driving
                     # never got measured. A track that stays within STATIC_TRACK_R of where it was first seen for STATIC_TRACK_S
@@ -1152,10 +1216,24 @@ class LocalPlannerNode(Node):
                         m, bd = mv, d
             if m is None and measured and any(math.hypot(tr['x'] - sx, tr['y'] - sy) < 0.8 for sx, sy in self.cw_static):
                 measured = False             # found static while the rover stood still (crossing_wait)
+            verdict = None
+            if m is None and measured:
+                verdict = self._judge_track(tr, rx, ry, yaw, now) if len(wh) >= 4 else None
+                if verdict is None or not verdict.ok:
+                    measured = False         # not a mover by the definition (mover_definition.py): an ordinary obstacle
+                    tr['stat'] = True
+                    if verdict is not None:
+                        self.get_logger().info(f'mover: rejected at ({tr["x"]:.2f},{tr["y"]:.2f}): {verdict.reason}', throttle_duration_sec=2.0)
+                elif verdict.cls == 'static':
+                    measured = False         # head-on or same way: treated as a static obstacle (LiDAR memory)
+                    tr['stat'] = True
+                    self.get_logger().info(f'mover: at ({tr["x"]:.2f},{tr["y"]:.2f}) moves along the heading: treated as a static obstacle', throttle_duration_sec=2.0)
             if m is None and measured:
                 m = Mover(now, tr['x'], tr['y'], tr['vx'], tr['vy'], tr['r'])
+                m.unsure = verdict is not None and verdict.cls == 'unsure'
+                m.born = now
                 self.movers.append(m)
-                self.get_logger().info(f'mover: new at ({tr["x"]:.2f},{tr["y"]:.2f}) v=({tr["vx"]:.2f},{tr["vy"]:.2f})')
+                self.get_logger().info(f'mover: new at ({tr["x"]:.2f},{tr["y"]:.2f}) v=({tr["vx"]:.2f},{tr["vy"]:.2f})' + (' UNSURE class: slow, band shut, no dash' if m.unsure else ''))
             elif m is not None:
                 fresh_v = measured and tr.get('vt') == now
                 m.update(now, tr['x'], tr['y'], tr['vx'] if fresh_v else None, tr['vy'] if fresh_v else None, tr['r'])
@@ -1171,6 +1249,16 @@ class LocalPlannerNode(Node):
             m.assume_turn = abs(ux_ * math.cos(yaw) + uy_ * math.sin(yaw)) < CROSS_COS_MAX     # crosses the rover's path: its unseen ends may be turn points
         # a periodic patrol returns: its band is kept up to 3 periods unseen (mapped), others MOVER_KEEP_S
         self.movers = [m for m in self.movers if now - m.t < max(MOVER_KEEP_S, 3.0 * (m.period() or 0.0))]
+        hold_s = float(self.get_parameter('mover_unsure_hold_s').value)
+        for m in [q for q in self.movers if getattr(q, 'unsure', False) and now - getattr(q, 'born', now) > hold_s]:
+            self.get_logger().info(f'mover: unsure for {hold_s:.0f} s at ({m.x:.2f},{m.y:.2f}): treated as a static obstacle')
+            self.cw_static.append((m.x, m.y))
+            self.movers = [q for q in self.movers if q is not m]
+            for tr in self.dyn_tracks:
+                if tr.get('mover') is m:
+                    tr['mover'], tr['stat'] = None, True
+        rng_u = float(self.get_parameter('mover_unsure_range_m').value)
+        self.unsure_near = any(getattr(m, 'unsure', False) and math.hypot(m.x - rx, m.y - ry) < rng_u for m in self.movers)
         self.cw_dec = self.cw.step(now, rx, ry, yaw, abs(self.prev_v), self.movers)
         for msg in self.cw_dec.logs:
             self.get_logger().info(msg)
@@ -1796,6 +1884,8 @@ class LocalPlannerNode(Node):
             v_cap = self.max_v if self.speed_limit <= 0.0 else min(self.max_v, self.speed_limit)   # crossing_wait DASH: top speed
         if self.approach_cap > 0.0 and dash is None:
             v_cap = min(v_cap, self.approach_cap)
+        if self.unsure_near and dash is None:
+            v_cap = min(v_cap, float(self.get_parameter('mover_unsure_speed_cap').value))   # unsure mover class: slow
         if self.prev_v_t is not None:      # dynamic window: only speeds reachable with max_accel next cycle, so the scored arc is the one published
             dt_w = max(0.1, min(0.3, self.get_clock().now().nanoseconds * 1e-9 - self.prev_v_t))
             v_cap = min(v_cap, max(self.prev_v, 0.0) + self.a_acc * dt_w)
@@ -2630,7 +2720,20 @@ class LocalPlannerNode(Node):
     def _log_sensor_use(self):
         self.get_logger().info(self.sensor_use.summary())
 
+    def estop_cb(self, msg):
+        new = bool(msg.data)
+        if new != self.estop:
+            self.get_logger().warn('E-STOP latched: planner holds, /cmd_vel = 0' if new else 'E-stop cleared: planner resumes')
+        self.estop = new
+
     def plan_step(self):
+        if self.estop:
+            # hold: zero command, no planning, no stall bookkeeping (the rover is not allowed to move, so no progress is not a stall)
+            self.cmd_pub.publish(Twist())
+            self.prev_w = self.prev_v = 0.0
+            self.last_cmd = (0.0, 0.0)
+            self.progress_ref = None
+            return
         if self.paused:
             return
         if self.current_pose is None or self.target_waypoint is None:

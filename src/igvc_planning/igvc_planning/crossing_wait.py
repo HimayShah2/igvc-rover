@@ -9,6 +9,7 @@ Flow (one CrossingWait per planner):
   WAIT   the period / patrol ends are learned (estimate_patrol: robust, ends from the observed extremes of the mover along its axis). Dash trigger: the mover has
          just left the rover's path corridor (+ DASH_DELAY_S) AND dash_clear() says it cannot be back in the band before the rover's
          footprint has left it. Else wait for the next pass.
+  (A mover with `unsure` set - direction class within a few degrees of a class limit - is never dashed past: the band stays shut.)
   DASH   the planner drives straight at max_v until the footprint is clear of the band.
   CLEAR  the band is behind the rover: normal operation (and the FSM) resume.
 A mover moving along the lane (head-on or same direction) is never waited for: it is an ordinary obstacle (side choice).
@@ -404,6 +405,8 @@ class CrossingWait:
                                 + (f', period {rec.patrol.period:.1f} s' if rec.patrol else ''))
             if side != 0:
                 rec.side = side
+            if rec.t_exit is not None and getattr(m, 'unsure', False):
+                rec.t_exit = None                                # unsure direction class: the band stays shut, no dash
             if rec.t_exit is not None and now - rec.t_exit >= DASH_DELAY_S:
                 if now - rec.t_exit <= 1.2:
                     ok, td = dash_clear(m, rec.patrol, now, rx, ry, yaw, self.half_l, self.half_w, self.pad, self.margin, self.max_v, self.accel)

@@ -31,9 +31,15 @@ def generate_launch_description():
     # Launch Arguments
     arm_enabled = LaunchConfiguration('arm_enabled')
     arm_on = PythonExpression(["'", LaunchConfiguration('arm_enabled'), "' == 'true'"])
+    movers_on = PythonExpression(["'", LaunchConfiguration('movers_enabled'), "' == 'true'"])
     use_gui = LaunchConfiguration('gui')
     start_stack = LaunchConfiguration('start_stack')
     use_rviz = LaunchConfiguration('rviz')
+
+    movers_enabled_arg = DeclareLaunchArgument(
+        'movers_enabled', default_value='false',
+        description='true = treat moving obstacles as movers (wait-and-dash, bands). Default false (PoC round): nothing is a mover, every obstacle is an ordinary LiDAR-memory obstacle'
+    )
 
     arm_enabled_arg = DeclareLaunchArgument(
         'arm_enabled', default_value='false',
@@ -173,8 +179,8 @@ def generate_launch_description():
         executable='dynamic_obstacle_node',
         name='dynamic_obstacle_node',
         output='screen',
-        parameters=[{'use_sim_time': True}],
-        condition=IfCondition(start_stack),
+        parameters=[{'use_sim_time': True, 'movers_enabled': movers_on}],
+        condition=IfCondition(PythonExpression(["'", start_stack, "' == 'true' and '", LaunchConfiguration('movers_enabled'), "' == 'true'"])),   # movers off (default): the node is not started
     )
 
     down_on = ParameterValue(LaunchConfiguration('down_camera'), **{'value_type': bool})
@@ -184,7 +190,7 @@ def generate_launch_description():
         executable='local_planner_node',
         name='local_planner_node',
         output='screen',
-        parameters=[{'use_sim_time': True, 'tape_view_down': down_on}],
+        parameters=[{'use_sim_time': True, 'tape_view_down': down_on, 'movers_enabled': movers_on}],
         condition=IfCondition(start_stack),
     )
 
@@ -193,7 +199,7 @@ def generate_launch_description():
         executable='task_state_machine_node',
         name='task_state_machine_node',
         output='screen',
-        parameters=[{'use_sim_time': True, 'arm_enabled': arm_on}],
+        parameters=[{'use_sim_time': True, 'arm_enabled': arm_on, 'movers_enabled': movers_on}],
         condition=IfCondition(start_stack),
     )
 
@@ -314,6 +320,7 @@ def generate_launch_description():
 
     return LaunchDescription([
         arm_enabled_arg,
+        movers_enabled_arg,
         down_camera_arg,
         compress_camera_arg,
         jpeg_quality_arg,

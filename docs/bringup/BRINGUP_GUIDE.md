@@ -90,7 +90,7 @@ flowchart LR
 ```
 
 Facts read from the code that differ from the `CLAUDE.md` table:
-* Nothing in the autonomy stack subscribes to `/encoder_state` (only the dashboard does). The hardware E-stop flag therefore does not reach the planner (section 5.4).
+* Nothing in the autonomy stack subscribes to `/encoder_state` (only the dashboard does). The hardware E-stop flag reaches the planner through `/estop`, which `serial_bridge_node` publishes from that flag (section 5.4).
 * `local_planner_node`, `checkpoint_correction_node`, `occupancy_grid_mapping_node` and `lane_estimator_node` also subscribe to `/scan`.
 * `slip_detector_node` reads `/cmd_vel`, `/battery_voltage`, `/imu/data` and `/vo_speed`.
 * `pose_estimator_node` also publishes the TF `odom -> base_link`.
@@ -370,11 +370,18 @@ stateDiagram-v2
 
 The boot state is "no command yet" (`have_cmd = false`) and the pin decides if it is latched. With the switch healthy the Mega boots in STOPPED and starts on the first `0x10`.
 
-### 5.4 Two things the autonomy stack does not know
+### 5.4 How the hardware E-stop reaches the autonomy stack (2026-12-08)
 
-Read from the code. Do not change code in this task; handle them by procedure.
-1. **The hardware E-stop is invisible to the Pi stack.** `pose_estimator_node` listens only to the `/estop` topic. Nothing subscribes to `/encoder_state.estop`. While the button is pressed, the planner keeps publishing `/cmd_vel`. With flow off, the motor model integrates a motion that is not happening, and `/pose` runs away.
-2. **After a clear, the Mega resumes on the very next `0x10` frame** (duty reaches full in 0.25 s). Stop the planner (or the test publisher) BEFORE you release the E-stop, then restart it deliberately.
+`serial_bridge_node` reads the E-stop byte of Mega frame `0x01` (hardware pin OR software latch) and publishes `/estop` (same topic as the safety source / test harness; no new topic).
+**Merge rule: latched if EITHER source is latched.**
+* The Mega reports latched: `/estop` True at once, and again every 0.5 s while it stays latched (late subscribers).
+* A software False (GUI, test harness) never lifts a hardware latch. While the Mega still reports latched, the bridge re-asserts True at once. It still sends the `0x12 = 0` clear, which the Mega applies only when pin 30 reads healthy.
+* `/estop` goes False only when the Mega reports clear and no software True is in force.
+* The bridge's own `/estop` messages come back through its subscription; it ignores them, so a hardware latch does not become a software latch that needs its own clear.
+* To clear after a button press: release the button, then publish `/estop` False. The Mega clears, reports clear, and the bridge publishes False.
+
+Receivers: `local_planner_node` publishes a zero `/cmd_vel` and plans nothing while `/estop` is True. `task_state_machine_node` pauses: no waypoint advances, no tick counter runs down, and its wall-clock stamps move forward by the pause length on clear. `pose_estimator_node` already listened to `/estop`.
+Tests: `tests/test_estop_hardware.py` (a pseudo-terminal plays the Mega). NOT run on a wired board. One thing remains: after a clear, the Mega resumes on the very next `0x10` frame (duty reaches full in 0.25 s). The planner restarts planning at the same moment, so keep a hand on the button for the first run after a clear.
 
 ### 5.5 Test (wheels off the ground)
 
@@ -809,8 +816,8 @@ Exit 0 = pass, 1 = fail, 2 = inconclusive. A pass applies only to the property c
 | `/encoder_state` silent | Mega not flashed or in boot loop | serial monitor | flash again; keep `USE_HW_WDT` 0 |
 | No motion, `estop` true | pin 30 open (no switch) | multimeter pin 30 to GND | fit switch or jumper (bench only) |
 | E-stop does not clear | no True to False edge | `ros2 topic echo /estop` | publish `true`, then `false` (5.2) |
-| Rover runs away after E-stop release | planner kept commanding | `ros2 topic echo /cmd_vel` | stop the planner before release (5.4) |
-| Pose drifts while the button is pressed | `/estop` not published; model integrates | `/pose` vs reality | publish `/estop true` with the button; procedure (5.4) |
+| Rover runs away after E-stop release | the Mega resumes on the next `0x10`, planner resumes with the clear | `ros2 topic echo /cmd_vel` | keep a hand on the button after a clear (5.4) |
+| Pose drifts while the button is pressed | `/estop` True not seen by `pose_estimator_node` (bridge not running or link down) | `ros2 topic echo /estop` | check the Mega link; the bridge publishes `/estop` from frame `0x01` (5.4) |
 | Wheels stop every 0.5 s | `/cmd_vel` below 2 Hz, or `--once` | `ros2 topic hz /cmd_vel` | publish at 10 Hz |
 | One side reversed | motor leads or RPWM/LPWM swapped | test (i) | swap that side's leads |
 | `/imu/data` missing | BNO085 wiring, address, level | `i2cdetect` on a test bench | wire per Figure 5 |
@@ -844,7 +851,7 @@ Exit 0 = pass, 1 = fail, 2 = inconclusive. A pass applies only to the property c
 * Keep a speed cap (`/speed_limit` 0.3 m/s) until the stop distance is measured.
 * Never use `pkill -f` or `killall` on the rover. Kill only the PIDs you started.
 * LiFePO4: charge at 14.6 V CC/CV (set the charger CV to 14.4 to 14.6 V, not 16.8 V). Store and charge in a fire bag.
-* Stop the planner before you release a latched E-stop (5.4).
+* After a clear the planner resumes at once (5.4): keep a hand on the button.
 * No autostart before all tests pass.
 * The rulebook E-stop and beacon rules are unverified (BOM section 7.5).
 

@@ -22,6 +22,11 @@ def generate_launch_description():
         description='true = the manipulator is fitted: start the arm nodes and use the payload stage. Default false (PoC round, no arm)'
     )
 
+    movers_enabled_arg = DeclareLaunchArgument(
+        'movers_enabled', default_value='false',
+        description='true = treat moving obstacles as movers (wait-and-dash, bands). Default false (PoC round): nothing is a mover, every obstacle is an ordinary LiDAR-memory obstacle'
+    )
+
     use_sim_time_arg = DeclareLaunchArgument(
         'use_sim_time',
         default_value='false',
@@ -203,11 +208,13 @@ def generate_launch_description():
         executable='dynamic_obstacle_node',
         name='dynamic_obstacle_node',
         output='screen',
-        parameters=[LaunchConfiguration('params_file')]
+        parameters=[LaunchConfiguration('params_file'), {'movers_enabled': PythonExpression(["'", LaunchConfiguration('movers_enabled'), "' == 'true'"])}],
+        condition=IfCondition(LaunchConfiguration('movers_enabled')),     # off (default): the node is not started
     )
 
     return LaunchDescription([
         arm_enabled_arg,
+        movers_enabled_arg,
         params_arg,
         use_sim_time_arg,
         imu_source_arg,

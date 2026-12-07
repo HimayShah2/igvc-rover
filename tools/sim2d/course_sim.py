@@ -355,6 +355,9 @@ class Sim:
             n.get_clock = lambda: _Clock()
             if not self.verbose:
                 n.get_logger().set_level(40)
+        # the 2D course sim exists to test movers: switch the mover logic on (movers_enabled defaults to false; a movers_enabled:= entry in params wins)
+        for n_ in (self.dyn, self.plan):
+            n_.set_parameters([Parameter('movers_enabled', value=True)])
         ov = []
         for p in params:
             k, v = p.split(':=', 1)
@@ -365,6 +368,7 @@ class Sim:
             ov.append(Parameter(k, value=v))
         if ov:
             self.plan.set_parameters(ov)
+            self.dyn.set_parameters([q for q in ov if q.name == 'movers_enabled'])
         self.lidar.obs_pub.publish = lambda m: (self.dyn.obs_callback(m), self.plan.obs_cb(m))
         self.dyn.dyn_pub.publish = lambda m: self.plan.dyn_cb(m)
         self.cmd = (0.0, 0.0)

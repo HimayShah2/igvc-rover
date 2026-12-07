@@ -29,6 +29,10 @@ class DynamicObstacleNode(Node):
         self.declare_parameter('match_dist_limit', 0.60)      # meters
         self.declare_parameter('consecutive_frames_req', 4)   # Frames required to confirm motion
         self.declare_parameter('confirm_clear_frames', 15)    # ~1.5s clear before releasing lock
+        self.declare_parameter('movers_enabled', False)       # False (PoC): nothing is published as a mover; every obstacle stays an ordinary one
+        self.declare_parameter('mover_min_diameter_m', 0.1)   # m: compact cluster size limits of the mover definition (planner re-checks all of it)
+        self.declare_parameter('mover_max_diameter_m', 0.8)   # m
+        self.declare_parameter('mover_max_speed', 0.6)        # m/s: a track faster than this is not a mover (cluster jumps, not an obstacle)
         self.declare_parameter('lidar_x', geo('lidar_x', 0.425))   # m, lidar_link ahead of base_link (robot_geometry.yaml); read once
         self.lidar_x = float(self.get_parameter('lidar_x').value)
 
@@ -69,6 +73,11 @@ class DynamicObstacleNode(Node):
         return wx, wy
 
     def obs_callback(self, msg: ObstacleList):
+        if not self.get_parameter('movers_enabled').value:
+            if self.last_moving_obstacles:
+                self.last_moving_obstacles = []
+                self.dyn_pub.publish(ObstacleList(header=msg.header))
+            return
         stamp_sec = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
         now_sec = stamp_sec if stamp_sec > 0.0 else self.get_clock().now().nanoseconds * 1e-9
 
@@ -131,10 +140,13 @@ class DynamicObstacleNode(Node):
                     orig_x, orig_y, orig_t = whist[0][1], whist[0][2], whist[0][0]
                 span_dt = now_sec - orig_t
                 net_speed = math.hypot(tx - orig_x, ty - orig_y) / span_dt if span_dt >= 0.25 else speed
+                diameter_ok = float(self.get_parameter('mover_min_diameter_m').value) <= 2.0 * curr.radius <= float(self.get_parameter('mover_max_diameter_m').value)
                 is_moving = (
                     motion_count >= self.consecutive_req
                     and speed > self.speed_th * 0.5
                     and net_speed > self.speed_th * 0.8
+                    and net_speed <= float(self.get_parameter('mover_max_speed').value)
+                    and diameter_ok
                 )
 
                 new_tracks.append({

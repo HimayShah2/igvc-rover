@@ -141,7 +141,7 @@ Full autonomy stack with the Gazebo window (`docs/COMMANDS.md` section 4):
 ros2 launch igvc_simulation simulation.launch.py
 ```
 
-Launch arguments (`name:=value`), read from `simulation.launch.py`: `gui` (default true), `start_stack` (true), `world_file`, `rviz` (false), `sim_flow` (default TRUE), `arm_enabled` (false), `use_camera_speed` (false), `compress_camera` (false in the simulator), `camera_jpeg_quality` (80).
+Launch arguments (`name:=value`), read from `simulation.launch.py`: `gui` (default true), `start_stack` (true), `world_file`, `rviz` (false), `sim_flow` (default TRUE), `arm_enabled` (false), `movers_enabled` (false: moving-obstacle logic off; pass `true` for the mover tests; the robust harness `tools/validation/robust/` reads the environment variable `IGVC_MOVERS_ENABLED`, default `false`), `use_camera_speed` (false), `compress_camera` (false in the simulator), `camera_jpeg_quality` (80).
 
 ```bash
 ros2 launch igvc_simulation simulation.launch.py gui:=false            # no window

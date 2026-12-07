@@ -1432,7 +1432,199 @@ Clear frames before the mover lock is released. Default `15` frames. Restart nee
 2. **How to find it.** No documented method. Keep 15.
 3. **How to set it.** Restart needed. dynamic_obstacle_node reads this value once, at start. Set it, then restart dynamic_obstacle_node (a live Set is stored but not used). Editor range 1 to 100 frames (not a hard node limit). Change by steps of 1 frames.
 
+#### `movers_enabled`
+
+Treat moving obstacles as movers. Off (PoC): this node publishes nothing as a mover. Default `False`. Live.
+
+1. **What it does.** Treat moving obstacles as movers. Off: this node publishes no /dynamic_obstacles, so nothing is a mover.
+2. **How to find it.** Keep False for the PoC (user decision 2026-12-06). The launch argument movers_enabled sets it and also does not start the node when false.
+3. **How to set it.** Live. Press Set: dynamic_obstacle_node uses the new value on its next cycle. True or False. Order: Set the same value on local_planner_node and task_state_machine_node.
+
+#### `mover_min_diameter_m`
+
+Smallest cluster size of a mover. Default `0.1` m. Live.
+
+1. **What it does.** Smallest cluster diameter (2 x radius) that can be a mover. Smaller: LiDAR noise.
+2. **How to find it.** No documented method. Keep 0.1 m.
+3. **How to set it.** Live. Press Set: dynamic_obstacle_node uses the new value on its next cycle. Editor range 0.02 to 1 m (not a hard node limit). Change by steps of 0.01 m. Order: The planner checks the same limit.
+
+#### `mover_max_diameter_m`
+
+Largest cluster size of a mover. Default `0.8` m. Live.
+
+1. **What it does.** Largest cluster diameter that can be a mover. Larger: a wall or a big fixed object.
+2. **How to find it.** No documented method. Keep 0.8 m.
+3. **How to set it.** Live. Press Set: dynamic_obstacle_node uses the new value on its next cycle. Editor range 0.1 to 2 m (not a hard node limit). Change by steps of 0.05 m. Order: The planner checks the same limit.
+
+#### `mover_max_speed`
+
+A track faster than this is not a mover. Default `0.6` m/s. Live.
+
+1. **What it does.** A track faster than this is not a mover (a cluster that jumps to another object).
+2. **How to find it.** No documented method. Keep 0.6 m/s (the rover top speed).
+3. **How to set it.** Live. Press Set: dynamic_obstacle_node uses the new value on its next cycle. Editor range 0.1 to 2 m/s (not a hard node limit). Change by steps of 0.05 m/s.
+
 ### local_planner_node
+
+#### `movers_enabled`
+
+Treat moving obstacles as movers (bands, wait and dash). Off (PoC): every obstacle is an ordinary LiDAR-memory obstacle. Default `False`. Live.
+
+1. **What it does.** Treat moving obstacles as movers: bands, wait and dash, evade. Off: /dynamic_obstacles is ignored, no track or band exists, every obstacle is an ordinary LiDAR-memory obstacle.
+2. **How to find it.** Keep False for the PoC (user decision 2026-12-06). The launch argument movers_enabled sets it.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. True or False. Order: Set the same value on dynamic_obstacle_node and task_state_machine_node.
+
+#### `mover_min_diameter_m`
+
+Smallest cluster size of a mover. Default `0.1` m. Live.
+
+1. **What it does.** Smallest cluster diameter that can be a mover.
+2. **How to find it.** No documented method. Keep 0.1 m.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.02 to 1 m (not a hard node limit). Change by steps of 0.01 m.
+
+#### `mover_max_diameter_m`
+
+Largest cluster size of a mover. Default `0.8` m. Live.
+
+1. **What it does.** Largest cluster diameter that can be a mover. Too high: a wall piece becomes a mover.
+2. **How to find it.** No documented method. Keep 0.8 m.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.1 to 2 m (not a hard node limit). Change by steps of 0.05 m.
+
+#### `mover_view_half_angle_rad`
+
+A mover must lie within this bearing of the LiDAR axis (fully in view). Default `1.2` rad. Live.
+
+1. **What it does.** The cluster must lie within this bearing of the LiDAR axis. At the edge of the field of view only part of a cluster is seen and its centre jumps.
+2. **How to find it.** A little less than the half field of view of the real mount (TG 8.4). Mounted rover: 160 deg = 1.4 rad, so 1.2 rad.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.3 to 1.6 rad (not a hard node limit). Change by steps of 0.05 rad.
+
+#### `mover_view_max_range_m`
+
+A mover must lie within this range (fully in view). Default `5.8` m. Live.
+
+1. **What it does.** The cluster must lie within this range (fully in view).
+2. **How to find it.** No documented method. Keep 5.8 m.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 1 to 12 m (not a hard node limit). Change by steps of 0.1 m.
+
+#### `mover_corridor_margin_m`
+
+A mover must lie within the lane half width plus this (or inside boundary_polygon). Default `1` m. Live.
+
+1. **What it does.** A mover counts only within the lane half width plus this distance (or inside boundary_polygon when it is set). With no lane cue and no polygon the place is not checked.
+2. **How to find it.** No documented method. Keep 1.0 m.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0 to 3 m (not a hard node limit). Change by steps of 0.1 m. Order: With lane_half_width.
+
+#### `mover_max_rover_turn_rad_s`
+
+No mover is measured while the rover turns faster than this. Default `0.3` rad/s. Live.
+
+1. **What it does.** No mover is measured while the rover turns faster than this: a turning scan makes static things look like movers.
+2. **How to find it.** No documented method. Keep 0.3 rad/s.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.05 to 1.5 rad/s (not a hard node limit). Change by steps of 0.05 rad/s.
+
+#### `mover_min_disp_m`
+
+Smallest net displacement of a mover ... Default `0.3` m. Live.
+
+1. **What it does.** Smallest net displacement of a mover within mover_min_span_s. Smaller: centroid jitter.
+2. **How to find it.** No documented method. Keep 0.3 m.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.05 to 2 m (not a hard node limit). Change by steps of 0.05 m.
+
+#### `mover_min_span_s`
+
+... within at least this time. Default `1` s. Live.
+
+1. **What it does.** Time over which the net displacement must reach mover_min_disp_m.
+2. **How to find it.** No documented method. Keep 1.0 s.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.3 to 5 s (not a hard node limit). Change by steps of 0.1 s.
+
+#### `mover_min_speed`
+
+Slowest mover speed. Default `0.15` m/s. Live.
+
+1. **What it does.** Slowest speed of a mover.
+2. **How to find it.** No documented method. Keep 0.15 m/s.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.02 to 1 m/s (not a hard node limit). Change by steps of 0.01 m/s.
+
+#### `mover_max_speed`
+
+Fastest mover speed. Default `0.6` m/s. Live.
+
+1. **What it does.** Fastest speed of a mover. Faster movers are out of scope (faster than the rover).
+2. **How to find it.** No documented method. Keep 0.6 m/s.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.1 to 2 m/s (not a hard node limit). Change by steps of 0.05 m/s.
+
+#### `mover_max_step_speed`
+
+A single step between two sightings faster than this means the track jumped to another object. Default `1.2` m/s. Live.
+
+1. **What it does.** A single step between two sightings faster than this means the track jumped to another object (an ID swap in a slalom).
+2. **How to find it.** No documented method. Keep 1.2 m/s.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.3 to 5 m/s (not a hard node limit). Change by steps of 0.1 m/s.
+
+#### `mover_max_dir_spread_deg`
+
+Largest spread of the step directions of a mover. Default `30` deg. Live.
+
+1. **What it does.** Largest spread of the step directions of the track. A real mover walks a straight line.
+2. **How to find it.** No documented method. Keep 30 deg.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 5 to 90 deg (not a hard node limit). Change by steps of 1 deg.
+
+#### `mover_max_path_rms_m`
+
+Largest rms distance of the path from a straight line. Default `0.12` m. Live.
+
+1. **What it does.** Largest rms distance of the path from a straight line fit.
+2. **How to find it.** No documented method. Keep 0.12 m.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.02 to 0.5 m (not a hard node limit). Change by steps of 0.01 m.
+
+#### `mover_cross_min_deg`
+
+Crossing class starts at this angle between mover velocity and rover heading. Default `37` deg. Live.
+
+1. **What it does.** Angle between mover velocity and rover heading where the crossing class starts. Below it the mover goes the same way and counts as static.
+2. **How to find it.** No documented method. Keep 37 deg.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 10 to 80 deg (not a hard node limit). Change by steps of 1 deg.
+
+#### `mover_cross_max_deg`
+
+Crossing class ends at this angle; beyond it the mover is head-on and counts as static. Default `143` deg. Live.
+
+1. **What it does.** Angle where the crossing class ends. Beyond it the mover comes head-on and counts as static.
+2. **How to find it.** No documented method. Keep 143 deg.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 100 to 170 deg (not a hard node limit). Change by steps of 1 deg.
+
+#### `mover_unsure_deg`
+
+Within this of a class limit the class is unsure: slow, band shut, no dash. Default `8` deg. Live.
+
+1. **What it does.** Within this angle of a class limit the class is unsure: the rover slows, the band stays shut, no dash.
+2. **How to find it.** No documented method. Keep 8 deg.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0 to 20 deg (not a hard node limit). Change by steps of 1 deg.
+
+#### `mover_unsure_speed_cap`
+
+Speed cap while an unsure mover is near. Default `0.25` m/s. Live.
+
+1. **What it does.** Speed cap while an unsure mover is near.
+2. **How to find it.** No documented method. Keep 0.25 m/s.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.05 to 0.6 m/s (not a hard node limit). Change by steps of 0.05 m/s.
+
+#### `mover_unsure_range_m`
+
+An unsure mover this close caps the speed. Default `3` m. Live.
+
+1. **What it does.** An unsure mover closer than this caps the speed.
+2. **How to find it.** No documented method. Keep 3 m.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.5 to 8 m (not a hard node limit). Change by steps of 0.1 m.
+
+#### `mover_unsure_hold_s`
+
+An unsure mover that stays unsure this long becomes a static obstacle. Default `20` s. Live.
+
+1. **What it does.** An unsure mover that stays unsure this long becomes a static obstacle (the rover must not wait for ever).
+2. **How to find it.** No documented method. Keep 20 s.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 2 to 120 s (not a hard node limit). Change by steps of 1 s.
 
 #### `evade_hold_s`
 
@@ -1459,6 +1651,14 @@ Old stop-wait-resume mover logic (replaced by the band model). Default `False`. 
 3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. True or False.
 
 ### task_state_machine_node
+
+#### `movers_enabled`
+
+Use /dynamic_obstacles at all. Off (PoC): ignored. Default `False`. Live.
+
+1. **What it does.** Use /dynamic_obstacles at all. Off: ignored (also the enable_dynamic_stop stop).
+2. **How to find it.** Keep False for the PoC (user decision 2026-12-06).
+3. **How to set it.** Live. Press Set: task_state_machine_node uses the new value on its next cycle. True or False. Order: Set the same value on local_planner_node.
 
 #### `enable_dynamic_stop`
 
