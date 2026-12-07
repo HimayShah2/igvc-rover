@@ -233,6 +233,10 @@ class CalibTab(QtWidgets.QWidget):
         self.safety = QtWidgets.QLabel()
         self.safety.setWordWrap(True)
         self.safety.setStyleSheet('background:#fff3cd; padding:4px;')
+        self.howto = QtWidgets.QTextEdit()          # scrolls: the camera entries have a long how-to
+        self.howto.setReadOnly(True)
+        self.howto.setMaximumHeight(96)
+        self.howto.setStyleSheet('background:#e3f2fd;')
         self.cmd_lbl = QtWidgets.QLabel()
         self.cmd_lbl.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
         self.cmd_lbl.setWordWrap(True)
@@ -240,7 +244,7 @@ class CalibTab(QtWidgets.QWidget):
         self.drift.setWordWrap(True)
         self.form_box = QtWidgets.QGroupBox('Arguments (read from the argparse of the script)')
         self.form = QtWidgets.QFormLayout(self.form_box)
-        for w in (self.title, self.measures, self.safety, self.form_box, self.cmd_lbl, self.drift):
+        for w in (self.title, self.measures, self.safety, self.howto, self.form_box, self.cmd_lbl, self.drift):
             right.addWidget(w)
         bar = QtWidgets.QHBoxLayout()
         self.run_btn = QtWidgets.QPushButton('Run')
@@ -265,6 +269,14 @@ class CalibTab(QtWidgets.QWidget):
         for w in (self.input, sb, eb):
             inp.addWidget(w)
         right.addLayout(inp)
+        self.preview = QtWidgets.QLabel('')
+        self.preview.setAlignment(QtCore.Qt.AlignCenter)
+        self.preview.setMinimumHeight(0)
+        self.preview.setMaximumHeight(210)
+        self.preview.setStyleSheet('background:#222; color:#bbb;')
+        self.preview.hide()
+        self._preview_mtime = 0.0
+        right.addWidget(self.preview)
         self.log = LogPane()
         right.addWidget(self.log, 1)
         self.res_box = QtWidgets.QGroupBox('Result values found in the output')
@@ -286,6 +298,11 @@ class CalibTab(QtWidgets.QWidget):
         self.title.setText(c['title'])
         self.measures.setText('<b>What it measures.</b> ' + c['measures'])
         self.safety.setText('<b>Safety.</b> ' + c['safety'])
+        self.howto.setHtml('<b>How to do it.</b> ' + html.escape(c['howto']) if c.get('howto') else '')
+        self.howto.setVisible(bool(c.get('howto')))
+        self.preview.setVisible(bool(c.get('preview')))
+        self.preview.setText('annotated preview appears here while the script runs (detected corners)')
+        self._preview_mtime = 0.0
         self._build_form()
         self._check_help()
 
@@ -388,7 +405,7 @@ class CalibTab(QtWidgets.QWidget):
             if self.cur is not c:
                 return
             have = R.parse_help_flags('\n'.join(texts))
-            want = set(c.get('pre', [])) | {f['flag'] for f in R.fields_for(c, sub)}
+            want = set(c.get('pre', [])) | R.fixed_flags(c) | {f['flag'] for f in R.fields_for(c, sub)}
             missing = sorted(want - have)
             if any(x != 0 for x in codes) and not have:
                 self.drift.setText('<span style="color:#c62828">--help failed (exit %s): %s</span>' % (codes, html.escape(texts[-1][-200:])))
@@ -417,6 +434,12 @@ class CalibTab(QtWidgets.QWidget):
             return
         self.log.clear()
         self._clear_results()
+        if c.get('preview'):
+            try:
+                os.remove(c['preview'])
+            except OSError:
+                pass
+            self._preview_mtime = 0.0
         self.mp = ManagedProcess(c['title'], argv, 'script', log_file=R.log_path(c['id']), parent=self)
         self.win.registry.add(self.mp)
         self.mp.output.connect(self.log.add)
@@ -440,6 +463,23 @@ class CalibTab(QtWidgets.QWidget):
     def _tick(self):
         if self.mp is not None:
             self.elapsed.setText('%.1f s' % self.mp.elapsed())
+        self._refresh_preview()
+
+    def _refresh_preview(self):
+        """Annotated PNG that the camera scripts rewrite while they run (a file, so it works over SSH / remote display too)."""
+        path = (self.cur or {}).get('preview')
+        if not path or not os.path.exists(path):
+            return
+        try:
+            mt = os.path.getmtime(path)
+            if mt == self._preview_mtime:
+                return
+            pm = QtGui.QPixmap(path)
+            if not pm.isNull():
+                self._preview_mtime = mt
+                self.preview.setPixmap(pm.scaledToHeight(200, QtCore.Qt.SmoothTransformation))
+        except OSError:
+            pass
 
     def _done(self, code, stopped):
         self.tick.stop()

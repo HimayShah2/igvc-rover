@@ -151,6 +151,7 @@ class LaneEstimatorNode(Node):
         self.declare_parameter('down_cam_z', geo('camera_down_z', 0.30))
         self.declare_parameter('down_cam_pitch', geo('camera_down_pitch', 0.611))
         self.declare_parameter('down_hfov', geo('camera_down_hfov', 1.4))
+        self.declare_parameter('down_intrinsics_file', '')   # camera_info YAML from tools/calibration/camera_intrinsics.py; '' = off (ideal pinhole from down_hfov)
         self.declare_parameter('down_x_min', 0.55)        # m: nearest ground row of the bird's-eye view
         self.declare_parameter('down_x_max', 2.1)         # m: farthest ground row (the camera sees the ground to about 2.2 m)
         self.declare_parameter('down_assumed_width', 1.76)   # m: ASSUMED arena lane width (2 x planner lane_half_width); the width cannot be learned from a view this narrow
@@ -164,6 +165,7 @@ class LaneEstimatorNode(Node):
         self.declare_parameter('cam_z', geo('camera_z', 0.40))
         self.declare_parameter('cam_pitch', geo('camera_pitch', 0.08))
         self.declare_parameter('hfov', geo('camera_hfov', 1.2290))
+        self.declare_parameter('intrinsics_file', '')    # camera_info YAML from tools/calibration/camera_intrinsics.py; '' = off (ideal pinhole from hfov)
         self.declare_parameter('x_max', 2.4)
         self.declare_parameter('assumed_width', 0.0)     # m; 0 = learn from frames that show both boundaries
         self.declare_parameter('hold_s', 1.0)
@@ -237,8 +239,18 @@ class LaneEstimatorNode(Node):
     def _build(self, w, h):
         def par(name):
             return self.get_parameter(('down_' + name) if self.down else name).value
+        intr = None
+        path = str(par('intrinsics_file') or '').strip()
+        if path:
+            try:
+                from igvc_perception.camera_calib import load_intrinsics
+                intr = load_intrinsics(path)
+                self.get_logger().info('lane projection uses the calibration %s (fx %.1f, %d x %d, distortion %s)' % (
+                    path, intr.fx, intr.w, intr.h, 'on' if intr.has_distortion() else 'zero'))
+            except Exception as e:
+                self.get_logger().error('intrinsics_file %s not usable (%s): using the ideal pinhole from hfov' % (path, e))
         gp = GroundProjector(width=w, height=h, hfov=par('hfov'), cam_x=par('cam_x'), cam_y=par('cam_y') if self.down else 0.0,
-                             cam_z=par('cam_z'), pitch=par('cam_pitch'))
+                             cam_z=par('cam_z'), pitch=par('cam_pitch'), intrinsics=intr)
         extra = dict(min_len_m=float(par('min_len_m')), stripe_min_len_m=float(par('stripe_min_len_m')), single_min_len=float(par('single_min_len')),
                      full_len=float(par('full_len'))) if self.down else {}
         gp.make_bev(x_min=float(par('x_min')), x_max=float(par('x_max'))) if self.down else gp.make_bev(x_max=float(par('x_max')))
