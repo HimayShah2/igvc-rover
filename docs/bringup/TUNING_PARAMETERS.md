@@ -652,6 +652,134 @@ Longest narrow-mode stop on a straight line. Default `4` s. Live.
 2. **How to find it.** No documented method. Keep 4 s.
 3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.5 to 20 s (not a hard node limit). Change by steps of 0.5 s.
 
+#### `narrow_centre_enabled`
+
+Steer on the opening centre measured by the LiDAR (curbs, ramp sides) instead of only the map line. Default `True`. Live.
+
+1. **What it does.** Steer on the opening centre measured by the LiDAR (curbs, ramp sides) instead of only the map line.
+2. **How to find it.** Run the bridge with it off and on; /rosout "narrow:" lines show measured_offset next to cross. A large gap between them with a known real offset proves it works.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. True or False. Order: Keep on. Off = the old map-line-only behaviour.
+
+#### `narrow_half_gap_m`
+
+Distance from the opening centre to each inner edge. Used when only one side is measured. Default `0.6` m. Live.
+
+1. **What it does.** Distance from the opening centre to each inner edge. Used when only one side is measured.
+2. **How to find it.** Measure the inside width between the two curbs with a tape and halve it (the simulated bridge is 1.2 m, so 0.60).
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.3 to 1 m (not a hard node limit). Change by steps of 0.01 m. Order: Set to half the measured inner width. Wrong values bias a one-sided measurement by the same amount.
+
+#### `narrow_gap_tol_m`
+
+A two-sided gap that differs from 2 x narrow_half_gap_m by more than this is not the opening and is ignored. Default `0.2` m. Live.
+
+1. **What it does.** A two-sided gap that differs from 2 x narrow_half_gap_m by more than this is not the opening and is ignored.
+2. **How to find it.** Look at the width= value of the "narrow:" log lines while crossing a bridge with good fits: the spread is the tolerance you need.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.02 to 0.6 m (not a hard node limit). Change by steps of 0.01 m. Order: Spread of the measured width plus 0.05 m. Too big accepts a cone and a wall as an opening.
+
+#### `narrow_meas_min_pts`
+
+LiDAR returns needed on a side before it counts. They must also spread 0.15 m along the path (a curb, not a post). Default `4`. Live.
+
+1. **What it does.** LiDAR returns needed on a side before it counts. They must also spread 0.15 m along the path (a curb, not a post).
+2. **How to find it.** Count the n= values in the "narrow:" log lines at 1 m from the curb: at least twice the setting is safe.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 2 to 30 (not a hard node limit). Change by steps of 1. Order: Keep 4 for the 0.9 deg simulator scan; raise it on a denser real scan.
+
+#### `narrow_meas_ahead_m`
+
+How far ahead of the rover the opening is looked for. Default `2` m. Live.
+
+1. **What it does.** How far ahead of the rover the opening is looked for.
+2. **How to find it.** The distance at which the LiDAR first returns curb or ramp points (log: n= becomes non-zero).
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.5 to 4 m (not a hard node limit). Change by steps of 0.1 m. Order: Keep 2 m; shorter reacts later, longer mixes in things beyond the bridge.
+
+#### `narrow_shift_alpha`
+
+Low-pass gain of the measured shift per planner cycle (10 Hz). 1 = no filtering. Default `0.4`. Live.
+
+1. **What it does.** Low-pass gain of the measured shift per planner cycle (10 Hz). 1 = no filtering.
+2. **How to find it.** Watch shift= in the log: it should settle in about 1 s without jumping.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.05 to 1 (not a hard node limit). Change by steps of 0.05. Order: Lower for a noisy scan, higher for a faster correction.
+
+#### `narrow_shift_hold_s`
+
+The last measured shift is held this long when the measurement drops out; then the map line is used again. Default `2` s. Live.
+
+1. **What it does.** The last measured shift is held this long when the measurement drops out; then the map line is used again.
+2. **How to find it.** Time the gaps in the measurement (centre=held in the log) on a real bridge.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0 to 10 s (not a hard node limit). Change by steps of 0.5 s. Order: Keep 2 s.
+
+#### `narrow_max_shift_m`
+
+Largest sideways shift of the map line. Bigger measured offsets are clamped. Default `0.4` m. Live.
+
+1. **What it does.** Largest sideways shift of the map line. Bigger measured offsets are clamped.
+2. **How to find it.** The largest odom drift you expect between the map and the real bridge (0.29 m was seen in simulation).
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.05 to 1 m (not a hard node limit). Change by steps of 0.05 m. Order: A little above that drift; never above half the bridge slack.
+
+#### `narrow_enter_tol_m`
+
+Before the bridge zone, a measured offset above this slows the approach to narrow_enter_v until it is lined up. Default `0.08` m. Live.
+
+1. **What it does.** Before the bridge zone, a measured offset above this slows the approach to narrow_enter_v until it is lined up.
+2. **How to find it.** Footprint width 0.733 m on a 1.2 m deck leaves 0.23 m per side: use about a third of the slack.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0 to 0.5 m (not a hard node limit). Change by steps of 0.01 m. Order: Keep 0.08 m.
+
+#### `narrow_enter_v`
+
+Approach speed while the rover is off the measured centre before the zone. Default `0.08` m/s. Live.
+
+1. **What it does.** Approach speed while the rover is off the measured centre before the zone.
+2. **How to find it.** Slowest speed at which the rover still turns smoothly.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.02 to 0.3 m/s (not a hard node limit). Change by steps of 0.01 m/s. Order: Keep 0.08 m/s.
+
+#### `narrow_guard_stop_m`
+
+A LiDAR or front-ultrasonic point inside the footprint corridor this close ahead of the nose stops the rover and starts a back-off. Default `0.15` m. Live.
+
+1. **What it does.** A LiDAR or front-ultrasonic point inside the footprint corridor this close ahead of the nose stops the rover and starts a back-off.
+2. **How to find it.** Measure the stopping distance at narrow_v (0.25 m/s) with a hand brake test; add 0.05 m.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.02 to 0.6 m (not a hard node limit). Change by steps of 0.01 m. Order: Larger than the stopping distance, smaller than the obstacle spacing you must pass.
+
+#### `narrow_guard_margin_m`
+
+Margin added to the half width of the guard corridor. Default `0.03` m. Live.
+
+1. **What it does.** Margin added to the half width of the guard corridor.
+2. **How to find it.** Pose and sensor error of the real rover (a few cm).
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0 to 0.2 m (not a hard node limit). Change by steps of 0.005 m. Order: Keep 0.03 m.
+
+#### `narrow_guard_back_m`
+
+Back-off distance straight back before the retry. Only done with the rear ultrasonic clear. Default `0.25` m. Live.
+
+1. **What it does.** Back-off distance straight back before the retry. Only done with the rear ultrasonic clear.
+2. **How to find it.** Enough to re-see the curb ends: about the sensor view distance minus the nose distance.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.05 to 1 m (not a hard node limit). Change by steps of 0.05 m. Order: Keep 0.25 m.
+
+#### `narrow_guard_retries`
+
+Back-off retries before the guard holds the stop for 5 s. Default `2`. Live.
+
+1. **What it does.** Back-off retries before the guard holds the stop for 5 s.
+2. **How to find it.** Count "narrow guard" lines in the log for one crossing.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0 to 10 (not a hard node limit). Change by steps of 1. Order: Keep 2.
+
+#### `narrow_stall_s`
+
+Commanded forward speed >= 0.1 m/s with measured speed below narrow_stall_v for this long counts as a hit (a wheel against a curb the scan plane cannot see). Default `2` s. Live.
+
+1. **What it does.** Commanded forward speed >= 0.1 m/s with measured speed below narrow_stall_v for this long counts as a hit (a wheel against a curb the scan plane cannot see).
+2. **How to find it.** Time from a hand-held wheel to the first "narrow guard" line.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.5 to 10 s (not a hard node limit). Change by steps of 0.5 s. Order: Keep 2 s; below 1 s the start-up acceleration triggers it.
+
+#### `narrow_stall_v`
+
+Measured speed below this is standing still. Default `0.03` m/s. Live.
+
+1. **What it does.** Measured speed below this is standing still.
+2. **How to find it.** Noise of the speed estimate at rest (/odometry/filtered_own twist, 20 s at rest).
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0 to 0.2 m/s (not a hard node limit). Change by steps of 0.005 m/s. Order: Three times the rest noise.
+
 ## Lane
 
 ### lane_estimator_node

@@ -24,7 +24,8 @@ except ImportError:
     def lidar_self_mask(x, y, margin=None):
         return (np.abs(np.asarray(x) + 0.425) < 0.507) & (np.abs(np.asarray(y)) < 0.3965)
 from igvc_planning.crossing_wait import CrossingWait, Decision as CwDecision
-from igvc_planning.ultrasonic_avoidance import ULTRASONIC_NAMES, UltrasonicMemory, compute_sensor_poses
+from igvc_planning.ultrasonic_avoidance import ULTRASONIC_NAMES, UltrasonicMemory, compute_sensor_poses, range_to_base_point
+from igvc_planning.narrow_centre import BackoffGuard, LineShift, guard_hit, measure_offset, shift_from_measure, shift_line
 from igvc_planning.mover_model import Mover, motion_from_history, on_straight_wall, ray_state, door_open, timed_clearance, band_clearance, MOVER_KEEP_S, CROSS_COS_MAX
 
 
@@ -420,6 +421,24 @@ class LocalPlannerNode(Node):
         self.declare_parameter('corridor_hold_s', 1.5)         # s the last corridor command is held (slower) when the wall fit fails for a cycle
         self.declare_parameter('corridor_release_s', 4.0)      # s the corridor may stand still on the centre line before the normal planner gets a forward cycle
         self.declare_parameter('narrow_stop_margin', 0.02)     # m: the swept footprint along the tracked line must come this close to a LiDAR disc to stop it (not safety_margin: a wall beside the body is no obstacle ahead)
+        # Sensor-measured centring (narrow_centre.py): the LiDAR returns of the curbs / ramp sides on both sides of the path give the
+        # opening centre; the map line is shifted onto it. No good measurement = the map line (as before).
+        self.declare_parameter('narrow_centre_enabled', True)
+        self.declare_parameter('narrow_half_gap_m', 0.60)         # m: opening centre to each inner edge (1.2 m bridge). Used for one-sided fits
+        self.declare_parameter('narrow_gap_tol_m', 0.20)          # m: a two-sided gap this far from 2 x half gap is not the opening
+        self.declare_parameter('narrow_meas_min_pts', 4)          # returns needed on a side
+        self.declare_parameter('narrow_meas_ahead_m', 2.0)        # m: look this far ahead of the rover for the opening
+        self.declare_parameter('narrow_shift_alpha', 0.4)         # low-pass gain of the measured shift per cycle
+        self.declare_parameter('narrow_shift_hold_s', 2.0)        # s the last measured shift is held when the measurement drops out
+        self.declare_parameter('narrow_max_shift_m', 0.40)        # m: largest shift of the map line
+        self.declare_parameter('narrow_enter_tol_m', 0.08)        # m: before the zone, a measured offset above this slows the approach
+        self.declare_parameter('narrow_enter_v', 0.08)            # m/s: approach speed while the rover is off the measured centre
+        self.declare_parameter('narrow_guard_stop_m', 0.15)       # m: a sensed point this close ahead of the nose, in the footprint, stops and backs off
+        self.declare_parameter('narrow_guard_margin_m', 0.03)     # m: margin added to the half width of the guard corridor
+        self.declare_parameter('narrow_guard_back_m', 0.25)       # m: back-off distance before a retry
+        self.declare_parameter('narrow_guard_retries', 2)         # back-off retries before the guard holds the stop
+        self.declare_parameter('narrow_stall_s', 2.0)             # s: commanded >= 0.1 m/s but measured below narrow_stall_v: counts as a hit
+        self.declare_parameter('narrow_stall_v', 0.03)            # m/s: measured speed below this is standing still
         self.declare_parameter('narrow_stop_release_s', 4.0)   # s a narrow-mode stop may hold on a straight line before the normal planner gets that cycle (forward arcs only)
         # Repulsion SCORE TERM inside the rollout score (user 2026-12-03). The planner is NOT APF (retired): the apf_* names only keep the
         # old term name. For each arc end the score loses apf_w * tanh(u / 5), where u = sum over remembered obstacles within apf_range_m of
@@ -535,6 +554,10 @@ class LocalPlannerNode(Node):
         self.narrow_on = False             # narrow-surface mode active (logged on change)
         self.narrow_line = None            # ((ax, ay), (bx, by)) line being tracked
         self.narrow_stop_t = None          # time the narrow-mode stop began (None = not stopped)
+        self.nshift = LineShift()          # measured lateral shift of the narrow line (narrow_centre.py)
+        self.nguard = BackoffGuard()       # stop / back off / retry for narrow + corridor mode
+        self.stall_t = None                # time the commanded motion started to produce no measured speed
+        self.guard_msg_t = -1e9
         self._contact = False              # a LiDAR point touches / lies inside the footprint (set by _best_arc_once)
         self.cor_last = None               # (corridor command, time) of the last cycle in which both walls fitted
         self.arbiter = ModeArbiter(float(self.get_parameter('corridor_release_s').value))
@@ -2403,6 +2426,63 @@ class LocalPlannerNode(Node):
         hit = np.nonzero(clr < float(self.get_parameter('narrow_stop_margin').value))[0]
         return bool(hit.size and v * self.dt * int(hit[0]) < v * v / (2.0 * self.a_dec) + 0.15)
 
+    def _narrow_guard_reset(self):
+        self.nguard.reset()
+        self.stall_t = None
+        self.stall_latch = False
+        self.ok_t = None
+
+    def _narrow_guard(self, now, v, w):
+        """Narrow / corridor guard. A LiDAR or front-ultrasonic point inside the footprint corridor (+ margin) within narrow_guard_stop_m
+        of the nose, or a commanded forward motion (>= 0.1 m/s) that produces no measured speed for narrow_stall_s (a wheel on a curb
+        the scan plane cannot see), stops forward motion, backs off narrow_guard_back_m straight (only with the rear ultrasonic clear),
+        waits for the measured centre to settle, and retries (narrow_guard_retries, then a held stop). Returns (v, w)."""
+        gp = self.get_parameter
+        g = self.nguard
+        g.stop_m, g.back_m = float(gp('narrow_guard_stop_m').value), float(gp('narrow_guard_back_m').value)
+        g.max_retries = int(gp('narrow_guard_retries').value)
+        pts = self.scan_pts if self.scan_t is not None and now - self.scan_t < 0.5 else np.zeros((0, 2))
+        extra = []
+        for nm in ('fl', 'fr'):
+            val = self.us_latest.get(nm) if getattr(self, 'us_enabled', False) else None
+            if val is not None and now - val[1] < 0.5:
+                pt = range_to_base_point(val[0], self.us_poses[nm], self.us_min_range, 0.6) if hasattr(self, 'us_poses') else None
+                if pt is not None:
+                    extra.append(pt)
+        if extra:
+            pts = np.vstack([pts, np.array(extra)])
+        hit = guard_hit(pts, self.HALF_W, self.HALF_L, float(gp('narrow_guard_margin_m').value), 0.6)
+        if v >= 0.1 and self.meas_speed < float(gp('narrow_stall_v').value):
+            self.stall_t = now if self.stall_t is None else self.stall_t
+            if now - self.stall_t >= float(gp('narrow_stall_s').value):
+                self.stall_latch = True
+        elif v < 0.0 or self.meas_speed >= float(gp('narrow_stall_v').value):
+            self.stall_t = None
+        if getattr(self, 'stall_latch', False):
+            hit = 0.0
+        if self.meas_speed > 0.1 and hit is None:
+            self.ok_t = now if getattr(self, 'ok_t', None) is None else self.ok_t
+            if now - self.ok_t > 3.0:
+                g.reset()                                    # 3 s of real progress: the retry budget starts again
+        else:
+            self.ok_t = None
+        act, bv = g.step(now, hit)
+        if act == 'back':
+            rear = self.us_latest.get('rear') if getattr(self, 'us_enabled', False) else None
+            if rear is not None and now - rear[1] < 0.6 and math.isfinite(rear[0]) and rear[0] < g.back_m + 0.2:
+                act = 'stop'                                 # something sits behind: never back into it
+        if act in ('back', 'retry'):
+            self.stall_t, self.stall_latch = None, False if act == 'retry' else getattr(self, 'stall_latch', False)
+        if act != 'go' and now - self.guard_msg_t > 1.0:
+            self.guard_msg_t = now
+            self.get_logger().info(f'narrow guard: {act} (hit={hit}, stalled={getattr(self, "stall_latch", False)}, retry {g.retries}/{g.max_retries}'
+                                   f'{", exhausted" if g.exhausted else ""})')
+        if act == 'back':
+            return bv, 0.0
+        if act in ('stop', 'retry'):
+            return 0.0, 0.0
+        return v, w
+
     def _narrow_step(self, rx, ry, yaw, gx, gy, obs, now=0.0, corridor=False):   # corridor=True (tests only): corridor ownership suppresses it
         """Narrow-surface mode. Returns (v, w, released) while the rover is in / about to enter a `narrow_zones` rectangle and the line
         previous goal -> goal runs through it, else None (also while corridor mode has both walls: it wins). Stops (0, 0) when the swept
@@ -2422,6 +2502,7 @@ class LocalPlannerNode(Node):
         if not on:
             if self.narrow_on:
                 self.narrow_on, self.narrow_line, self.narrow_stop_t = False, None, None
+                self.nshift.reset()
                 self.get_logger().info(f'narrow surface mode ended at ({rx:.2f},{ry:.2f}), yaw {math.degrees(yaw):+.0f} deg')
             return None
         if not self.narrow_on:
@@ -2435,8 +2516,23 @@ class LocalPlannerNode(Node):
         v_cap = float(self.get_parameter('narrow_v').value)
         if self.speed_limit > 0.0:
             v_cap = min(v_cap, self.speed_limit)
-        v, w, cross, herr = narrow_line_cmd(rx, ry, yaw, a[0], a[1], b[0], b[1], float(self.get_parameter('narrow_lookahead_m').value),
-                                            v_cap, 0.6)
+        gp = self.get_parameter
+        look = float(gp('narrow_lookahead_m').value)
+        shift, mstate, moff = 0.0, 'off', None
+        if gp('narrow_centre_enabled').value:
+            # measured centring: the opening centre from the LiDAR returns on both sides, then the map line is shifted onto it
+            self.nshift.alpha, self.nshift.hold_s = float(gp('narrow_shift_alpha').value), float(gp('narrow_shift_hold_s').value)
+            self.nshift.max_shift = float(gp('narrow_max_shift_m').value)
+            _, _, cross0, _ = narrow_line_cmd(rx, ry, yaw, a[0], a[1], b[0], b[1], look, v_cap, 0.6)
+            ldir = math.atan2(b[1] - a[1], b[0] - a[0]) - yaw
+            moff = measure_offset(self.scan_pts if self.scan_t is not None and now - self.scan_t < 0.5 else np.zeros((0, 2)), ldir,
+                                  float(gp('narrow_half_gap_m').value), float(gp('narrow_gap_tol_m').value),
+                                  u_max=float(gp('narrow_meas_ahead_m').value), min_pts=int(gp('narrow_meas_min_pts').value))
+            shift, mstate = self.nshift.update(now, None if moff is None else shift_from_measure(cross0, moff[0]))
+            a, b = shift_line(a, b, shift)
+        v, w, cross, herr = narrow_line_cmd(rx, ry, yaw, a[0], a[1], b[0], b[1], look, v_cap, 0.6)
+        if mstate in ('measured', 'held') and abs(cross) > float(gp('narrow_enter_tol_m').value) and min(rect_distance(rx, ry, z_) for z_ in self.narrow) > 0.2:
+            v = min(v, float(gp('narrow_enter_v').value))               # still before the zone and off the measured centre: creep while the turn lines up
         v = min(v, max(0.08, 0.9 * math.hypot(gx - rx, gy - ry)))        # slow down for the goal
         released = False
         if self._narrow_blocked(v, w, obs):
@@ -2449,7 +2545,9 @@ class LocalPlannerNode(Node):
                                        throttle_duration_sec=2.0)
         else:
             self.narrow_stop_t = None
-        self.get_logger().info(f'narrow: cross={cross:+.2f} m yaw_err={math.degrees(herr):+.1f} deg -> v={v:.2f} w={w:+.2f}', throttle_duration_sec=1.0)
+        self.get_logger().info(f'narrow: cross={cross:+.2f} m yaw_err={math.degrees(herr):+.1f} deg -> v={v:.2f} w={w:+.2f} '
+                               f'centre={mstate} shift={shift:+.2f} m' + ('' if moff is None else f' measured_offset={moff[0]:+.2f} m n={moff[1]}/{moff[2]} width={moff[3]:.2f}'),
+                               throttle_duration_sec=1.0)
         return v, w, released
 
     def plan_step(self):
@@ -2880,6 +2978,10 @@ class LocalPlannerNode(Node):
             self.detour = None
             self.backout_until = 0.0
             self.closing_until = -1.0
+        if nar is not None or mode == 'CORRIDOR':
+            v, w = self._narrow_guard(now, v, w)
+        else:
+            self._narrow_guard_reset()
         if nar is None and v < 0.02 and self.goal_tol < dist_goal < 0.6 and self.escape_goal is None:
             cv, cw = self._final_creep(goal_b, obs, (rx, ry, yaw))
             if cv > 0.0:
