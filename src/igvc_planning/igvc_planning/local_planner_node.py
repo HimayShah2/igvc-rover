@@ -1806,9 +1806,7 @@ class LocalPlannerNode(Node):
             pk_ = parking_speed_cap(gdist0, self.goal_has_heading, float(gp_('parking_slow_radius_m').value), float(gp_('parking_v_cap').value))
             v_cap = min(v_cap, pk_)
         wf_, vt_ = float(gp_('turn_cap_w_free').value), float(gp_('turn_cap_v').value)
-        # Turn cap applies in every mode with a pose except the dash (straight anyway). Evading was exempt at first; PoC map 5 2026-12-07
-        # then swung 1.55 m over the tape with v 0.6 / w 1.4 during an evasion U-turn. A fast sharp turn sweeps the body wide in any mode.
-        acap = (lambda w_: turn_speed_cap(w_, self.max_v, self.max_w, wf_, vt_)) if (pose is not None and dash is None) else (lambda w_: math.inf)
+        acap = (lambda w_: turn_speed_cap(w_, self.max_v, self.max_w, wf_, vt_)) if capped_ else (lambda w_: math.inf)
         cands = [(float(v), float(w)) for v in self.v_samples if v <= v_cap + 1e-6 for w in self.w_samples if v <= acap(float(w)) + 1e-6]
         if v_cap < self.v_samples[-1]:
             cands += [(float(min(v_cap, acap(float(w)))), float(w)) for w in self.w_samples]
