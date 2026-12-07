@@ -19,6 +19,10 @@
   <depend>igvc_planning</depend>
   <depend>igvc_control</depend>
 
+  <exec_depend>cv_bridge</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>nav_msgs</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
   <export>
     <build_type>ament_python</build_type>
   </export>

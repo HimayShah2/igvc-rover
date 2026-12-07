@@ -5,6 +5,7 @@ and Pi -> Mega (0x10 cmd_vel, 0x11 arm command). Also checks resilience: garbage
 and a frame split across two writes must not publish anything wrong or lose the next good frame.
 Needs a sourced ROS 2 Jazzy environment with the workspace built; skipped otherwise.
 """
+import math
 import os
 import select
 import struct
@@ -20,7 +21,7 @@ from rclpy.executors import SingleThreadedExecutor            # noqa: E402
 from rclpy.node import Node                                    # noqa: E402
 from rclpy.qos import qos_profile_sensor_data                  # noqa: E402
 from geometry_msgs.msg import Twist                            # noqa: E402
-from sensor_msgs.msg import Imu                                # noqa: E402
+from sensor_msgs.msg import Imu, Range                                # noqa: E402
 from std_msgs.msg import Bool, Float32                               # noqa: E402
 from igvc_msgs.msg import ArmCommand, ArmFeedback, EncoderState  # noqa: E402
 from igvc_control.serial_bridge_node import SerialBridgeNode, START_BYTE, compute_checksum  # noqa: E402
@@ -64,7 +65,9 @@ def rig():
     rclpy.init(args=['--ros-args', '-p', f'port:={name}', '-p', 'arm_enabled:=true'])
     bridge = SerialBridgeNode()
     tester = Node('single_port_tester')
-    got = dict(enc=[], arm=[], imu=[], bat=[])
+    got = dict(enc=[], arm=[], imu=[], bat=[], us={n: [] for n in ('fl', 'fr', 'rl', 'rr', 'rear')})
+    for n in ('fl', 'fr', 'rl', 'rr', 'rear'):
+        tester.create_subscription(Range, f'/ultrasonic/{n}', lambda m, k=n: got['us'][k].append(m), qos_profile_sensor_data)
     tester.create_subscription(EncoderState, '/encoder_state', lambda m: got['enc'].append(m), 10)
     tester.create_subscription(ArmFeedback, '/arm_feedback', lambda m: got['arm'].append(m), 10)
     tester.create_subscription(Imu, '/imu/data', lambda m: got['imu'].append(m), qos_profile_sensor_data)
@@ -101,6 +104,7 @@ def test_mega_to_pi_all_frame_types(rig):
     arm = struct.pack('<4fBf', 0.1, -0.2, 0.3, 0.4, 1, 0.55)
     imu = struct.pack('<10f', 1.0, 0.0, 0.0, 0.0, 0.01, 0.02, 0.03, 0.0, 0.0, 9.81)
     bat = struct.pack('<f', 11.7)
+    us = struct.pack('<5H', 450, 0, 1200, 800, 350)
     os.write(m, b'\x00\x13\xff')                                    # garbage before the first frame
     os.write(m, frame(0x01, enc))
     bad = bytearray(frame(0x03, bat)); bad[-1] ^= 0xFF
@@ -111,6 +115,7 @@ def test_mega_to_pi_all_frame_types(rig):
     os.write(m, arm_frame[:7]); spin(0.1); os.write(m, arm_frame[7:])   # one frame split across two writes
     os.write(m, frame(0x20, imu))
     os.write(m, frame(0x03, bat))
+    os.write(m, frame(0x05, us))
     spin(1.0)
 
     assert len(got['enc']) == 1 and got['enc'][0].estop is True and got['enc'][0].seq == 5 and list(got['enc'][0].ticks) == [0] * 6
@@ -118,6 +123,9 @@ def test_mega_to_pi_all_frame_types(rig):
     assert all(abs(a - b) < 1e-5 for a, b in zip(got['arm'][0].joint_positions, [0.1, -0.2, 0.3, 0.4]))
     assert got['arm'][0].gripper_state is True and abs(got['arm'][0].grip_current - 0.55) < 1e-5
     assert len(got['imu']) == 1 and got['imu'][0].orientation.w == 1.0 and abs(got['imu'][0].linear_acceleration.z - 9.81) < 1e-4
+    assert len(got['us']['fl']) == 1 and abs(got['us']['fl'][0].range - 0.45) < 1e-4
+    assert math.isinf(got['us']['fr'][0].range)
+    assert abs(got['us']['rl'][0].range - 1.2) < 1e-4 and abs(got['us']['rr'][0].range - 0.8) < 1e-4 and abs(got['us']['rear'][0].range - 0.35) < 1e-4
     assert len(got['bat']) == 1 and abs(got['bat'][0].data - 11.7) < 1e-4, 'only the good battery frame may be published'
 
 
