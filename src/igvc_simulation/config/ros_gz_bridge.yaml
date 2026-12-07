@@ -100,3 +100,33 @@
   ros_type_name: "std_msgs/msg/Empty"
   gz_type_name: "gz.msgs.Empty"
   direction: ROS_TO_GZ
+
+- ros_topic_name: "/sim/ultrasonic/fl/scan"
+  gz_topic_name: "/sim/ultrasonic/fl/scan"
+  ros_type_name: "sensor_msgs/msg/LaserScan"
+  gz_type_name: "gz.msgs.LaserScan"
+  direction: GZ_TO_ROS
+
+- ros_topic_name: "/sim/ultrasonic/fr/scan"
+  gz_topic_name: "/sim/ultrasonic/fr/scan"
+  ros_type_name: "sensor_msgs/msg/LaserScan"
+  gz_type_name: "gz.msgs.LaserScan"
+  direction: GZ_TO_ROS
+
+- ros_topic_name: "/sim/ultrasonic/rl/scan"
+  gz_topic_name: "/sim/ultrasonic/rl/scan"
+  ros_type_name: "sensor_msgs/msg/LaserScan"
+  gz_type_name: "gz.msgs.LaserScan"
+  direction: GZ_TO_ROS
+
+- ros_topic_name: "/sim/ultrasonic/rr/scan"
+  gz_topic_name: "/sim/ultrasonic/rr/scan"
+  ros_type_name: "sensor_msgs/msg/LaserScan"
+  gz_type_name: "gz.msgs.LaserScan"
+  direction: GZ_TO_ROS
+
+- ros_topic_name: "/sim/ultrasonic/rear/scan"
+  gz_topic_name: "/sim/ultrasonic/rear/scan"
+  ros_type_name: "sensor_msgs/msg/LaserScan"
+  gz_type_name: "gz.msgs.LaserScan"
+  direction: GZ_TO_ROS

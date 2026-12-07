@@ -85,7 +85,7 @@ class VisualTelemetryNode(Node):
         self.latest_target = msg
 
     def slip_cb(self, msg: SlipRatio):
-        self.latest_slip = msg.slip_ratio
+        self.latest_slip = msg.ratio
 
     def publish_telemetry(self):
         # 1. Publish Path Trail

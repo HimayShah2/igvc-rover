@@ -114,6 +114,7 @@ One Arduino Mega 2560 provides motor PWM, arm servos, the BNO085 IMU and the bat
 | Mega -> Pi | `0x20` | IMUData (BNO085) | 100 Hz | 40 | 44 |
 | Mega -> Pi | `0x03` | BatteryVoltage | 5 Hz | 4 | 8 |
 | Mega -> Pi | `0x04` | FlowSample (MTF-02P optical flow + ToF) | at most 25 Hz | 12 | 16 |
+| Mega -> Pi | `0x05` | Ultrasonic (5x top-plate: FL, FR, RL, RR, REAR) | 10 Hz | 10 | 14 |
 | Pi -> Mega | `0x10` | CmdVel | 10-20 Hz | 8 | 12 |
 | Pi -> Mega | `0x11` | ArmCommand | event | 17 | 21 |
 | Pi -> Mega | `0x12` | SoftEstop | on change, and 2 Hz once `/estop` was seen | 1 | 5 |

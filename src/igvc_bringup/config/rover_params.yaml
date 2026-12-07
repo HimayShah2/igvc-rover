@@ -82,3 +82,22 @@
     arm_joint_limits_max: [1.57, 1.57, 0.52, 1.57]    # rad
     gripper_open_angle: 0.0          # rad
     gripper_close_angle: 1.2         # rad
+
+    # ----------------------------------------------------
+    # 5x Top-Plate Ultrasonic Sensors (4 inset corners + 1 rear center)
+    # ----------------------------------------------------
+    enable_ultrasonic: true
+    ultrasonic_enabled: true
+    ultrasonic_mem_s: 2.0
+    ultrasonic_range_max_use_m: 1.8
+    ultrasonic_point_radius_m: 0.05
+    ultrasonic_clear_margin_m: 0.12
+    ultrasonic_corner_inset_x: 0.04
+    ultrasonic_corner_inset_y: 0.03
+    ultrasonic_rear_inset_x: 0.03
+    ultrasonic_fl_yaw: 0.7854
+    ultrasonic_fr_yaw: -0.7854
+    ultrasonic_rl_yaw: 2.3562
+    ultrasonic_rr_yaw: -2.3562
+    ultrasonic_rear_yaw: 3.1416
+    ultrasonic_fov: 0.5236

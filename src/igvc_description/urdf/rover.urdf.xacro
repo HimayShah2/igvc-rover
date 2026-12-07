@@ -457,6 +457,64 @@
     </sensor>
   </gazebo>
 
+  <!-- 5 ULTRASONIC SENSORS ON TOP PLATE (4 inset corners + 1 rear center; configurable via robot_geometry.yaml) -->
+  <xacro:property name="us_x_abs" value="${chassis_length/2 - geo['ultrasonic_corner_inset_x']}"/>
+  <xacro:property name="us_y_abs" value="${chassis_width/2 - geo['ultrasonic_corner_inset_y']}"/>
+  <xacro:property name="us_rear_x" value="${-(chassis_length/2 - geo['ultrasonic_rear_inset_x'])}"/>
+  <xacro:property name="us_z" value="${geo['ultrasonic_z']}"/>
+  <xacro:macro name="ultrasonic_sensor" params="name x y z yaw">
+    <link name="ultrasonic_${name}_link">
+      <visual>
+        <origin xyz="0 0 0" rpy="0 0 0"/>
+        <geometry><box size="0.02 0.045 0.02"/></geometry>
+        <material name="blue"><color rgba="0.1 0.3 0.8 1.0"/></material>
+      </visual>
+      <inertial>
+        <mass value="0.02"/>
+        <inertia ixx="0.00001" ixy="0" ixz="0" iyy="0.00001" iyz="0" izz="0.00001"/>
+      </inertial>
+    </link>
+    <joint name="ultrasonic_${name}_joint" type="fixed">
+      <parent link="base_link"/>
+      <child link="ultrasonic_${name}_link"/>
+      <origin xyz="${x} ${y} ${z}" rpy="0 0 ${yaw}"/>
+    </joint>
+    <gazebo reference="ultrasonic_${name}_link">
+      <sensor name="ultrasonic_${name}" type="gpu_lidar">
+        <always_on>true</always_on>
+        <update_rate>10</update_rate>
+        <visualize>false</visualize>
+        <topic>sim/ultrasonic/${name}/scan</topic>
+        <ray>
+          <scan>
+            <horizontal>
+              <samples>5</samples>
+              <resolution>1</resolution>
+              <min_angle>${-geo['ultrasonic_fov']/2}</min_angle>
+              <max_angle>${geo['ultrasonic_fov']/2}</max_angle>
+            </horizontal>
+          </scan>
+          <range>
+            <min>${geo['ultrasonic_min_range']}</min>
+            <max>${geo['ultrasonic_max_range']}</max>
+            <resolution>0.01</resolution>
+          </range>
+          <noise>
+            <type>gaussian</type>
+            <mean>0.0</mean>
+            <stddev>0.01</stddev>
+          </noise>
+        </ray>
+      </sensor>
+    </gazebo>
+  </xacro:macro>
+
+  <xacro:ultrasonic_sensor name="fl"   x="${us_x_abs}"  y="${us_y_abs}"  z="${us_z}" yaw="${geo['ultrasonic_fl_yaw']}"/>
+  <xacro:ultrasonic_sensor name="fr"   x="${us_x_abs}"  y="${-us_y_abs}" z="${us_z}" yaw="${geo['ultrasonic_fr_yaw']}"/>
+  <xacro:ultrasonic_sensor name="rl"   x="${-us_x_abs}" y="${us_y_abs}"  z="${us_z}" yaw="${geo['ultrasonic_rl_yaw']}"/>
+  <xacro:ultrasonic_sensor name="rr"   x="${-us_x_abs}" y="${-us_y_abs}" z="${us_z}" yaw="${geo['ultrasonic_rr_yaw']}"/>
+  <xacro:ultrasonic_sensor name="rear" x="${us_rear_x}" y="0.0"          z="${us_z}" yaw="${geo['ultrasonic_rear_yaw']}"/>
+
   <!-- BNO085 9-DOF IMU SENSOR (100 Hz, MEMS Gaussian Noise) -->
   <gazebo reference="imu_link">
     <sensor name="imu" type="imu">

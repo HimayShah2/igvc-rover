@@ -8,13 +8,21 @@ from rclpy.parameter import Parameter
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from geometry_msgs.msg import Twist, Vector3Stamped
-from sensor_msgs.msg import Imu
+from sensor_msgs.msg import Imu, Range
 from std_msgs.msg import Bool, Float32
 from igvc_msgs.msg import EncoderState, ArmCommand, ArmFeedback
+try:
+    from igvc_description.geometry import geo
+except ImportError:
+    def geo(name, default, logger=None):
+        return default
 from igvc_control.micolink_flow import (MSG_FLOW, FLOW_PAYLOAD_LEN, FlowConfig, FlowGeometry, FlowPipeline, decode_flow_payload,
                                         roll_pitch_from_quat)
 
 START_BYTE = 0xAA
+MSG_ULTRASONIC = 0x05        # Mega -> Pi, LEN 10: 5x uint16 mm (FL, FR, RL, RR, REAR)
+ULTRASONIC_PAYLOAD_LEN = 10
+ULTRASONIC_NAMES = ('fl', 'fr', 'rl', 'rr', 'rear')
 MSG_ESTOP_SW = 0x12          # Pi -> Mega, LEN 1: 1 = latch software E-stop, 0 = clear
 REOPEN_PERIOD_S = 2.0
 ESTOP_RESEND_PERIOD_S = 0.5  # 2 Hz, only while the value is True
@@ -71,6 +79,22 @@ class SerialBridgeNode(Node):
             if self.enable_imu_serial else None
         )
         self.battery_pub = self.create_publisher(Float32, '/battery_voltage', 10)
+
+        # 5x top-plate ultrasonic sensors (Mega frame 0x05 -> sensor_msgs/Range)
+        self.declare_parameter('enable_ultrasonic', True)
+        self.declare_parameter('ultrasonic_fov', geo('ultrasonic_fov', 0.5236))
+        self.declare_parameter('ultrasonic_min_range', geo('ultrasonic_min_range', 0.05))
+        self.declare_parameter('ultrasonic_max_range', geo('ultrasonic_max_range', 2.5))
+        self.declare_parameter('ultrasonic_topics', [f'/ultrasonic/{n}' for n in ULTRASONIC_NAMES])
+        self.ultrasonic_enabled = bool(self.get_parameter('enable_ultrasonic').value)
+        self.us_fov = float(self.get_parameter('ultrasonic_fov').value)
+        self.us_min_range = float(self.get_parameter('ultrasonic_min_range').value)
+        self.us_max_range = float(self.get_parameter('ultrasonic_max_range').value)
+        us_topics = list(self.get_parameter('ultrasonic_topics').value)
+        self.us_pubs = (
+            [self.create_publisher(Range, t, qos_profile_sensor_data) for t in us_topics]
+            if self.ultrasonic_enabled and len(us_topics) == len(ULTRASONIC_NAMES) else []
+        )
 
         # MTF-02P flow -> /vo_speed. Off by default. Axis map, signs, height offset and good flow_status values are UNVERIFIED bench items.
         self.declare_parameter('enable_flow_vo', False)
@@ -294,6 +318,22 @@ class SerialBridgeNode(Node):
         out.vector.x, out.vector.y, out.vector.z = vx, vy, q
         self.vo_pub.publish(out)
 
+    def _handle_ultrasonic(self, payload: bytes):
+        if not self.us_pubs:
+            return
+        ranges_mm = struct.unpack('<5H', payload)
+        stamp = self.get_clock().now().to_msg()
+        for name, pub, mm in zip(ULTRASONIC_NAMES, self.us_pubs, ranges_mm):
+            msg = Range()
+            msg.header.stamp = stamp
+            msg.header.frame_id = f'ultrasonic_{name}_link'
+            msg.radiation_type = Range.ULTRASOUND
+            msg.field_of_view = self.us_fov
+            msg.min_range = self.us_min_range
+            msg.max_range = self.us_max_range
+            msg.range = (mm / 1000.0) if mm > 0 else float('inf')
+            pub.publish(msg)
+
     def _dispatch(self, msg_id: int, length: int, payload: bytes):
         """Route one valid frame by MSG_ID and exact length. Unknown ids / lengths are dropped."""
         if msg_id == 0x01 and length == 29:
@@ -306,6 +346,8 @@ class SerialBridgeNode(Node):
             self.battery_pub.publish(Float32(data=float(volts)))
         elif msg_id == MSG_FLOW and length == FLOW_PAYLOAD_LEN and self.vo_pub is not None:
             self._handle_flow(payload)
+        elif msg_id == 0x05 and length == 10:
+            self._handle_ultrasonic(payload)
         elif msg_id == 0x20 and length == 40 and self.imu_pub is not None:
             self._handle_imu(payload)
 

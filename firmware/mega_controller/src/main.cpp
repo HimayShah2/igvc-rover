@@ -66,7 +66,9 @@ struct __attribute__((packed)) ArmFeedbackPacket  { float joint_angles[4]; uint8
 struct __attribute__((packed)) ImuPacket          { float q_w, q_x, q_y, q_z, gx, gy, gz, ax, ay, az; };
 static_assert(sizeof(EncoderStatePacket) == 29, "0x01 payload must be 29 bytes");
 static_assert(sizeof(ArmFeedbackPacket) == 21, "0x02 payload must be 21 bytes");
+struct __attribute__((packed)) UltrasonicPacket   { uint16_t range_mm[5]; };
 static_assert(sizeof(ImuPacket) == 40, "0x20 payload must be 40 bytes");
+static_assert(sizeof(UltrasonicPacket) == 10, "0x05 payload must be 10 bytes");
 
 // ================= MOTORS (20 kHz hardware PWM, Timer3 + Timer4) =================
 static void motorsInit() {
@@ -187,6 +189,33 @@ static void parseSerial() {
     }
 }
 
+#if ULTRASONIC_ENABLE
+static const uint8_t US_TRIG_PINS[ULTRASONIC_COUNT] = {PIN_US_FL_TRIG, PIN_US_FR_TRIG, PIN_US_RL_TRIG, PIN_US_RR_TRIG, PIN_US_REAR_TRIG};
+static const uint8_t US_ECHO_PINS[ULTRASONIC_COUNT] = {PIN_US_FL_ECHO, PIN_US_FR_ECHO, PIN_US_RL_ECHO, PIN_US_RR_ECHO, PIN_US_REAR_ECHO};
+static uint16_t us_ranges_mm[ULTRASONIC_COUNT] = {0, 0, 0, 0, 0};
+
+static void ultrasonicInit() {
+    for (uint8_t i = 0; i < ULTRASONIC_COUNT; i++) {
+        pinMode(US_TRIG_PINS[i], OUTPUT);
+        digitalWrite(US_TRIG_PINS[i], LOW);
+        pinMode(US_ECHO_PINS[i], INPUT);
+    }
+}
+
+static uint16_t readUltrasonicMm(uint8_t idx) {
+    digitalWrite(US_TRIG_PINS[idx], LOW);
+    delayMicroseconds(2);
+    digitalWrite(US_TRIG_PINS[idx], HIGH);
+    delayMicroseconds(10);
+    digitalWrite(US_TRIG_PINS[idx], LOW);
+    unsigned long dur = pulseIn(US_ECHO_PINS[idx], HIGH, ULTRASONIC_ECHO_TIMEOUT_US);
+    if (dur == 0UL) return 0;
+    unsigned long mm = (dur * 343UL) / 2000UL;
+    if (mm < ULTRASONIC_MIN_MM || mm > ULTRASONIC_MAX_MM) return 0;
+    return (uint16_t)mm;
+}
+#endif
+
 // ================= SENSORS / TELEMETRY =================
 static float readBatteryVolts() {
     uint16_t sum = 0;
@@ -224,7 +253,10 @@ static bool imuStart() {
 }
 
 void setup() {
-    motorsInit();                                    // motors off before anything else
+    motorsInit();
+#if ULTRASONIC_ENABLE
+    ultrasonicInit();
+#endif                                    // motors off before anything else
     pinMode(PIN_ESTOP, INPUT_PULLUP);
     Serial.begin(115200);
 #if MICOLINK_ENABLE
@@ -375,4 +407,20 @@ void loop() {
         float volts = readBatteryVolts();
         if (sendFrame(MSG_BATTERY, &volts, sizeof(volts))) t_batt = now;
     }
+#if ULTRASONIC_ENABLE
+    // 8. Ultrasonic sensors: round-robin 1 sensor every ULTRASONIC_PERIOD_MS -> 10 Hz frame 0x05.
+    static uint32_t t_us = 0;
+    static uint8_t us_idx = 0;
+    if ((uint32_t)(now - t_us) >= ULTRASONIC_PERIOD_MS) {
+        t_us = now;
+        us_ranges_mm[us_idx] = readUltrasonicMm(us_idx);
+        us_idx++;
+        if (us_idx >= ULTRASONIC_COUNT) {
+            us_idx = 0;
+            UltrasonicPacket up;
+            for (uint8_t i = 0; i < ULTRASONIC_COUNT; i++) up.range_mm[i] = us_ranges_mm[i];
+            sendFrame(MSG_ULTRASONIC, &up, sizeof(up));
+        }
+    }
+#endif
 }

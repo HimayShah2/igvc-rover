@@ -68,6 +68,26 @@
 #define MICOLINK_FWD_MIN_MS 40   // forward at most one 0x04 frame per 40 ms (25 Hz, 16 B each = 400 B/s on the Pi link)
 #define MICOLINK_STALE_MS   500  // informational: the Pi sees the loss as missing 0x04 frames
 
+// --- 5x Ultrasonic sensors (4 top-plate corners + 1 rear center; Mega -> Pi frame 0x05) ---
+#ifndef ULTRASONIC_ENABLE
+#define ULTRASONIC_ENABLE 1
+#endif
+#define ULTRASONIC_COUNT           5
+#define PIN_US_FL_TRIG             32
+#define PIN_US_FL_ECHO             33
+#define PIN_US_FR_TRIG             34
+#define PIN_US_FR_ECHO             35
+#define PIN_US_RL_TRIG             36
+#define PIN_US_RL_ECHO             37
+#define PIN_US_RR_TRIG             38
+#define PIN_US_RR_ECHO             39
+#define PIN_US_REAR_TRIG           40
+#define PIN_US_REAR_ECHO           41
+#define ULTRASONIC_PERIOD_MS       20     // ping 1 sensor every 20 ms round-robin -> 10 Hz full 5-sensor sweep
+#define ULTRASONIC_ECHO_TIMEOUT_US 15000UL
+#define ULTRASONIC_MIN_MM          50
+#define ULTRASONIC_MAX_MM          2500
+
 // ============ KINEMATICS / MOTOR MODEL ============
 // TRACK_WIDTH and WHEEL_RADIUS come from src/igvc_description/config/robot_geometry.yaml (single geometry file):
 // edit the yaml, then run tools/geometry/gen_firmware_geometry.py to regenerate geometry_gen.h.
@@ -94,5 +114,6 @@ const float V_FULL_DUTY_M_S = (60.0f / 60.0f) * 2.0f * PI * WHEEL_RADIUS;  // 0.
 #define MSG_CMD_VEL         0x10
 #define MSG_ARM_CMD         0x11
 #define MSG_ESTOP_SW        0x12   // Pi -> Mega, LEN 1: 1 = latch software E-stop, 0 = clear (ignored while the pin is active)
+#define MSG_ULTRASONIC      0x05   // Mega -> Pi, LEN 10: uint16_t range_mm[5] (FL, FR, RL, RR, REAR)
 #define MSG_IMU_DATA        0x20
 #define IMU_STALE_MS        100    // no BNO085 report for this long: stop sending 0x20 so the Pi sees the loss
