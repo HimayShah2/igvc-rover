@@ -328,6 +328,62 @@ Smaller offsets are not published. Default `0.03` m. Restart needed.
 2. **How to find it.** No documented method. Keep 0.03 m.
 3. **How to set it.** Restart needed. checkpoint_correction_node reads this value once, at start. Set it, then restart checkpoint_correction_node (a live Set is stored but not used). Editor range 0 to 0.5 m (not a hard node limit). Change by steps of 0.005 m.
 
+#### `scan_match_max_jump_m`
+
+A fix that would move the estimate more than this is held back until scan_match_confirm_k fixes in a row agree. Lower = stricter. Set it above the largest drift you expect between two fixes. Default `0.35` m. Restart needed.
+
+1. **What it does.** A fix that would move the pose more than this is held back until scan_match_confirm_k fixes in a row agree. Stops one wrong match (an alias on an unmapped object or a repeated structure) from throwing the pose off by metres.
+2. **How to find it.** Set it above the largest drift you saw between two fixes in a still-good run (TG 7 gives under 0.4 m over the course). Default 0.35 m.
+3. **How to set it.** Restart needed. checkpoint_correction_node reads this value once, at start. Set it, then restart checkpoint_correction_node (a live Set is stored but not used). Editor range 0.05 to 3 m (not a hard node limit). Change by steps of 0.05 m. Order: With scan_match_confirm_k.
+
+#### `scan_match_confirm_k`
+
+How many consecutive big fixes must agree (scan_match_confirm_tol_m) before a big jump is accepted. 1 = no confirmation. An alias moves from scan to scan, a real re-localisation repeats. Default `3` fixes. Restart needed.
+
+1. **What it does.** Number of consecutive big fixes that must agree before a big jump is accepted. 1 turns the confirmation off.
+2. **How to find it.** No documented method. Keep 3 (about 1.5 s of agreement at the 0.5 s period).
+3. **How to set it.** Restart needed. checkpoint_correction_node reads this value once, at start. Set it, then restart checkpoint_correction_node (a live Set is stored but not used). Editor range 1 to 10 fixes (not a hard node limit). Change by steps of 1 fixes.
+
+#### `scan_match_confirm_tol_m`
+
+Two big fixes agree when their offsets differ by less than this. Default `0.25` m. Restart needed.
+
+1. **What it does.** Two big fixes agree when their offsets differ by less than this.
+2. **How to find it.** No documented method. Keep 0.25 m.
+3. **How to set it.** Restart needed. checkpoint_correction_node reads this value once, at start. Set it, then restart checkpoint_correction_node (a live Set is stored but not used). Editor range 0.02 to 1 m (not a hard node limit). Change by steps of 0.01 m.
+
+#### `scan_match_max_step_m`
+
+A confirmed big jump is applied in steps of at most this per fix, so the pose never snaps. Default `0.25` m. Restart needed.
+
+1. **What it does.** A confirmed big jump is applied in steps of at most this per fix, so the pose does not snap.
+2. **How to find it.** No documented method. Keep 0.25 m.
+3. **How to set it.** Restart needed. checkpoint_correction_node reads this value once, at start. Set it, then restart checkpoint_correction_node (a live Set is stored but not used). Editor range 0.02 to 1 m (not a hard node limit). Change by steps of 0.01 m.
+
+#### `scan_match_ambig_ratio`
+
+Reject the fix when another distant offset scores at least this fraction of the best one (aliasing). Lower = stricter. Default `0.8`. Restart needed.
+
+1. **What it does.** The fix is rejected when another distant offset scores at least this fraction of the best score (the scan fits two places).
+2. **How to find it.** Lower it to reject more; 0.8 rejected the aliases seen in the sim. Check the log lines "LiDAR fix skipped: ambiguous".
+3. **How to set it.** Restart needed. checkpoint_correction_node reads this value once, at start. Set it, then restart checkpoint_correction_node (a live Set is stored but not used). Editor range 0.5 to 0.99 (not a hard node limit). Change by steps of 0.01.
+
+#### `scan_match_one_axis_max_m`
+
+A match that constrains only one direction (one wall, one row of posts) may correct at most this far unless scan_match_one_axis_min_eig is met. Larger offsets are rejected as degenerate. Default `0.6` m. Restart needed.
+
+1. **What it does.** A match that fixes only one direction (a single wall or a row of posts) can slide along the structure. Above this offset it needs scan_match_one_axis_min_eig.
+2. **How to find it.** No documented method. Keep 0.6 m.
+3. **How to set it.** Restart needed. checkpoint_correction_node reads this value once, at start. Set it, then restart checkpoint_correction_node (a live Set is stored but not used). Editor range 0.05 to 3 m (not a hard node limit). Change by steps of 0.05 m.
+
+#### `scan_match_one_axis_min_eig`
+
+A one-direction match may exceed scan_match_one_axis_max_m only with at least this much information (about the number of well-spread wall points). Raise it to distrust long single-wall jumps more. Default `40`. Restart needed.
+
+1. **What it does.** Information a one-direction match needs to correct more than scan_match_one_axis_max_m (about the number of well-spread wall points).
+2. **How to find it.** Keep 40: a long wall gives more than 100, a few unmapped objects give under 20 (map 3 alias: 17).
+3. **How to set it.** Restart needed. checkpoint_correction_node reads this value once, at start. Set it, then restart checkpoint_correction_node (a live Set is stored but not used). Editor range 1 to 500 (not a hard node limit). Change by steps of 1.
+
 #### `scan_match_max_tilt_deg`
 
 No fix when the scan plane tilts more than this (ramps). Default `2.5` deg. Restart needed.

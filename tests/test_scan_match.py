@@ -98,3 +98,43 @@ def test_few_wall_points_get_the_strict_limits_too():
     assert loose['ok'], 'the case must be a fix the loose limits accept'
     r = sm.match(pts, SEGS, CIRC, sensor=sensor + np.array([-1.0, 0.0]))
     assert not r['ok'] and 'few-point' in r['reason'], r
+
+
+# ---- fix gate and degeneracy (2026-12-07, PoC maps 3 and 6) ----
+from igvc_localization.fix_gate import FixGate  # noqa: E402
+
+
+def test_gate_small_fix_accepted():
+    g = FixGate()
+    ok, a, _ = g.evaluate(0.0, (0.1, -0.05), 0.5)
+    assert ok and abs(a[0] - 0.05) < 1e-9
+
+
+def test_gate_jump_rejected_and_alias_sequence_rejected():
+    g = FixGate()
+    # the map 3 sequence: offsets shrink each scan (-2.21, -1.31, -0.77), no two agree
+    for t, d in enumerate([(-2.21, -0.08), (-1.31, -0.03), (-0.77, -0.11)]):
+        ok, a, why = g.evaluate(t * 0.5, d, 0.5)
+        assert not ok and a == (0.0, 0.0), why
+
+
+def test_gate_consistent_sequence_accepted_gradually():
+    g = FixGate()
+    res = [g.evaluate(t * 0.5, (-1.2 + 0.02 * t, 0.0), 0.5) for t in range(3)]
+    assert [r[0] for r in res] == [False, False, True]
+    assert abs(res[2][1][0]) <= 0.25 + 1e-9 and res[2][1][0] < 0          # stepped, not snapped
+    ok, a, _ = g.evaluate(1.6, (-1.2 + 0.25, 0.0), 0.5)                  # the remaining offset after one step
+    assert ok and a[0] < 0
+
+
+def test_degenerate_weak_one_wall_big_offset_rejected_strong_accepted():
+    sensor = np.array([24.5, -2.6])
+    big = np.array([0.0, 0.9])
+    strong = tunnel_points()                                 # 120 wall points: eig well above 40
+    weak = tunnel_points(n=6)[::2]                           # a few points on the walls only
+    r = sm.match(strong + big, SEGS, CIRC, sensor=sensor + big)
+    assert r['ok'], r['reason']                              # a long wall may correct big
+    r = sm.match(strong + 0.3, SEGS, CIRC, sensor=sensor + 0.3)
+    assert r['ok'], r['reason']                              # small: always
+    r = sm.match(weak + big, SEGS, CIRC, sensor=sensor + big, min_inliers=3, min_eig=1.0, one_axis_min_eig=40.0)
+    assert not r['ok'] and ('degenerate' in r['reason'] or 'ambiguous' in r['reason']), r

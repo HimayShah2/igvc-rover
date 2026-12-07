@@ -139,6 +139,13 @@ _i(T, N, 'scan_match_pole_min_features', 3, 1, 20, 'posts', 'POLE mode: fewest s
 _i(T, N, 'scan_match_pole_min_inliers', 6, 1, 100, 'points', 'POLE mode: fewest matched points.')
 _f(T, N, 'scan_match_pole_min_eig', 1.5, 0.0, 50.0, 0.1, '', 'POLE mode: information needed per direction.')
 _f(T, N, 'scan_match_min_step_m', 0.03, 0.0, 0.5, 0.005, 'm', 'Smaller offsets are not published.')
+_f(T, N, 'scan_match_max_jump_m', 0.35, 0.05, 3.0, 0.05, 'm', 'A fix that would move the estimate more than this is held back until scan_match_confirm_k fixes in a row agree. Lower = stricter. Set it above the largest drift you expect between two fixes.')
+_i(T, N, 'scan_match_confirm_k', 3, 1, 10, 'fixes', 'How many consecutive big fixes must agree (scan_match_confirm_tol_m) before a big jump is accepted. 1 = no confirmation. An alias moves from scan to scan, a real re-localisation repeats.')
+_f(T, N, 'scan_match_confirm_tol_m', 0.25, 0.02, 1.0, 0.01, 'm', 'Two big fixes agree when their offsets differ by less than this.')
+_f(T, N, 'scan_match_max_step_m', 0.25, 0.02, 1.0, 0.01, 'm', 'A confirmed big jump is applied in steps of at most this per fix, so the pose never snaps.')
+_f(T, N, 'scan_match_ambig_ratio', 0.8, 0.5, 0.99, 0.01, '', 'Reject the fix when another distant offset scores at least this fraction of the best one (aliasing). Lower = stricter.')
+_f(T, N, 'scan_match_one_axis_max_m', 0.6, 0.05, 3.0, 0.05, 'm', 'A match that constrains only one direction (one wall, one row of posts) may correct at most this far unless scan_match_one_axis_min_eig is met. Larger offsets are rejected as degenerate.')
+_f(T, N, 'scan_match_one_axis_min_eig', 40.0, 1.0, 500.0, 1.0, '', 'A one-direction match may exceed scan_match_one_axis_max_m only with at least this much information (about the number of well-spread wall points). Raise it to distrust long single-wall jumps more.')
 _f(T, N, 'scan_match_max_tilt_deg', 2.5, 0.0, 15.0, 0.1, 'deg', 'No fix when the scan plane tilts more than this (ramps).')
 _f(T, N, 'scan_match_max_gyro', 0.3, 0.0, 3.0, 0.05, 'rad/s', 'No fix while turning faster than this.', False)
 _f(T, N, 'slip_block_ratio', 0.25, 0.0, 1.0, 0.01, '', 'No fix while /slip_ratio is at or above this.')
@@ -441,6 +448,18 @@ _h(CC, 'scan_match_pole_min_features', 'POLE mode: fewest separate posts for a f
 _h(CC, 'scan_match_pole_min_inliers', 'POLE mode: fewest matched points.', NODOC + 'Keep 6.', '')
 _h(CC, 'scan_match_pole_min_eig', 'POLE mode: information needed per direction.', NODOC + 'Keep 1.5.', '')
 _h(CC, 'scan_match_min_step_m', 'Offsets smaller than this are not published.', NODOC + 'Keep 0.03 m.', '')
+_h(CC, 'scan_match_max_jump_m', 'A fix that would move the pose more than this is held back until scan_match_confirm_k fixes in a row agree. Stops one wrong match (an alias on an unmapped object or a repeated structure) from throwing the pose off by metres.',
+   'Set it above the largest drift you saw between two fixes in a still-good run (TG 7 gives under 0.4 m over the course). Default 0.35 m.', 'With scan_match_confirm_k.')
+_h(CC, 'scan_match_confirm_k', 'Number of consecutive big fixes that must agree before a big jump is accepted. 1 turns the confirmation off.',
+   NODOC + 'Keep 3 (about 1.5 s of agreement at the 0.5 s period).', '')
+_h(CC, 'scan_match_confirm_tol_m', 'Two big fixes agree when their offsets differ by less than this.', NODOC + 'Keep 0.25 m.', '')
+_h(CC, 'scan_match_max_step_m', 'A confirmed big jump is applied in steps of at most this per fix, so the pose does not snap.', NODOC + 'Keep 0.25 m.', '')
+_h(CC, 'scan_match_ambig_ratio', 'The fix is rejected when another distant offset scores at least this fraction of the best score (the scan fits two places).',
+   'Lower it to reject more; 0.8 rejected the aliases seen in the sim. Check the log lines "LiDAR fix skipped: ambiguous".', '')
+_h(CC, 'scan_match_one_axis_max_m', 'A match that fixes only one direction (a single wall or a row of posts) can slide along the structure. Above this offset it needs scan_match_one_axis_min_eig.',
+   NODOC + 'Keep 0.6 m.', '')
+_h(CC, 'scan_match_one_axis_min_eig', 'Information a one-direction match needs to correct more than scan_match_one_axis_max_m (about the number of well-spread wall points).',
+   'Keep 40: a long wall gives more than 100, a few unmapped objects give under 20 (map 3 alias: 17).', '')
 _h(CC, 'scan_match_max_tilt_deg', 'No fix when the scan plane tilts more than this (ramps and bridge ends).', NODOC + 'Keep 2.5 deg.', '')
 _h(CC, 'scan_match_max_gyro', 'No fix while the rover turns faster than this (the scan sweep is skewed).', NODOC + 'Keep 0.3 rad/s.', '')
 _h(CC, 'slip_block_ratio', 'No fix while /slip_ratio is at or above this.', 'Use the same level as slip_threshold of slip_detector_node.', '')

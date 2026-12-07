@@ -11,6 +11,7 @@ import os
 from ament_index_python.packages import get_package_share_directory
 from igvc_msgs.msg import CheckpointCorrection, SlipRatio
 from igvc_localization import scan_match
+from igvc_localization.fix_gate import FixGate
 
 try:
     from igvc_description.geometry import geo
@@ -69,6 +70,13 @@ class CheckpointCorrectionNode(Node):
         self.declare_parameter('scan_match_min_step_m', 0.03)     # smaller offsets are not published
         self.declare_parameter('scan_match_max_tilt_deg', 2.5)    # scan plane not level (ramp, bridge ends): no fix (was 4: the plane meets the floor at ~2 m)
         self.declare_parameter('scan_match_max_gyro', 0.3)        # rad/s: turning faster skews the ~0.1 s scan sweep: no fix (audit L2)
+        self.declare_parameter('scan_match_max_jump_m', 0.35)     # a fix moving the estimate more than this needs confirmation
+        self.declare_parameter('scan_match_confirm_k', 3)         # this many consecutive fixes must agree for a big jump
+        self.declare_parameter('scan_match_confirm_tol_m', 0.25)  # ... within this distance of each other
+        self.declare_parameter('scan_match_max_step_m', 0.25)     # a confirmed big jump is applied in steps of at most this
+        self.declare_parameter('scan_match_ambig_ratio', 0.8)     # another offset with this fraction of the best score = ambiguous
+        self.declare_parameter('scan_match_one_axis_max_m', 0.6)  # one constrained direction only: offsets above this need strong evidence
+        self.declare_parameter('scan_match_one_axis_min_eig', 40.0)  # ... an eigenvalue of at least this (a long wall)
         gp = lambda n: self.get_parameter(n).value  # noqa: E731
         self.sm_on = bool(gp('scan_match_enabled'))
         self.sm_period, self.sm_gain = float(gp('scan_match_period_s')), float(gp('scan_match_gain'))
@@ -77,7 +85,13 @@ class CheckpointCorrectionNode(Node):
                           min_eig=float(gp('scan_match_min_eig')),
                           pole_min_features=int(gp('scan_match_pole_min_features')),
                           pole_min_inliers=int(gp('scan_match_pole_min_inliers')),
-                          pole_min_eig=float(gp('scan_match_pole_min_eig')))
+                          pole_min_eig=float(gp('scan_match_pole_min_eig')),
+                          ambig_ratio=float(gp('scan_match_ambig_ratio')),
+                          one_axis_max_offset_m=float(gp('scan_match_one_axis_max_m')),
+                          one_axis_min_eig=float(gp('scan_match_one_axis_min_eig')))
+        self.gate = FixGate(max_jump_m=float(gp('scan_match_max_jump_m')), confirm_k=int(gp('scan_match_confirm_k')),
+                            confirm_tol_m=float(gp('scan_match_confirm_tol_m')), max_step_m=float(gp('scan_match_max_step_m')))
+        self.n_rejected = 0
         self.sm_min_step, self.sm_max_tilt = float(gp('scan_match_min_step_m')), math.radians(float(gp('scan_match_max_tilt_deg')))
         # Geometry as parameters (default = robot_geometry.yaml, same numbers as before); read once at start
         self.declare_parameter('lidar_x', geo('lidar_x', 0.425))
@@ -145,10 +159,16 @@ class CheckpointCorrectionNode(Node):
         sensor = np.array([x + self.lidar_x * math.cos(yaw), y + self.lidar_x * math.sin(yaw)])
         r = scan_match.match(pts, self.segs, self.circ, sensor=sensor, **self.sm_kw)
         if not r['ok']:
+            self.n_rejected += 1 if r['n_in'] > 0 else 0
             if r['n_in'] > 0:          # landmarks in view but no fix: say why (no landmark in view stays quiet)
                 self.get_logger().info(f'LiDAR fix skipped: {r["reason"]}', throttle_duration_sec=5.0)
             return
-        dx, dy = (float(v) * self.sm_gain for v in r['delta'])
+        acc, (dx, dy), why = self.gate.evaluate(now, r['delta'], self.sm_gain)
+        if not acc:
+            self.n_rejected += 1
+            self.get_logger().info(f'LiDAR fix REJECTED ({self.n_rejected} so far): {why}; offset ({r["delta"][0]:+.2f}, '
+                                   f'{r["delta"][1]:+.2f}) m, {r["n_in"]} pts', throttle_duration_sec=1.0)
+            return
         if math.hypot(dx, dy) < self.sm_min_step:
             return
         # The estimate moved on while match() ran (the single-threaded executor could not take /pose meanwhile): the absolute x, y is
@@ -165,7 +185,7 @@ class CheckpointCorrectionNode(Node):
         self.corr_pub.publish(corr)
         self.pose_hist.clear()                   # the estimate jumps: older poses no longer match
         self.get_logger().info(f'LiDAR landmark fix: offset ({r["delta"][0]:+.2f}, {r["delta"][1]:+.2f}) m, applied ({dx:+.2f}, {dy:+.2f}); '
-                               f'{r["n_in"]} pts rms {r["rms"]:.3f} eig ({r["eig"][0]:.0f}, {r["eig"][1]:.0f}) at ({xn:.2f}, {yn:.2f})')
+                               f'[{why}] {r["n_in"]} pts rms {r["rms"]:.3f} eig ({r["eig"][0]:.0f}, {r["eig"][1]:.0f}) at ({xn:.2f}, {yn:.2f})')
 
     def slip_cb(self, msg: SlipRatio):
         if slip_is_bad(msg.ratio, msg.traction_loss, self.slip_limit):
