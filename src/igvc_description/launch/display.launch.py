@@ -1,18 +1,21 @@
 import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument
+from launch.substitutions import Command, FindExecutable, LaunchConfiguration
+from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.actions import Node
-import xacro
 
 def generate_launch_description():
     pkg_share = get_package_share_directory('igvc_description')
     xacro_file = os.path.join(pkg_share, 'urdf', 'rover.urdf.xacro')
     rviz_config = os.path.join(pkg_share, 'rviz', 'rover.rviz')
 
-    doc = xacro.process_file(xacro_file)
-    robot_description = {'robot_description': doc.toxml()}
+    robot_description = {'robot_description': ParameterValue(
+        Command([FindExecutable(name='xacro'), ' ', xacro_file, ' with_arm:=', LaunchConfiguration('with_arm')]), **{'value_type': str})}
 
     return LaunchDescription([
+        DeclareLaunchArgument('with_arm', default_value='true', description='false = the model has no manipulator (PoC rover)'),
         Node(
             package='robot_state_publisher',
             executable='robot_state_publisher',

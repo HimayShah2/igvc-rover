@@ -333,7 +333,7 @@ def run_mission():
             p = n.rover()
             if p is None: continue
             cl, who = clearance((p[0], p[1], p[3]), n.obstacles, n.dyn_circle())
-            acl, awho = arm_clearance((p[0], p[1], p[3]), n.obstacles, n.joints)   # arm links (the footprint covers wheels, chassis, mounts)
+            acl, awho = (1e9, None) if os.environ.get('IGVC_ARM', '0') != '1' else arm_clearance((p[0], p[1], p[3]), n.obstacles, n.joints)   # arm links (the footprint covers wheels, chassis, mounts); arm off = no arm in the model
             if acl < cl: cl, who = acl, 'arm:' + str(awho)
             roll, pitch = rpy_of(p[4])
             e = n.est
