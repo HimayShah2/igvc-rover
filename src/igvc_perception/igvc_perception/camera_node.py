@@ -260,6 +260,9 @@ class CameraPerceptionNode(Node):
         self.declare_parameter('payload_lock_hold_s', 2.5)     # a lock survives this long without a detection (a slow camera pipeline delivers 1-2 frames/s with several objects in view)
         self.declare_parameter('skip_qr_while_paused', False)   # experiment: no QR decoding while the vision grasp drives
         self.skip_qr_while_paused = bool(self.get_parameter('skip_qr_while_paused').value)
+        # lane_enabled false (launch argument down_camera true): this camera does signs, traffic light and QR only; the lane / tape comes from the
+        # downward camera (lane_estimator_node). No /lane_offset is computed or published and no lane is drawn.
+        self.lane_enabled = bool(self.declare_parameter('lane_enabled', True).value)
         self.arm_enabled = bool(self.declare_parameter('arm_enabled', False).value)   # False (PoC round): no arm in view, no arm mask, no payload check
         self.arm_joints = None                                  # last /arm_feedback joint_positions
         self._arm_hist = collections.deque(maxlen=40)          # (monotonic t, rounded joints) of recent /arm_feedback, for the sign arm mask
@@ -287,7 +290,7 @@ class CameraPerceptionNode(Node):
         self.qr_pub = self.create_publisher(
             QRDetection, '/qr_detection', 10)
         self.lane_pub = self.create_publisher(
-            Vector3, '/lane_offset', 10)
+            Vector3, '/lane_offset', 10) if self.lane_enabled else None
         # grasp target in the arm_base_link frame (x forward, y left, z up): input of /arm/target_pose
         self.payload_pub = self.create_publisher(PointStamped, '/payload_target', 10)
         # ARMED while the state machine owns the grasp (latched, same QoS as the publisher); arm pose for the arm mask
@@ -439,12 +442,13 @@ class CameraPerceptionNode(Node):
             self.sign_tracker.update([])
 
         # 3.5 Robust Ground Plane Lane & Line Following Detection
-        lane_res = self.detect_lane_and_path(proc_bgr, proc_gray, annotated)
-        lane_msg = Vector3()
-        lane_msg.x = float(lane_res['lateral_error'])
-        lane_msg.y = float(math.radians(lane_res['heading_error_deg']))
-        lane_msg.z = 1.0 if (lane_res['left_found'] and lane_res['right_found']) else (0.5 if lane_res['detected'] else 0.0)
-        self.lane_pub.publish(lane_msg)
+        if self.lane_enabled:
+            lane_res = self.detect_lane_and_path(proc_bgr, proc_gray, annotated)
+            lane_msg = Vector3()
+            lane_msg.x = float(lane_res['lateral_error'])
+            lane_msg.y = float(math.radians(lane_res['heading_error_deg']))
+            lane_msg.z = 1.0 if (lane_res['left_found'] and lane_res['right_found']) else (0.5 if lane_res['detected'] else 0.0)
+            self.lane_pub.publish(lane_msg)
 
         # 4. Telemetry Overlay & Debug Annotation Stream
         if self.publish_debug_image and annotated is not None:

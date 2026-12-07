@@ -623,6 +623,9 @@ class Hub:
     CAMERA = [('/camera/image_annotated/compressed', 'sensor_msgs/msg/CompressedImage'), ('/camera/image_annotated', 'sensor_msgs/msg/Image'),
               ('/camera/image_raw', 'sensor_msgs/msg/Image')]
 
+    # the downward front camera (second webcam): the JPEG copy first, then the raw image (no annotated image exists for it)
+    CAMERA_DOWN = [('/camera_down/image_raw/compressed', 'sensor_msgs/msg/CompressedImage'), ('/camera_down/image_raw', 'sensor_msgs/msg/Image')]
+
     def __init__(self, backend):
         import importlib
         self.b = backend
@@ -631,7 +634,8 @@ class Hub:
         except Exception:      # noqa: BLE001
             g = {}
         d = {'footprint_length': 0.954, 'footprint_width': 0.733, 'lidar_x': 0.425, 'camera_x': 0.325, 'camera_z': 0.4, 'camera_pitch': 0.08,
-             'camera_focal_px': 453.4, 'camera_width_px': 640}
+             'camera_focal_px': 453.4, 'camera_width_px': 640, 'camera_down_x': 0.40, 'camera_down_z': 0.30, 'camera_down_pitch': 0.611,
+             'camera_down_hfov': 1.4, 'camera_down_width_px': 640}
         self.geo = {k: float(g.get(k, v)) for k, v in d.items()}
         self.lidar_x = self.geo['lidar_x']
         self.footprint = (self.geo['footprint_length'], self.geo['footprint_width'])
@@ -649,7 +653,7 @@ class Hub:
                     '/battery_voltage': lambda m: self.series['batt'].add(time.time(), m.data), '/dynamic_obstacles': self._dyn_cb,
                     '/lane_tape_points': self._tape_cb, '/homing_path': self._homing_cb, '/target_waypoint': self._wp_cb,
                     '/checkpoint_correction': lambda m: self.checkpoints.append((float(m.x), float(m.y), int(m.checkpoint_id)))}
-        for topic, typ in self.SUBS + self.CAMERA:
+        for topic, typ in self.SUBS + self.CAMERA + self.CAMERA_DOWN:
             pkg, _, name = typ.split('/')
             try:
                 cls = getattr(importlib.import_module(pkg + '.msg'), name)
@@ -662,7 +666,8 @@ class Hub:
             self.mons[topic] = mon
         self.camera_on = True
         self.cam_topic = self.CAMERA[1][0]
-        for t, _ in self.CAMERA:                 # images are subscribed only when chosen (pick_camera): a raw image is heavy
+        self.cam_down_topic = self.CAMERA_DOWN[1][0]
+        for t, _ in self.CAMERA + self.CAMERA_DOWN:     # images are subscribed only when chosen (pick_camera): a raw image is heavy
             if t in self.mons:
                 self.mons[t].active = False
 
@@ -686,11 +691,12 @@ class Hub:
     def set_camera(self, on):
         self.camera_on = on
         if not on:
-            for t, _ in self.CAMERA:
+            for t, _ in self.CAMERA + self.CAMERA_DOWN:
                 if t in self.mons:
                     self.mons[t].close()
         else:
             self.cam_topic = None
+            self.cam_down_topic = None
             self.pick_camera()
 
     def pick_camera(self):
@@ -714,6 +720,28 @@ class Hub:
 
     def camera_topic(self):
         return self.cam_topic
+
+    def pick_camera_down(self):
+        """Same for the down camera, but only while its tab is shown (the caller): the JPEG copy if it has a publisher, else the raw image."""
+        if not self.camera_on:
+            return
+        chosen = None
+        for t, _ in self.CAMERA_DOWN:
+            if t in self.mons and self.b.node.count_publishers(t) > 0:
+                chosen = t
+                break
+        chosen = chosen or self.CAMERA_DOWN[1][0]
+        if chosen == self.cam_down_topic:
+            return
+        self.cam_down_topic = chosen
+        for t, _ in self.CAMERA_DOWN:
+            if t in self.mons and t != chosen:
+                self.mons[t].close()
+        if chosen in self.mons:
+            self.mons[chosen].active = True
+
+    def camera_down_topic(self):
+        return self.cam_down_topic
 
     # ---- handlers
     def _pose_cb(self, m):
@@ -868,6 +896,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tabs.addTab(self._build_plots(), 'Velocity && localization')
         self.tabs.addTab(self._build_topics(), 'Topics')
         self.tabs.addTab(self._build_camera(), 'Camera')
+        self.tabs.addTab(self._build_camera_down(), 'Down camera')
         self.calib = RQ.CalibTab(self)
         self.start_tab = RQ.StartTab(self)
         self.tabs.addTab(self.calib, 'Calibration')
@@ -1756,40 +1785,58 @@ class MainWindow(QtWidgets.QMainWindow):
         h.addWidget(self.cam_info, 1)
         return self._view_page(self.cam_view, h)
 
+    def _build_camera_down(self):
+        self.cam_down_view = W.CameraView(self.hub, down=True)
+        h = QtWidgets.QHBoxLayout()
+        h.addWidget(QtWidgets.QLabel('Downward front camera (tape / lane). Magenta line: lane centre from /lane_offset_v2, drawn with the down camera geometry.'))
+        self.cam_down_info = QtWidgets.QLabel('')
+        h.addWidget(self.cam_down_info, 1)
+        return self._view_page(self.cam_down_view, h)
+
     def update_camera(self):
-        if self.light or self.tabs.currentWidget() is not self.cam_view.parentWidget():
+        if self.light:
             return
-        self._cam_tick = getattr(self, '_cam_tick', 0) + 1
-        if self._cam_tick % 10 == 1:
-            self.hub.pick_camera()
-        topic = self.hub.camera_topic()
+        if self.tabs.currentWidget() is self.cam_view.parentWidget():
+            self._cam_tick = getattr(self, '_cam_tick', 0) + 1
+            if self._cam_tick % 10 == 1:
+                self.hub.pick_camera()
+            self._show_camera(self.cam_view, self.cam_info, self.hub.camera_topic(), '/camera/image_annotated/compressed, /camera/image_annotated, /camera/image_raw', False)
+        elif self.tabs.currentWidget() is self.cam_down_view.parentWidget():
+            self._cam_down_tick = getattr(self, '_cam_down_tick', 0) + 1
+            if self._cam_down_tick % 10 == 1:
+                self.hub.pick_camera_down()
+            self._show_camera(self.cam_down_view, self.cam_down_info, self.hub.camera_down_topic(), '/camera_down/image_raw/compressed, /camera_down/image_raw', True)
+
+    def _show_camera(self, view, info, topic, looking_for, down):
         msg = self.hub.last(topic)
         if msg is None:
-            self.cam_view.note = 'no frame on %s yet (looking for /camera/image_annotated/compressed, /camera/image_annotated, /camera/image_raw)' % topic
-            self.cam_view.update()
+            view.note = 'no frame on %s yet (looking for %s)' % (topic, looking_for)
+            view.update()
             return
         hz = self.hub.rate(topic)
         bps = hz * len(msg.data)
         if topic.endswith('/compressed'):
             qi = QtGui.QImage()
             if not qi.loadFromData(bytes(msg.data)):
-                self.cam_view.note = 'cannot decode the %s image (format %s)' % (topic, msg.format)
-                self.cam_view.update()
+                view.note = 'cannot decode the %s image (format %s)' % (topic, msg.format)
+                view.update()
                 return
             note = '%s: %d x %d JPEG, %.1f Hz in, shown at most 5 Hz, about %s on the wire' % (topic, qi.width(), qi.height(), hz, V.fmt_bw(bps))
-            self.cam_view.set_qimage(qi.convertToFormat(QtGui.QImage.Format_RGB888), note)
+            view.set_qimage(qi.convertToFormat(QtGui.QImage.Format_RGB888), note)
         else:
             try:
                 rgb = V.image_to_rgb(msg.encoding, msg.width, msg.height, msg.step, msg.data)
             except ValueError as e:
-                self.cam_view.note = str(e)
-                self.cam_view.update()
+                view.note = str(e)
+                view.update()
                 return
             note = '%s: %d x %d %s, %.1f Hz in, shown at most 5 Hz, about %s on the wire (raw, uncompressed)' % (topic, msg.width, msg.height, msg.encoding, hz, V.fmt_bw(bps))
             if topic == '/camera/image_raw':
                 note += '. /camera/image_annotated has no publisher (camera_node publish_debug_image off or node not running): no sign / QR / lane drawing.'
-            self.cam_view.set_frame(rgb, note)
-        self.cam_info.setText(note)
+            if topic == '/camera_down/image_raw':
+                note += '. Start the launch with compress_camera:=true for the JPEG copy (much less Wi-Fi traffic).'
+            view.set_frame(rgb, note)
+        info.setText(note)
 
     # ---- connection check
     def check_connection(self):

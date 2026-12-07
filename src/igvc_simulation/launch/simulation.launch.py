@@ -25,7 +25,7 @@ def generate_launch_description():
     # joints, gripper or Gazebo arm controllers in the simulated model.
     robot_description = {
         'robot_description': ParameterValue(
-            Command([FindExecutable(name='xacro'), ' ', xacro_file, ' with_arm:=', LaunchConfiguration('arm_enabled')]), **{'value_type': str}),
+            Command([FindExecutable(name='xacro'), ' ', xacro_file, ' with_arm:=', LaunchConfiguration('arm_enabled'), ' with_down_camera:=', LaunchConfiguration('down_camera')]), **{'value_type': str}),
         'use_sim_time': True}
 
     # Launch Arguments
@@ -38,6 +38,12 @@ def generate_launch_description():
     arm_enabled_arg = DeclareLaunchArgument(
         'arm_enabled', default_value='false',
         description='true = the manipulator is fitted: start the arm nodes and use the payload stage. Default false (PoC round, no arm)'
+    )
+
+    down_camera_arg = DeclareLaunchArgument(
+        'down_camera', default_value='true',
+        description='true = the model has the downward-looking front camera (/camera_down/image_raw, tape / lane only; added 2026-12-07, user OK) and '
+                    'lane_estimator_node + local_planner_node use it. false = no such camera, the lane cue reads the main camera (the earlier setup)'
     )
 
     compress_camera_arg = DeclareLaunchArgument(
@@ -171,12 +177,14 @@ def generate_launch_description():
         condition=IfCondition(start_stack),
     )
 
+    down_on = ParameterValue(LaunchConfiguration('down_camera'), **{'value_type': bool})
+
     local_planner = Node(
         package='igvc_planning',
         executable='local_planner_node',
         name='local_planner_node',
         output='screen',
-        parameters=[{'use_sim_time': True}],
+        parameters=[{'use_sim_time': True, 'tape_view_down': down_on}],
         condition=IfCondition(start_stack),
     )
 
@@ -212,7 +220,7 @@ def generate_launch_description():
         executable='camera_node',
         name='camera_node',
         output='screen',
-        parameters=[{'use_sim_time': True, 'arm_enabled': arm_on}],
+        parameters=[{'use_sim_time': True, 'arm_enabled': arm_on, 'lane_enabled': PythonExpression(["'", LaunchConfiguration('down_camera'), "' != 'true'"])}],
         condition=IfCondition(start_stack),
     )
 
@@ -228,12 +236,24 @@ def generate_launch_description():
         condition=IfCondition(LaunchConfiguration('compress_camera')),
     )
 
+    # JPEG copy of the raw down-camera image for the tuning GUI (same pattern as camera_compress)
+    camera_down_compress = Node(
+        package='image_transport',
+        executable='republish',
+        name='camera_down_compress',
+        output='screen',
+        parameters=[{'in_transport': 'raw', 'out_transport': 'compressed', 'use_sim_time': True,
+                     'out.compressed.jpeg_quality': ParameterValue(LaunchConfiguration('camera_jpeg_quality'), **{'value_type': int})}],
+        remappings=[('in', '/camera_down/image_raw'), ('out/compressed', '/camera_down/image_raw/compressed')],
+        condition=IfCondition(PythonExpression(["'", LaunchConfiguration('compress_camera'), "' == 'true' and '", LaunchConfiguration('down_camera'), "' == 'true'"])),
+    )
+
     lane_estimator = Node(
         package='igvc_perception',
         executable='lane_estimator_node',
         name='lane_estimator_node',
         output='screen',
-        parameters=[{'use_sim_time': True}],
+        parameters=[{'use_sim_time': True, 'down_camera': down_on}],
         condition=IfCondition(start_stack),
     )
 
@@ -294,6 +314,7 @@ def generate_launch_description():
 
     return LaunchDescription([
         arm_enabled_arg,
+        down_camera_arg,
         compress_camera_arg,
         jpeg_quality_arg,
         declare_camera_speed,
@@ -312,6 +333,7 @@ def generate_launch_description():
         slip_detector,
         camera_node,
         camera_compress,
+        camera_down_compress,
         lane_estimator,
         visual_odometry,
         sim_flow,

@@ -888,6 +888,110 @@ Real lane width. 0 = learn it (guide 9.5). Default `0` m. Restart needed.
 2. **How to find it.** Measure the tape-to-tape distance of the real course (TG 9.5). Its test lane is 1.76 m.
 3. **How to set it.** Restart needed. lane_estimator_node reads this value once, at start. Set it, then restart lane_estimator_node (a live Set is stored but not used). Editor range 0 to 4 m (not a hard node limit). Change by steps of 0.01 m. Order: After the camera pose is checked (TG 9.2).
 
+#### `down_camera`
+
+Read the downward front camera (/camera_down/image_raw) instead of the main camera. Set by the launch argument down_camera. Default `False`. Restart needed.
+
+1. **What it does.** true = this node reads the downward front camera (/camera_down/image_raw) with the down_* values below. false = the main camera.
+2. **How to find it.** Set by the launch argument down_camera (simulation.launch.py default true, rover_bringup.launch.py default false until the second webcam is fitted).
+3. **How to set it.** Restart needed. lane_estimator_node reads this value once, at start. Set it, then restart lane_estimator_node (a live Set is stored but not used). True or False. Order: Keep it equal to tape_view_down of local_planner_node.
+
+#### `down_cam_x`
+
+Down camera lens position ahead of base_link. Default `0.4` m. Restart needed.
+
+1. **What it does.** Down camera lens ahead of base_link, for the ground projection.
+2. **How to find it.** Tape-measure from the middle of the wheel axles (on the ground) to the lens, along x forward (TG 1; frames.md).
+3. **How to set it.** Restart needed. lane_estimator_node reads this value once, at start. Set it, then restart lane_estimator_node (a live Set is stored but not used). Editor range 0 to 1 m (not a hard node limit). Change by steps of 0.005 m. Order: Edit in the Geometry tab (camera_down_x).
+
+#### `down_cam_y`
+
+Down camera lens position left of base_link. Default `0` m. Restart needed.
+
+1. **What it does.** Down camera lens left of base_link (+ = left).
+2. **How to find it.** Tape-measure from the rover centre line to the lens (0 when it is on the centre line).
+3. **How to set it.** Restart needed. lane_estimator_node reads this value once, at start. Set it, then restart lane_estimator_node (a live Set is stored but not used). Editor range -0.5 to 0.5 m (not a hard node limit). Change by steps of 0.005 m. Order: Edit in the Geometry tab (camera_down_y).
+
+#### `down_cam_z`
+
+Down camera lens height above the ground. Default `0.3` m. Restart needed.
+
+1. **What it does.** Down camera lens height above the ground.
+2. **How to find it.** Tape-measure the lens height above the floor (TG 1).
+3. **How to set it.** Restart needed. lane_estimator_node reads this value once, at start. Set it, then restart lane_estimator_node (a live Set is stored but not used). Editor range 0.05 to 1 m (not a hard node limit). Change by steps of 0.005 m. Order: Edit in the Geometry tab (camera_down_z).
+
+#### `down_cam_pitch`
+
+Down camera nose-down angle. Critical: 0.02 rad moves the tape about 0.05 m. Default `0.611` rad. Restart needed.
+
+1. **What it does.** Down camera nose-down angle used to project the image onto the ground. 0.02 rad moves the tape about 0.05 m.
+2. **How to find it.** Put a phone level on the camera body and read the angle below the horizontal. Check: lay two tape strips 1.76 m apart, rover centred, /lane_offset_v2 x about 0; move the rover 0.3 m left, x about +0.3.
+3. **How to set it.** Restart needed. lane_estimator_node reads this value once, at start. Set it, then restart lane_estimator_node (a live Set is stored but not used). Editor range 0.1 to 1.4 rad (not a hard node limit). Change by steps of 0.005 rad. Order: Edit in the Geometry tab (camera_down_pitch). Set the lens height first.
+
+#### `down_hfov`
+
+Down camera horizontal field of view. Default `1.4` rad. Restart needed.
+
+1. **What it does.** Down camera horizontal field of view. Sets the width of the ground view.
+2. **How to find it.** Calibrate the webcam with a checkerboard (camera_calibration package): hfov = 2 x atan((width / 2) / focal_px). The webcam field of view is not published.
+3. **How to set it.** Restart needed. lane_estimator_node reads this value once, at start. Set it, then restart lane_estimator_node (a live Set is stored but not used). Editor range 0.5 to 2.5 rad (not a hard node limit). Change by steps of 0.005 rad. Order: Edit in the Geometry tab (camera_down_hfov).
+
+#### `down_x_min`
+
+Nearest ground distance the estimator uses with the down camera. Default `0.55` m. Restart needed.
+
+1. **What it does.** Nearest ground distance (ahead of base_link) of the bird eye view of the down camera.
+2. **How to find it.** About the ground distance of the bottom image row: x = camera_down_x + camera_down_z / tan(pitch + half vertical FOV). Default 0.55 m.
+3. **How to set it.** Restart needed. lane_estimator_node reads this value once, at start. Set it, then restart lane_estimator_node (a live Set is stored but not used). Editor range 0.2 to 1.5 m (not a hard node limit). Change by steps of 0.05 m. Order: Keep it just beyond the bottom row; a smaller value only adds black rows.
+
+#### `down_x_max`
+
+Farthest ground distance the estimator uses with the down camera. Default `2.1` m. Restart needed.
+
+1. **What it does.** Farthest ground distance of the down camera view that is used.
+2. **How to find it.** The far ground rows are stretched and noisy; the default 2.1 m is just under the top image row of the default mount.
+3. **How to set it.** Restart needed. lane_estimator_node reads this value once, at start. Set it, then restart lane_estimator_node (a live Set is stored but not used). Editor range 1 to 4 m (not a hard node limit). Change by steps of 0.1 m.
+
+#### `down_assumed_width`
+
+Real lane width with the down camera. 0 = learn it (needs a view that shows both tapes). Default `1.76` m. Restart needed.
+
+1. **What it does.** Real lane width for the down camera. The view shows both tapes only at the far end, so the width cannot be learned.
+2. **How to find it.** Measure the distance between the two tape centre lines on the real course (TG 9.5). Keep it equal to 2 x lane_half_width of local_planner_node.
+3. **How to set it.** Restart needed. lane_estimator_node reads this value once, at start. Set it, then restart lane_estimator_node (a live Set is stored but not used). Editor range 0 to 4 m (not a hard node limit). Change by steps of 0.01 m.
+
+#### `down_min_len_m`
+
+Shortest tape piece the down camera detector keeps. Default `0.3` m. Restart needed.
+
+1. **What it does.** Shortest tape piece (m) the Hough step keeps with the down camera. The down view is only 1.5 m deep.
+2. **How to find it.** No documented method. Keep 0.30 (main camera: 0.45).
+3. **How to set it.** Restart needed. lane_estimator_node reads this value once, at start. Set it, then restart lane_estimator_node (a live Set is stored but not used). Editor range 0.1 to 1 m (not a hard node limit). Change by steps of 0.05 m.
+
+#### `down_stripe_min_len_m`
+
+Shortest thin-stripe tape piece the down camera detector keeps. Default `0.2` m. Restart needed.
+
+1. **What it does.** Shortest thin-stripe tape piece (m) kept with the down camera.
+2. **How to find it.** No documented method. Keep 0.20 (main camera: 0.30).
+3. **How to set it.** Restart needed. lane_estimator_node reads this value once, at start. Set it, then restart lane_estimator_node (a live Set is stored but not used). Editor range 0.1 to 1 m (not a hard node limit). Change by steps of 0.05 m.
+
+#### `down_single_min_len`
+
+Tape length that fixes the lane alone (one tape visible), down camera. Default `0.5` m. Restart needed.
+
+1. **What it does.** Tape length (m) at which one visible tape fixes the lane alone, down camera. Too low: a short piece of anything gives a lane.
+2. **How to find it.** No documented method. Keep 0.50 (main camera: 0.90).
+3. **How to set it.** Restart needed. lane_estimator_node reads this value once, at start. Set it, then restart lane_estimator_node (a live Set is stored but not used). Editor range 0.2 to 2 m (not a hard node limit). Change by steps of 0.05 m.
+
+#### `down_full_len`
+
+Tape length that counts as fully seen, down camera. Default `0.8` m. Restart needed.
+
+1. **What it does.** Tape length (m) at which a side counts as fully seen (confidence), down camera.
+2. **How to find it.** No documented method. Keep 0.80 (main camera: 1.20).
+3. **How to set it.** Restart needed. lane_estimator_node reads this value once, at start. Set it, then restart lane_estimator_node (a live Set is stored but not used). Editor range 0.3 to 2 m (not a hard node limit). Change by steps of 0.05 m.
+
 #### `max_rate_hz`
 
 Most camera frames processed per second. Default `10` Hz. Live.
@@ -1113,6 +1217,14 @@ Frames that must see a tape cell before it is a wall. Default `3` frames. Live.
 1. **What it does.** Camera frames that must see a tape cell before it becomes a wall. Too low: glare artefacts become walls.
 2. **How to find it.** No documented method. Keep 3.
 3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 1 to 10 frames (not a hard node limit). Change by steps of 1 frames.
+
+#### `tape_view_down`
+
+The tape comes from the downward front camera: cells fade only inside that camera footprint. Set by the launch argument down_camera. Default `False`. Live.
+
+1. **What it does.** true = the tape comes from the downward front camera, so a tape cell fades only when it lies in that camera ground footprint (camera_down_* geometry) and in the band 0.65-1.9 m ahead.
+2. **How to find it.** Set by the launch argument down_camera. Keep it equal to down_camera of lane_estimator_node.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. True or False.
 
 #### `tape_curvature`
 
@@ -2175,6 +2287,70 @@ Image height. Unit: px.
 1. **What it does.** Image height the camera driver delivers.
 2. **How to find it.** Read it from /camera/image_raw (field height).
 3. **How to set it.** Live on: task_state_machine_node (press Apply to running nodes). Editor range 90 to 3000 px (not a hard limit). Change by steps of 1 px. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: Set before camera_focal_px.
+
+#### `camera_down_x`
+
+Down camera lens ahead of base_link. Unit: m.
+
+1. **What it does.** Down camera lens ahead of base_link, for the ground projection of the tape.
+2. **How to find it.** Tape-measure from the mid-axle point on the ground to the lens along x forward (TG 1). REP 103 axes: x forward, y left, z up, origin base_link = centre of the wheel axles on the ground.
+3. **How to set it.** Restart needed: lane_estimator_node; URDF (restart robot_state_publisher). Editor range -0.5 to 1 m (not a hard limit). Change by steps of 0.001 m. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: Before camera_down_pitch is checked.
+
+#### `camera_down_y`
+
+Down camera sideways offset (+ = left). Unit: m.
+
+1. **What it does.** Down camera sideways offset (+ = left).
+2. **How to find it.** Tape-measure to the left of the centre line (0 when the camera is on it).
+3. **How to set it.** Restart needed: lane_estimator_node; URDF (restart robot_state_publisher). Editor range -0.5 to 0.5 m (not a hard limit). Change by steps of 0.001 m. Save to YAML writes robot_geometry.yaml (diff and .bak).
+
+#### `camera_down_z`
+
+Down camera lens height above the ground. Unit: m.
+
+1. **What it does.** Down camera lens height above the ground. A wrong value moves the ground points forward or back.
+2. **How to find it.** Tape-measure from the floor to the lens (TG 1).
+3. **How to set it.** Restart needed: lane_estimator_node; URDF (restart robot_state_publisher). Editor range 0.05 to 1.5 m (not a hard limit). Change by steps of 0.001 m. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: Before camera_down_pitch is checked.
+
+#### `camera_down_pitch`
+
+Down camera nose-down angle. Critical for the tape position: 0.02 rad moves the tape about 0.05 m. Unit: rad.
+
+1. **What it does.** Down camera nose-down angle. Critical for the tape position: 0.02 rad moves the tape about 0.05 m.
+2. **How to find it.** Put a phone level on the camera body and read the angle below the horizontal, then verify: two tape strips 1.76 m apart, rover centred, /lane_offset_v2 x about 0; move the rover 0.3 m left, x about +0.3 (+-0.05). REP 103: pitch + = nose down.
+3. **How to set it.** Restart needed: lane_estimator_node; URDF (restart robot_state_publisher); local_planner_node (tape view footprint, read at default). Editor range 0.1 to 1.4 rad (not a hard limit). Change by steps of 0.005 rad. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: Edit with camera_down_x and camera_down_z set first. ASSUMED value (35 deg) until the real mount exists.
+
+#### `camera_down_hfov`
+
+Down camera horizontal field of view. Unit: rad.
+
+1. **What it does.** Down camera horizontal field of view. Sets the width of the ground view, and so how much tape is seen in a bend.
+2. **How to find it.** Calibrate the webcam with a checkerboard (camera_calibration package): hfov = 2 x atan((width / 2) / focal_px). The webcam field of view is not published. ASSUMED 1.4 rad.
+3. **How to set it.** Restart needed: lane_estimator_node; URDF (restart robot_state_publisher); local_planner_node (tape view footprint). Editor range 0.5 to 2.5 rad (not a hard limit). Change by steps of 0.0005 rad. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: Set it from the real camera before trusting the tape view.
+
+#### `camera_down_width_px`
+
+Down camera image width. Unit: px.
+
+1. **What it does.** Image width the down camera driver delivers.
+2. **How to find it.** Read it from /camera_down/image_raw (ros2 topic echo --once, field width).
+3. **How to set it.** Restart needed: URDF (restart robot_state_publisher); local_planner_node (tape view footprint). No node parameter: Save to YAML, then restart the readers above. Editor range 160 to 4000 px (not a hard limit). Change by steps of 1 px. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: Set before camera_down_hfov.
+
+#### `camera_down_height_px`
+
+Down camera image height. Unit: px.
+
+1. **What it does.** Image height the down camera driver delivers.
+2. **How to find it.** Read it from /camera_down/image_raw (field height).
+3. **How to set it.** Restart needed: URDF (restart robot_state_publisher); local_planner_node (tape view footprint). No node parameter: Save to YAML, then restart the readers above. Editor range 90 to 3000 px (not a hard limit). Change by steps of 1 px. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: Set before camera_down_hfov.
+
+#### `camera_down_rate_hz`
+
+Down camera frame rate in the simulator (the real webcam is run at the same rate). Unit: Hz.
+
+1. **What it does.** Frame rate of the simulated down camera.
+2. **How to find it.** Choose the rate the real webcam is run at (v4l2_camera time_per_frame).
+3. **How to set it.** Restart needed: URDF (restart robot_state_publisher). No node parameter: Save to YAML, then restart the readers above. Editor range 1 to 60 Hz (not a hard limit). Change by steps of 1 Hz. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: Simulator only.
 
 ### Arm base and links (arm is off for the PoC)
 
