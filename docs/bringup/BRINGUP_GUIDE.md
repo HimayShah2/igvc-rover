@@ -723,9 +723,45 @@ Follow `docs/REAL_ROVER_TUNING_GUIDE.md`, in its order:
 | 5 | Flow scale `flow_scale_init` | `python3 tools/validation/robust/flow_calib.py real --distance 6.0` (real mode needs only ROS, no Gazebo). Three runs, median |
 | 6 | Side slip `icr_x` | 2 m radius circle |
 | 7 | 20 m closed loop: error under 0.4 m, heading under 3 degrees | tape |
-| 8 to 10 | LiDAR, camera, arm | tuning guide |
+| 8 | Cameras: intrinsics, mount height and pitch, ground check | `camera_intrinsics.py`, `camera_mount.py` (section (k2), or the Calibration tab of the tuning GUI) |
+| 9 to 10 | LiDAR, arm | tuning guide |
 
 `tools/bringup/CALIBRATION.md` still describes encoder-tick procedures (wheel radius from ticks). The rover has no encoders. Use the tuning guide for wheel radius (roll one turn) and track width instead.
+
+### (k2) Camera calibration (both cameras, checkerboard)
+
+Why: the lane estimator turns pixels into metres on the ground with a focal length, a height and a pitch. Today these are ASSUMED values (`robot_geometry.yaml`). A 0.02 rad pitch error moves the tape by about 5 to 10 cm. A real webcam also has lens distortion that bends straight tape at the image edge.
+
+**Board.** Print `docs/bringup/checkerboard_9x6_25mm.pdf` (or the `.png`) on A4 landscape at 100 percent. Never use "fit to page". Stick it on a stiff flat board. Measure one square with a ruler: it must be 25 mm. If not, type the real size in `--square`. (To draw it again: `python3 tools/calibration/make_checkerboard.py`.) The board has 10 x 7 squares = 9 x 6 inner corners.
+
+**Where.** Tuning GUI, tab Calibration, four buttons: `Top camera: intrinsics`, `Bottom camera: intrinsics`, `Top camera: mount`, `Bottom camera: mount`. Each shows the live output and a preview with the detected corners. The same scripts run from an SSH terminal (no display needed; the preview is a PNG file `/tmp/igvc_calib_<camera>_<intrinsics|mount>.png` that you can copy with `scp`). The camera driver must run first (`ros2 topic hz /camera/image_raw`, `/camera_down/image_raw`).
+
+**Step 1. Intrinsics, once per camera and per image size.**
+
+```bash
+python3 tools/calibration/camera_intrinsics.py --camera bottom      # then --camera top
+```
+
+Hold the board by its white edge. Move it slowly: near and far, to all nine image cells including the corners, tilted left, right, up and down by about 30 degrees each way. Keep it still for a moment at each pose. The script keeps 25 sharp, different views, shows the coverage grid, then calibrates. Press Stop to use the views so far (at least 12).
+
+* Pass: `RMS reprojection error` under 0.5 px (under 1.0 px is usable and saved; over 1.0 px nothing is saved). fx and fy within 3 percent. Image centre near the middle.
+* It writes `src/igvc_description/config/camera_bottom_intrinsics.yaml` (`camera_top_intrinsics.yaml` for the top camera; camera_info format) and prints the measured horizontal, vertical and diagonal field of view and the lines to paste into `robot_geometry.yaml` (`camera_down_hfov` for the bottom camera; `camera_hfov` and `camera_focal_px` for the top camera). The top `camera_hfov` is also the Gazebo camera: change it only on the real rover.
+* Calibrate at the image size the camera runs at (640 x 360 in the simulator, set the real driver to the same).
+
+**Step 2. Mount (height, pitch), after the intrinsics.** Park the rover on a flat floor, motors off. Lay the board flat on the floor in front of the rover, long side (9 corners) across the rover, centred on the centre line, whole board inside the image. Bottom camera: board centre 0.8 to 1.2 m ahead of the mid-axle point. Top camera: 1.5 m or more, where 25 mm squares are too small: print a bigger board and give `--square`. Measure from the middle of the wheel axles (on the ground) forward to the CENTRE of the corner grid.
+
+```bash
+python3 tools/calibration/camera_mount.py --camera bottom --board-x 1.00 [--board-y 0.0]
+```
+
+* It prints height, pitch, roll and yaw of the camera against `robot_geometry.yaml`, the lines to paste (`camera_down_z`, `camera_down_pitch`, ...), and the ground check.
+* Ground check: the corners of the board are projected onto the floor with the lane estimator's own `GroundProjector`. Pass: mean error under 2 cm. It prints three rows: the yaml values with the ideal pinhole (what runs today), the yaml mount with the calibration, and the measured mount with the calibration.
+* Check the result with a tape measure (height within 1 cm) and a phone level (pitch within 0.5 degree). x and y are only as good as your board position.
+* Roll and yaw are printed, but the lane projector assumes both are 0. If they are more than 1 to 2 degrees, straighten the camera on its bracket and repeat.
+
+**Step 3. Use it.** Paste the printed lines into `robot_geometry.yaml` (Geometry tab or by hand). Set the lane estimator parameter `down_intrinsics_file` (bottom camera) or `intrinsics_file` (top camera) to the full path of the saved YAML (Parameters tab, node `lane_estimator_node`, then restart the node; launch: `--ros-args -p down_intrinsics_file:=/path`). Empty = off (default): nothing changes until you set it. With the file set, the projection uses the measured focal length and image centre and removes the lens distortion. Then repeat the lane check of the tuning guide (two tape strips 1.76 m apart: `/lane_offset_v2` x about 0).
+
+Not verified on the real cameras. The scripts and maths were tested only with synthetic checkerboard images and in the simulator.
 
 ### (l) PoC tests on the floor
 

@@ -45,7 +45,7 @@ NODE_SOURCES = {
 # on the first camera image, or to set a timer period). The AST check cannot see this, so they are listed by hand.
 STARTUP_ONLY_EVEN_IF_READ_LATER = {
     ('lane_estimator_node', n) for n in ('publish_rate_hz', 'cam_x', 'cam_z', 'cam_pitch', 'hfov', 'x_max', 'assumed_width', 'down_cam_x', 'down_cam_y', 'down_cam_z', 'down_cam_pitch',
-                                  'down_hfov', 'down_x_min', 'down_x_max', 'down_assumed_width', 'down_min_len_m', 'down_stripe_min_len_m',
+                                  'down_hfov', 'intrinsics_file', 'down_intrinsics_file', 'down_x_min', 'down_x_max', 'down_assumed_width', 'down_min_len_m', 'down_stripe_min_len_m',
                                   'down_single_min_len', 'down_full_len')
 } | {('task_state_machine_node', 'arm_enabled')}      # arm_enabled: __init__ decides the stow / grasp set-up, later reads only gate it
 # Parameters read only in __init__ but kept live by an add_on_set_parameters_callback.
@@ -223,6 +223,8 @@ _f(T, N, 'cam_pitch', 0.08, -0.5, 0.8, 0.005, 'rad', 'Camera nose-down angle. Cr
 _f(T, N, 'cam_x', 0.325, 0.0, 1.0, 0.005, 'm', 'Camera lens position ahead of base_link.')
 _f(T, N, 'cam_z', 0.4, 0.05, 1.0, 0.005, 'm', 'Camera lens height above the ground.')
 _f(T, N, 'hfov', 1.229, 0.5, 2.5, 0.005, 'rad', 'Camera horizontal field of view. From the checkerboard calibration (guide 9.1).')
+_s(T, N, 'intrinsics_file', '', 'Camera calibration YAML of the main camera (camera_intrinsics.py). Empty = off: ideal pinhole from hfov.')
+_s(T, N, 'down_intrinsics_file', '', 'Camera calibration YAML of the down camera (camera_intrinsics.py). Empty = off: ideal pinhole from down_hfov.')
 _f(T, N, 'x_max', 2.4, 1.0, 6.0, 0.1, 'm', 'Farthest ground distance the estimator uses.')
 _f(T, N, 'assumed_width', 0.0, 0.0, 4.0, 0.01, 'm', 'Real lane width. 0 = learn it (guide 9.5).')
 _b(T, N, 'down_camera', False, 'Read the downward front camera (/camera_down/image_raw) instead of the main camera. Set by the launch argument down_camera.')
@@ -580,6 +582,10 @@ _h(LE, 'down_full_len', 'Tape length (m) at which a side counts as fully seen (c
 _h(LE, 'cam_x', 'Camera lens position ahead of base_link, for the ground projection.', 'Tape-measure from the middle of the wheel axles (on the ground) to the lens, along x forward (TG 1; frames.md).', 'Edit in the Geometry tab (camera_x).')
 _h(LE, 'cam_z', 'Camera lens height above the ground.', 'Tape-measure the lens height above the floor (TG 1).', 'Edit in the Geometry tab (camera_z).')
 _h(LE, 'hfov', 'Camera horizontal field of view, for the ground projection.', 'Calibrate the camera with a checkerboard (camera_calibration package) and compute hfov = 2 x atan((width / 2) / focal_px) (TG 9.1).', 'Set hfov and camera_focal_px together.')
+_h(LE, 'intrinsics_file', 'Calibration file (camera_info YAML) of the main camera. With it the lane projection uses the measured focal length and image centre and removes the lens distortion. Empty = off.',
+   'Run Calibration tab > Top camera: intrinsics. It saves src/igvc_description/config/camera_top_intrinsics.yaml. Use the full path of that file.', 'Restart the lane_estimator_node after setting it. Calibrate at the image size the camera runs at.')
+_h(LE, 'down_intrinsics_file', 'Calibration file (camera_info YAML) of the down camera. With it the lane projection uses the measured focal length and image centre and removes the lens distortion. Empty = off.',
+   'Run Calibration tab > Bottom camera: intrinsics. It saves src/igvc_description/config/camera_bottom_intrinsics.yaml. Use the full path of that file.', 'Restart the lane_estimator_node after setting it. Calibrate at the image size the camera runs at.')
 _h(LE, 'x_max', 'Farthest ground distance the lane estimator uses. Larger sees further but is less accurate.', NODOC + 'Keep 2.4 m (the simulator view ends about 2.41 m, TG 9.3).', '')
 _h(LE, 'assumed_width', 'Real lane width. With it the detector refuses a pair of lines of the wrong width at once. 0 = learn it from frames that show both lines.',
    'Measure the tape-to-tape distance of the real course (TG 9.5). Its test lane is 1.76 m.', 'After the camera pose is checked (TG 9.2).')

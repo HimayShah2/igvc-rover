@@ -944,6 +944,22 @@ Camera horizontal field of view. From the checkerboard calibration (guide 9.1). 
 2. **How to find it.** Calibrate the camera with a checkerboard (camera_calibration package) and compute hfov = 2 x atan((width / 2) / focal_px) (TG 9.1).
 3. **How to set it.** Restart needed. lane_estimator_node reads this value once, at start. Set it, then restart lane_estimator_node (a live Set is stored but not used). Editor range 0.5 to 2.5 rad (not a hard node limit). Change by steps of 0.005 rad. Order: Set hfov and camera_focal_px together.
 
+#### `intrinsics_file`
+
+Camera calibration YAML of the main camera (camera_intrinsics.py). Empty = off: ideal pinhole from hfov. Default `''`. Restart needed.
+
+1. **What it does.** Calibration file (camera_info YAML) of the main camera. With it the lane projection uses the measured focal length and image centre and removes the lens distortion. Empty = off.
+2. **How to find it.** Run Calibration tab > Top camera: intrinsics. It saves src/igvc_description/config/camera_top_intrinsics.yaml. Use the full path of that file.
+3. **How to set it.** Restart needed. lane_estimator_node reads this value once, at start. Set it, then restart lane_estimator_node (a live Set is stored but not used). Text. Order: Restart the lane_estimator_node after setting it. Calibrate at the image size the camera runs at.
+
+#### `down_intrinsics_file`
+
+Camera calibration YAML of the down camera (camera_intrinsics.py). Empty = off: ideal pinhole from down_hfov. Default `''`. Restart needed.
+
+1. **What it does.** Calibration file (camera_info YAML) of the down camera. With it the lane projection uses the measured focal length and image centre and removes the lens distortion. Empty = off.
+2. **How to find it.** Run Calibration tab > Bottom camera: intrinsics. It saves src/igvc_description/config/camera_bottom_intrinsics.yaml. Use the full path of that file.
+3. **How to set it.** Restart needed. lane_estimator_node reads this value once, at start. Set it, then restart lane_estimator_node (a live Set is stored but not used). Text. Order: Restart the lane_estimator_node after setting it. Calibrate at the image size the camera runs at.
+
 #### `x_max`
 
 Farthest ground distance the estimator uses. Default `2.4` m. Restart needed.

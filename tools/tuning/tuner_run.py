@@ -247,6 +247,50 @@ CALIB = [
                 F('--timeout', 'float', '10.0', 'seconds per sample'), F('--wait-secs', 'float', '', 'wait this many seconds for the push instead of pressing Enter (empty = prompt)')],
      'results': []},
 ]
+BOARD_HOWTO = ('Print docs/bringup/checkerboard_9x6_25mm.png at 100 percent (no "fit to page") on a stiff flat board and measure one square: it must be 25 mm '
+               '(if not, type the real size in --square). ')
+_CAL_F = [F('--cols', 'int', '9', 'inner corners along the long side'), F('--rows', 'int', '6', 'inner corners along the short side'),
+          F('--square', 'float', '0.025', 'square side in metres (measure the printed board)')]
+
+
+def _camera_entries():
+    out = []
+    for cam, label, prefix, hfov_t, z_t, pitch_t in (
+            ('top', 'Top camera', 'camera_', ('lane_estimator_node', 'hfov'), ('lane_estimator_node', 'cam_z'), ('lane_estimator_node', 'cam_pitch')),
+            ('bottom', 'Bottom camera', 'camera_down_', ('lane_estimator_node', 'down_hfov'), ('lane_estimator_node', 'down_cam_z'), ('lane_estimator_node', 'down_cam_pitch'))):
+        out.append({
+            'id': 'cam_%s_intrinsics' % cam, 'title': '%s: intrinsics (checkerboard)' % label, 'path': 'tools/calibration/camera_intrinsics.py', 'moves': False,
+            'interactive': False, 'fixed': ['--camera', cam], 'preview': '/tmp/igvc_calib_%s_intrinsics.png' % cam,
+            'measures': 'Focal length, image centre, lens distortion and the real field of view of the %s camera (cv2.calibrateCamera). Writes camera_%s_intrinsics.yaml '
+                        'and prints camera_hfov values for robot_geometry.yaml. The picture below shows the detected corners and which image cells the board has covered.' % (cam, cam),
+            'safety': 'The rover does not move. The camera driver must run (ros2 topic hz shows the image topic). Press Stop to calibrate with the views collected so far.',
+            'howto': BOARD_HOWTO + 'Hold the board by its white edge in front of the camera and move it slowly: near and far, in all nine image cells (corners of the image too), '
+                     'tilted left, right, up AND down by about 30 degrees. Keep it still for a moment at each pose. It collects 25 sharp, different views by itself. '
+                     'Good result: RMS reprojection error under 0.5 px (usable under 1.0), fx and fy within 3 percent, image centre near the middle. Copy the printed '
+                     '%shfov into robot_geometry.yaml and set the lane_estimator_node parameter %s to the saved YAML path.' % (prefix, 'intrinsics_file' if cam == 'top' else 'down_intrinsics_file'),
+            'pre': [], 'fields': _CAL_F + [F('--views', 'int', '25', 'good, different views to collect'), F('--min-views', 'int', '12', 'fewest views accepted on Stop or time out'),
+                                           F('--timeout', 'float', '900', 'seconds before it calibrates with what it has')],
+            'results': [(r'%shfov: ([0-9.]+)' % prefix, 'camera_hfov' if cam == 'top' else 'camera_down_hfov', [hfov_t])]})
+        out.append({
+            'id': 'cam_%s_mount' % cam, 'title': '%s: mount (height, pitch, ground check)' % label, 'path': 'tools/calibration/camera_mount.py', 'moves': False,
+            'interactive': False, 'fixed': ['--camera', cam], 'preview': '/tmp/igvc_calib_%s_mount.png' % cam,
+            'measures': 'Height, pitch, roll and yaw of the %s camera from a checkerboard lying flat on the floor (cv2.solvePnP, needs the intrinsics first), compared with '
+                        'robot_geometry.yaml, and the error in cm when the lane estimator projector puts the board corners on the ground.' % cam,
+            'safety': 'The rover does not move: park it on a flat floor, motors off. The camera driver must run.',
+            'howto': BOARD_HOWTO + 'Lay the board flat on the floor in front of the rover, its long side (9 corners) across the rover, centred on the rover centre line, '
+                     'fully inside the image (bottom camera: about 0.8 to 1.2 m from the mid-axle point; top camera: 1.5 m or more, then a bigger printed board with --square set). '
+                     'Measure from the middle of the wheel axles (on the ground) forward to the CENTRE of the board corner grid: that is --board-x. If it is left of the centre line give '
+                     '--board-y (+ = left). Good result: ground error under 2 cm; height within 1 cm of your tape measure; pitch within 0.5 degree of a phone level. '
+                     'A large roll or yaw means the camera is crooked on its bracket: fix the bracket first.',
+            'pre': [], 'fields': [F('--board-x', 'float', '', 'metres from base_link forward to the board centre (required)', required=True),
+                                  F('--board-y', 'float', '0.0', 'metres left of the centre line to the board centre')] + _CAL_F +
+                                 [F('--frames', 'int', '15', 'frames with the board to measure (median)'), F('--timeout', 'float', '60', 'seconds to wait')],
+            'results': [(r'%sz: ([0-9.]+)' % prefix, '%scam height z' % ('' if cam == 'top' else 'down '), [z_t]),
+                        (r'%spitch: (-?[0-9.]+)' % prefix, '%scam pitch (rad)' % ('' if cam == 'top' else 'down '), [pitch_t])]})
+    return out
+
+
+CALIB += _camera_entries()
 CALIB_BY_ID = {c['id']: c for c in CALIB}
 # Scripts that exist but are NOT wired in, with the reason:
 NOT_WIRED = [
@@ -276,7 +320,7 @@ def fields_for(c, sub=None):
 
 def build_command(c, values, sub=None):
     """argv of a calibration script. values: {flag: text or bool}. Raises ValueError for a missing required value or a bad number."""
-    argv = ['python3', script_path(c)] + list(c.get('pre', []))
+    argv = ['python3', script_path(c)] + list(c.get('pre', [])) + list(c.get('fixed', []))
     pos = c.get('positional')
     if pos is not None:
         v = values.get('__positional__', pos['default'])
@@ -313,7 +357,12 @@ def declared_flags(c):
     flags = set()
     for fs in ([c['sub'][k] for k in c['sub']] if 'sub' in c else [c.get('fields', [])]):
         flags |= {f['flag'] for f in fs}
-    return flags | set(c.get('pre', []))
+    return flags | set(c.get('pre', [])) | fixed_flags(c)
+
+
+def fixed_flags(c):
+    """The flags of the fixed arguments of an entry (['--camera', 'top'] -> {'--camera'}); the form does not offer them."""
+    return {x for x in c.get('fixed', []) if x.startswith('--')}
 
 
 def parse_results(c, text):
