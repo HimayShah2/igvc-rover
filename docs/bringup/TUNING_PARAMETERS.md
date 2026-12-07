@@ -328,6 +328,62 @@ Smaller offsets are not published. Default `0.03` m. Restart needed.
 2. **How to find it.** No documented method. Keep 0.03 m.
 3. **How to set it.** Restart needed. checkpoint_correction_node reads this value once, at start. Set it, then restart checkpoint_correction_node (a live Set is stored but not used). Editor range 0 to 0.5 m (not a hard node limit). Change by steps of 0.005 m.
 
+#### `scan_match_max_jump_m`
+
+A fix that would move the estimate more than this is held back until scan_match_confirm_k fixes in a row agree. Lower = stricter. Set it above the largest drift you expect between two fixes. Default `0.35` m. Restart needed.
+
+1. **What it does.** A fix that would move the pose more than this is held back until scan_match_confirm_k fixes in a row agree. Stops one wrong match (an alias on an unmapped object or a repeated structure) from throwing the pose off by metres.
+2. **How to find it.** Set it above the largest drift you saw between two fixes in a still-good run (TG 7 gives under 0.4 m over the course). Default 0.35 m.
+3. **How to set it.** Restart needed. checkpoint_correction_node reads this value once, at start. Set it, then restart checkpoint_correction_node (a live Set is stored but not used). Editor range 0.05 to 3 m (not a hard node limit). Change by steps of 0.05 m. Order: With scan_match_confirm_k.
+
+#### `scan_match_confirm_k`
+
+How many consecutive big fixes must agree (scan_match_confirm_tol_m) before a big jump is accepted. 1 = no confirmation. An alias moves from scan to scan, a real re-localisation repeats. Default `3` fixes. Restart needed.
+
+1. **What it does.** Number of consecutive big fixes that must agree before a big jump is accepted. 1 turns the confirmation off.
+2. **How to find it.** No documented method. Keep 3 (about 1.5 s of agreement at the 0.5 s period).
+3. **How to set it.** Restart needed. checkpoint_correction_node reads this value once, at start. Set it, then restart checkpoint_correction_node (a live Set is stored but not used). Editor range 1 to 10 fixes (not a hard node limit). Change by steps of 1 fixes.
+
+#### `scan_match_confirm_tol_m`
+
+Two big fixes agree when their offsets differ by less than this. Default `0.25` m. Restart needed.
+
+1. **What it does.** Two big fixes agree when their offsets differ by less than this.
+2. **How to find it.** No documented method. Keep 0.25 m.
+3. **How to set it.** Restart needed. checkpoint_correction_node reads this value once, at start. Set it, then restart checkpoint_correction_node (a live Set is stored but not used). Editor range 0.02 to 1 m (not a hard node limit). Change by steps of 0.01 m.
+
+#### `scan_match_max_step_m`
+
+A confirmed big jump is applied in steps of at most this per fix, so the pose never snaps. Default `0.25` m. Restart needed.
+
+1. **What it does.** A confirmed big jump is applied in steps of at most this per fix, so the pose does not snap.
+2. **How to find it.** No documented method. Keep 0.25 m.
+3. **How to set it.** Restart needed. checkpoint_correction_node reads this value once, at start. Set it, then restart checkpoint_correction_node (a live Set is stored but not used). Editor range 0.02 to 1 m (not a hard node limit). Change by steps of 0.01 m.
+
+#### `scan_match_ambig_ratio`
+
+Reject the fix when another distant offset scores at least this fraction of the best one (aliasing). Lower = stricter. Default `0.8`. Restart needed.
+
+1. **What it does.** The fix is rejected when another distant offset scores at least this fraction of the best score (the scan fits two places).
+2. **How to find it.** Lower it to reject more; 0.8 rejected the aliases seen in the sim. Check the log lines "LiDAR fix skipped: ambiguous".
+3. **How to set it.** Restart needed. checkpoint_correction_node reads this value once, at start. Set it, then restart checkpoint_correction_node (a live Set is stored but not used). Editor range 0.5 to 0.99 (not a hard node limit). Change by steps of 0.01.
+
+#### `scan_match_one_axis_max_m`
+
+A match that constrains only one direction (one wall, one row of posts) may correct at most this far unless scan_match_one_axis_min_eig is met. Larger offsets are rejected as degenerate. Default `0.6` m. Restart needed.
+
+1. **What it does.** A match that fixes only one direction (a single wall or a row of posts) can slide along the structure. Above this offset it needs scan_match_one_axis_min_eig.
+2. **How to find it.** No documented method. Keep 0.6 m.
+3. **How to set it.** Restart needed. checkpoint_correction_node reads this value once, at start. Set it, then restart checkpoint_correction_node (a live Set is stored but not used). Editor range 0.05 to 3 m (not a hard node limit). Change by steps of 0.05 m.
+
+#### `scan_match_one_axis_min_eig`
+
+A one-direction match may exceed scan_match_one_axis_max_m only with at least this much information (about the number of well-spread wall points). Raise it to distrust long single-wall jumps more. Default `40`. Restart needed.
+
+1. **What it does.** Information a one-direction match needs to correct more than scan_match_one_axis_max_m (about the number of well-spread wall points).
+2. **How to find it.** Keep 40: a long wall gives more than 100, a few unmapped objects give under 20 (map 3 alias: 17).
+3. **How to set it.** Restart needed. checkpoint_correction_node reads this value once, at start. Set it, then restart checkpoint_correction_node (a live Set is stored but not used). Editor range 1 to 500 (not a hard node limit). Change by steps of 1.
+
 #### `scan_match_max_tilt_deg`
 
 No fix when the scan plane tilts more than this (ramps). Default `2.5` deg. Restart needed.
@@ -652,6 +708,206 @@ Longest narrow-mode stop on a straight line. Default `4` s. Live.
 2. **How to find it.** No documented method. Keep 4 s.
 3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.5 to 20 s (not a hard node limit). Change by steps of 0.5 s.
 
+#### `narrow_centre_enabled`
+
+Steer on the opening centre measured by the LiDAR (curbs, ramp sides) instead of only the map line. Default `True`. Live.
+
+1. **What it does.** Steer on the opening centre measured by the LiDAR (curbs, ramp sides) instead of only the map line.
+2. **How to find it.** Run the bridge with it off and on; /rosout "narrow:" lines show measured_offset next to cross. A large gap between them with a known real offset proves it works.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. True or False. Order: Keep on. Off = the old map-line-only behaviour.
+
+#### `narrow_half_gap_m`
+
+Distance from the opening centre to each inner edge. Used when only one side is measured. Default `0.6` m. Live.
+
+1. **What it does.** Distance from the opening centre to each inner edge. Used when only one side is measured.
+2. **How to find it.** Measure the inside width between the two curbs with a tape and halve it (the simulated bridge is 1.2 m, so 0.60).
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.3 to 1 m (not a hard node limit). Change by steps of 0.01 m. Order: Set to half the measured inner width. Wrong values bias a one-sided measurement by the same amount.
+
+#### `narrow_gap_tol_m`
+
+A two-sided gap that differs from 2 x narrow_half_gap_m by more than this is not the opening and is ignored. Default `0.2` m. Live.
+
+1. **What it does.** A two-sided gap that differs from 2 x narrow_half_gap_m by more than this is not the opening and is ignored.
+2. **How to find it.** Look at the width= value of the "narrow:" log lines while crossing a bridge with good fits: the spread is the tolerance you need.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.02 to 0.6 m (not a hard node limit). Change by steps of 0.01 m. Order: Spread of the measured width plus 0.05 m. Too big accepts a cone and a wall as an opening.
+
+#### `narrow_meas_min_pts`
+
+LiDAR returns needed on a side before it counts. They must also spread 0.15 m along the path (a curb, not a post). Default `4`. Live.
+
+1. **What it does.** LiDAR returns needed on a side before it counts. They must also spread 0.15 m along the path (a curb, not a post).
+2. **How to find it.** Count the n= values in the "narrow:" log lines at 1 m from the curb: at least twice the setting is safe.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 2 to 30 (not a hard node limit). Change by steps of 1. Order: Keep 4 for the 0.9 deg simulator scan; raise it on a denser real scan.
+
+#### `narrow_meas_ahead_m`
+
+How far ahead of the rover the opening is looked for. Default `2` m. Live.
+
+1. **What it does.** How far ahead of the rover the opening is looked for.
+2. **How to find it.** The distance at which the LiDAR first returns curb or ramp points (log: n= becomes non-zero).
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.5 to 4 m (not a hard node limit). Change by steps of 0.1 m. Order: Keep 2 m; shorter reacts later, longer mixes in things beyond the bridge.
+
+#### `turn_cap_w_free`
+
+Turn rate up to which an arc may use full speed. Above it the speed limit falls linearly to turn_cap_v at max_w. 0 = no turn cap. Default `0.9` rad/s. Live.
+
+1. **What it does.** Turn rate up to which an arc may use full speed. Above it the speed limit falls linearly to turn_cap_v at max_w.
+2. **How to find it.** Log the commanded v and w (trace.csv cmd_v, cmd_w): a swing shows as v 0.6 with w near max_w (map 5, 2026-12-07).
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0 to 1.4 rad/s (not a hard node limit). Change by steps of 0.05 rad/s. Order: Keep 0.9 rad/s; lower slows every bend, 0 turns the cap off.
+
+#### `turn_cap_v`
+
+Speed limit of an arc that turns at max_w. A sharp turn is made at crawl speed, nearly on the spot, so the body does not swing wide. Default `0.2` m/s. Live.
+
+1. **What it does.** Speed limit of an arc that turns at max_w, so a sharp turn is nearly on the spot.
+2. **How to find it.** Watch the footprint corners in a full-rate turn: the swing radius is about v / max_w.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.05 to 0.6 m/s (not a hard node limit). Change by steps of 0.01 m/s. Order: Keep 0.2 m/s.
+
+#### `parking_slow_radius_m`
+
+Inside this distance to a goal that has a wanted heading (parking bay, pick bay) the speed is limited to parking_v_cap. 0 = off. Default `2.5` m. Live.
+
+1. **What it does.** Distance to a goal with a wanted heading (/target_heading) inside which parking_v_cap applies.
+2. **How to find it.** The distance at which the rover can still stop and turn to the bay yaw inside the lane: measure it on the real rover.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0 to 6 m (not a hard node limit). Change by steps of 0.1 m. Order: Keep 2.5 m.
+
+#### `parking_v_cap`
+
+Speed limit near a goal with a wanted heading. Default `0.3` m/s. Live.
+
+1. **What it does.** Speed limit near a goal with a wanted heading.
+2. **How to find it.** Slowest speed at which the rover still reaches the bay within the parking timeout.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.05 to 0.6 m/s (not a hard node limit). Change by steps of 0.01 m/s. Order: Keep 0.3 m/s.
+
+#### `tape_tilt_gate`
+
+Record no tape points while the rover is tilted (ramp, rocking): the down camera projects onto a flat floor that is not there. Default `True`. Live.
+
+1. **What it does.** Switch for the tilt gate on the tape map. On: no tape point is recorded while the rover is tilted.
+2. **How to find it.** Compare the tape map after a ramp run with the switch on and off (a ramp run with it off leaves tape cells metres off the real tape).
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. True or False. Order: Keep on.
+
+#### `tape_tilt_angle_rad`
+
+Pitch or roll from /imu/data above which no tape point is recorded. Default `0.05` rad. Live.
+
+1. **What it does.** Pitch or roll above which no tape point is recorded.
+2. **How to find it.** Pitch / roll from /imu/data on level ground at rest (noise) and on the ramp (about 0.2 rad).
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.01 to 0.3 rad (not a hard node limit). Change by steps of 0.005 rad. Order: Above the level-ground noise, far below the ramp angle: 0.05 rad.
+
+#### `tape_tilt_rate_rad_s`
+
+Pitch rate above which no tape point is recorded (a rover that starts to climb a ramp). 0 = off. Default `0.15` rad/s. Live.
+
+1. **What it does.** Pitch rate above which no tape point is recorded.
+2. **How to find it.** Pitch rate when the rover enters a ramp at crawl speed, from /imu/data.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0 to 1 rad/s (not a hard node limit). Change by steps of 0.01 rad/s. Order: About half of that rate; 0 turns it off.
+
+#### `tape_tilt_settle_s`
+
+No tape point is recorded for this long after the tilt ends. Default `0.8` s. Live.
+
+1. **What it does.** Time after the tilt ends during which no tape point is recorded.
+2. **How to find it.** Time the body needs to stop rocking after a ramp, from /imu/data pitch.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0 to 5 s (not a hard node limit). Change by steps of 0.1 s. Order: Keep 0.8 s.
+
+#### `sensor_use_log_s`
+
+Period of the "sensor use:" counter line in the planner log (also written at shutdown). 0 = off. Default `30` s. Restart needed.
+
+1. **What it does.** Period of the "sensor use:" counter line in the planner log.
+2. **How to find it.** Not measured: it is a log period.
+3. **How to set it.** Restart needed. local_planner_node reads this value once, at start. Set it, then restart local_planner_node (a live Set is stored but not used). Editor range 0 to 300 s (not a hard node limit). Change by steps of 5 s. Order: Keep 30 s.
+
+#### `narrow_shift_alpha`
+
+Low-pass gain of the measured shift per planner cycle (10 Hz). 1 = no filtering. Default `0.4`. Live.
+
+1. **What it does.** Low-pass gain of the measured shift per planner cycle (10 Hz). 1 = no filtering.
+2. **How to find it.** Watch shift= in the log: it should settle in about 1 s without jumping.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.05 to 1 (not a hard node limit). Change by steps of 0.05. Order: Lower for a noisy scan, higher for a faster correction.
+
+#### `narrow_shift_hold_s`
+
+The last measured shift is held this long when the measurement drops out; then the map line is used again. Default `2` s. Live.
+
+1. **What it does.** The last measured shift is held this long when the measurement drops out; then the map line is used again.
+2. **How to find it.** Time the gaps in the measurement (centre=held in the log) on a real bridge.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0 to 10 s (not a hard node limit). Change by steps of 0.5 s. Order: Keep 2 s.
+
+#### `narrow_max_shift_m`
+
+Largest sideways shift of the map line. Bigger measured offsets are clamped. Default `0.4` m. Live.
+
+1. **What it does.** Largest sideways shift of the map line. Bigger measured offsets are clamped.
+2. **How to find it.** The largest odom drift you expect between the map and the real bridge (0.29 m was seen in simulation).
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.05 to 1 m (not a hard node limit). Change by steps of 0.05 m. Order: A little above that drift; never above half the bridge slack.
+
+#### `narrow_enter_tol_m`
+
+Before the bridge zone, a measured offset above this slows the approach to narrow_enter_v until it is lined up. Default `0.08` m. Live.
+
+1. **What it does.** Before the bridge zone, a measured offset above this slows the approach to narrow_enter_v until it is lined up.
+2. **How to find it.** Footprint width 0.733 m on a 1.2 m deck leaves 0.23 m per side: use about a third of the slack.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0 to 0.5 m (not a hard node limit). Change by steps of 0.01 m. Order: Keep 0.08 m.
+
+#### `narrow_enter_v`
+
+Approach speed while the rover is off the measured centre before the zone. Default `0.08` m/s. Live.
+
+1. **What it does.** Approach speed while the rover is off the measured centre before the zone.
+2. **How to find it.** Slowest speed at which the rover still turns smoothly.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.02 to 0.3 m/s (not a hard node limit). Change by steps of 0.01 m/s. Order: Keep 0.08 m/s.
+
+#### `narrow_guard_stop_m`
+
+A LiDAR or front-ultrasonic point inside the footprint corridor this close ahead of the nose stops the rover and starts a back-off. Default `0.15` m. Live.
+
+1. **What it does.** A LiDAR or front-ultrasonic point inside the footprint corridor this close ahead of the nose stops the rover and starts a back-off.
+2. **How to find it.** Measure the stopping distance at narrow_v (0.25 m/s) with a hand brake test; add 0.05 m.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.02 to 0.6 m (not a hard node limit). Change by steps of 0.01 m. Order: Larger than the stopping distance, smaller than the obstacle spacing you must pass.
+
+#### `narrow_guard_margin_m`
+
+Margin added to the half width of the guard corridor. Default `0.03` m. Live.
+
+1. **What it does.** Margin added to the half width of the guard corridor.
+2. **How to find it.** Pose and sensor error of the real rover (a few cm).
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0 to 0.2 m (not a hard node limit). Change by steps of 0.005 m. Order: Keep 0.03 m.
+
+#### `narrow_guard_back_m`
+
+Back-off distance straight back before the retry. Only done with the rear ultrasonic clear. Default `0.25` m. Live.
+
+1. **What it does.** Back-off distance straight back before the retry. Only done with the rear ultrasonic clear.
+2. **How to find it.** Enough to re-see the curb ends: about the sensor view distance minus the nose distance.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.05 to 1 m (not a hard node limit). Change by steps of 0.05 m. Order: Keep 0.25 m.
+
+#### `narrow_guard_retries`
+
+Back-off retries before the guard holds the stop for 5 s. Default `2`. Live.
+
+1. **What it does.** Back-off retries before the guard holds the stop for 5 s.
+2. **How to find it.** Count "narrow guard" lines in the log for one crossing.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0 to 10 (not a hard node limit). Change by steps of 1. Order: Keep 2.
+
+#### `narrow_stall_s`
+
+Commanded forward speed >= 0.1 m/s with measured speed below narrow_stall_v for this long counts as a hit (a wheel against a curb the scan plane cannot see). Default `2` s. Live.
+
+1. **What it does.** Commanded forward speed >= 0.1 m/s with measured speed below narrow_stall_v for this long counts as a hit (a wheel against a curb the scan plane cannot see).
+2. **How to find it.** Time from a hand-held wheel to the first "narrow guard" line.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.5 to 10 s (not a hard node limit). Change by steps of 0.5 s. Order: Keep 2 s; below 1 s the start-up acceleration triggers it.
+
+#### `narrow_stall_v`
+
+Measured speed below this is standing still. Default `0.03` m/s. Live.
+
+1. **What it does.** Measured speed below this is standing still.
+2. **How to find it.** Noise of the speed estimate at rest (/odometry/filtered_own twist, 20 s at rest).
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0 to 0.2 m/s (not a hard node limit). Change by steps of 0.005 m/s. Order: Three times the rest noise.
+
 ## Lane
 
 ### lane_estimator_node
@@ -688,6 +944,22 @@ Camera horizontal field of view. From the checkerboard calibration (guide 9.1). 
 2. **How to find it.** Calibrate the camera with a checkerboard (camera_calibration package) and compute hfov = 2 x atan((width / 2) / focal_px) (TG 9.1).
 3. **How to set it.** Restart needed. lane_estimator_node reads this value once, at start. Set it, then restart lane_estimator_node (a live Set is stored but not used). Editor range 0.5 to 2.5 rad (not a hard node limit). Change by steps of 0.005 rad. Order: Set hfov and camera_focal_px together.
 
+#### `intrinsics_file`
+
+Camera calibration YAML of the main camera (camera_intrinsics.py). Empty = off: ideal pinhole from hfov. Default `''`. Restart needed.
+
+1. **What it does.** Calibration file (camera_info YAML) of the main camera. With it the lane projection uses the measured focal length and image centre and removes the lens distortion. Empty = off.
+2. **How to find it.** Run Calibration tab > Top camera: intrinsics. It saves src/igvc_description/config/camera_top_intrinsics.yaml. Use the full path of that file.
+3. **How to set it.** Restart needed. lane_estimator_node reads this value once, at start. Set it, then restart lane_estimator_node (a live Set is stored but not used). Text. Order: Restart the lane_estimator_node after setting it. Calibrate at the image size the camera runs at.
+
+#### `down_intrinsics_file`
+
+Camera calibration YAML of the down camera (camera_intrinsics.py). Empty = off: ideal pinhole from down_hfov. Default `''`. Restart needed.
+
+1. **What it does.** Calibration file (camera_info YAML) of the down camera. With it the lane projection uses the measured focal length and image centre and removes the lens distortion. Empty = off.
+2. **How to find it.** Run Calibration tab > Bottom camera: intrinsics. It saves src/igvc_description/config/camera_bottom_intrinsics.yaml. Use the full path of that file.
+3. **How to set it.** Restart needed. lane_estimator_node reads this value once, at start. Set it, then restart lane_estimator_node (a live Set is stored but not used). Text. Order: Restart the lane_estimator_node after setting it. Calibrate at the image size the camera runs at.
+
 #### `x_max`
 
 Farthest ground distance the estimator uses. Default `2.4` m. Restart needed.
@@ -703,6 +975,110 @@ Real lane width. 0 = learn it (guide 9.5). Default `0` m. Restart needed.
 1. **What it does.** Real lane width. With it the detector refuses a pair of lines of the wrong width at once. 0 = learn it from frames that show both lines.
 2. **How to find it.** Measure the tape-to-tape distance of the real course (TG 9.5). Its test lane is 1.76 m.
 3. **How to set it.** Restart needed. lane_estimator_node reads this value once, at start. Set it, then restart lane_estimator_node (a live Set is stored but not used). Editor range 0 to 4 m (not a hard node limit). Change by steps of 0.01 m. Order: After the camera pose is checked (TG 9.2).
+
+#### `down_camera`
+
+Read the downward front camera (/camera_down/image_raw) instead of the main camera. Set by the launch argument down_camera. Default `False`. Restart needed.
+
+1. **What it does.** true = this node reads the downward front camera (/camera_down/image_raw) with the down_* values below. false = the main camera.
+2. **How to find it.** Set by the launch argument down_camera (simulation.launch.py default true, rover_bringup.launch.py default false until the second webcam is fitted).
+3. **How to set it.** Restart needed. lane_estimator_node reads this value once, at start. Set it, then restart lane_estimator_node (a live Set is stored but not used). True or False. Order: Keep it equal to tape_view_down of local_planner_node.
+
+#### `down_cam_x`
+
+Down camera lens position ahead of base_link. Default `0.4` m. Restart needed.
+
+1. **What it does.** Down camera lens ahead of base_link, for the ground projection.
+2. **How to find it.** Tape-measure from the middle of the wheel axles (on the ground) to the lens, along x forward (TG 1; frames.md).
+3. **How to set it.** Restart needed. lane_estimator_node reads this value once, at start. Set it, then restart lane_estimator_node (a live Set is stored but not used). Editor range 0 to 1 m (not a hard node limit). Change by steps of 0.005 m. Order: Edit in the Geometry tab (camera_down_x).
+
+#### `down_cam_y`
+
+Down camera lens position left of base_link. Default `0` m. Restart needed.
+
+1. **What it does.** Down camera lens left of base_link (+ = left).
+2. **How to find it.** Tape-measure from the rover centre line to the lens (0 when it is on the centre line).
+3. **How to set it.** Restart needed. lane_estimator_node reads this value once, at start. Set it, then restart lane_estimator_node (a live Set is stored but not used). Editor range -0.5 to 0.5 m (not a hard node limit). Change by steps of 0.005 m. Order: Edit in the Geometry tab (camera_down_y).
+
+#### `down_cam_z`
+
+Down camera lens height above the ground. Default `0.3` m. Restart needed.
+
+1. **What it does.** Down camera lens height above the ground.
+2. **How to find it.** Tape-measure the lens height above the floor (TG 1).
+3. **How to set it.** Restart needed. lane_estimator_node reads this value once, at start. Set it, then restart lane_estimator_node (a live Set is stored but not used). Editor range 0.05 to 1 m (not a hard node limit). Change by steps of 0.005 m. Order: Edit in the Geometry tab (camera_down_z).
+
+#### `down_cam_pitch`
+
+Down camera nose-down angle. Critical: 0.02 rad moves the tape about 0.05 m. Default `0.611` rad. Restart needed.
+
+1. **What it does.** Down camera nose-down angle used to project the image onto the ground. 0.02 rad moves the tape about 0.05 m.
+2. **How to find it.** Put a phone level on the camera body and read the angle below the horizontal. Check: lay two tape strips 1.76 m apart, rover centred, /lane_offset_v2 x about 0; move the rover 0.3 m left, x about +0.3.
+3. **How to set it.** Restart needed. lane_estimator_node reads this value once, at start. Set it, then restart lane_estimator_node (a live Set is stored but not used). Editor range 0.1 to 1.4 rad (not a hard node limit). Change by steps of 0.005 rad. Order: Edit in the Geometry tab (camera_down_pitch). Set the lens height first.
+
+#### `down_hfov`
+
+Down camera horizontal field of view. Default `1.4` rad. Restart needed.
+
+1. **What it does.** Down camera horizontal field of view. Sets the width of the ground view.
+2. **How to find it.** Calibrate the webcam with a checkerboard (camera_calibration package): hfov = 2 x atan((width / 2) / focal_px). The webcam field of view is not published.
+3. **How to set it.** Restart needed. lane_estimator_node reads this value once, at start. Set it, then restart lane_estimator_node (a live Set is stored but not used). Editor range 0.5 to 2.5 rad (not a hard node limit). Change by steps of 0.005 rad. Order: Edit in the Geometry tab (camera_down_hfov).
+
+#### `down_x_min`
+
+Nearest ground distance the estimator uses with the down camera. Default `0.55` m. Restart needed.
+
+1. **What it does.** Nearest ground distance (ahead of base_link) of the bird eye view of the down camera.
+2. **How to find it.** About the ground distance of the bottom image row: x = camera_down_x + camera_down_z / tan(pitch + half vertical FOV). Default 0.55 m.
+3. **How to set it.** Restart needed. lane_estimator_node reads this value once, at start. Set it, then restart lane_estimator_node (a live Set is stored but not used). Editor range 0.2 to 1.5 m (not a hard node limit). Change by steps of 0.05 m. Order: Keep it just beyond the bottom row; a smaller value only adds black rows.
+
+#### `down_x_max`
+
+Farthest ground distance the estimator uses with the down camera. Default `2.1` m. Restart needed.
+
+1. **What it does.** Farthest ground distance of the down camera view that is used.
+2. **How to find it.** The far ground rows are stretched and noisy; the default 2.1 m is just under the top image row of the default mount.
+3. **How to set it.** Restart needed. lane_estimator_node reads this value once, at start. Set it, then restart lane_estimator_node (a live Set is stored but not used). Editor range 1 to 4 m (not a hard node limit). Change by steps of 0.1 m.
+
+#### `down_assumed_width`
+
+Real lane width with the down camera. 0 = learn it (needs a view that shows both tapes). Default `1.76` m. Restart needed.
+
+1. **What it does.** Real lane width for the down camera. The view shows both tapes only at the far end, so the width cannot be learned.
+2. **How to find it.** Measure the distance between the two tape centre lines on the real course (TG 9.5). Keep it equal to 2 x lane_half_width of local_planner_node.
+3. **How to set it.** Restart needed. lane_estimator_node reads this value once, at start. Set it, then restart lane_estimator_node (a live Set is stored but not used). Editor range 0 to 4 m (not a hard node limit). Change by steps of 0.01 m.
+
+#### `down_min_len_m`
+
+Shortest tape piece the down camera detector keeps. Default `0.3` m. Restart needed.
+
+1. **What it does.** Shortest tape piece (m) the Hough step keeps with the down camera. The down view is only 1.5 m deep.
+2. **How to find it.** No documented method. Keep 0.30 (main camera: 0.45).
+3. **How to set it.** Restart needed. lane_estimator_node reads this value once, at start. Set it, then restart lane_estimator_node (a live Set is stored but not used). Editor range 0.1 to 1 m (not a hard node limit). Change by steps of 0.05 m.
+
+#### `down_stripe_min_len_m`
+
+Shortest thin-stripe tape piece the down camera detector keeps. Default `0.2` m. Restart needed.
+
+1. **What it does.** Shortest thin-stripe tape piece (m) kept with the down camera.
+2. **How to find it.** No documented method. Keep 0.20 (main camera: 0.30).
+3. **How to set it.** Restart needed. lane_estimator_node reads this value once, at start. Set it, then restart lane_estimator_node (a live Set is stored but not used). Editor range 0.1 to 1 m (not a hard node limit). Change by steps of 0.05 m.
+
+#### `down_single_min_len`
+
+Tape length that fixes the lane alone (one tape visible), down camera. Default `0.5` m. Restart needed.
+
+1. **What it does.** Tape length (m) at which one visible tape fixes the lane alone, down camera. Too low: a short piece of anything gives a lane.
+2. **How to find it.** No documented method. Keep 0.50 (main camera: 0.90).
+3. **How to set it.** Restart needed. lane_estimator_node reads this value once, at start. Set it, then restart lane_estimator_node (a live Set is stored but not used). Editor range 0.2 to 2 m (not a hard node limit). Change by steps of 0.05 m.
+
+#### `down_full_len`
+
+Tape length that counts as fully seen, down camera. Default `0.8` m. Restart needed.
+
+1. **What it does.** Tape length (m) at which a side counts as fully seen (confidence), down camera.
+2. **How to find it.** No documented method. Keep 0.80 (main camera: 1.20).
+3. **How to set it.** Restart needed. lane_estimator_node reads this value once, at start. Set it, then restart lane_estimator_node (a live Set is stored but not used). Editor range 0.3 to 2 m (not a hard node limit). Change by steps of 0.05 m.
 
 #### `max_rate_hz`
 
@@ -930,6 +1306,14 @@ Frames that must see a tape cell before it is a wall. Default `3` frames. Live.
 2. **How to find it.** No documented method. Keep 3.
 3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 1 to 10 frames (not a hard node limit). Change by steps of 1 frames.
 
+#### `tape_view_down`
+
+The tape comes from the downward front camera: cells fade only inside that camera footprint. Set by the launch argument down_camera. Default `False`. Live.
+
+1. **What it does.** true = the tape comes from the downward front camera, so a tape cell fades only when it lies in that camera ground footprint (camera_down_* geometry) and in the band 0.65-1.9 m ahead.
+2. **How to find it.** Set by the launch argument down_camera. Keep it equal to down_camera of lane_estimator_node.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. True or False.
+
 #### `tape_curvature`
 
 Lane curvature from a circle fit to the tape map. Default `True`. Live.
@@ -1048,7 +1432,199 @@ Clear frames before the mover lock is released. Default `15` frames. Restart nee
 2. **How to find it.** No documented method. Keep 15.
 3. **How to set it.** Restart needed. dynamic_obstacle_node reads this value once, at start. Set it, then restart dynamic_obstacle_node (a live Set is stored but not used). Editor range 1 to 100 frames (not a hard node limit). Change by steps of 1 frames.
 
+#### `movers_enabled`
+
+Treat moving obstacles as movers. Off (PoC): this node publishes nothing as a mover. Default `False`. Live.
+
+1. **What it does.** Treat moving obstacles as movers. Off: this node publishes no /dynamic_obstacles, so nothing is a mover.
+2. **How to find it.** Keep False for the PoC (user decision 2026-12-06). The launch argument movers_enabled sets it and also does not start the node when false.
+3. **How to set it.** Live. Press Set: dynamic_obstacle_node uses the new value on its next cycle. True or False. Order: Set the same value on local_planner_node and task_state_machine_node.
+
+#### `mover_min_diameter_m`
+
+Smallest cluster size of a mover. Default `0.1` m. Live.
+
+1. **What it does.** Smallest cluster diameter (2 x radius) that can be a mover. Smaller: LiDAR noise.
+2. **How to find it.** No documented method. Keep 0.1 m.
+3. **How to set it.** Live. Press Set: dynamic_obstacle_node uses the new value on its next cycle. Editor range 0.02 to 1 m (not a hard node limit). Change by steps of 0.01 m. Order: The planner checks the same limit.
+
+#### `mover_max_diameter_m`
+
+Largest cluster size of a mover. Default `0.8` m. Live.
+
+1. **What it does.** Largest cluster diameter that can be a mover. Larger: a wall or a big fixed object.
+2. **How to find it.** No documented method. Keep 0.8 m.
+3. **How to set it.** Live. Press Set: dynamic_obstacle_node uses the new value on its next cycle. Editor range 0.1 to 2 m (not a hard node limit). Change by steps of 0.05 m. Order: The planner checks the same limit.
+
+#### `mover_max_speed`
+
+A track faster than this is not a mover. Default `0.6` m/s. Live.
+
+1. **What it does.** A track faster than this is not a mover (a cluster that jumps to another object).
+2. **How to find it.** No documented method. Keep 0.6 m/s (the rover top speed).
+3. **How to set it.** Live. Press Set: dynamic_obstacle_node uses the new value on its next cycle. Editor range 0.1 to 2 m/s (not a hard node limit). Change by steps of 0.05 m/s.
+
 ### local_planner_node
+
+#### `movers_enabled`
+
+Treat moving obstacles as movers (bands, wait and dash). Off (PoC): every obstacle is an ordinary LiDAR-memory obstacle. Default `False`. Live.
+
+1. **What it does.** Treat moving obstacles as movers: bands, wait and dash, evade. Off: /dynamic_obstacles is ignored, no track or band exists, every obstacle is an ordinary LiDAR-memory obstacle.
+2. **How to find it.** Keep False for the PoC (user decision 2026-12-06). The launch argument movers_enabled sets it.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. True or False. Order: Set the same value on dynamic_obstacle_node and task_state_machine_node.
+
+#### `mover_min_diameter_m`
+
+Smallest cluster size of a mover. Default `0.1` m. Live.
+
+1. **What it does.** Smallest cluster diameter that can be a mover.
+2. **How to find it.** No documented method. Keep 0.1 m.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.02 to 1 m (not a hard node limit). Change by steps of 0.01 m.
+
+#### `mover_max_diameter_m`
+
+Largest cluster size of a mover. Default `0.8` m. Live.
+
+1. **What it does.** Largest cluster diameter that can be a mover. Too high: a wall piece becomes a mover.
+2. **How to find it.** No documented method. Keep 0.8 m.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.1 to 2 m (not a hard node limit). Change by steps of 0.05 m.
+
+#### `mover_view_half_angle_rad`
+
+A mover must lie within this bearing of the LiDAR axis (fully in view). Default `1.2` rad. Live.
+
+1. **What it does.** The cluster must lie within this bearing of the LiDAR axis. At the edge of the field of view only part of a cluster is seen and its centre jumps.
+2. **How to find it.** A little less than the half field of view of the real mount (TG 8.4). Mounted rover: 160 deg = 1.4 rad, so 1.2 rad.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.3 to 1.6 rad (not a hard node limit). Change by steps of 0.05 rad.
+
+#### `mover_view_max_range_m`
+
+A mover must lie within this range (fully in view). Default `5.8` m. Live.
+
+1. **What it does.** The cluster must lie within this range (fully in view).
+2. **How to find it.** No documented method. Keep 5.8 m.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 1 to 12 m (not a hard node limit). Change by steps of 0.1 m.
+
+#### `mover_corridor_margin_m`
+
+A mover must lie within the lane half width plus this (or inside boundary_polygon). Default `1` m. Live.
+
+1. **What it does.** A mover counts only within the lane half width plus this distance (or inside boundary_polygon when it is set). With no lane cue and no polygon the place is not checked.
+2. **How to find it.** No documented method. Keep 1.0 m.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0 to 3 m (not a hard node limit). Change by steps of 0.1 m. Order: With lane_half_width.
+
+#### `mover_max_rover_turn_rad_s`
+
+No mover is measured while the rover turns faster than this. Default `0.3` rad/s. Live.
+
+1. **What it does.** No mover is measured while the rover turns faster than this: a turning scan makes static things look like movers.
+2. **How to find it.** No documented method. Keep 0.3 rad/s.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.05 to 1.5 rad/s (not a hard node limit). Change by steps of 0.05 rad/s.
+
+#### `mover_min_disp_m`
+
+Smallest net displacement of a mover ... Default `0.3` m. Live.
+
+1. **What it does.** Smallest net displacement of a mover within mover_min_span_s. Smaller: centroid jitter.
+2. **How to find it.** No documented method. Keep 0.3 m.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.05 to 2 m (not a hard node limit). Change by steps of 0.05 m.
+
+#### `mover_min_span_s`
+
+... within at least this time. Default `1` s. Live.
+
+1. **What it does.** Time over which the net displacement must reach mover_min_disp_m.
+2. **How to find it.** No documented method. Keep 1.0 s.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.3 to 5 s (not a hard node limit). Change by steps of 0.1 s.
+
+#### `mover_min_speed`
+
+Slowest mover speed. Default `0.15` m/s. Live.
+
+1. **What it does.** Slowest speed of a mover.
+2. **How to find it.** No documented method. Keep 0.15 m/s.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.02 to 1 m/s (not a hard node limit). Change by steps of 0.01 m/s.
+
+#### `mover_max_speed`
+
+Fastest mover speed. Default `0.6` m/s. Live.
+
+1. **What it does.** Fastest speed of a mover. Faster movers are out of scope (faster than the rover).
+2. **How to find it.** No documented method. Keep 0.6 m/s.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.1 to 2 m/s (not a hard node limit). Change by steps of 0.05 m/s.
+
+#### `mover_max_step_speed`
+
+A single step between two sightings faster than this means the track jumped to another object. Default `1.2` m/s. Live.
+
+1. **What it does.** A single step between two sightings faster than this means the track jumped to another object (an ID swap in a slalom).
+2. **How to find it.** No documented method. Keep 1.2 m/s.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.3 to 5 m/s (not a hard node limit). Change by steps of 0.1 m/s.
+
+#### `mover_max_dir_spread_deg`
+
+Largest spread of the step directions of a mover. Default `30` deg. Live.
+
+1. **What it does.** Largest spread of the step directions of the track. A real mover walks a straight line.
+2. **How to find it.** No documented method. Keep 30 deg.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 5 to 90 deg (not a hard node limit). Change by steps of 1 deg.
+
+#### `mover_max_path_rms_m`
+
+Largest rms distance of the path from a straight line. Default `0.12` m. Live.
+
+1. **What it does.** Largest rms distance of the path from a straight line fit.
+2. **How to find it.** No documented method. Keep 0.12 m.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.02 to 0.5 m (not a hard node limit). Change by steps of 0.01 m.
+
+#### `mover_cross_min_deg`
+
+Crossing class starts at this angle between mover velocity and rover heading. Default `37` deg. Live.
+
+1. **What it does.** Angle between mover velocity and rover heading where the crossing class starts. Below it the mover goes the same way and counts as static.
+2. **How to find it.** No documented method. Keep 37 deg.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 10 to 80 deg (not a hard node limit). Change by steps of 1 deg.
+
+#### `mover_cross_max_deg`
+
+Crossing class ends at this angle; beyond it the mover is head-on and counts as static. Default `143` deg. Live.
+
+1. **What it does.** Angle where the crossing class ends. Beyond it the mover comes head-on and counts as static.
+2. **How to find it.** No documented method. Keep 143 deg.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 100 to 170 deg (not a hard node limit). Change by steps of 1 deg.
+
+#### `mover_unsure_deg`
+
+Within this of a class limit the class is unsure: slow, band shut, no dash. Default `8` deg. Live.
+
+1. **What it does.** Within this angle of a class limit the class is unsure: the rover slows, the band stays shut, no dash.
+2. **How to find it.** No documented method. Keep 8 deg.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0 to 20 deg (not a hard node limit). Change by steps of 1 deg.
+
+#### `mover_unsure_speed_cap`
+
+Speed cap while an unsure mover is near. Default `0.25` m/s. Live.
+
+1. **What it does.** Speed cap while an unsure mover is near.
+2. **How to find it.** No documented method. Keep 0.25 m/s.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.05 to 0.6 m/s (not a hard node limit). Change by steps of 0.05 m/s.
+
+#### `mover_unsure_range_m`
+
+An unsure mover this close caps the speed. Default `3` m. Live.
+
+1. **What it does.** An unsure mover closer than this caps the speed.
+2. **How to find it.** No documented method. Keep 3 m.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.5 to 8 m (not a hard node limit). Change by steps of 0.1 m.
+
+#### `mover_unsure_hold_s`
+
+An unsure mover that stays unsure this long becomes a static obstacle. Default `20` s. Live.
+
+1. **What it does.** An unsure mover that stays unsure this long becomes a static obstacle (the rover must not wait for ever).
+2. **How to find it.** No documented method. Keep 20 s.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 2 to 120 s (not a hard node limit). Change by steps of 1 s.
 
 #### `evade_hold_s`
 
@@ -1075,6 +1651,14 @@ Old stop-wait-resume mover logic (replaced by the band model). Default `False`. 
 3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. True or False.
 
 ### task_state_machine_node
+
+#### `movers_enabled`
+
+Use /dynamic_obstacles at all. Off (PoC): ignored. Default `False`. Live.
+
+1. **What it does.** Use /dynamic_obstacles at all. Off: ignored (also the enable_dynamic_stop stop).
+2. **How to find it.** Keep False for the PoC (user decision 2026-12-06).
+3. **How to set it.** Live. Press Set: task_state_machine_node uses the new value on its next cycle. True or False. Order: Set the same value on local_planner_node.
 
 #### `enable_dynamic_stop`
 
@@ -1148,7 +1732,7 @@ Closer sign reads are ignored. Default `0.35` m. Restart needed.
 
 A STOP sign that left the view is acted on this long from its last range. 0 = off. Default `8` s. Live.
 
-1. **What it does.** A STOP sign that left the (narrow) view is still acted on this long, from its last range minus the distance driven. 0 = off.
+1. **What it does.** A STOP sign that left the (narrow) view is still acted on this long (plus 5 s per metre of range still to drive), from its last range minus the distance driven. 0 = off.
 2. **How to find it.** No documented method. Keep 8 s (sim result, poc_bench 2026-12-05).
 3. **How to set it.** Live. Press Set: task_state_machine_node uses the new value on its next cycle. Editor range 0 to 30 s (not a hard node limit). Change by steps of 0.5 s.
 
@@ -1377,6 +1961,294 @@ Sign detection masks every arm pose of this window. Default `2.5` s. Live.
 1. **What it does.** Sign detection masks every arm pose of this window (servo lag).
 2. **How to find it.** No documented method. Keep 2.5 s. Not needed with the arm off.
 3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0 to 10 s (not a hard node limit). Change by steps of 0.1 s.
+
+#### `sign_red_min_val`
+
+Lowest brightness (V) of a red pixel. The sim STOP face renders at V about 52. Default `30`. Live.
+
+1. **What it does.** Lowest brightness (HSV V) that still counts as red for STOP and speed-limit signs. A dark-lit STOP face is below the old 60 and was not seen at all (maps 3 and 5).
+2. **How to find it.** Hold a STOP sign in the camera in the worst light of the arena and read the V of its red in the annotated image tool. Set it about 10 below that. Lower values let dark red clutter in.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 5 to 120 (not a hard node limit). Change by steps of 1. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `sign_min_px`
+
+Smallest sign width and height that is looked at. Default `14` px. Live.
+
+1. **What it does.** Smallest sign size in pixels. Smaller red blobs are ignored.
+2. **How to find it.** Set it to the pixel size of a sign at the farthest distance you want to react to (size_m x focal_px / distance).
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 6 to 60 px (not a hard node limit). Change by steps of 1 px. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `sign_min_dist_m`
+
+Nearest real distance a sign may have (physical gate). Default `0.3` m. Live.
+
+1. **What it does.** Physical gate: a sign that would be nearer than this is rejected (computed from the known real sign size).
+2. **How to find it.** Use the distance at which the sign fills the picture. Default 0.3 m.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0 to 3 m (not a hard node limit). Change by steps of 0.05 m. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `sign_max_dist_m`
+
+Farthest real distance a sign may have (physical gate). Default `8` m. Live.
+
+1. **What it does.** Physical gate: a sign that would be farther than this is rejected. It also sets the smallest sign size that can pass.
+2. **How to find it.** Use the farthest distance at which the digits and letters can still be read in your camera. Default 8 m.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 1 to 30 m (not a hard node limit). Change by steps of 0.5 m. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `sign_height_min_m`
+
+Lowest height of a sign centre above the ground. Default `0.05` m. Live.
+
+1. **What it does.** Physical gate: height of the sign centre above the floor from the pinhole model (camera height and pitch). Red things lower than this (crates on the floor, tape) are not signs.
+2. **How to find it.** Measure the lowest sign centre in the arena with a tape measure. Set it a little below.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range -0.5 to 2 m (not a hard node limit). Change by steps of 0.05 m. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `sign_height_max_m`
+
+Highest height of a sign centre above the ground. Default `2.2` m. Live.
+
+1. **What it does.** Physical gate: height of the sign centre above the floor. Red things higher than this are not signs.
+2. **How to find it.** Measure the highest sign centre in the arena. Set it a little above.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0.2 to 5 m (not a hard node limit). Change by steps of 0.1 m. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `sign_range_basis_m`
+
+Sign size used for the published distance (state machine gates on it). Default `0.35` m. Live.
+
+1. **What it does.** Size used for the distance in the sign event (distance = size x focal / height in pixels). The state machine halts on this number, so change it only together with max_stop_dist_m. It is not the size gate.
+2. **How to find it.** Keep 0.35 m. It reproduces the old output.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0.1 to 1 m (not a hard node limit). Change by steps of 0.01 m. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `stop_size_m`
+
+Real width of a STOP sign (physical gate). Default `0.45` m. Live.
+
+1. **What it does.** Real STOP sign width. It turns the pixel size into a distance for the physical gate.
+2. **How to find it.** Measure the real sign across the flats with a ruler. The sim sign is 0.45 m.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0.1 to 1 m (not a hard node limit). Change by steps of 0.01 m. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `stop_min_score`
+
+Lowest shape score for a STOP sign. Default `0.55`. Live.
+
+1. **What it does.** Score of the octagon test (vertex count, roundness, solidity, inner letters, red fill). Higher = fewer false STOPs, more missed ones.
+2. **How to find it.** Look at the grey rejected boxes in /camera/image_annotated/compressed. Raise it while real STOP signs still pass with margin.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0.2 to 1 (not a hard node limit). Change by steps of 0.02. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `stop_min_solidity`
+
+Lowest solidity (area / hull area) of a STOP candidate. Default `0.85`. Live.
+
+1. **What it does.** A STOP sign is a solid shape. Torn or clutter shapes have a lower value.
+2. **How to find it.** Default 0.85. Lower it only if a partly hidden sign is missed.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0.5 to 1 (not a hard node limit). Change by steps of 0.01. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `stop_min_red_fill`
+
+Lowest share of red inside the candidate hull. Default `0.45`. Live.
+
+1. **What it does.** A STOP sign is mostly red (the letters take about 15 %). A ring or a frame has less.
+2. **How to find it.** Default 0.45 (the tested default; change it only when real signs fail).
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0.2 to 1 (not a hard node limit). Change by steps of 0.01. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `stop_min_white`
+
+Lowest share of non-red inner area (the letters). Default `0.03`. Live.
+
+1. **What it does.** The STOP letters are low saturation. A plain red blob (lamp, crate) has none.
+2. **How to find it.** Default 0.03. Raise it if red crates are read as STOP.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0 to 0.3 (not a hard node limit). Change by steps of 0.005. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `speed_size_m`
+
+Real diameter of a speed-limit sign (physical gate). Default `0.35` m. Live.
+
+1. **What it does.** Real outer diameter of the red ring.
+2. **How to find it.** Measure the sign with a ruler. The sim sign is about 0.35 m.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0.1 to 1 m (not a hard node limit). Change by steps of 0.01 m. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `ring_min_circularity`
+
+Lowest circularity of the speed-limit ring. Default `0.82`. Live.
+
+1. **What it does.** How round the ring must be. Perspective makes it elliptic.
+2. **How to find it.** Default 0.82 passes +-30 deg yaw. Raise it if round red things are read as speed signs.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0.5 to 1 (not a hard node limit). Change by steps of 0.01. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `ring_max_red_fill`
+
+Highest share of red inside the ring hull. Default `0.6`. Live.
+
+1. **What it does.** A ring is mostly hollow. A solid red disc is not a speed sign.
+2. **How to find it.** Default 0.6. Raise it for a thick red ring.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0.2 to 0.9 (not a hard node limit). Change by steps of 0.01. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `ring_min_white`
+
+Lowest share of white inside the ring. Default `0.4`. Live.
+
+1. **What it does.** The inside of the ring must be light (low saturation).
+2. **How to find it.** Default 0.40 (the tested default; change it only when real signs fail).
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0 to 1 (not a hard node limit). Change by steps of 0.02. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `speed_digit_min_px`
+
+Smallest ring diameter for which the digits are read. Default `36` px. Live.
+
+1. **What it does.** Below this the result is the plain SPEED_LIMIT (no number). The digits need about 12 px of height.
+2. **How to find it.** Default 36 px (the tested default; change it only when real signs fail).
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 10 to 120 px (not a hard node limit). Change by steps of 1 px. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `speed_digit_min_corr`
+
+Lowest template match for a digit read. Default `0.35`. Live.
+
+1. **What it does.** cv2.matchTemplate score of the best digit pair (20 / 30 / 50).
+2. **How to find it.** Default 0.35. Raise it if wrong numbers are published.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0 to 1 (not a hard node limit). Change by steps of 0.02. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `speed_digit_margin`
+
+Best match must beat the second best by this much. Default `0.04`. Live.
+
+1. **What it does.** Otherwise the result is the plain SPEED_LIMIT (never a wrong number).
+2. **How to find it.** Default 0.04 (the tested default; change it only when real signs fail).
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0 to 0.5 (not a hard node limit). Change by steps of 0.01. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `light_min_sat`
+
+Lowest saturation of a lit lens. Default `100`. Live.
+
+1. **What it does.** A lit lens is bright and saturated. Pale blobs are ignored.
+2. **How to find it.** Default 100 (the tested default; change it only when real signs fail).
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 20 to 255 (not a hard node limit). Change by steps of 1. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `light_min_val`
+
+Lowest brightness of a lit lens. Default `100`. Live.
+
+1. **What it does.** A lit lens is bright. Dim colour blobs are ignored.
+2. **How to find it.** Default 100. Lower it if the lamp is dim in the camera.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 20 to 255 (not a hard node limit). Change by steps of 1. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `light_lens_m`
+
+Real diameter of a lamp lens (physical gate). Default `0.15` m. Live.
+
+1. **What it does.** Real lens diameter. It gives the distance and the published range of a lamp.
+2. **How to find it.** Measure the lit lens with a ruler. The sim lens is 0.15 m.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0.02 to 0.5 m (not a hard node limit). Change by steps of 0.01 m. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `light_min_lens_px`
+
+Smallest lens diameter that is looked at. Default `5` px. Live.
+
+1. **What it does.** Smaller coloured dots are ignored.
+2. **How to find it.** Default 5 px (the tested default; change it only when real signs fail).
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 3 to 40 px (not a hard node limit). Change by steps of 1 px. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `light_max_dist_m`
+
+Farthest real distance of a lamp. Default `12` m. Live.
+
+1. **What it does.** Physical gate from the lens size.
+2. **How to find it.** Default 12 m (the tested default; change it only when real signs fail).
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 1 to 40 m (not a hard node limit). Change by steps of 0.5 m. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `light_height_min_m`
+
+Lowest height of a lit lens above the ground. Default `0.15` m. Live.
+
+1. **What it does.** Physical gate: lens height from the pinhole model.
+2. **How to find it.** Measure the lowest lens in the arena. Set it a little below.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range -0.5 to 3 m (not a hard node limit). Change by steps of 0.05 m. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `light_height_max_m`
+
+Highest height of a lit lens above the ground. Default `2.5` m. Live.
+
+1. **What it does.** Physical gate: lens height from the pinhole model.
+2. **How to find it.** Measure the highest lens in the arena. Set it a little above.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0.2 to 6 m (not a hard node limit). Change by steps of 0.1 m. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `light_housing_dark_v`
+
+Brightness below which a pixel counts as housing. Default `110`. Live.
+
+1. **What it does.** A lit lens must sit in a dark housing. A red lamp without housing is not a traffic light.
+2. **How to find it.** Read the V of the housing in the image. Set it about 30 above.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 10 to 200 (not a hard node limit). Change by steps of 1. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `light_housing_dark_frac`
+
+Share of dark pixels around the lens that counts as a housing. Default `0.55`. Live.
+
+1. **What it does.** Higher = stricter housing test.
+2. **How to find it.** Default 0.55 (the tested default; change it only when real signs fail).
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0.2 to 1 (not a hard node limit). Change by steps of 0.02. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `light_slot_check`
+
+Cross-check the lit slot (top red, middle amber, bottom green) with the colour. Default `True`. Live.
+
+1. **What it does.** For housings with three lenses the lit position must agree with the hue. Turn it off for a housing with another order.
+2. **How to find it.** Keep True unless the real lamp has another order.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. True or False. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `light_max_cross`
+
+Widest housing across its axis, in lens diameters. Default `2.8` x lens. Live.
+
+1. **What it does.** Widest dark housing across its long axis, in lens diameters (a signal housing is about 1.6). A car body or a wall is wider and is not a lamp.
+2. **How to find it.** Measure housing width / lens diameter on the real lamp. Set it about 1.5 times that.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 1.2 to 8 x lens (not a hard node limit). Change by steps of 0.1 x lens. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `sign_track_match_px`
+
+Distance within which two detections are the same sign. Default `60` px. Live.
+
+1. **What it does.** Per-sign consensus: a detection joins the track of the same tag within this distance (or 0.6 x its size). Two signs farther apart stay two tracks.
+2. **How to find it.** Default 60 px (the tested default; change it only when real signs fail).
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 5 to 300 px (not a hard node limit). Change by steps of 5 px. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `sign_track_expire`
+
+Frames a track survives without a detection. Default `3` frames. Live.
+
+1. **What it does.** After this many missed frames the track is dropped.
+2. **How to find it.** Default 3 (the tested default; change it only when real signs fail).
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0 to 30 frames (not a hard node limit). Change by steps of 1 frames. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `sign_annotate_rejects`
+
+Draw rejected candidates in grey with the reason. Default `True`. Live.
+
+1. **What it does.** Shows why a blob was not a sign in /camera/image_annotated/compressed. Costs a little CPU.
+2. **How to find it.** Keep True while tuning.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. True or False. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `sign_stage1_scale`
+
+Scale of the copy of the frame on which candidate boxes are found. Default `0.5` x. Live.
+
+1. **What it does.** Stage 1 of the sign detector finds coloured candidate boxes on a copy of the frame at this scale; the shape tests run only inside those boxes at full resolution. Smaller = faster, but thin rings and small lenses can disappear.
+2. **How to find it.** Lower it until a small far sign (about 20 px) is no longer found, then go one step back up. Default 0.5 is tested in the bank.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0.25 to 1 x (not a hard node limit). Change by steps of 0.05 x. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `sign_idle_every_n`
+
+Nothing tracked: sign and lamp detection runs on 1 frame in N. Default `2` frames. Live.
+
+1. **What it does.** While no sign or lamp is tracked, the detector looks at only 1 frame in N (every frame once something is tracked). It saves CPU on the Pi.
+2. **How to find it.** Raise it while the CPU is busy. A sign needs 2 looked-at frames to be confirmed, so N = 2 at 15 Hz adds about 0.13 s. Default 2.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 1 to 10 frames (not a hard node limit). Change by steps of 1 frames. Order: Part of the CPU budget.
+
+#### `qr_full_every_n`
+
+QR: whole-frame decode on 1 frame in N when no candidate box gave a code. Default `10` frames. Live.
+
+1. **What it does.** QR codes are decoded inside candidate boxes (dense black/white blocks). When no box gives a code, the whole frame is decoded on 1 frame in N, so a small or low-contrast code is still found.
+2. **How to find it.** Raise it to save CPU. A code that stage 1 misses is then found N frames later at the latest. Default 10.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 1 to 100 frames (not a hard node limit). Change by steps of 1 frames. Order: Part of the CPU budget.
 
 ## Serial bridge
 
@@ -1735,6 +2607,70 @@ Image height. Unit: px.
 1. **What it does.** Image height the camera driver delivers.
 2. **How to find it.** Read it from /camera/image_raw (field height).
 3. **How to set it.** Live on: task_state_machine_node (press Apply to running nodes). Editor range 90 to 3000 px (not a hard limit). Change by steps of 1 px. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: Set before camera_focal_px.
+
+#### `camera_down_x`
+
+Down camera lens ahead of base_link. Unit: m.
+
+1. **What it does.** Down camera lens ahead of base_link, for the ground projection of the tape.
+2. **How to find it.** Tape-measure from the mid-axle point on the ground to the lens along x forward (TG 1). REP 103 axes: x forward, y left, z up, origin base_link = centre of the wheel axles on the ground.
+3. **How to set it.** Restart needed: lane_estimator_node; URDF (restart robot_state_publisher). Editor range -0.5 to 1 m (not a hard limit). Change by steps of 0.001 m. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: Before camera_down_pitch is checked.
+
+#### `camera_down_y`
+
+Down camera sideways offset (+ = left). Unit: m.
+
+1. **What it does.** Down camera sideways offset (+ = left).
+2. **How to find it.** Tape-measure to the left of the centre line (0 when the camera is on it).
+3. **How to set it.** Restart needed: lane_estimator_node; URDF (restart robot_state_publisher). Editor range -0.5 to 0.5 m (not a hard limit). Change by steps of 0.001 m. Save to YAML writes robot_geometry.yaml (diff and .bak).
+
+#### `camera_down_z`
+
+Down camera lens height above the ground. Unit: m.
+
+1. **What it does.** Down camera lens height above the ground. A wrong value moves the ground points forward or back.
+2. **How to find it.** Tape-measure from the floor to the lens (TG 1).
+3. **How to set it.** Restart needed: lane_estimator_node; URDF (restart robot_state_publisher). Editor range 0.05 to 1.5 m (not a hard limit). Change by steps of 0.001 m. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: Before camera_down_pitch is checked.
+
+#### `camera_down_pitch`
+
+Down camera nose-down angle. Critical for the tape position: 0.02 rad moves the tape about 0.05 m. Unit: rad.
+
+1. **What it does.** Down camera nose-down angle. Critical for the tape position: 0.02 rad moves the tape about 0.05 m.
+2. **How to find it.** Put a phone level on the camera body and read the angle below the horizontal, then verify: two tape strips 1.76 m apart, rover centred, /lane_offset_v2 x about 0; move the rover 0.3 m left, x about +0.3 (+-0.05). REP 103: pitch + = nose down.
+3. **How to set it.** Restart needed: lane_estimator_node; URDF (restart robot_state_publisher); local_planner_node (tape view footprint, read at default). Editor range 0.1 to 1.4 rad (not a hard limit). Change by steps of 0.005 rad. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: Edit with camera_down_x and camera_down_z set first. ASSUMED value (35 deg) until the real mount exists.
+
+#### `camera_down_hfov`
+
+Down camera horizontal field of view. Unit: rad.
+
+1. **What it does.** Down camera horizontal field of view. Sets the width of the ground view, and so how much tape is seen in a bend.
+2. **How to find it.** Calibrate the webcam with a checkerboard (camera_calibration package): hfov = 2 x atan((width / 2) / focal_px). The webcam field of view is not published. ASSUMED 1.4 rad.
+3. **How to set it.** Restart needed: lane_estimator_node; URDF (restart robot_state_publisher); local_planner_node (tape view footprint). Editor range 0.5 to 2.5 rad (not a hard limit). Change by steps of 0.0005 rad. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: Set it from the real camera before trusting the tape view.
+
+#### `camera_down_width_px`
+
+Down camera image width. Unit: px.
+
+1. **What it does.** Image width the down camera driver delivers.
+2. **How to find it.** Read it from /camera_down/image_raw (ros2 topic echo --once, field width).
+3. **How to set it.** Restart needed: URDF (restart robot_state_publisher); local_planner_node (tape view footprint). No node parameter: Save to YAML, then restart the readers above. Editor range 160 to 4000 px (not a hard limit). Change by steps of 1 px. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: Set before camera_down_hfov.
+
+#### `camera_down_height_px`
+
+Down camera image height. Unit: px.
+
+1. **What it does.** Image height the down camera driver delivers.
+2. **How to find it.** Read it from /camera_down/image_raw (field height).
+3. **How to set it.** Restart needed: URDF (restart robot_state_publisher); local_planner_node (tape view footprint). No node parameter: Save to YAML, then restart the readers above. Editor range 90 to 3000 px (not a hard limit). Change by steps of 1 px. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: Set before camera_down_hfov.
+
+#### `camera_down_rate_hz`
+
+Down camera frame rate in the simulator (the real webcam is run at the same rate). Unit: Hz.
+
+1. **What it does.** Frame rate of the simulated down camera.
+2. **How to find it.** Choose the rate the real webcam is run at (v4l2_camera time_per_frame).
+3. **How to set it.** Restart needed: URDF (restart robot_state_publisher). No node parameter: Save to YAML, then restart the readers above. Editor range 1 to 60 Hz (not a hard limit). Change by steps of 1 Hz. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: Simulator only.
 
 ### Arm base and links (arm is off for the PoC)
 

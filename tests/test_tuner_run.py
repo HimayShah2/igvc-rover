@@ -199,7 +199,7 @@ def test_registry_scripts_exist_and_flags_are_in_help():
             if s:
                 texts.append(subprocess.run(['python3', path, s, '--help'], capture_output=True, text=True, timeout=60).stdout)
             have = R.parse_help_flags('\n'.join(texts))
-            want = set(c.get('pre', [])) | {f['flag'] for f in R.fields_for(c, s)}
+            want = set(c.get('pre', [])) | R.fixed_flags(c) | {f['flag'] for f in R.fields_for(c, s)}
             assert want <= have, '%s %s: the script does not list %s' % (c['id'], s, sorted(want - have))
 
 
@@ -302,3 +302,23 @@ def test_stdin_and_prompt_flush():
     mp.write_line('1.5')
     assert _wait(app, lambda: mp.code is not None, 10)
     assert 'got 3.0' in mp.output_text and mp.code == 0
+
+
+def test_camera_calibration_buttons():
+    ids = ['cam_top_intrinsics', 'cam_bottom_intrinsics', 'cam_top_mount', 'cam_bottom_mount']
+    for i in ids:
+        c = R.CALIB_BY_ID[i]
+        assert c['howto'] and c['preview'].startswith('/tmp/igvc_calib_') and not c['moves']
+    a = R.build_command(R.CALIB_BY_ID['cam_bottom_intrinsics'], {})
+    assert a[1].endswith('tools/calibration/camera_intrinsics.py') and a[2:4] == ['--camera', 'bottom'] and '--square' in a
+    with pytest.raises(ValueError):
+        R.build_command(R.CALIB_BY_ID['cam_top_mount'], {})          # --board-x is required
+    m = R.build_command(R.CALIB_BY_ID['cam_top_mount'], {'--board-x': '1.5'})
+    assert m[2:4] == ['--camera', 'top'] and m[m.index('--board-x') + 1] == '1.5'
+    out = 'x\n  camera_down_z: 0.298\n  camera_down_pitch: 0.6150      # rad = 35.2 deg nose down\n'
+    r = {x['label']: x['value'] for x in R.parse_results(R.CALIB_BY_ID['cam_bottom_mount'], out)}
+    assert r == {'down cam height z': 0.298, 'down cam pitch (rad)': 0.615}
+    assert R.parse_results(R.CALIB_BY_ID['cam_bottom_intrinsics'], '  camera_down_hfov: 1.3012   # rad')[0]['targets'] == [('lane_estimator_node', 'down_hfov')]
+    # the printed paste lines of the scripts still match what the registry parses
+    assert "'  %sz: %.3f'" in open(os.path.join(ROOT, 'tools/calibration/camera_mount.py')).read()
+    assert "'  %shfov: %.4f" in open(os.path.join(ROOT, 'tools/calibration/camera_intrinsics.py')).read()

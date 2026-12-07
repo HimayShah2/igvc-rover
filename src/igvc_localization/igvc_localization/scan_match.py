@@ -123,7 +123,8 @@ def constrained(delta, H, min_eig):
 
 
 def match(pts, segs, circ, sensor=None, search_m=2.0, step_m=0.2, gate_m=0.15, min_inliers=15, max_rms=0.05, min_eig=8.0, ambig_m=0.6,
-          pole_min_features=3, pole_min_inliers=6, pole_min_eig=1.5, pole_max_rms=0.03, pole_max_offset_m=0.8):
+          pole_min_features=3, pole_min_inliers=6, pole_min_eig=1.5, pole_max_rms=0.03, pole_max_offset_m=0.8,
+          ambig_ratio=0.8, one_axis_max_offset_m=0.6, one_axis_min_eig=40.0):
     """Full fix. pts: (N,2) scan points in the odom frame, placed with the current pose estimate.
     Returns dict(ok, delta (2,), reason, n_in, rms, eig, n_feat). delta is the correction to ADD to the pose (only constrained directions).
     Two acceptance modes: STRONG (n_in >= min_inliers, eigenvalue >= min_eig: walls) or POLE (the inliers lie on at least
@@ -172,7 +173,15 @@ def match(pts, segs, circ, sensor=None, search_m=2.0, step_m=0.2, gate_m=0.15, m
     if not dirs:
         res['reason'] = f'no constrained direction (eig {w[0]:.1f}, {w[1]:.1f})'
         return res
-    rivals = offs[counts >= 0.8 * best] - off          # another, distant offset almost as good: aliasing (e.g. two similar poles)
+    # Degenerate geometry: only ONE direction is constrained (one wall, a row of posts). Such a match slides along the
+    # structure and cannot tell a true offset from an alias, so it may only make a small correction. PoC map 3 2026-12-07:
+    # eig (5, 17), offset -2.21 m while the estimate was right.
+    # A big one-direction offset is believed only with strong evidence (a long wall: eigenvalue >= one_axis_min_eig).
+    if len(dirs) < 2 and float(np.hypot(*delta)) > one_axis_max_offset_m and float(w[1]) < one_axis_min_eig:
+        res['reason'] = (f'degenerate: one constrained direction (eig {w[0]:.1f}, {w[1]:.1f} < {one_axis_min_eig}) and offset '
+                         f'{float(np.hypot(*delta)):.2f} m > {one_axis_max_offset_m} m')
+        return res
+    rivals = offs[counts >= ambig_ratio * best] - off          # another, distant offset almost as good: aliasing (e.g. two similar poles)
     for v in dirs:
         if len(rivals) and np.abs(rivals @ v).max() > ambig_m:
             res['reason'] = 'ambiguous (a distant offset matches almost as well)'

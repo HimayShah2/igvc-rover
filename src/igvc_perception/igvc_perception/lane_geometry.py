@@ -15,18 +15,27 @@ except ImportError:  # unit tests of the pure maths do not need cv2
 
 
 class GroundProjector:
-    def __init__(self, width=640, height=360, hfov=1.2290, cam_x=0.325, cam_y=0.0, cam_z=0.40, pitch=0.08):
+    def __init__(self, width=640, height=360, hfov=1.2290, cam_x=0.325, cam_y=0.0, cam_z=0.40, pitch=0.08, intrinsics=None):
+        """intrinsics: optional camera_calib.Intrinsics (from camera_intrinsics.py). With it fx, fy, cx, cy come from the calibration (scaled to
+        width x height) and the lens distortion is removed in pixel_to_ground and put back in ground_to_pixel (so the bird's-eye remap reads the
+        raw image at the right pixels). None = the ideal pinhole from hfov (unchanged behaviour)."""
         self.w, self.h = int(width), int(height)
-        self.fx = (self.w / 2.0) / math.tan(hfov / 2.0)
-        self.fy = self.fx
-        self.cx, self.cy = self.w / 2.0, self.h / 2.0
+        self.intr = intrinsics.scaled(self.w, self.h) if intrinsics is not None else None
+        if self.intr is not None:
+            self.fx, self.fy, self.cx, self.cy = self.intr.fx, self.intr.fy, self.intr.cx, self.intr.cy
+        else:
+            self.fx = (self.w / 2.0) / math.tan(hfov / 2.0)
+            self.fy = self.fx
+            self.cx, self.cy = self.w / 2.0, self.h / 2.0
         self.cam = (float(cam_x), float(cam_y), float(cam_z))
         self.pitch = float(pitch)
         self._c, self._s = math.cos(self.pitch), math.sin(self.pitch)
 
     # ---- pixel -> ground -------------------------------------------------------------------------------------
     def pixel_to_ground(self, u, v):
-        """Return (x, y) on the ground in the base frame, or None when the ray does not hit the ground ahead."""
+        """Return (x, y) on the ground in the base frame, or None when the ray does not hit the ground ahead. (u, v) are raw image pixels."""
+        if self.intr is not None and self.intr.has_distortion():
+            u, v = self.intr.undistort_pixels([[u, v]])[0]
         f, l, up = 1.0, -(u - self.cx) / self.fx, -(v - self.cy) / self.fy
         dx = self._c * f + self._s * up
         dz = -self._s * f + self._c * up
@@ -44,6 +53,12 @@ class GroundProjector:
         with np.errstate(divide='ignore', invalid='ignore'):
             u = self.cx - self.fx * dy / f
             v = self.cy - self.fy * up / f
+        if self.intr is not None and self.intr.has_distortion():
+            ok = np.isfinite(u) & np.isfinite(v) & (f > 1e-6)
+            uv = np.stack([np.where(ok, u, 0.0).reshape(-1), np.where(ok, v, 0.0).reshape(-1)], axis=1)
+            d = self.intr.distort_pixels(uv)
+            u = np.where(ok, d[:, 0].reshape(u.shape), u)
+            v = np.where(ok, d[:, 1].reshape(v.shape), v)
         valid = (f > 1e-6) & (u >= 0) & (u <= self.w - 1) & (v >= 0) & (v <= self.h - 1)
         return u, v, valid
 

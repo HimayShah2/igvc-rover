@@ -4,10 +4,9 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration, PythonExpression
+from launch.substitutions import Command, FindExecutable, LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
-import xacro
 
 
 def generate_launch_description():
@@ -22,20 +21,35 @@ def generate_launch_description():
     bridge_config = os.path.join(pkg_sim, 'config', 'ros_gz_bridge.yaml')
     checkpoint_map = os.path.join(pkg_bringup, 'config', 'checkpoint_map.yaml')
 
-    # Process Xacro into robot_description XML
-    doc = xacro.process_file(xacro_file)
-    robot_description = {'robot_description': doc.toxml(), 'use_sim_time': True}
+    # Process Xacro into robot_description XML. with_arm follows arm_enabled: the PoC rover (arm_enabled false) has no arm links,
+    # joints, gripper or Gazebo arm controllers in the simulated model.
+    robot_description = {
+        'robot_description': ParameterValue(
+            Command([FindExecutable(name='xacro'), ' ', xacro_file, ' with_arm:=', LaunchConfiguration('arm_enabled'), ' with_down_camera:=', LaunchConfiguration('down_camera')]), **{'value_type': str}),
+        'use_sim_time': True}
 
     # Launch Arguments
     arm_enabled = LaunchConfiguration('arm_enabled')
     arm_on = PythonExpression(["'", LaunchConfiguration('arm_enabled'), "' == 'true'"])
+    movers_on = PythonExpression(["'", LaunchConfiguration('movers_enabled'), "' == 'true'"])
     use_gui = LaunchConfiguration('gui')
     start_stack = LaunchConfiguration('start_stack')
     use_rviz = LaunchConfiguration('rviz')
 
+    movers_enabled_arg = DeclareLaunchArgument(
+        'movers_enabled', default_value='false',
+        description='true = treat moving obstacles as movers (wait-and-dash, bands). Default false (PoC round): nothing is a mover, every obstacle is an ordinary LiDAR-memory obstacle'
+    )
+
     arm_enabled_arg = DeclareLaunchArgument(
         'arm_enabled', default_value='false',
         description='true = the manipulator is fitted: start the arm nodes and use the payload stage. Default false (PoC round, no arm)'
+    )
+
+    down_camera_arg = DeclareLaunchArgument(
+        'down_camera', default_value='true',
+        description='true = the model has the downward-looking front camera (/camera_down/image_raw, tape / lane only; added 2026-12-07, user OK) and '
+                    'lane_estimator_node + local_planner_node use it. false = no such camera, the lane cue reads the main camera (the earlier setup)'
     )
 
     compress_camera_arg = DeclareLaunchArgument(
@@ -165,16 +179,18 @@ def generate_launch_description():
         executable='dynamic_obstacle_node',
         name='dynamic_obstacle_node',
         output='screen',
-        parameters=[{'use_sim_time': True}],
-        condition=IfCondition(start_stack),
+        parameters=[{'use_sim_time': True, 'movers_enabled': movers_on}],
+        condition=IfCondition(PythonExpression(["'", start_stack, "' == 'true' and '", LaunchConfiguration('movers_enabled'), "' == 'true'"])),   # movers off (default): the node is not started
     )
+
+    down_on = ParameterValue(LaunchConfiguration('down_camera'), **{'value_type': bool})
 
     local_planner = Node(
         package='igvc_planning',
         executable='local_planner_node',
         name='local_planner_node',
         output='screen',
-        parameters=[{'use_sim_time': True}],
+        parameters=[{'use_sim_time': True, 'tape_view_down': down_on, 'movers_enabled': movers_on}],
         condition=IfCondition(start_stack),
     )
 
@@ -183,7 +199,7 @@ def generate_launch_description():
         executable='task_state_machine_node',
         name='task_state_machine_node',
         output='screen',
-        parameters=[{'use_sim_time': True, 'arm_enabled': arm_on}],
+        parameters=[{'use_sim_time': True, 'arm_enabled': arm_on, 'movers_enabled': movers_on}],
         condition=IfCondition(start_stack),
     )
 
@@ -210,7 +226,7 @@ def generate_launch_description():
         executable='camera_node',
         name='camera_node',
         output='screen',
-        parameters=[{'use_sim_time': True, 'arm_enabled': arm_on}],
+        parameters=[{'use_sim_time': True, 'arm_enabled': arm_on, 'lane_enabled': PythonExpression(["'", LaunchConfiguration('down_camera'), "' != 'true'"])}],
         condition=IfCondition(start_stack),
     )
 
@@ -226,12 +242,24 @@ def generate_launch_description():
         condition=IfCondition(LaunchConfiguration('compress_camera')),
     )
 
+    # JPEG copy of the raw down-camera image for the tuning GUI (same pattern as camera_compress)
+    camera_down_compress = Node(
+        package='image_transport',
+        executable='republish',
+        name='camera_down_compress',
+        output='screen',
+        parameters=[{'in_transport': 'raw', 'out_transport': 'compressed', 'use_sim_time': True,
+                     'out.compressed.jpeg_quality': ParameterValue(LaunchConfiguration('camera_jpeg_quality'), **{'value_type': int})}],
+        remappings=[('in', '/camera_down/image_raw'), ('out/compressed', '/camera_down/image_raw/compressed')],
+        condition=IfCondition(PythonExpression(["'", LaunchConfiguration('compress_camera'), "' == 'true' and '", LaunchConfiguration('down_camera'), "' == 'true'"])),
+    )
+
     lane_estimator = Node(
         package='igvc_perception',
         executable='lane_estimator_node',
         name='lane_estimator_node',
         output='screen',
-        parameters=[{'use_sim_time': True}],
+        parameters=[{'use_sim_time': True, 'down_camera': down_on}],
         condition=IfCondition(start_stack),
     )
 
@@ -292,6 +320,8 @@ def generate_launch_description():
 
     return LaunchDescription([
         arm_enabled_arg,
+        movers_enabled_arg,
+        down_camera_arg,
         compress_camera_arg,
         jpeg_quality_arg,
         declare_camera_speed,
@@ -310,6 +340,7 @@ def generate_launch_description():
         slip_detector,
         camera_node,
         camera_compress,
+        camera_down_compress,
         lane_estimator,
         visual_odometry,
         sim_flow,

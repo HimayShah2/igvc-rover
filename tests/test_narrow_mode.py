@@ -81,7 +81,8 @@ class _Log:
 def _node():
     n = object.__new__(LocalPlannerNode)
     n.dt, n.steps, n.HALF_L, n.HALF_W, n.a_dec, n.margin, n.speed_limit = 0.15, 20, 0.477, 0.3665, 1.2, 0.07, 0.0
-    par = dict(narrow_stop_margin=0.02, narrow_stop_release_s=4.0, narrow_entry_m=1.5, narrow_lookahead_m=0.6, narrow_v=0.25)
+    par = dict(narrow_stop_margin=0.02, narrow_stop_release_s=4.0, narrow_entry_m=1.5, narrow_lookahead_m=0.6, narrow_v=0.25,
+               narrow_centre_enabled=False)   # the line tracker alone; the measured centring is in test_narrow_centre.py
 
     class _P:
         def __init__(self, v):
@@ -90,6 +91,10 @@ def _node():
     n.get_logger = lambda: _Log()
     n.narrow = [(14.0, -3.0, 24.0, -2.0)]
     n.narrow_on, n.narrow_line, n.narrow_stop_t, n.prev_target = False, None, None, (13.0, -2.5)
+    from igvc_planning.narrow_centre import LineShift
+    n.nshift, n.scan_t, n.scan_pts = LineShift(), None, np.zeros((0, 2))
+    from igvc_planning.sensor_use import SensorUse
+    n.sensor_use = SensorUse()
     return n
 
 
@@ -146,3 +151,33 @@ def test_points_inside_footprint():
     # rotated 90 deg: the long axis points along +y
     m = points_inside_footprint(np.array([0.0, 0.0]), np.array([0.4, 0.0]), 0.0, 0.0, math.pi / 2, 0.477, 0.3665, 0.05)
     assert m.tolist() == [True, True]
+
+
+def test_measured_centre_beats_the_map_line():
+    """Map line says centred; the curbs say the rover is 0.29 m right of the opening (the PoC map 2 scrub): steer left, log the shift."""
+    from igvc_planning.narrow_centre import LineShift
+    n = _node()
+    n.get_parameter_orig = n.get_parameter
+    par = dict(narrow_stop_margin=0.02, narrow_stop_release_s=4.0, narrow_entry_m=1.5, narrow_lookahead_m=0.6, narrow_v=0.25,
+               narrow_centre_enabled=True, narrow_half_gap_m=0.6, narrow_gap_tol_m=0.2, narrow_meas_ahead_m=2.0, narrow_meas_min_pts=4,
+               narrow_shift_alpha=0.4, narrow_shift_hold_s=2.0, narrow_max_shift_m=0.4, narrow_enter_tol_m=0.08, narrow_enter_v=0.08)
+
+    class _P:
+        def __init__(self, v):
+            self.value = v
+    n.get_parameter = lambda k: _P(par[k])
+    n.nshift = LineShift()
+    u = np.linspace(0.6, 1.8, 12)
+    n.scan_pts = np.vstack([np.stack([u, np.full(12, 0.89)], 1), np.stack([u, np.full(12, -0.31)], 1)])   # base_link, heading along the line
+    n.scan_t = 10.0
+    n.narrow = [(14.0, -3.0, 24.0, -2.0)]
+    n.prev_target = (13.0, -2.5)
+    v, w, rel = n._narrow_step(14.5, -2.50, 0.0, 19.0, -2.5, np.zeros((0, 2)), now=10.1)       # the estimate sits on the map line
+    assert w > 0.05 and 0.1 < n.nshift.s <= 0.4
+    n.narrow_on = False
+    n.narrow_line = None
+    n.prev_target = (13.0, -2.5)
+    n.scan_pts = np.zeros((0, 2))                                                                # no measurement: the map line, as before
+    n.nshift.reset()
+    v2, w2, _ = n._narrow_step(14.5, -2.50, 0.0, 19.0, -2.5, np.zeros((0, 2)), now=30.0)
+    assert abs(w2) < 1e-6 and n.nshift.s == 0.0

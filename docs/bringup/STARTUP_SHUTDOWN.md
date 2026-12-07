@@ -31,7 +31,7 @@ Check that no other simulation runs on this PC (two simulations on one ROS domai
 | RViz cockpit demo | `ros2 launch igvc_simulation visual_simulation.launch.py` (`cockpit:=true` adds the OpenCV window) |
 | Start at a stage | `./tools/run_gazebo_gui.sh stage1` (`--no-stack`, `--visual`, `--cockpit`, `--software-gl`) |
 
-Arguments of `simulation.launch.py` (from `--show-args`, defaults in brackets): `gui` (true), `start_stack` (true), `world_file`, `rviz` (false), `sim_flow` (true), `arm_enabled` (false), `use_camera_speed` (false), `compress_camera` (false: the JPEG copy `/camera/image_annotated/compressed` is off in the simulator), `camera_jpeg_quality` (80).
+Arguments of `simulation.launch.py` (from `--show-args`, defaults in brackets): `gui` (true), `start_stack` (true), `world_file`, `rviz` (false), `sim_flow` (true), `arm_enabled` (false), `movers_enabled` (false), `use_camera_speed` (false), `compress_camera` (false: the JPEG copy `/camera/image_annotated/compressed` is off in the simulator), `camera_jpeg_quality` (80).
 
 `task_state_machine_node` IS part of the stack (`start_stack:=true`, the default), so the full mission starts with the launch. With `start_stack:=false` only Gazebo and the bridges run; to start the mission node alone on top of that (`docs/COMMANDS.md` section 4):
 
@@ -170,6 +170,7 @@ ros2 launch igvc_bringup rover_bringup.launch.py params_file:=$HOME/rover_params
 | Argument | Default | PoC use |
 |---|---|---|
 | `arm_enabled` | `false` | keep `false` (owner decision: PoC without the arm) |
+| `movers_enabled` | `false` | keep `false` for the PoC: nothing is a mover; `dynamic_obstacle_node` is not started, `local_planner_node` and `task_state_machine_node` ignore `/dynamic_obstacles`, every obstacle is an ordinary LiDAR-memory obstacle |
 | `speed_source` | `flow` | `flow` (default) or `fused`. `encoders` is NOT valid: the node raises an error |
 | `imu_source` | `serial` | `serial` (BNO085 through the Mega). Others: `bno08x_driver`, `i2c` |
 | `use_battery_voltage` | `false` | `true` only after you measured the divider ratio |

@@ -1,6 +1,6 @@
 """ROS 2 wrapper for the colour-agnostic lane estimator, with a short temporal filter.
 
-Subscribes /camera/image_raw, publishes geometry_msgs/Vector3 on `output_topic` (default /lane_offset_v2) with the same meaning as /lane_offset:
+Subscribes /camera/image_raw (or /camera_down/image_raw with `down_camera`), publishes geometry_msgs/Vector3 on `output_topic` (default /lane_offset_v2) with the same meaning as /lane_offset:
 x = lateral offset [m] (+ = rover left of lane centre), y = heading error [rad] (+ = rover points left of the lane), z = confidence.
 
 Temporal rules (a confident wrong answer is worse than no answer):
@@ -141,12 +141,31 @@ class LaneEstimatorNode(Node):
         super().__init__('lane_estimator_node')
         self.declare_parameter('output_topic', '/lane_offset_v2')
         self.declare_parameter('image_topic', '/camera/image_raw')
+        # down_camera (launch argument): read the DOWNWARD front camera instead of the main camera. It sees the ground 0.57-2.2 m ahead (the main one 1.15-2.41 m),
+        # so the inner tape of a tight bend is in view, but only about +-0.75 m wide at x 1.3 m: a lane 1.76 m wide shows both tapes only at the far end.
+        # With down_camera true the down_* values below replace image_topic, cam_*, hfov, x_max, assumed_width and the length limits.
+        self.declare_parameter('down_camera', False)
+        self.declare_parameter('down_image_topic', '/camera_down/image_raw')
+        self.declare_parameter('down_cam_x', geo('camera_down_x', 0.40))
+        self.declare_parameter('down_cam_y', geo('camera_down_y', 0.0))
+        self.declare_parameter('down_cam_z', geo('camera_down_z', 0.30))
+        self.declare_parameter('down_cam_pitch', geo('camera_down_pitch', 0.611))
+        self.declare_parameter('down_hfov', geo('camera_down_hfov', 1.4))
+        self.declare_parameter('down_intrinsics_file', '')   # camera_info YAML from tools/calibration/camera_intrinsics.py; '' = off (ideal pinhole from down_hfov)
+        self.declare_parameter('down_x_min', 0.55)        # m: nearest ground row of the bird's-eye view
+        self.declare_parameter('down_x_max', 2.1)         # m: farthest ground row (the camera sees the ground to about 2.2 m)
+        self.declare_parameter('down_assumed_width', 1.76)   # m: ASSUMED arena lane width (2 x planner lane_half_width); the width cannot be learned from a view this narrow
+        self.declare_parameter('down_min_len_m', 0.30)       # m: shortest Hough piece (main camera: 0.45)
+        self.declare_parameter('down_stripe_min_len_m', 0.20)   # m: shortest tape-stripe piece (main camera: 0.30)
+        self.declare_parameter('down_single_min_len', 0.50)  # m: boundary length that fixes the lane alone (main camera: 0.90)
+        self.declare_parameter('down_full_len', 0.80)        # m: boundary length that counts as fully seen (main camera: 1.20)
         self.declare_parameter('max_rate_hz', 10.0)
         self.declare_parameter('publish_rate_hz', 20.0)  # between frames the kept lane is re-predicted from /pose and republished
         self.declare_parameter('cam_x', geo('camera_x', 0.325))
         self.declare_parameter('cam_z', geo('camera_z', 0.40))
         self.declare_parameter('cam_pitch', geo('camera_pitch', 0.08))
         self.declare_parameter('hfov', geo('camera_hfov', 1.2290))
+        self.declare_parameter('intrinsics_file', '')    # camera_info YAML from tools/calibration/camera_intrinsics.py; '' = off (ideal pinhole from hfov)
         self.declare_parameter('x_max', 2.4)
         self.declare_parameter('assumed_width', 0.0)     # m; 0 = learn from frames that show both boundaries
         self.declare_parameter('hold_s', 1.0)
@@ -164,13 +183,21 @@ class LaneEstimatorNode(Node):
         self.pub = self.create_publisher(Vector3, self.get_parameter('output_topic').value, 10)
         # tape boundary points that agree with the fitted tape (base_link, at the image stamp): the planner keeps them as a tape map
         self.tape_pub = self.create_publisher(PointCloud2, '/lane_tape_points', 10)
-        self.create_subscription(Image, self.get_parameter('image_topic').value, self.image_cb, qos_profile_sensor_data)
+        self.down = bool(self.get_parameter('down_camera').value)
+        self.create_subscription(Image, self.get_parameter('down_image_topic' if self.down else 'image_topic').value, self.image_cb, qos_profile_sensor_data)
         self.create_subscription(PoseStamped, '/pose', self.pose_cb, 10)
         if self.get_parameter('use_scan').value:
             self.create_subscription(LaserScan, '/scan', self.scan_cb, qos_profile_sensor_data)
         self.create_timer(1.0 / float(self.get_parameter('publish_rate_hz').value), self.tick)
+        self.frames = {'frames': 0, 'fits': 0, 'tape_msgs': 0}       # sensor-use counters: camera frames processed / with a lane fit / tape clouds sent
+        self.create_timer(30.0, self.log_use)
         self.last_pub_t = -1e9
         self.get_logger().info('lane_estimator_node up (output %s)' % self.get_parameter('output_topic').value)
+
+    def log_use(self):
+        c = self.frames
+        self.get_logger().info('sensor use (lane_estimator): camera=%s frames=%d lane_fits=%d tape_clouds=%d' % (
+            'down' if self.down else 'front', c['frames'], c['fits'], c['tape_msgs']))
 
     def tick(self):
         """Republish the lane seen from the CURRENT pose between camera frames (the planner must not act on a stale offset)."""
@@ -210,11 +237,24 @@ class LaneEstimatorNode(Node):
         self.scan_t = self.get_clock().now().nanoseconds * 1e-9
 
     def _build(self, w, h):
-        gp = GroundProjector(width=w, height=h, hfov=self.get_parameter('hfov').value, cam_x=self.get_parameter('cam_x').value,
-                             cam_z=self.get_parameter('cam_z').value, pitch=self.get_parameter('cam_pitch').value)
-        gp.make_bev(x_max=float(self.get_parameter('x_max').value))
-        self.est = LaneEstimator(gp, x_max=float(self.get_parameter('x_max').value), max_dir=0.7,
-                                 assumed_width=float(self.get_parameter('assumed_width').value))
+        def par(name):
+            return self.get_parameter(('down_' + name) if self.down else name).value
+        intr = None
+        path = str(par('intrinsics_file') or '').strip()
+        if path:
+            try:
+                from igvc_perception.camera_calib import load_intrinsics
+                intr = load_intrinsics(path)
+                self.get_logger().info('lane projection uses the calibration %s (fx %.1f, %d x %d, distortion %s)' % (
+                    path, intr.fx, intr.w, intr.h, 'on' if intr.has_distortion() else 'zero'))
+            except Exception as e:
+                self.get_logger().error('intrinsics_file %s not usable (%s): using the ideal pinhole from hfov' % (path, e))
+        gp = GroundProjector(width=w, height=h, hfov=par('hfov'), cam_x=par('cam_x'), cam_y=par('cam_y') if self.down else 0.0,
+                             cam_z=par('cam_z'), pitch=par('cam_pitch'), intrinsics=intr)
+        extra = dict(min_len_m=float(par('min_len_m')), stripe_min_len_m=float(par('stripe_min_len_m')), single_min_len=float(par('single_min_len')),
+                     full_len=float(par('full_len'))) if self.down else {}
+        gp.make_bev(x_min=float(par('x_min')), x_max=float(par('x_max'))) if self.down else gp.make_bev(x_max=float(par('x_max')))
+        self.est = LaneEstimator(gp, x_max=float(par('x_max')), max_dir=0.7, assumed_width=float(par('assumed_width')), **extra)
 
     def image_cb(self, msg):
         t = self.get_clock().now().nanoseconds * 1e-9
@@ -232,13 +272,17 @@ class LaneEstimatorNode(Node):
         obs = self.obstacles if (t - self.scan_t) < 0.5 else None     # a stale scan is worse than none
         fresh = (t - self.pose_t) < 0.5                            # no fresh pose: fall back to a short hold
         pose_img = self._pose_at(msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9) if fresh else None
+        self.frames['frames'] += 1
         o = self.est.estimate(img, obs, self.memory.prior(pose_img) if pose_img is not None else None)
         self.memory.clear(o.get('stale', ()))
         if pose_img is not None and o['conf'] >= 0.35:
             self.memory.add(o['sel'], pose_img)
+        if o['conf'] >= 0.35:
+            self.frames['fits'] += 1
         if o['conf'] >= 0.35 and o.get('sel'):
             pts = [(float(px), float(py), 0.0) for k in ('L', 'R') if k in o['sel'] and len(o['sel'][k]) for px, py in o['sel'][k]]
             if pts:
+                self.frames['tape_msgs'] += 1
                 self.tape_pub.publish(point_cloud2.create_cloud_xyz32(Header(stamp=msg.header.stamp, frame_id='base_link'), pts))
         is_pair = bool(o.get('pair', o['left'] is not None and o['right'] is not None))
         lat, hdg, conf = self.tracker.update(t, o['lat'], o['hdg'], o['conf'], is_pair, pose_img, o.get('kappa', 0.0), bool(o.get('curved')) and not o.get('circle'))   # a circle read (one short arc, radius poorly fixed) may refresh a fresh lock but never start one
@@ -260,6 +304,7 @@ def main(args=None):
     except KeyboardInterrupt:
         pass
     finally:
+        node.log_use()
         node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()

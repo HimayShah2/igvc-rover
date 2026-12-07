@@ -90,7 +90,7 @@ flowchart LR
 ```
 
 Facts read from the code that differ from the `CLAUDE.md` table:
-* Nothing in the autonomy stack subscribes to `/encoder_state` (only the dashboard does). The hardware E-stop flag therefore does not reach the planner (section 5.4).
+* Nothing in the autonomy stack subscribes to `/encoder_state` (only the dashboard does). The hardware E-stop flag reaches the planner through `/estop`, which `serial_bridge_node` publishes from that flag (section 5.4).
 * `local_planner_node`, `checkpoint_correction_node`, `occupancy_grid_mapping_node` and `lane_estimator_node` also subscribe to `/scan`.
 * `slip_detector_node` reads `/cmd_vel`, `/battery_voltage`, `/imu/data` and `/vo_speed`.
 * `pose_estimator_node` also publishes the TF `odom -> base_link`.
@@ -306,6 +306,16 @@ UNVERIFIED bench items: sensor baud (`MICOLINK_BAUD`), the 3.3 V TX level and th
 * `sensors.launch.py` has `camera_ros` (libcamera, CSI) behind `enable_camera_driver:=true` (default false). There is NO driver node for a USB webcam in the repo. `camera_device_id` in `rover_params.yaml` is not opened by `camera_node`. For a USB webcam you need a node that publishes `/camera/image_raw` (e.g. a `v4l2_camera` or `usb_cam` package: **ASSUMED** to exist for Jazzy, not tested).
 * The perception code assumes: 640 x 360, `camera_link` at (0.325, 0, 0.40) m, pitch 0.08 rad nose down, focal 453.4 px, HFOV 1.229 rad. All **ASSUMED** (78 degree diagonal). Calibrate before trusting lane, sign or QR results (tuning guide section 9).
 
+### 4.4a Downward front camera (second USB webcam, user decision 2026-12-07)
+
+* Why: the main camera sees the ground only 1.15-2.41 m ahead. In a tight bend (radius 1.2-1.5 m) the inner tape is in its blind zone. The second camera looks at the ground just ahead of the nose. The main camera does signs, traffic light and QR only: with `down_camera:=true` `camera_node` runs with `lane_enabled:=false` (no `/lane_offset`, no lane drawing) and nothing that builds the tape map reads it. With `down_camera:=false` the main camera does both, as before.
+* Topics (new, user OK): `/camera_down/image_raw` (`sensor_msgs/Image`, 640 x 360, 15 Hz) and `/camera_down/image_raw/compressed` (JPEG copy for the tuning GUI over Wi-Fi, made by the `image_transport` `republish` node when `compress_camera:=true`). In the simulator the camera is also bridged as `/camera_down/camera_info`.
+* Mount (all **ASSUMED**, `robot_geometry.yaml` `camera_down_*`): 0.40 m ahead of `base_link` (0.025 m beyond the chassis front), 0.30 m above the ground, centred, 35 degrees (0.611 rad) nose down, HFOV 1.4 rad (80 degrees, wide webcam, not measured). Low enough that the main camera (0.40 m high, 0.075 m behind) looks over its body. On flat ground (centre column) it sees x = 0.57 m ahead of `base_link` (9 cm beyond the bumper at 0.477 m; half width 0.26 m) to x = 2.16 m (half width 1.36 m); half width about 0.75 m at x = 1.3 m and 1.0 m at x = 1.6 m. A lane 1.76 m wide therefore shows BOTH tapes only at the far end of the view, so `lane_estimator_node` runs with `down_assumed_width` 1.76 m (ASSUMED arena) and shorter minimum tape lengths.
+* Launch: `down_camera:=true` in `simulation.launch.py` (default true: the model gets `camera_down_link`, `lane_estimator_node` reads `/camera_down/image_raw`, `local_planner_node` fades tape cells only inside the down camera footprint). On the rover `rover_bringup.launch.py` and `sensors.launch.py` have `down_camera` (default **false** until the camera is fitted) and `down_camera_device` (default `/dev/video_down`).
+* Driver: `v4l2_camera` (`ros-jazzy-v4l2-camera`). It is **not installed on the development PC** (checked 2026-12-07), so the real-rover launch path was not run. Install it on the Pi: `sudo apt install ros-jazzy-v4l2-camera ros-jazzy-image-transport-plugins`.
+* Two webcams of the same model need udev aliases (by physical USB port) so that `/dev/video_down` is always the down camera. The rule is not written yet. A second USB camera adds load to the Pi USB bus (see [wiring](WIRING_HARNESS.md) section 7).
+* Calibrate before use: measure the real height and tilt (phone level), the real HFOV (checkerboard), and set them in the Geometry tab of the tuning GUI.
+
 ### 4.5 Frames (REP 103 and REP 105)
 
 | Frame | Parent | Offset (m) | Rotation | Source |
@@ -360,11 +370,18 @@ stateDiagram-v2
 
 The boot state is "no command yet" (`have_cmd = false`) and the pin decides if it is latched. With the switch healthy the Mega boots in STOPPED and starts on the first `0x10`.
 
-### 5.4 Two things the autonomy stack does not know
+### 5.4 How the hardware E-stop reaches the autonomy stack (2026-12-08)
 
-Read from the code. Do not change code in this task; handle them by procedure.
-1. **The hardware E-stop is invisible to the Pi stack.** `pose_estimator_node` listens only to the `/estop` topic. Nothing subscribes to `/encoder_state.estop`. While the button is pressed, the planner keeps publishing `/cmd_vel`. With flow off, the motor model integrates a motion that is not happening, and `/pose` runs away.
-2. **After a clear, the Mega resumes on the very next `0x10` frame** (duty reaches full in 0.25 s). Stop the planner (or the test publisher) BEFORE you release the E-stop, then restart it deliberately.
+`serial_bridge_node` reads the E-stop byte of Mega frame `0x01` (hardware pin OR software latch) and publishes `/estop` (same topic as the safety source / test harness; no new topic).
+**Merge rule: latched if EITHER source is latched.**
+* The Mega reports latched: `/estop` True at once, and again every 0.5 s while it stays latched (late subscribers).
+* A software False (GUI, test harness) never lifts a hardware latch. While the Mega still reports latched, the bridge re-asserts True at once. It still sends the `0x12 = 0` clear, which the Mega applies only when pin 30 reads healthy.
+* `/estop` goes False only when the Mega reports clear and no software True is in force.
+* The bridge's own `/estop` messages come back through its subscription; it ignores them, so a hardware latch does not become a software latch that needs its own clear.
+* To clear after a button press: release the button, then publish `/estop` False. The Mega clears, reports clear, and the bridge publishes False.
+
+Receivers: `local_planner_node` publishes a zero `/cmd_vel` and plans nothing while `/estop` is True. `task_state_machine_node` pauses: no waypoint advances, no tick counter runs down, and its wall-clock stamps move forward by the pause length on clear. `pose_estimator_node` already listened to `/estop`.
+Tests: `tests/test_estop_hardware.py` (a pseudo-terminal plays the Mega). NOT run on a wired board. One thing remains: after a clear, the Mega resumes on the very next `0x10` frame (duty reaches full in 0.25 s). The planner restarts planning at the same moment, so keep a hand on the button for the first run after a clear.
 
 ### 5.5 Test (wheels off the ground)
 
@@ -713,9 +730,45 @@ Follow `docs/REAL_ROVER_TUNING_GUIDE.md`, in its order:
 | 5 | Flow scale `flow_scale_init` | `python3 tools/validation/robust/flow_calib.py real --distance 6.0` (real mode needs only ROS, no Gazebo). Three runs, median |
 | 6 | Side slip `icr_x` | 2 m radius circle |
 | 7 | 20 m closed loop: error under 0.4 m, heading under 3 degrees | tape |
-| 8 to 10 | LiDAR, camera, arm | tuning guide |
+| 8 | Cameras: intrinsics, mount height and pitch, ground check | `camera_intrinsics.py`, `camera_mount.py` (section (k2), or the Calibration tab of the tuning GUI) |
+| 9 to 10 | LiDAR, arm | tuning guide |
 
 `tools/bringup/CALIBRATION.md` still describes encoder-tick procedures (wheel radius from ticks). The rover has no encoders. Use the tuning guide for wheel radius (roll one turn) and track width instead.
+
+### (k2) Camera calibration (both cameras, checkerboard)
+
+Why: the lane estimator turns pixels into metres on the ground with a focal length, a height and a pitch. Today these are ASSUMED values (`robot_geometry.yaml`). A 0.02 rad pitch error moves the tape by about 5 to 10 cm. A real webcam also has lens distortion that bends straight tape at the image edge.
+
+**Board.** Print `docs/bringup/checkerboard_9x6_25mm.pdf` (or the `.png`) on A4 landscape at 100 percent. Never use "fit to page". Stick it on a stiff flat board. Measure one square with a ruler: it must be 25 mm. If not, type the real size in `--square`. (To draw it again: `python3 tools/calibration/make_checkerboard.py`.) The board has 10 x 7 squares = 9 x 6 inner corners.
+
+**Where.** Tuning GUI, tab Calibration, four buttons: `Top camera: intrinsics`, `Bottom camera: intrinsics`, `Top camera: mount`, `Bottom camera: mount`. Each shows the live output and a preview with the detected corners. The same scripts run from an SSH terminal (no display needed; the preview is a PNG file `/tmp/igvc_calib_<camera>_<intrinsics|mount>.png` that you can copy with `scp`). The camera driver must run first (`ros2 topic hz /camera/image_raw`, `/camera_down/image_raw`).
+
+**Step 1. Intrinsics, once per camera and per image size.**
+
+```bash
+python3 tools/calibration/camera_intrinsics.py --camera bottom      # then --camera top
+```
+
+Hold the board by its white edge. Move it slowly: near and far, to all nine image cells including the corners, tilted left, right, up and down by about 30 degrees each way. Keep it still for a moment at each pose. The script keeps 25 sharp, different views, shows the coverage grid, then calibrates. Press Stop to use the views so far (at least 12).
+
+* Pass: `RMS reprojection error` under 0.5 px (under 1.0 px is usable and saved; over 1.0 px nothing is saved). fx and fy within 3 percent. Image centre near the middle.
+* It writes `src/igvc_description/config/camera_bottom_intrinsics.yaml` (`camera_top_intrinsics.yaml` for the top camera; camera_info format) and prints the measured horizontal, vertical and diagonal field of view and the lines to paste into `robot_geometry.yaml` (`camera_down_hfov` for the bottom camera; `camera_hfov` and `camera_focal_px` for the top camera). The top `camera_hfov` is also the Gazebo camera: change it only on the real rover.
+* Calibrate at the image size the camera runs at (640 x 360 in the simulator, set the real driver to the same).
+
+**Step 2. Mount (height, pitch), after the intrinsics.** Park the rover on a flat floor, motors off. Lay the board flat on the floor in front of the rover, long side (9 corners) across the rover, centred on the centre line, whole board inside the image. Bottom camera: board centre 0.8 to 1.2 m ahead of the mid-axle point. Top camera: 1.5 m or more, where 25 mm squares are too small: print a bigger board and give `--square`. Measure from the middle of the wheel axles (on the ground) forward to the CENTRE of the corner grid.
+
+```bash
+python3 tools/calibration/camera_mount.py --camera bottom --board-x 1.00 [--board-y 0.0]
+```
+
+* It prints height, pitch, roll and yaw of the camera against `robot_geometry.yaml`, the lines to paste (`camera_down_z`, `camera_down_pitch`, ...), and the ground check.
+* Ground check: the corners of the board are projected onto the floor with the lane estimator's own `GroundProjector`. Pass: mean error under 2 cm. It prints three rows: the yaml values with the ideal pinhole (what runs today), the yaml mount with the calibration, and the measured mount with the calibration.
+* Check the result with a tape measure (height within 1 cm) and a phone level (pitch within 0.5 degree). x and y are only as good as your board position.
+* Roll and yaw are printed, but the lane projector assumes both are 0. If they are more than 1 to 2 degrees, straighten the camera on its bracket and repeat.
+
+**Step 3. Use it.** Paste the printed lines into `robot_geometry.yaml` (Geometry tab or by hand). Set the lane estimator parameter `down_intrinsics_file` (bottom camera) or `intrinsics_file` (top camera) to the full path of the saved YAML (Parameters tab, node `lane_estimator_node`, then restart the node; launch: `--ros-args -p down_intrinsics_file:=/path`). Empty = off (default): nothing changes until you set it. With the file set, the projection uses the measured focal length and image centre and removes the lens distortion. Then repeat the lane check of the tuning guide (two tape strips 1.76 m apart: `/lane_offset_v2` x about 0).
+
+Not verified on the real cameras. The scripts and maths were tested only with synthetic checkerboard images and in the simulator.
 
 ### (l) PoC tests on the floor
 
@@ -763,8 +816,8 @@ Exit 0 = pass, 1 = fail, 2 = inconclusive. A pass applies only to the property c
 | `/encoder_state` silent | Mega not flashed or in boot loop | serial monitor | flash again; keep `USE_HW_WDT` 0 |
 | No motion, `estop` true | pin 30 open (no switch) | multimeter pin 30 to GND | fit switch or jumper (bench only) |
 | E-stop does not clear | no True to False edge | `ros2 topic echo /estop` | publish `true`, then `false` (5.2) |
-| Rover runs away after E-stop release | planner kept commanding | `ros2 topic echo /cmd_vel` | stop the planner before release (5.4) |
-| Pose drifts while the button is pressed | `/estop` not published; model integrates | `/pose` vs reality | publish `/estop true` with the button; procedure (5.4) |
+| Rover runs away after E-stop release | the Mega resumes on the next `0x10`, planner resumes with the clear | `ros2 topic echo /cmd_vel` | keep a hand on the button after a clear (5.4) |
+| Pose drifts while the button is pressed | `/estop` True not seen by `pose_estimator_node` (bridge not running or link down) | `ros2 topic echo /estop` | check the Mega link; the bridge publishes `/estop` from frame `0x01` (5.4) |
 | Wheels stop every 0.5 s | `/cmd_vel` below 2 Hz, or `--once` | `ros2 topic hz /cmd_vel` | publish at 10 Hz |
 | One side reversed | motor leads or RPWM/LPWM swapped | test (i) | swap that side's leads |
 | `/imu/data` missing | BNO085 wiring, address, level | `i2cdetect` on a test bench | wire per Figure 5 |
@@ -798,7 +851,7 @@ Exit 0 = pass, 1 = fail, 2 = inconclusive. A pass applies only to the property c
 * Keep a speed cap (`/speed_limit` 0.3 m/s) until the stop distance is measured.
 * Never use `pkill -f` or `killall` on the rover. Kill only the PIDs you started.
 * LiFePO4: charge at 14.6 V CC/CV (set the charger CV to 14.4 to 14.6 V, not 16.8 V). Store and charge in a fire bag.
-* Stop the planner before you release a latched E-stop (5.4).
+* After a clear the planner resumes at once (5.4): keep a hand on the button.
 * No autostart before all tests pass.
 * The rulebook E-stop and beacon rules are unverified (BOM section 7.5).
 

@@ -120,7 +120,7 @@ def make_kinematic_world(src):
     """Copy of the world with the TrajectoryFollower plugin removed from every dynamic_obstacle* and its link kinematic without gravity (the harness moves it).
     Written next to the source so relative texture paths still resolve; the caller removes it."""
     tree = ET.parse(src)
-    if os.environ.get('S9_NO_MOVERS') == '1':           # movers OFF (user 2026-12-05: test the maps without movers first)
+    if os.environ.get('S9_NO_MOVERS', '1') == '1':           # movers OFF (user 2026-12-05: test the maps without movers first)
         for parent in tree.getroot().iter():
             for m in [c for c in parent if c.tag == 'model' and c.get('name', '').startswith('dynamic_obstacle')]:
                 parent.remove(m)
@@ -236,7 +236,7 @@ def run_mission():
     os.makedirs(log_dir, exist_ok=True)
     src_world = os.environ.get('S9_WORLD') or ARENA_SDF
     payload_names, mover_defs = world_info(src_world)
-    if os.environ.get('S9_NO_MOVERS') == '1':
+    if os.environ.get('S9_NO_MOVERS', '1') == '1':
         mover_defs = {}
     kin_world = make_kinematic_world(src_world)
     res.update(speed_source=os.environ.get('IGVC_TEST_SPEED_SOURCE') or 'flow', payload_total=len(payload_names), payload_names=payload_names, mover_names=sorted(mover_defs))
@@ -333,7 +333,7 @@ def run_mission():
             p = n.rover()
             if p is None: continue
             cl, who = clearance((p[0], p[1], p[3]), n.obstacles, n.dyn_circle())
-            acl, awho = arm_clearance((p[0], p[1], p[3]), n.obstacles, n.joints)   # arm links (the footprint covers wheels, chassis, mounts)
+            acl, awho = (1e9, None) if os.environ.get('IGVC_ARM', '0') != '1' else arm_clearance((p[0], p[1], p[3]), n.obstacles, n.joints)   # arm links (the footprint covers wheels, chassis, mounts); arm off = no arm in the model
             if acl < cl: cl, who = acl, 'arm:' + str(awho)
             roll, pitch = rpy_of(p[4])
             e = n.est
@@ -360,7 +360,7 @@ def run_mission():
                 for nm in ('dynamic_obstacle', 'dynamic_obstacle_2'):
                     q = sim.gt.get(nm)
                     mgt += [q[0], q[1]] if q else ['', '']
-                    if q: gt_ext[nm].append((now, q[0], q[1], q[2]))
+                    if q: gt_ext.setdefault(nm, []).append((now, q[0], q[1], q[2]))
                 for nm in payload_names:
                     q = sim.gt.get(nm)
                     if q: gt_ext[nm].append((now, q[0], q[1], q[2]))

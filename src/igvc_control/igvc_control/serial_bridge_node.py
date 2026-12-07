@@ -1,4 +1,5 @@
 import struct
+import time
 
 import serial
 from serial import SerialException
@@ -28,6 +29,7 @@ REOPEN_PERIOD_S = 2.0
 ESTOP_RESEND_PERIOD_S = 0.5  # 2 Hz, only while the value is True
 ESTOP_CLEAR_REPEAT_S = 0.1   # spacing of the clear repeats after a True->False edge
 ESTOP_CLEAR_FRAMES = 3       # total clear frames per True->False edge
+ESTOP_ECHO_EXPIRE_S = 1.0    # a /estop message the bridge published and has not seen come back after this long is forgotten
 
 
 def compute_checksum(msg_id: int, length: int, payload: bytes) -> int:
@@ -44,6 +46,12 @@ class SerialBridgeNode(Node):
     - Transmits /cmd_vel as Message 0x10 (v, omega) at 10-20 Hz
     - Transmits /arm_cmd as Message 0x11 (joint targets + gripper)
     - Transmits /estop as Message 0x12 (software E-stop latch / clear)
+    - Publishes /estop = True when the Mega reports its E-stop latched (frame 0x01, E-stop byte: the hardware pin OR a software latch).
+      Merge rule (2026-12-08): /estop is latched when EITHER source is latched. The Mega frame can only set it True (rising edge,
+      repeated at 2 Hz while latched) and only the Mega reporting clear (and no software True in force) sets it False. A software
+      False (GUI / test harness) never overrides a hardware latch: while the Mega still reports latched, the bridge re-asserts True
+      at once. The bridge's own /estop messages are recognised when they come back through its subscription and are not taken as
+      a software command (so a hardware latch does not turn into a software latch that needs its own clear).
     - Receives Message 0x01 -> publishes /encoder_state (50 Hz; no encoders: E-stop + seq)
     - Receives Message 0x02 -> publishes /arm_feedback (10 Hz)
     - Receives Message 0x20 -> publishes /imu/data (100 Hz) when enable_imu_serial is true
@@ -127,7 +135,11 @@ class SerialBridgeNode(Node):
         # /estop: same QoS as simulated_mega_bridge (reliable, volatile, depth 10); a transient_local subscriber would not match its publishers.
         self.estop_sub = self.create_subscription(Bool, '/estop', self.estop_callback, 10)
         self.estop_clear_left = 0             # remaining repeats of the one-off 0x12 = 0 after a True->False edge
-        self.estop_state = None               # None until the first /estop message: nothing is sent before then
+        self.estop_state = None               # SOFTWARE source only: None until the first /estop message from another node
+        self.estop_pub = self.create_publisher(Bool, '/estop', 10)   # hardware source: True while the Mega reports its latch
+        self.hw_estop = False                 # last E-stop byte of Mega frame 0x01
+        self.bus_estop = None                 # last /estop value on the topic (own or foreign): avoids duplicate publishes
+        self._estop_echo = []                 # [(value, time)] own publications still expected back through estop_sub
 
         # Receive Poll Timer (100 Hz)
         self.poll_timer = self.create_timer(0.01, self.read_serial)
@@ -192,18 +204,45 @@ class SerialBridgeNode(Node):
                               1 if msg.gripper_close else 0)
         self._write(self._pack(0x11, payload))
 
+    def _publish_estop(self, value: bool):
+        self._estop_echo = [e for e in self._estop_echo if time.monotonic() - e[1] < ESTOP_ECHO_EXPIRE_S]
+        self._estop_echo.append((bool(value), time.monotonic()))
+        self.bus_estop = bool(value)
+        self.estop_pub.publish(Bool(data=bool(value)))
+
+    def _on_mega_estop(self, latched: bool):
+        """Hardware source (Mega frame 0x01). Rising edge -> /estop True. Falling edge -> /estop False unless a software True holds."""
+        prev, self.hw_estop = self.hw_estop, latched
+        if latched and not prev:
+            self.get_logger().warn('Mega reports E-STOP latched (hardware pin or software): publishing /estop True')
+            if self.bus_estop is not True:
+                self._publish_estop(True)
+        elif prev and not latched:
+            self.get_logger().info('Mega reports E-stop clear')
+            if self.bus_estop is True and self.estop_state is not True:
+                self._publish_estop(False)
+
     def estop_callback(self, msg: Bool):
         new = bool(msg.data)
+        now = time.monotonic()
+        for i, (val, t) in enumerate(self._estop_echo):
+            if now - t < ESTOP_ECHO_EXPIRE_S and val == new:
+                del self._estop_echo[:i + 1]
+                return                       # our own message (hardware source) coming back: not a software command
+        self.bus_estop = new
         prev = self.estop_state
         self.estop_state = new
         if new:
             self.estop_clear_left = 0
             if prev is not True:
                 self._write_estop(1)
-        elif prev is True:
-            # True->False edge only: a bare False (first message, or False after False) never clears the latch.
+        elif prev is True or self.hw_estop:
+            # True->False edge, or a False while the Mega still reports a latch (the operator releases the pin, then clears): send the
+            # clear. The Mega applies it only when its pin reads healthy. A bare False with nothing latched sends nothing.
             self._write_estop(0)
             self.estop_clear_left = ESTOP_CLEAR_FRAMES - 1
+        if not new and self.hw_estop:
+            self._publish_estop(True)        # latched if either source is latched: a software False cannot lift the hardware latch
 
     def _write_estop(self, value: int):
         self._write(self._pack(MSG_ESTOP_SW, bytes([value])))
@@ -212,6 +251,8 @@ class SerialBridgeNode(Node):
         """Re-send 0x12 = 1 at 2 Hz while /estop is True. Never re-sends 0 (an explicit operator clear is required)."""
         if self.estop_state is True:
             self._write_estop(1)
+        if self.hw_estop:
+            self._publish_estop(True)        # late joiners (volatile topic) learn the latch within 0.5 s
 
     def _send_estop_clear_repeat(self):
         if self.estop_clear_left > 0 and self.estop_state is False:
@@ -282,6 +323,7 @@ class SerialBridgeNode(Node):
         enc_msg.seq = seq
         enc_msg.estop = bool(estop)
         self.enc_pub.publish(enc_msg)
+        self._on_mega_estop(bool(estop))
 
     def _handle_imu(self, payload: bytes):
         # 4 floats quat (w,x,y,z), 3 gyro, 3 accel

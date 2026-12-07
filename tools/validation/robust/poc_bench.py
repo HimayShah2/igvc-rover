@@ -142,6 +142,12 @@ def judge(n, d, B=None):
     add('pose error', f'max {pe.get("max_m")} m, end {pe.get("end_m")} m', 'INFO (flag > 0.3 m)', None)
     if res.get('mover_range'):
         add('movers', json.dumps(res['mover_range'])[:160], 'speed 0.4 m/s (harness)', None)
+    for node_, key_ in (('local_planner_node', 'sensor use:'), ('lane_estimator_node', 'sensor use (lane_estimator):')):
+        try:
+            lines_ = [ln for ln in open(os.path.join(d, 'logs', node_ + '.log'), errors='replace') if key_ in ln]
+        except OSError:
+            lines_ = []
+        add('sensor use' + ('' if node_ == 'local_planner_node' else ' (lane)'), lines_[-1].split(key_, 1)[1].strip()[:300] if lines_ else 'no line in the log', 'INFO', None)
     ok = all(r[3] != 'FAIL' for r in rows)
     return rows, ok
 

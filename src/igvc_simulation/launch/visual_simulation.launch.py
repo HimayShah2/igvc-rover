@@ -17,9 +17,9 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration, PythonExpression
+from launch.substitutions import Command, FindExecutable, LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
-import xacro
+from launch_ros.parameter_descriptions import ParameterValue
 
 def generate_launch_description():
     pkg_sim = get_package_share_directory('igvc_simulation')
@@ -34,17 +34,26 @@ def generate_launch_description():
     checkpoint_map = os.path.join(pkg_bringup, 'config', 'checkpoint_map.yaml')
     rviz_config = os.path.join(pkg_desc, 'rviz', 'rover_visual_cockpit.rviz')
 
-    # Process Xacro
-    doc = xacro.process_file(xacro_file)
-    robot_description = {'robot_description': doc.toxml(), 'use_sim_time': True}
+    # Process Xacro into robot_description XML. with_arm follows arm_enabled: the PoC rover (arm_enabled false) has no arm links,
+    # joints, gripper or Gazebo arm controllers in the simulated model.
+    robot_description = {
+        'robot_description': ParameterValue(
+            Command([FindExecutable(name='xacro'), ' ', xacro_file, ' with_arm:=', LaunchConfiguration('arm_enabled')]), **{'value_type': str}),
+        'use_sim_time': True}
 
     # Launch Arguments
     arm_enabled = LaunchConfiguration('arm_enabled')
     arm_on = PythonExpression(["'", LaunchConfiguration('arm_enabled'), "' == 'true'"])
+    movers_on = PythonExpression(["'", LaunchConfiguration('movers_enabled'), "' == 'true'"])
     use_gui = LaunchConfiguration('gui')
     start_stack = LaunchConfiguration('start_stack')
     use_rviz = LaunchConfiguration('rviz')
     use_cockpit = LaunchConfiguration('cockpit')
+
+    movers_enabled_arg = DeclareLaunchArgument(
+        'movers_enabled', default_value='false',
+        description='true = treat moving obstacles as movers (wait-and-dash, bands). Default false (PoC round): nothing is a mover, every obstacle is an ordinary LiDAR-memory obstacle'
+    )
 
     arm_enabled_arg = DeclareLaunchArgument(
         'arm_enabled', default_value='false',
@@ -142,8 +151,8 @@ def generate_launch_description():
         executable='dynamic_obstacle_node',
         name='dynamic_obstacle_node',
         output='screen',
-        parameters=[{'use_sim_time': True}],
-        condition=IfCondition(start_stack),
+        parameters=[{'use_sim_time': True, 'movers_enabled': movers_on}],
+        condition=IfCondition(PythonExpression(["'", start_stack, "' == 'true' and '", LaunchConfiguration('movers_enabled'), "' == 'true'"])),   # movers off (default): the node is not started
     )
 
     local_planner = Node(
@@ -151,7 +160,7 @@ def generate_launch_description():
         executable='local_planner_node',
         name='local_planner_node',
         output='screen',
-        parameters=[{'use_sim_time': True}],
+        parameters=[{'use_sim_time': True, 'movers_enabled': movers_on}],
         condition=IfCondition(start_stack),
     )
 
@@ -160,7 +169,7 @@ def generate_launch_description():
         executable='task_state_machine_node',
         name='task_state_machine_node',
         output='screen',
-        parameters=[{'use_sim_time': True, 'arm_enabled': arm_on}],
+        parameters=[{'use_sim_time': True, 'arm_enabled': arm_on, 'movers_enabled': movers_on}],
         condition=IfCondition(start_stack),
     )
 
@@ -240,6 +249,7 @@ def generate_launch_description():
 
     return LaunchDescription([
         arm_enabled_arg,
+        movers_enabled_arg,
         declare_gui,
         declare_stack,
         declare_rviz,

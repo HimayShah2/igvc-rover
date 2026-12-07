@@ -24,6 +24,7 @@ def reset(n):
     n.state = CompetitionState.NAVIGATE
     n.traffic_stop, n.traffic_stop_timer, n.stop_sign_hold, n.stop_cooldown = False, 0, False, 0
     n._last_sign_tag, n._sign_streak, n._stop_seen = None, 0, None
+    n._sign_stash = {}
 
 
 def read1(n, tag, dist):
@@ -92,3 +93,34 @@ def test_stop_extrapolation_drops_a_sign_left_behind(node):
     _pose_at(node, 3.5)                                  # drove 3.5 m on a 1.8 m read: the sign is behind
     node._stop_extrapolate()
     assert node._stop_seen is None and not node.traffic_stop
+
+
+def test_interleaved_sign_and_lamp_reads_still_confirm_and_halt(node):
+    """The camera reports a STOP sign and a lamp in the same frame (STOP, GREEN, STOP, GREEN ...): one shared streak never reached 2."""
+    reset(node)
+    for _ in range(2):
+        read1(node, 'STOP_SIGN', 0.70)
+        read1(node, 'TRAFFIC_LIGHT_GREEN', 3.0)
+    assert node.traffic_stop and node.stop_sign_hold
+
+
+def test_second_stop_read_during_hold_does_not_halt_again(node):
+    reset(node)
+    for _ in range(2):
+        read1(node, 'STOP_SIGN', 0.70)
+    assert node.traffic_stop
+    timer = node.traffic_stop_timer
+    node.traffic_stop_timer = timer - 5            # the hold is running down
+    for _ in range(4):
+        read1(node, 'STOP_SIGN', 0.65)              # second sign / same sign re-seen
+    assert node.traffic_stop_timer == timer - 5     # not restarted
+
+
+def test_stop_extrapolation_window_grows_with_range():
+    """PoC map 3: a STOP sign 3.1 m to the side leaves the view ~5 m out; at 0.3 m/s the 4.3 m take ~14 s, past the plain 8 s."""
+    import re, pathlib
+    src = pathlib.Path(__file__).resolve().parents[1].joinpath(
+        'src/igvc_planning/igvc_planning/task_state_machine_node.py').read_text()
+    assert re.search(r"age > ex_s \+ max\(0\.0, seen\[1\] - self\.max_stop_dist_m\) / 0\.2", src)
+    ex_s, seen_range, max_stop = 8.0, 5.0, 0.74
+    assert ex_s + max(0.0, seen_range - max_stop) / 0.2 > 14.0
