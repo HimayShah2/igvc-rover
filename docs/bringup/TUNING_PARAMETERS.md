@@ -1762,6 +1762,294 @@ Sign detection masks every arm pose of this window. Default `2.5` s. Live.
 2. **How to find it.** No documented method. Keep 2.5 s. Not needed with the arm off.
 3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0 to 10 s (not a hard node limit). Change by steps of 0.1 s.
 
+#### `sign_red_min_val`
+
+Lowest brightness (V) of a red pixel. The sim STOP face renders at V about 52. Default `30`. Live.
+
+1. **What it does.** Lowest brightness (HSV V) that still counts as red for STOP and speed-limit signs. A dark-lit STOP face is below the old 60 and was not seen at all (maps 3 and 5).
+2. **How to find it.** Hold a STOP sign in the camera in the worst light of the arena and read the V of its red in the annotated image tool. Set it about 10 below that. Lower values let dark red clutter in.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 5 to 120 (not a hard node limit). Change by steps of 1. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `sign_min_px`
+
+Smallest sign width and height that is looked at. Default `14` px. Live.
+
+1. **What it does.** Smallest sign size in pixels. Smaller red blobs are ignored.
+2. **How to find it.** Set it to the pixel size of a sign at the farthest distance you want to react to (size_m x focal_px / distance).
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 6 to 60 px (not a hard node limit). Change by steps of 1 px. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `sign_min_dist_m`
+
+Nearest real distance a sign may have (physical gate). Default `0.3` m. Live.
+
+1. **What it does.** Physical gate: a sign that would be nearer than this is rejected (computed from the known real sign size).
+2. **How to find it.** Use the distance at which the sign fills the picture. Default 0.3 m.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0 to 3 m (not a hard node limit). Change by steps of 0.05 m. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `sign_max_dist_m`
+
+Farthest real distance a sign may have (physical gate). Default `8` m. Live.
+
+1. **What it does.** Physical gate: a sign that would be farther than this is rejected. It also sets the smallest sign size that can pass.
+2. **How to find it.** Use the farthest distance at which the digits and letters can still be read in your camera. Default 8 m.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 1 to 30 m (not a hard node limit). Change by steps of 0.5 m. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `sign_height_min_m`
+
+Lowest height of a sign centre above the ground. Default `0.05` m. Live.
+
+1. **What it does.** Physical gate: height of the sign centre above the floor from the pinhole model (camera height and pitch). Red things lower than this (crates on the floor, tape) are not signs.
+2. **How to find it.** Measure the lowest sign centre in the arena with a tape measure. Set it a little below.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range -0.5 to 2 m (not a hard node limit). Change by steps of 0.05 m. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `sign_height_max_m`
+
+Highest height of a sign centre above the ground. Default `2.2` m. Live.
+
+1. **What it does.** Physical gate: height of the sign centre above the floor. Red things higher than this are not signs.
+2. **How to find it.** Measure the highest sign centre in the arena. Set it a little above.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0.2 to 5 m (not a hard node limit). Change by steps of 0.1 m. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `sign_range_basis_m`
+
+Sign size used for the published distance (state machine gates on it). Default `0.35` m. Live.
+
+1. **What it does.** Size used for the distance in the sign event (distance = size x focal / height in pixels). The state machine halts on this number, so change it only together with max_stop_dist_m. It is not the size gate.
+2. **How to find it.** Keep 0.35 m. It reproduces the old output.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0.1 to 1 m (not a hard node limit). Change by steps of 0.01 m. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `stop_size_m`
+
+Real width of a STOP sign (physical gate). Default `0.45` m. Live.
+
+1. **What it does.** Real STOP sign width. It turns the pixel size into a distance for the physical gate.
+2. **How to find it.** Measure the real sign across the flats with a ruler. The sim sign is 0.45 m.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0.1 to 1 m (not a hard node limit). Change by steps of 0.01 m. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `stop_min_score`
+
+Lowest shape score for a STOP sign. Default `0.55`. Live.
+
+1. **What it does.** Score of the octagon test (vertex count, roundness, solidity, inner letters, red fill). Higher = fewer false STOPs, more missed ones.
+2. **How to find it.** Look at the grey rejected boxes in /camera/image_annotated/compressed. Raise it while real STOP signs still pass with margin.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0.2 to 1 (not a hard node limit). Change by steps of 0.02. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `stop_min_solidity`
+
+Lowest solidity (area / hull area) of a STOP candidate. Default `0.85`. Live.
+
+1. **What it does.** A STOP sign is a solid shape. Torn or clutter shapes have a lower value.
+2. **How to find it.** Default 0.85. Lower it only if a partly hidden sign is missed.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0.5 to 1 (not a hard node limit). Change by steps of 0.01. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `stop_min_red_fill`
+
+Lowest share of red inside the candidate hull. Default `0.45`. Live.
+
+1. **What it does.** A STOP sign is mostly red (the letters take about 15 %). A ring or a frame has less.
+2. **How to find it.** Default 0.45 (the tested default; change it only when real signs fail).
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0.2 to 1 (not a hard node limit). Change by steps of 0.01. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `stop_min_white`
+
+Lowest share of non-red inner area (the letters). Default `0.03`. Live.
+
+1. **What it does.** The STOP letters are low saturation. A plain red blob (lamp, crate) has none.
+2. **How to find it.** Default 0.03. Raise it if red crates are read as STOP.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0 to 0.3 (not a hard node limit). Change by steps of 0.005. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `speed_size_m`
+
+Real diameter of a speed-limit sign (physical gate). Default `0.35` m. Live.
+
+1. **What it does.** Real outer diameter of the red ring.
+2. **How to find it.** Measure the sign with a ruler. The sim sign is about 0.35 m.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0.1 to 1 m (not a hard node limit). Change by steps of 0.01 m. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `ring_min_circularity`
+
+Lowest circularity of the speed-limit ring. Default `0.82`. Live.
+
+1. **What it does.** How round the ring must be. Perspective makes it elliptic.
+2. **How to find it.** Default 0.82 passes +-30 deg yaw. Raise it if round red things are read as speed signs.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0.5 to 1 (not a hard node limit). Change by steps of 0.01. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `ring_max_red_fill`
+
+Highest share of red inside the ring hull. Default `0.6`. Live.
+
+1. **What it does.** A ring is mostly hollow. A solid red disc is not a speed sign.
+2. **How to find it.** Default 0.6. Raise it for a thick red ring.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0.2 to 0.9 (not a hard node limit). Change by steps of 0.01. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `ring_min_white`
+
+Lowest share of white inside the ring. Default `0.4`. Live.
+
+1. **What it does.** The inside of the ring must be light (low saturation).
+2. **How to find it.** Default 0.40 (the tested default; change it only when real signs fail).
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0 to 1 (not a hard node limit). Change by steps of 0.02. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `speed_digit_min_px`
+
+Smallest ring diameter for which the digits are read. Default `36` px. Live.
+
+1. **What it does.** Below this the result is the plain SPEED_LIMIT (no number). The digits need about 12 px of height.
+2. **How to find it.** Default 36 px (the tested default; change it only when real signs fail).
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 10 to 120 px (not a hard node limit). Change by steps of 1 px. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `speed_digit_min_corr`
+
+Lowest template match for a digit read. Default `0.35`. Live.
+
+1. **What it does.** cv2.matchTemplate score of the best digit pair (20 / 30 / 50).
+2. **How to find it.** Default 0.35. Raise it if wrong numbers are published.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0 to 1 (not a hard node limit). Change by steps of 0.02. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `speed_digit_margin`
+
+Best match must beat the second best by this much. Default `0.04`. Live.
+
+1. **What it does.** Otherwise the result is the plain SPEED_LIMIT (never a wrong number).
+2. **How to find it.** Default 0.04 (the tested default; change it only when real signs fail).
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0 to 0.5 (not a hard node limit). Change by steps of 0.01. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `light_min_sat`
+
+Lowest saturation of a lit lens. Default `100`. Live.
+
+1. **What it does.** A lit lens is bright and saturated. Pale blobs are ignored.
+2. **How to find it.** Default 100 (the tested default; change it only when real signs fail).
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 20 to 255 (not a hard node limit). Change by steps of 1. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `light_min_val`
+
+Lowest brightness of a lit lens. Default `100`. Live.
+
+1. **What it does.** A lit lens is bright. Dim colour blobs are ignored.
+2. **How to find it.** Default 100. Lower it if the lamp is dim in the camera.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 20 to 255 (not a hard node limit). Change by steps of 1. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `light_lens_m`
+
+Real diameter of a lamp lens (physical gate). Default `0.15` m. Live.
+
+1. **What it does.** Real lens diameter. It gives the distance and the published range of a lamp.
+2. **How to find it.** Measure the lit lens with a ruler. The sim lens is 0.15 m.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0.02 to 0.5 m (not a hard node limit). Change by steps of 0.01 m. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `light_min_lens_px`
+
+Smallest lens diameter that is looked at. Default `5` px. Live.
+
+1. **What it does.** Smaller coloured dots are ignored.
+2. **How to find it.** Default 5 px (the tested default; change it only when real signs fail).
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 3 to 40 px (not a hard node limit). Change by steps of 1 px. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `light_max_dist_m`
+
+Farthest real distance of a lamp. Default `12` m. Live.
+
+1. **What it does.** Physical gate from the lens size.
+2. **How to find it.** Default 12 m (the tested default; change it only when real signs fail).
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 1 to 40 m (not a hard node limit). Change by steps of 0.5 m. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `light_height_min_m`
+
+Lowest height of a lit lens above the ground. Default `0.15` m. Live.
+
+1. **What it does.** Physical gate: lens height from the pinhole model.
+2. **How to find it.** Measure the lowest lens in the arena. Set it a little below.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range -0.5 to 3 m (not a hard node limit). Change by steps of 0.05 m. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `light_height_max_m`
+
+Highest height of a lit lens above the ground. Default `2.5` m. Live.
+
+1. **What it does.** Physical gate: lens height from the pinhole model.
+2. **How to find it.** Measure the highest lens in the arena. Set it a little above.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0.2 to 6 m (not a hard node limit). Change by steps of 0.1 m. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `light_housing_dark_v`
+
+Brightness below which a pixel counts as housing. Default `110`. Live.
+
+1. **What it does.** A lit lens must sit in a dark housing. A red lamp without housing is not a traffic light.
+2. **How to find it.** Read the V of the housing in the image. Set it about 30 above.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 10 to 200 (not a hard node limit). Change by steps of 1. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `light_housing_dark_frac`
+
+Share of dark pixels around the lens that counts as a housing. Default `0.55`. Live.
+
+1. **What it does.** Higher = stricter housing test.
+2. **How to find it.** Default 0.55 (the tested default; change it only when real signs fail).
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0.2 to 1 (not a hard node limit). Change by steps of 0.02. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `light_slot_check`
+
+Cross-check the lit slot (top red, middle amber, bottom green) with the colour. Default `True`. Live.
+
+1. **What it does.** For housings with three lenses the lit position must agree with the hue. Turn it off for a housing with another order.
+2. **How to find it.** Keep True unless the real lamp has another order.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. True or False. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `light_max_cross`
+
+Widest housing across its axis, in lens diameters. Default `2.8` x lens. Live.
+
+1. **What it does.** Widest dark housing across its long axis, in lens diameters (a signal housing is about 1.6). A car body or a wall is wider and is not a lamp.
+2. **How to find it.** Measure housing width / lens diameter on the real lamp. Set it about 1.5 times that.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 1.2 to 8 x lens (not a hard node limit). Change by steps of 0.1 x lens. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `sign_track_match_px`
+
+Distance within which two detections are the same sign. Default `60` px. Live.
+
+1. **What it does.** Per-sign consensus: a detection joins the track of the same tag within this distance (or 0.6 x its size). Two signs farther apart stay two tracks.
+2. **How to find it.** Default 60 px (the tested default; change it only when real signs fail).
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 5 to 300 px (not a hard node limit). Change by steps of 5 px. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `sign_track_expire`
+
+Frames a track survives without a detection. Default `3` frames. Live.
+
+1. **What it does.** After this many missed frames the track is dropped.
+2. **How to find it.** Default 3 (the tested default; change it only when real signs fail).
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0 to 30 frames (not a hard node limit). Change by steps of 1 frames. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `sign_annotate_rejects`
+
+Draw rejected candidates in grey with the reason. Default `True`. Live.
+
+1. **What it does.** Shows why a blob was not a sign in /camera/image_annotated/compressed. Costs a little CPU.
+2. **How to find it.** Keep True while tuning.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. True or False. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `sign_stage1_scale`
+
+Scale of the copy of the frame on which candidate boxes are found. Default `0.5` x. Live.
+
+1. **What it does.** Stage 1 of the sign detector finds coloured candidate boxes on a copy of the frame at this scale; the shape tests run only inside those boxes at full resolution. Smaller = faster, but thin rings and small lenses can disappear.
+2. **How to find it.** Lower it until a small far sign (about 20 px) is no longer found, then go one step back up. Default 0.5 is tested in the bank.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0.25 to 1 x (not a hard node limit). Change by steps of 0.05 x. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `sign_idle_every_n`
+
+Nothing tracked: sign and lamp detection runs on 1 frame in N. Default `2` frames. Live.
+
+1. **What it does.** While no sign or lamp is tracked, the detector looks at only 1 frame in N (every frame once something is tracked). It saves CPU on the Pi.
+2. **How to find it.** Raise it while the CPU is busy. A sign needs 2 looked-at frames to be confirmed, so N = 2 at 15 Hz adds about 0.13 s. Default 2.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 1 to 10 frames (not a hard node limit). Change by steps of 1 frames. Order: Part of the CPU budget.
+
+#### `qr_full_every_n`
+
+QR: whole-frame decode on 1 frame in N when no candidate box gave a code. Default `10` frames. Live.
+
+1. **What it does.** QR codes are decoded inside candidate boxes (dense black/white blocks). When no box gives a code, the whole frame is decoded on 1 frame in N, so a small or low-contrast code is still found.
+2. **How to find it.** Raise it to save CPU. A code that stage 1 misses is then found N frames later at the latest. Default 10.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 1 to 100 frames (not a hard node limit). Change by steps of 1 frames. Order: Part of the CPU budget.
+
 ## Serial bridge
 
 ### serial_bridge_node

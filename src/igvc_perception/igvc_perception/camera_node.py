@@ -13,6 +13,7 @@ from cv_bridge import CvBridge
 from igvc_perception.arm_view import (arm_points_base, project_base_point, arm_mask_polygon, point_in_polygon,  # noqa: F401
                                        rect_touches_polys, payload_visibility)
 from igvc_perception.payload_shape import CameraModel, PayloadParams, detect_payloads
+from igvc_perception import sign_detect
 try:
     from igvc_description.geometry import geo
 except ImportError:  # geometry yaml package not installed: keep the built-in defaults
@@ -192,6 +193,43 @@ class CameraPerceptionNode(Node):
         # 640x480 view; the 65 deg 640x360 camera sees ground only from ~0.96 m and a STOP sign 1.2 m away reaches down to row ~300, so the
         # cut must sit near the nearest visible ground or the sign is clipped (wrong aspect, short height, range read too far).
         self.declare_parameter('sign_red_ground_cut_m', 1.0)
+        # Shape-first sign / lamp detector (sign_detect.py). STOP, speed limit and lamps run independently on every frame.
+        self.declare_parameter('sign_red_min_val', 30)
+        self.declare_parameter('sign_min_px', 14)
+        self.declare_parameter('sign_min_dist_m', 0.3)
+        self.declare_parameter('sign_max_dist_m', 8.0)
+        self.declare_parameter('sign_height_min_m', 0.05)
+        self.declare_parameter('sign_height_max_m', 2.2)
+        self.declare_parameter('sign_range_basis_m', 0.35)
+        self.declare_parameter('stop_size_m', 0.45)
+        self.declare_parameter('stop_min_score', 0.55)
+        self.declare_parameter('stop_min_solidity', 0.85)
+        self.declare_parameter('stop_min_red_fill', 0.45)
+        self.declare_parameter('stop_min_white', 0.03)
+        self.declare_parameter('speed_size_m', 0.35)
+        self.declare_parameter('ring_min_circularity', 0.82)
+        self.declare_parameter('ring_max_red_fill', 0.6)
+        self.declare_parameter('ring_min_white', 0.4)
+        self.declare_parameter('speed_digit_min_px', 36)
+        self.declare_parameter('speed_digit_min_corr', 0.35)
+        self.declare_parameter('speed_digit_margin', 0.04)
+        self.declare_parameter('light_min_sat', 100)
+        self.declare_parameter('light_min_val', 100)
+        self.declare_parameter('light_lens_m', 0.15)
+        self.declare_parameter('light_min_lens_px', 5)
+        self.declare_parameter('light_max_dist_m', 12.0)
+        self.declare_parameter('light_height_min_m', 0.15)
+        self.declare_parameter('light_height_max_m', 2.5)
+        self.declare_parameter('light_housing_dark_v', 110)
+        self.declare_parameter('light_housing_dark_frac', 0.55)
+        self.declare_parameter('light_slot_check', True)
+        self.declare_parameter('light_max_cross', 2.8)
+        self.declare_parameter('sign_stage1_scale', 0.5)
+        self.declare_parameter('sign_track_match_px', 60.0)
+        self.declare_parameter('sign_track_expire', 3)
+        self.declare_parameter('sign_annotate_rejects', True)
+        self.declare_parameter('sign_idle_every_n', 2)         # nothing tracked: sign / lamp detection runs on 1 frame in N (every frame while something is tracked)
+        self.declare_parameter('qr_full_every_n', 10)          # QR: whole-frame decode every N frames when no QR candidate box was found (candidates: every frame, inside their box)
         self.declare_parameter('sign_arm_mask_pad_px', 40)     # arm mask pad for sign detection (gripper palm ~64 px wide near the camera)
         self.declare_parameter('sign_arm_hist_s', 2.5)         # sign detection masks every arm pose reported in this window (servo lag)
         self.declare_parameter('sign_ground_obj_max_h_m', 1.5)  # a blue blob that fits a ground-standing object this tall is not an arrow board
@@ -270,6 +308,13 @@ class CameraPerceptionNode(Node):
         # Rolling consensus buffer (Section 4.6.2)
         self.consensus_buffer = collections.deque(maxlen=self.window_size)
         self.last_emitted_event = None
+        self.sign_tracker = sign_detect.SignTracker(match_px=60.0, expire=3)
+        self._tracked_dets = []          # (Det, frames since seen) of the last detections: their grown boxes are searched first
+        self._sign_stats = [0, 0.0]      # frames run, summed share of the frame that stage 2 looked at
+        self._sign_frame_n = 0
+        self._qr_frame_n = 0
+        self._qr_stats = [0, 0, 0.0]     # frames, frames with candidate boxes, summed share of pixels decoded
+        self._sign_err_warned = 0.0
         self.cooldown_counter = 0
 
         self.get_logger().info(
@@ -354,7 +399,7 @@ class CameraPerceptionNode(Node):
         # 2. Multi-Stage QR & AprilTag Decoding with Homography Unwarping
         # No QR decoding while the vision grasp drives the rover (/planner_pause): a checkpoint reset would move the odom frame under the tracked
         # payload, and the multi-tier decode costs ~130 ms per frame, which starved the payload detector (1-3 frames/s with 2-3 objects in view).
-        qr_hits = [] if (self.planner_paused and self.skip_qr_while_paused) else self.decode_qr_all_multi_tier(
+        qr_hits = [] if (self.planner_paused and self.skip_qr_while_paused) else self._decode_qr_roi(
             proc_gray, width, height, cv_image if self.enable_homography else None
         )
         for tag_str, norm_x, norm_y, bbox_pts in qr_hits:
@@ -381,15 +426,39 @@ class CameraPerceptionNode(Node):
         # (S9 e00: the rover held at RED for 60 s because two QR boards blocked every GREEN read at the stop pose).
         if self.enable_sign_detection:
             sign_bgr, sign_gray = self._mask_arm(proc_bgr, proc_gray)
-            raw_sign, sign_x, sign_y = self.detect_traffic_features_and_signs(
-                sign_bgr, sign_gray, annotated
-            )
-            confirmed_sign = self.filter_sign_consensus(raw_sign)
-            if confirmed_sign:
-                self.publish_detection(msg.header, confirmed_sign, sign_x, sign_y)
+            # Independent detectors (STOP, speed limit, lamps as lists), then the other features (arrows, parking, zebra, payload, cone: one
+            # result). Each sign is confirmed on its own track (class + image position), so one cannot block another.
+            # Nothing tracked: only 1 frame in sign_idle_every_n is searched (the whole detection is cheap but not free on the Pi).
+            self._sign_frame_n += 1
+            idle_n = max(1, int(self.get_parameter('sign_idle_every_n').value))
+            busy = bool(self._tracked_dets) or self.sign_tracker.tracks
+            run_signs = busy or idle_n <= 1 or (self._sign_frame_n % idle_n == 0)
+            sign_dets = []
+            if run_signs:
+                try:
+                    sign_dets = self.detect_signs_and_lights(sign_bgr, sign_gray, annotated)
+                except Exception as e:  # noqa: BLE001
+                    self._warn_sign_error(e)
+                    sign_dets = []
+                self._tracked_dets = [(d, 0) for d in sign_dets] + [(d, a + 1) for d, a in self._tracked_dets if a < int(self.get_parameter('sign_track_expire').value)
+                                                                    and not any(n.kind == d.kind and abs(n.cx - d.cx) < 60 for n in sign_dets)]
+                other_tag, other_x, other_y = self._detect_other_features(sign_bgr, sign_gray, annotated)
+                if other_tag:
+                    od = sign_detect.Det(other_tag, 'OTHER', 0.0, 0.0, 0.0, 0.0, 1.0, other_x, other_y)
+                    od.anywhere = True                 # no image position: one track per tag
+                    sign_dets = sign_dets + [od]
+            if not run_signs:
+                confirmed = []
+            elif self.enable_consensus:
+                self.sign_tracker.match_px = float(self.get_parameter('sign_track_match_px').value)
+                self.sign_tracker.expire = int(self.get_parameter('sign_track_expire').value)
+                confirmed = self.sign_tracker.update(sign_dets)
+            else:
+                confirmed = sign_dets
+            for d in confirmed:
+                self.publish_detection(msg.header, d.tag, d.dist_m, d.lat_m)
         else:
-            # Clear/slide consensus buffer when signs are disabled
-            self.filter_sign_consensus(None)
+            self.sign_tracker.update([])
 
         # 3.5 Robust Ground Plane Lane & Line Following Detection
         if self.lane_enabled:
@@ -403,7 +472,7 @@ class CameraPerceptionNode(Node):
         # 4. Telemetry Overlay & Debug Annotation Stream
         if self.publish_debug_image and annotated is not None:
             # Add status watermark
-            status_text = f'ENV: {illum_status} | CON: {len(self.consensus_buffer)}/{self.window_size}'
+            status_text = f'ENV: {illum_status} | TRACKS: {len(self.sign_tracker.tracks)}'
             cv2.putText(annotated, status_text, (10, height - 15),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 255), 1, cv2.LINE_AA)
             try:
@@ -590,6 +659,33 @@ class CameraPerceptionNode(Node):
                 out.append((data, cx, cy, pts))
         return out
 
+    def _decode_qr_roi(self, gray, width, height, bgr_raw=None):
+        """QR decoding only inside candidate boxes (dense black/white texture blocks found on a reduced copy), not on the whole frame.
+        When no candidate box gives a code, the whole frame is decoded on 1 frame in qr_full_every_n (a small or low-contrast code that stage 1
+        misses is still found). Returns the same list as decode_qr_all_multi_tier, with positions normalised to the FULL frame."""
+        self._qr_frame_n += 1
+        self._qr_stats[0] += 1
+        n_full = max(1, int(self.get_parameter('qr_full_every_n').value))
+        boxes = sign_detect.qr_candidate_boxes(gray)
+        hits = {}
+        if boxes:
+            self._qr_stats[1] += 1
+            for x0, y0, x1, y1 in boxes:
+                ch, cw = y1 - y0, x1 - x0
+                if cw < 16 or ch < 16:
+                    continue
+                self._qr_stats[2] += cw * ch / float(width * height)
+                crop_bgr = bgr_raw[y0:y1, x0:x1] if bgr_raw is not None else None
+                for tag, nx, ny, pts in self.decode_qr_all_multi_tier(gray[y0:y1, x0:x1], cw, ch, crop_bgr):
+                    px = nx * cw / 2.0 + cw / 2.0 + x0
+                    py = ny * ch / 2.0 + ch / 2.0 + y0
+                    if pts is not None:
+                        pts = np.asarray(pts, dtype=np.int32).reshape(-1, 2) + np.array([x0, y0], np.int32)
+                    hits.setdefault(tag, (tag, (px - width / 2.0) / (width / 2.0), (py - height / 2.0) / (height / 2.0), pts))
+        if not hits and self._qr_frame_n % n_full == 0:
+            return self.decode_qr_all_multi_tier(gray, width, height, bgr_raw)
+        return list(hits.values())
+
     def rectify_and_decode_quads(self, gray, width: int, height: int):
         """
         Finds perspective-distorted quadrilateral regions (e.g. tilted at 45°-60° angles)
@@ -632,6 +728,69 @@ class CameraPerceptionNode(Node):
             pass
         return None
 
+    def _sign_cfg(self):
+        """SignConfig from the live parameters (read every frame: tuning takes effect at once)."""
+        gp = self.get_parameter
+        return sign_detect.SignConfig(
+            sign_red_min_val=gp('sign_red_min_val').value,
+            sign_min_px=gp('sign_min_px').value,
+            sign_min_dist_m=gp('sign_min_dist_m').value,
+            sign_max_dist_m=gp('sign_max_dist_m').value,
+            sign_height_min_m=gp('sign_height_min_m').value,
+            sign_height_max_m=gp('sign_height_max_m').value,
+            sign_range_basis_m=gp('sign_range_basis_m').value,
+            stop_size_m=gp('stop_size_m').value,
+            stop_min_score=gp('stop_min_score').value,
+            stop_min_solidity=gp('stop_min_solidity').value,
+            stop_min_red_fill=gp('stop_min_red_fill').value,
+            stop_min_white=gp('stop_min_white').value,
+            speed_size_m=gp('speed_size_m').value,
+            ring_min_circularity=gp('ring_min_circularity').value,
+            ring_max_red_fill=gp('ring_max_red_fill').value,
+            ring_min_white=gp('ring_min_white').value,
+            speed_digit_min_px=gp('speed_digit_min_px').value,
+            speed_digit_min_corr=gp('speed_digit_min_corr').value,
+            speed_digit_margin=gp('speed_digit_margin').value,
+            light_min_sat=gp('light_min_sat').value,
+            light_min_val=gp('light_min_val').value,
+            light_lens_m=gp('light_lens_m').value,
+            light_min_lens_px=gp('light_min_lens_px').value,
+            light_max_dist_m=gp('light_max_dist_m').value,
+            light_height_min_m=gp('light_height_min_m').value,
+            light_height_max_m=gp('light_height_max_m').value,
+            light_housing_dark_v=gp('light_housing_dark_v').value,
+            light_housing_dark_frac=gp('light_housing_dark_frac').value,
+            light_slot_check=gp('light_slot_check').value,
+            light_max_cross=gp('light_max_cross').value,
+            sign_stage1_scale=gp('sign_stage1_scale').value,
+            sign_track_match_px=gp('sign_track_match_px').value,
+            sign_track_expire=gp('sign_track_expire').value,
+            sign_annotate_rejects=gp('sign_annotate_rejects').value,
+        )
+
+    def detect_signs_and_lights(self, bgr_image, gray_image, annotated=None):
+        """STOP signs, speed-limit signs and traffic lights of one frame as a LIST of sign_detect.Det (every one with its own position).
+        Two stages: cheap coloured candidate boxes on a half-size copy, then the shape / digit / housing tests only inside those boxes (full
+        resolution crops). Boxes of last frame's detections are searched first (hints). Independent of the other features: a sign in view cannot
+        hide a lamp. Draws candidate boxes (grey), rejected candidates (grey, reason) and detections on `annotated`."""
+        cfg = self._sign_cfg()
+        h, w = bgr_image.shape[:2]
+        fx = float(self.focal_length) if self.focal_length > 1.0 else (w / 2.0) / math.tan(CAMERA_HFOV / 2.0)
+        hints = [(d.kind, (max(0, int(d.cx - 0.9 * d.w - 10)), max(0, int(d.cy - 0.9 * d.h - 10)), min(w, int(d.cx + 0.9 * d.w + 10)),
+                           min(h, int(d.cy + 0.9 * d.h + 10)))) for d, age in self._tracked_dets if age <= 1]
+        info = {}
+        dets, rejects = sign_detect.detect_signs_and_lights(
+            bgr_image, cfg, fx, float(self.get_parameter('camera_pitch_rad').value), float(self.get_parameter('camera_z_m').value),
+            self._ground_row(w, h, float(self.get_parameter('sign_red_ground_cut_m').value)), self._ground_row(w, h, 1.82), gray=gray_image,
+            info=info, hints=hints)
+        self._sign_stats[0] += 1
+        self._sign_stats[1] += info.get('stage2_px', 0) / float(max(1, info.get('frame_px', 1)))
+        if annotated is not None:
+            for x0, y0, x1, y1 in info.get('red_boxes', []) + info.get('lamp_boxes', []):
+                cv2.rectangle(annotated, (x0, y0), (x1, y1), (110, 110, 110), 1)
+        sign_detect.draw(annotated, dets, rejects, cfg)
+        return dets
+
     def detect_traffic_signs_and_signals(self, bgr_image, annotated=None):
         """Backward-compatible wrapper for verification suites returning just the sign string."""
         gray = cv2.cvtColor(bgr_image, cv2.COLOR_BGR2GRAY)
@@ -639,6 +798,25 @@ class CameraPerceptionNode(Node):
         return tag
 
     def detect_traffic_features_and_signs(self, bgr_image, gray_image, annotated=None):
+        """One-result view (legacy): STOP, speed limit, lamp (best first), else the first of the other features."""
+        try:
+            dets = self.detect_signs_and_lights(bgr_image, gray_image, annotated)
+        except Exception as e:  # noqa: BLE001
+            self._warn_sign_error(e)
+            dets = []
+        order = {'STOP': 0, 'SPEED': 1, 'LIGHT': 2}
+        if dets:
+            d = sorted(dets, key=lambda q: (order[q.kind], -q.score))[0]
+            return d.tag, d.dist_m, d.lat_m
+        return self._detect_other_features(bgr_image, gray_image, annotated)
+
+    def _warn_sign_error(self, e):
+        now = time.monotonic()
+        if now - self._sign_err_warned > 5.0:
+            self._sign_err_warned = now
+            self.get_logger().warn(f'sign detection raised {type(e).__name__}: {e} (this frame gives no sign events)')
+
+    def _detect_other_features(self, bgr_image, gray_image, annotated=None):
         """
         Comprehensive multi-aspect traffic sign, signal, marker, & hazard detection:
         1. Directional Turn Arrows (ARROW_LEFT, ARROW_RIGHT) on Blue/Yellow/White boards
@@ -659,19 +837,6 @@ class CameraPerceptionNode(Node):
             payload_armed = self.arm_enabled and payload_mode(self.planner_paused) == 'ARMED'
             if payload_armed:
                 payload_first = self._payload_branch(bgr_image, width, height, annotated)
-
-            # Red HSV boundaries (hue wraps around 0 and 180)
-            lower_red1 = np.array([0, 90, 60])
-            upper_red1 = np.array([12, 255, 255])
-            lower_red2 = np.array([168, 90, 60])
-            upper_red2 = np.array([180, 255, 255])
-            mask_red = cv2.inRange(hsv, lower_red1, upper_red1) | cv2.inRange(hsv, lower_red2, upper_red2)
-            # Exclude lower ground-tape ROI (bottom 35%) so floor boundary tapes don't trigger STOP/RED signs
-            mask_red[self._ground_row(width, height, float(self.get_parameter('sign_red_ground_cut_m').value)):, :] = 0
-            # Morphological closing: tight 5x5 pass preserves unmerged signs; wide 29x7 pass bridges pole splits
-            mask_red_tight = cv2.morphologyEx(mask_red, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
-            kernel_bridge = cv2.getStructuringElement(cv2.MORPH_RECT, (29, 7))
-            mask_red_conn = cv2.morphologyEx(mask_red, cv2.MORPH_CLOSE, kernel_bridge)
 
             # ---------------------------------------------------------
             # 1. Directional Turn Arrows (Turn Left / Turn Right)
@@ -769,165 +934,7 @@ class CameraPerceptionNode(Node):
                                         dist_m, lat_m = self._estimate_sign_distance(0.35, h, norm_x, width)
                                         return direction, dist_m, lat_m
 
-            # ---------------------------------------------------------
-            # 2. Red Signs BEFORE Red Traffic Lights (so distant STOP/SPEED_LIMIT never trigger TRAFFIC_LIGHT_RED)
-            # ---------------------------------------------------------
-            cnts_tight, _ = cv2.findContours(mask_red_tight, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-            cnts_conn, _ = cv2.findContours(mask_red_conn, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-            cnts_red = sorted(cnts_tight, key=cv2.contourArea, reverse=True) + sorted(
-                cnts_conn, key=cv2.contourArea, reverse=True
-            )
-            for cnt in cnts_red:
-                area = cv2.contourArea(cnt)
-                x, y, w, h = cv2.boundingRect(cnt)
-                aspect_ratio = float(w) / float(h)
-                if not (0.70 <= aspect_ratio <= 1.35):
-                    continue
-                norm_x = (x + w / 2.0 - width / 2.0) / (width / 2.0)
-                norm_y = (y + h / 2.0 - height / 2.0) / (height / 2.0)
-                cx_box, cy_box = x + w // 2, y + h // 2
-                r_core = max(1, min(w, h) // 4)
-                roi_core = hsv[max(0, cy_box - r_core):min(height, cy_box + r_core),
-                               max(0, cx_box - r_core):min(width, cx_box + r_core)]
-
-                # Pole-split annular SPEED_LIMIT ring: convex hull stays circular even if a pole opens one rim
-                if 180 <= area and w >= 20 and h >= 20 and 0.75 <= aspect_ratio <= 1.30:
-                    hull = cv2.convexHull(cnt)
-                    hull_area = cv2.contourArea(hull)
-                    hull_peri = cv2.arcLength(hull, True)
-                    hull_circ = 4 * np.pi * hull_area / (hull_peri * hull_peri + 1e-5)
-                    roi_red = mask_red[y:y + h, x:x + w]
-                    l_red = cv2.countNonZero(roi_red[:, :w // 2])
-                    r_red = cv2.countNonZero(roi_red[:, w // 2:])
-                    tot_red = l_red + r_red
-                    if (
-                        hull_area >= 450
-                        and hull_circ > 0.76
-                        and 0.15 <= (area / (hull_area + 1e-5)) <= 0.65
-                        and tot_red > 0
-                        and min(l_red, r_red) >= 0.20 * tot_red
-                        and roi_core.size > 0
-                        and np.mean(roi_core[:, :, 1]) < 75
-                        and np.mean(roi_core[:, :, 2]) > 40
-                    ):
-                        speed_tag = self._classify_speed_limit(gray_image[y:y + h, x:x + w])
-                        if annotated is not None:
-                            cv2.circle(annotated, (cx_box, cy_box), max(w, h) // 2, (0, 165, 255), 3)
-                            cv2.putText(annotated, f'SIGN: {speed_tag}', (x, max(y - 10, 20)),
-                                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 165, 255), 2)
-                        dist_m, lat_m = self._estimate_sign_distance(0.35, h, norm_x, width)
-                        return speed_tag, dist_m, lat_m
-
-                if area < 700:
-                    continue
-                peri = cv2.arcLength(cnt, True)
-                approx = cv2.approxPolyDP(cnt, 0.03 * peri, True)
-                circularity = 4 * np.pi * area / (peri * peri + 1e-5)
-                if circularity > 0.66 or (area >= 2000 and len(approx) >= 7):
-                    if roi_core.size > 0:
-                        mean_s = np.mean(roi_core[:, :, 1])
-                        mean_v = np.mean(roi_core[:, :, 2])
-                        if mean_s < 75 and mean_v > 40:
-                            speed_tag = self._classify_speed_limit(gray_image[y:y + h, x:x + w])
-                            if annotated is not None:
-                                cv2.circle(annotated, (cx_box, cy_box), max(w, h) // 2, (0, 165, 255), 3)
-                                cv2.putText(annotated, f'SIGN: {speed_tag}', (x, max(y - 10, 20)),
-                                            cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 165, 255), 2)
-                            dist_m, lat_m = self._estimate_sign_distance(0.35, h, norm_x, width)
-                            return speed_tag, dist_m, lat_m
-
-                    # Require substantial raw red pixel density (rejects morph-bridged noise/clutter)
-                    roi_raw_red = mask_red[y:y + h, x:x + w]
-                    red_fill = cv2.countNonZero(roi_raw_red) / float(max(1, w * h))
-                    if red_fill < 0.35:
-                        continue
-
-                    # Distinguish STOP_SIGN from small solid red traffic-light lens:
-                    # STOP signs either have large area (>= 3800) OR clear white 'STOP' lettering inside
-                    roi_sign_hsv = hsv[y:y + h, x:x + w]
-                    white_inner = cv2.inRange(roi_sign_hsv, np.array([0, 0, 50]), np.array([180, 110, 255]))
-                    white_ratio = cv2.countNonZero(white_inner) / float(max(1, w * h))
-                    if area >= 3800 or white_ratio >= 0.03:
-                        if annotated is not None:
-                            cv2.rectangle(annotated, (x, y), (x + w, y + h), (0, 0, 255), 3)
-                            cv2.putText(annotated, 'SIGN: STOP', (x, max(y - 10, 20)),
-                                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
-                        dist_m, lat_m = self._estimate_sign_distance(0.35, h, norm_x, width)
-                        return 'STOP_SIGN', dist_m, lat_m
-
-            # ---------------------------------------------------------
-            # 3. Traffic Signal Lights (Red, Amber, Green in Upper 60%)
-            # ---------------------------------------------------------
-            roi_h = self._ground_row(width, height, 1.82)
-            hsv_upper = hsv[:roi_h, :]
-
-            # 3.1 Red Light: 65 < area < 3800 (covers 1-5m), circularity > 0.72, uniform saturated lens (no white text)
-            mask_t_red = cv2.inRange(hsv_upper, lower_red1, upper_red1) | cv2.inRange(hsv_upper, lower_red2, upper_red2)
-            cnts_tr, _ = cv2.findContours(mask_t_red, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-            for cnt in cnts_tr:
-                area = cv2.contourArea(cnt)
-                if 65 < area < 3800:
-                    x, y, w, h = cv2.boundingRect(cnt)
-                    aspect_ratio = float(w) / float(h)
-                    if 0.75 <= aspect_ratio <= 1.30:
-                        peri = cv2.arcLength(cnt, True)
-                        circularity = 4 * np.pi * area / (peri * peri + 1e-5)
-                        if circularity > 0.72:
-                            roi_lens = hsv_upper[y:y + h, x:x + w]
-                            lens_white = cv2.inRange(roi_lens, np.array([0, 0, 55]), np.array([180, 95, 255]))
-                            if (cv2.countNonZero(lens_white) / float(max(1, w * h))) > 0.05:
-                                continue
-                            if annotated is not None:
-                                cv2.circle(annotated, (x + w // 2, y + h // 2), max(w, h) // 2, (0, 0, 255), 3)
-                                cv2.putText(annotated, 'LIGHT: RED', (x, max(y - 10, 20)),
-                                            cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
-                            norm_lx = (x + w / 2.0 - width / 2.0) / (width / 2.0)
-                            dist_m, lat_m = self._estimate_sign_distance(0.15, h, norm_lx, width)
-                            return 'TRAFFIC_LIGHT_RED', dist_m, lat_m
-
-            # 3.2 Amber / Caution Light [14, 110, 140] to [32, 255, 255]
-            lower_amber = np.array([14, 110, 140])
-            upper_amber = np.array([32, 255, 255])
-            mask_t_amber = cv2.inRange(hsv_upper, lower_amber, upper_amber)
-            cnts_ta, _ = cv2.findContours(mask_t_amber, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-            for cnt in cnts_ta:
-                area = cv2.contourArea(cnt)
-                if 65 < area < 3800:
-                    x, y, w, h = cv2.boundingRect(cnt)
-                    aspect_ratio = float(w) / float(h)
-                    if 0.75 <= aspect_ratio <= 1.30:
-                        peri = cv2.arcLength(cnt, True)
-                        circularity = 4 * np.pi * area / (peri * peri + 1e-5)
-                        if circularity > 0.72:
-                            if annotated is not None:
-                                cv2.circle(annotated, (x + w // 2, y + h // 2), max(w, h) // 2, (0, 255, 255), 3)
-                                cv2.putText(annotated, 'LIGHT: AMBER', (x, max(y - 10, 20)),
-                                            cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2)
-                            norm_lx = (x + w / 2.0 - width / 2.0) / (width / 2.0)
-                            dist_m, lat_m = self._estimate_sign_distance(0.15, h, norm_lx, width)
-                            return 'TRAFFIC_LIGHT_AMBER', dist_m, lat_m
-
-            # 3.3 Green Light [35, 110, 60] to [88, 255, 255]
-            lower_green = np.array([35, 110, 60])
-            upper_green = np.array([88, 255, 255])
-            mask_t_green = cv2.inRange(hsv_upper, lower_green, upper_green)
-            cnts_tg, _ = cv2.findContours(mask_t_green, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-            for cnt in cnts_tg:
-                area = cv2.contourArea(cnt)
-                if 65 < area < 3800:
-                    x, y, w, h = cv2.boundingRect(cnt)
-                    aspect_ratio = float(w) / float(h)
-                    if 0.75 <= aspect_ratio <= 1.30:
-                        peri = cv2.arcLength(cnt, True)
-                        circularity = 4 * np.pi * area / (peri * peri + 1e-5)
-                        if circularity > 0.72:
-                            if annotated is not None:
-                                cv2.circle(annotated, (x + w // 2, y + h // 2), max(w, h) // 2, (0, 255, 0), 3)
-                                cv2.putText(annotated, 'LIGHT: GREEN', (x, max(y - 10, 20)),
-                                            cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
-                            norm_lx = (x + w / 2.0 - width / 2.0) / (width / 2.0)
-                            dist_m, lat_m = self._estimate_sign_distance(0.15, h, norm_lx, width)
-                            return 'TRAFFIC_LIGHT_GREEN', dist_m, lat_m
+            # STOP / speed-limit signs and traffic lights are detected by sign_detect.py (independent of this chain, every frame).
 
             # ---------------------------------------------------------
             # 4. Parking Zone Sign ('P' Blue Square or Bay Lines)
@@ -1000,8 +1007,8 @@ class CameraPerceptionNode(Node):
                                         cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 140, 255), 2)
                         return 'TRAFFIC_CONE', norm_x, norm_y
 
-        except Exception:
-            pass
+        except Exception as e:  # noqa: BLE001
+            self._warn_sign_error(e)       # was a silent pass: an exception here meant zero sign events with no trace in the log
         return None, 0.0, 0.0
 
     def _payload_branch(self, bgr_image, width, height, annotated):

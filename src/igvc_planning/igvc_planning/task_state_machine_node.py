@@ -389,6 +389,7 @@ class TaskStateMachineNode(Node):
         self._last_sign_tag = None
         self._last_sign_time = 0.0
         self._sign_streak = 0
+        self._sign_stash = {}         # tag -> (streak, time) of the tags left by an interleaved stream (see _confirm_sign_streak)
         self._wp_repub_tick = 0
 
         # Publishers
@@ -603,8 +604,17 @@ class TaskStateMachineNode(Node):
         if tag == self._last_sign_tag and (now_s - self._last_sign_time) <= window_s:
             self._sign_streak += 1
         else:
+            # The camera now reports a sign and a lamp in the SAME frame, so the stream interleaves (STOP, GREEN, STOP, ...). One shared
+            # streak would restart on every message and nothing would confirm. The streak of the tag that is left is kept per tag and
+            # resumed when that tag comes back inside its window.
+            if self._last_sign_tag is not None:
+                self._sign_stash[self._last_sign_tag] = (self._sign_streak, self._last_sign_time)
+            prev = self._sign_stash.pop(tag, None)
+            if prev is not None and (now_s - prev[1]) <= window_s:
+                self._sign_streak = prev[0] + 1
+            else:
+                self._sign_streak = 1
             self._last_sign_tag = tag
-            self._sign_streak = 1
         self._last_sign_time = now_s
         return self._sign_streak >= self.sign_confirm_count
 
