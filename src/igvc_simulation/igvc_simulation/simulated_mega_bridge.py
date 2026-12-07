@@ -10,7 +10,7 @@ from nav_msgs.msg import Odometry
 from rcl_interfaces.msg import SetParametersResult
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
-from sensor_msgs.msg import Imu, JointState
+from sensor_msgs.msg import Imu, JointState, LaserScan, Range
 from igvc_simulation.grip_model import GripSensor
 try:
     from igvc_description.geometry import geo
@@ -204,6 +204,25 @@ class SimulatedMegaBridgeNode(Node):
         self.finger_pos = None            # most open gripper finger joint from Gazebo (/joint_states): the grip current follows it, not the command
         self.create_subscription(JointState, '/joint_states', self._joint_cb, 10)
         self.arm_timer = self.create_timer(0.10, self.publish_arm_feedback)
+        # 5x Ultrasonic sensors (simulates Mega 0x05 -> /ultrasonic/{fl,fr,rl,rr,rear})
+        self.declare_parameter('enable_ultrasonic', True)
+        self.declare_parameter('ultrasonic_fov', geo('ultrasonic_fov', 0.5236))
+        self.declare_parameter('ultrasonic_min_range', geo('ultrasonic_min_range', 0.05))
+        self.declare_parameter('ultrasonic_max_range', geo('ultrasonic_max_range', 2.5))
+        self.us_enabled = bool(self.get_parameter('enable_ultrasonic').value)
+        self.us_fov = float(self.get_parameter('ultrasonic_fov').value)
+        self.us_min_range = float(self.get_parameter('ultrasonic_min_range').value)
+        self.us_max_range = float(self.get_parameter('ultrasonic_max_range').value)
+        self.us_pubs = {}
+        if self.us_enabled:
+            for nm in ('fl', 'fr', 'rl', 'rr', 'rear'):
+                self.us_pubs[nm] = self.create_publisher(Range, f'/ultrasonic/{nm}', qos_profile_sensor_data)
+                self.create_subscription(
+                    LaserScan,
+                    f'/sim/ultrasonic/{nm}/scan',
+                    lambda m, n=nm: self._us_scan_cb(n, m),
+                    qos_profile_sensor_data,
+                )
         # Optional 100 Hz Derived IMU Loop
         if self.publish_derived_imu:
             self.imu_timer = self.create_timer(0.01, self.publish_imu_state)
@@ -212,6 +231,24 @@ class SimulatedMegaBridgeNode(Node):
             f'SimulatedMegaBridgeNode active (50 Hz /encoder_state: E-stop + seq, no ticks, '
             f'derived_imu={self.publish_derived_imu}).'
         )
+
+    def _us_scan_cb(self, name: str, msg: LaserScan):
+        pub = self.us_pubs.get(name)
+        if pub is None:
+            return
+        lo = max(self.us_min_range, float(msg.range_min))
+        hi = min(self.us_max_range, float(msg.range_max)) if msg.range_max > 0.0 else self.us_max_range
+        valid = [r for r in msg.ranges if math.isfinite(r) and lo <= r <= hi]
+        r_m = (round(min(valid) * 1000.0) / 1000.0) if valid else float('inf')
+        out = Range()
+        out.header.stamp = msg.header.stamp
+        out.header.frame_id = f'ultrasonic_{name}_link'
+        out.radiation_type = Range.ULTRASOUND
+        out.field_of_view = self.us_fov
+        out.min_range = self.us_min_range
+        out.max_range = self.us_max_range
+        out.range = float(r_m)
+        pub.publish(out)
 
     def _now_ns(self) -> int:
         return self.get_clock().now().nanoseconds

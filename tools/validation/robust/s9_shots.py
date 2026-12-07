@@ -17,7 +17,7 @@ def svc(name, req, reqtype='gz.msgs.StringMsg', reptype='gz.msgs.Boolean'):
 
 
 def rover_pose():
-    """(x, y, yaw) of the rover from Gazebo ground truth (/world/igvc_arena/dynamic_pose/info, world frame), or None."""
+    """(x, y, z, yaw) of the rover from Gazebo ground truth (/world/igvc_arena/dynamic_pose/info, world frame), or None."""
     try:
         out = subprocess.run(['gz', 'topic', '-e', '-n', '1', '-t', '/world/igvc_arena/dynamic_pose/info'], env=env,
                              capture_output=True, text=True, timeout=5).stdout
@@ -27,21 +27,22 @@ def rover_pose():
     if i < 0:
         return None
     blk = out[i:i + 600]
-    def num(sub, key):
+    def num(sub, key, default=0.0):
         m = re.search(sub + r'\s*\{[^}]*?\b' + key + r':\s*(-?[0-9.eE+-]+)', blk)
-        return float(m.group(1)) if m else 0.0
-    qz, qw = num('orientation', 'z'), num('orientation', 'w') or 1.0
-    return num('position', 'x'), num('position', 'y'), 2.0 * math.atan2(qz, qw)
+        return float(m.group(1)) if m else default
+    qx, qy, qz, qw = num('orientation', 'x'), num('orientation', 'y'), num('orientation', 'z'), num('orientation', 'w', 1.0)
+    yaw = math.atan2(2.0 * (qw * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz))
+    return num('position', 'x'), num('position', 'y'), num('position', 'z'), yaw
 
 
-def camera_behind(x, y, yaw, back=4.0, up=3.0, pitch=0.55):
+def camera_behind(x, y, z, yaw, back=4.5, up=3.2, pitch=0.55):
     """/gui/move_to/pose request (gz.msgs.GUICamera): camera `back` m behind and `up` m above the rover, looking down `pitch` rad.
     /gui/follow returned true in Harmonic but never moved the camera (S9 2026-12-03), so the pose is set on every shot."""
-    cx, cy = x - back * math.cos(yaw), y - back * math.sin(yaw)
+    cx, cy, cz = x - back * math.cos(yaw), y - back * math.sin(yaw), max(up, z + up)
     cr, sr = 1.0, 0.0
     cp, sp, cyw, syw = math.cos(pitch / 2), math.sin(pitch / 2), math.cos(yaw / 2), math.sin(yaw / 2)
     qw, qx, qy, qz = cr * cp * cyw + sr * sp * syw, sr * cp * cyw - cr * sp * syw, cr * sp * cyw + sr * cp * syw, cr * cp * syw - sr * sp * cyw
-    return (f'pose: {{position: {{x: {cx:.3f}, y: {cy:.3f}, z: {up:.3f}}}, '
+    return (f'pose: {{position: {{x: {cx:.3f}, y: {cy:.3f}, z: {cz:.3f}}}, '
             f'orientation: {{x: {qx:.5f}, y: {qy:.5f}, z: {qz:.5f}, w: {qw:.5f}}}}}')
 
 
@@ -54,13 +55,20 @@ while True:
             last_env, followed, t0 = cur, False, time.time()
         d = os.path.join(cur, 'shots'); os.makedirs(d, exist_ok=True)
         rp = rover_pose()
-        if rp is not None:
-            r = svc('/gui/move_to/pose', camera_behind(*rp), 'gz.msgs.GUICamera')
-            followed = 'true' in r
-            time.sleep(1.0)                  # the camera moves over about 0.5 s
+        if rp is None:
+            print(time.strftime('%H:%M:%S'), os.path.basename(cur), 'skip: no rover pose yet', flush=True)
+            time.sleep(1.0)
+            continue
+        r_move = svc('/gui/move_to/pose', camera_behind(*rp), 'gz.msgs.GUICamera')
+        followed = 'true' in r_move
+        if not followed:
+            print(time.strftime('%H:%M:%S'), os.path.basename(cur), 'skip: camera move_to failed:', r_move, flush=True)
+            time.sleep(1.0)
+            continue
+        time.sleep(0.9)                  # let /gui/move_to/pose finish smoothly (~0.5 s) before capturing
         before = set(os.listdir(PIC)) if os.path.isdir(PIC) else set()
         r = svc('/gui/screenshot', f'data: "{d}"')
-        time.sleep(1.5)
+        time.sleep(1.2)
         # the plugin saves to the given dir; older versions ignore it and use ~/.gz/gui/pictures
         if os.path.isdir(PIC):
             for f in set(os.listdir(PIC)) - before:

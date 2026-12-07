@@ -11,7 +11,7 @@ from igvc_msgs.msg import ObstacleList
 from sensor_msgs.msg import PointCloud2
 from sensor_msgs_py import point_cloud2
 import os, time
-from sensor_msgs.msg import LaserScan, Imu
+from sensor_msgs.msg import LaserScan, Imu, Range
 from rclpy.qos import qos_profile_sensor_data
 try:
     from igvc_description.geometry import geo
@@ -24,6 +24,7 @@ except ImportError:
     def lidar_self_mask(x, y, margin=None):
         return (np.abs(np.asarray(x) + 0.425) < 0.507) & (np.abs(np.asarray(y)) < 0.3965)
 from igvc_planning.crossing_wait import CrossingWait, Decision as CwDecision
+from igvc_planning.ultrasonic_avoidance import ULTRASONIC_NAMES, UltrasonicMemory, compute_sensor_poses
 from igvc_planning.mover_model import Mover, motion_from_history, on_straight_wall, ray_state, door_open, timed_clearance, band_clearance, MOVER_KEEP_S, CROSS_COS_MAX
 
 
@@ -473,7 +474,41 @@ class LocalPlannerNode(Node):
         self.declare_parameter('cross_speed_w', 1.0)
         self.declare_parameter('lane_cue_timeout_s', 0.5)
         self.declare_parameter('scan_timeout_s', 0.6)
-        self.declare_parameter('corridor_mode', True)      # tunnel: two parallel walls -> centre between them and drive straight      # s without /scan -> hold still  # s: an older /lane_offset_v2 sample is stale (the estimator stopped): not used
+        self.declare_parameter('corridor_mode', True)
+        self.corridor_mode = True
+        self.declare_parameter('ultrasonic_enabled', True)
+        self.declare_parameter('ultrasonic_mem_s', 2.0)
+        self.declare_parameter('ultrasonic_range_max_use_m', 1.8)
+        self.declare_parameter('ultrasonic_point_radius_m', 0.05)
+        self.declare_parameter('ultrasonic_clear_margin_m', 0.12)
+        self.declare_parameter('ultrasonic_min_range', geo('ultrasonic_min_range', 0.05))
+        self.declare_parameter('ultrasonic_max_range', geo('ultrasonic_max_range', 2.5))
+        self.declare_parameter('ultrasonic_z', geo('ultrasonic_z', 0.365))
+        self.declare_parameter('chassis_length', geo('chassis_length', 0.75))
+        self.declare_parameter('chassis_width', geo('chassis_width', 0.45))
+        self.declare_parameter('ultrasonic_corner_inset_x', geo('ultrasonic_corner_inset_x', 0.04))
+        self.declare_parameter('ultrasonic_corner_inset_y', geo('ultrasonic_corner_inset_y', 0.03))
+        self.declare_parameter('ultrasonic_rear_inset_x', geo('ultrasonic_rear_inset_x', 0.03))
+        self.declare_parameter('ultrasonic_fl_yaw', geo('ultrasonic_fl_yaw', 0.7854))
+        self.declare_parameter('ultrasonic_fr_yaw', geo('ultrasonic_fr_yaw', -0.7854))
+        self.declare_parameter('ultrasonic_rl_yaw', geo('ultrasonic_rl_yaw', 2.3562))
+        self.declare_parameter('ultrasonic_rr_yaw', geo('ultrasonic_rr_yaw', -2.3562))
+        self.declare_parameter('ultrasonic_rear_yaw', geo('ultrasonic_rear_yaw', 3.1416))
+        self.declare_parameter('ultrasonic_fov', geo('ultrasonic_fov', 0.5236))
+        self.declare_parameter('ultrasonic_topics', [f'/ultrasonic/{n}' for n in ULTRASONIC_NAMES])
+
+        self.us_enabled = bool(self.get_parameter('ultrasonic_enabled').value)
+        self.us_mem_s = float(self.get_parameter('ultrasonic_mem_s').value)
+        self.us_max_use_m = float(self.get_parameter('ultrasonic_range_max_use_m').value)
+        self.us_pt_r = float(self.get_parameter('ultrasonic_point_radius_m').value)
+        self.us_clear_margin_m = float(self.get_parameter('ultrasonic_clear_margin_m').value)
+        self.us_min_range = float(self.get_parameter('ultrasonic_min_range').value)
+        self.us_z = float(self.get_parameter('ultrasonic_z').value)
+        self.us_fov = float(self.get_parameter('ultrasonic_fov').value)
+        self.us_mem = UltrasonicMemory(cell_size=0.06)
+        self.us_pending = {}
+        self.us_latest = {}  # name -> (range_m, t_sec)
+        self.us_poses = self._build_us_poses()      # tunnel: two parallel walls -> centre between them and drive straight      # s without /scan -> hold still  # s: an older /lane_offset_v2 sample is stale (the estimator stopped): not used
 
         self.max_v = self.get_parameter('max_v').value
         self.max_w = self.get_parameter('max_w').value
@@ -604,6 +639,8 @@ class LocalPlannerNode(Node):
         self.create_subscription(PoseStamped, '/target_waypoint', self.wp_cb, 10)
         self.create_subscription(ObstacleList, '/obstacle_list', self.obs_cb, 10)
         self.create_subscription(LaserScan, '/scan', self.scan_cb, qos_profile_sensor_data)
+        for nm, topic in zip(ULTRASONIC_NAMES, list(self.get_parameter('ultrasonic_topics').value)):
+            self.create_subscription(Range, topic, lambda m, n=nm: self.ultrasonic_cb(n, m), qos_profile_sensor_data)
         self.declare_parameter('pitch_gate_deg', 1.0)      # (was 4.0: at 3.9 deg the 0.15 m-high scan plane meets the floor 2.2 m ahead, S1 ramp exit phantoms) nose down by more than this: ignore LiDAR returns beyond pitch_range_gate (floor hits); 0 = off
         self.pitch_gate_deg = float(self.get_parameter('pitch_gate_deg').value)
         self.lidar_h = geo('wheel_radius', 0.10) + 0.05    # scan plane height above the support plane (URDF lidar_joint)
@@ -646,6 +683,24 @@ class LocalPlannerNode(Node):
                 self.boundary_margin = float(p.value)
             elif p.name == 'narrow_zones':
                 self.narrow = parse_rects(p.value)
+            elif p.name == 'ultrasonic_enabled':
+                self.us_enabled = bool(p.value)
+            elif p.name == 'ultrasonic_mem_s':
+                self.us_mem_s = float(p.value)
+            elif p.name == 'ultrasonic_range_max_use_m':
+                self.us_max_use_m = float(p.value)
+            elif p.name == 'ultrasonic_point_radius_m':
+                self.us_pt_r = float(p.value)
+            elif p.name == 'ultrasonic_clear_margin_m':
+                self.us_clear_margin_m = float(p.value)
+            elif p.name == 'ultrasonic_min_range':
+                self.us_min_range = float(p.value)
+            elif p.name == 'ultrasonic_fov':
+                self.us_fov = float(p.value)
+            elif p.name in ('chassis_length', 'chassis_width', 'ultrasonic_corner_inset_x', 'ultrasonic_corner_inset_y',
+                            'ultrasonic_rear_inset_x', 'ultrasonic_fl_yaw', 'ultrasonic_fr_yaw',
+                            'ultrasonic_rl_yaw', 'ultrasonic_rr_yaw', 'ultrasonic_rear_yaw'):
+                self.us_poses = self._build_us_poses(override={p.name: float(p.value)})
         return SetParametersResult(successful=True)
 
     def _boundary_gap(self, x, y, th, pose):
@@ -1074,10 +1129,34 @@ class LocalPlannerNode(Node):
                     n += 1
         return n >= self.STATIC_CELLS
 
+    def _build_us_poses(self, override=None):
+        ov = override or {}
+        g = lambda k: float(ov[k] if k in ov else self.get_parameter(k).value)
+        yaws = {n: g(f'ultrasonic_{n}_yaw') for n in ULTRASONIC_NAMES}
+        return compute_sensor_poses(
+            g('chassis_length'), g('chassis_width'),
+            g('ultrasonic_corner_inset_x'), g('ultrasonic_corner_inset_y'), g('ultrasonic_rear_inset_x'),
+            yaws,
+        )
+
+    def ultrasonic_cb(self, name: str, msg: Range):
+        if not self.us_enabled:
+            return
+        now = self.get_clock().now().nanoseconds * 1e-9
+        cp = self.current_pose
+        pose = None
+        if cp is not None:
+            q = cp.pose.orientation
+            pose = (cp.pose.position.x, cp.pose.position.y,
+                    math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z)))
+        self.us_latest[name] = (float(msg.range), now)
+        self.us_pending[name] = (float(msg.range), now, pose)
+
     def _shift_world(self, dx, dy):
         """The pose estimate stepped by (dx, dy) (a position fix): everything stored in the world frame moves with it. Headings are
         never reset, so this is a pure translation."""
         self.mem = {k: (m[0] + dx, m[1] + dy) + tuple(m[2:]) for k, m in self.mem.items()}
+        self.us_mem.shift(dx, dy)
         for e in self.tape.values():
             e[0] += dx; e[1] += dy
         # audit 2026-12-04: the held lane line, the pose history (tape placement) and the scan pose live in the world frame too
@@ -1544,21 +1623,42 @@ class LocalPlannerNode(Node):
             near_mv = bool(mv.shape[0]) and float(np.min(np.hypot(mv[:, 0] - x_, mv[:, 1] - y_))) < 0.6
             dyn_flag = near_mv or (old is not None and len(old) > 4 and bool(old[4]) and now - old[2] < 2.0)   # old[2] = LAST seen (audit 2026-12-04: was old[3], first seen)
             self.mem[key] = (float(x_), float(y_), now, old[3] if old is not None and len(old) > 3 else now, dyn_flag)   # (x, y, last seen, first seen, near a mover)
-        if not self.mem:
-            return np.zeros((0, 3))
-        arr = np.array(list(self.mem.values()))
-        ghost = points_inside_footprint(arr[:, 0], arr[:, 1], rx, ry, yaw, self.HALF_L, self.HALF_W,
-                                        float(self.get_parameter('memory_inside_shrink_m').value))
-        if ghost.any():
-            for k_ in [k for k, g_ in zip(list(self.mem.keys()), ghost) if g_]:
-                del self.mem[k_]
-            arr = arr[~ghost]
-            if not arr.shape[0]:
-                return np.zeros((0, 3))
-        dx, dy = arr[:, 0] - rx, arr[:, 1] - ry
-        bx, by = dx * c + dy * s, -dx * s + dy * c
-        sel = np.hypot(bx, by) < 3.5                       # rollouts reach ~2.3 m + footprint
-        return np.stack([bx[sel], by[sel], np.full(sel.sum(), self.PT_R)], axis=1)
+        shrink_m = float(self.get_parameter('memory_inside_shrink_m').value)
+        us_obs = np.zeros((0, 3))
+        if self.us_enabled:
+            pitch_now = self.pitch_hist[-1] if self.pitch_hist else 0.0
+            us_max_use = min(self.us_max_use_m, pitch_range_gate(abs(pitch_now), self.us_z, 5.0, r_min=0.5, max_r=self.us_max_use_m))
+            if self.us_pending:
+                pending = self.us_pending
+                self.us_pending = {}
+                if not self.tilted and abs(pitch_now) <= 0.07:
+                    for nm, (r_val, t_val, p_val) in pending.items():
+                        sp = self.us_poses.get(nm)
+                        if sp is None:
+                            continue
+                        self.us_mem.update_reading(
+                            nm, r_val, sp, p_val if p_val is not None else (rx, ry, yaw), t_val,
+                            self.us_min_range, us_max_use, self.us_fov, self.us_clear_margin_m,
+                            self.zones, self.HALF_L, self.HALF_W, shrink_m,
+                        )
+            us_obs = self.us_mem.query_base(rx, ry, yaw, now, self.us_mem_s, self.us_pt_r, self.HALF_L, self.HALF_W, shrink_m)
+
+        lidar_obs = np.zeros((0, 3))
+        if self.mem:
+            arr = np.array(list(self.mem.values()))
+            ghost = points_inside_footprint(arr[:, 0], arr[:, 1], rx, ry, yaw, self.HALF_L, self.HALF_W, shrink_m)
+            if ghost.any():
+                for k_ in [k for k, g_ in zip(list(self.mem.keys()), ghost) if g_]:
+                    del self.mem[k_]
+                arr = arr[~ghost]
+            if arr.shape[0]:
+                dx, dy = arr[:, 0] - rx, arr[:, 1] - ry
+                bx, by = dx * c + dy * s, -dx * s + dy * c
+                sel = np.hypot(bx, by) < 3.5                       # rollouts reach ~2.3 m + footprint
+                lidar_obs = np.stack([bx[sel], by[sel], np.full(sel.sum(), self.PT_R)], axis=1)
+        if lidar_obs.shape[0] and us_obs.shape[0]:
+            return np.vstack([lidar_obs, us_obs])
+        return lidar_obs if lidar_obs.shape[0] else us_obs
 
     # --------------------------------------------------------------- rollouts
     def _rollout(self, v, w):
@@ -1849,10 +1949,9 @@ class LocalPlannerNode(Node):
                     score -= look_w * (1.0 - float(ks_[eh_[0]]) / look_m)
             if v == 0.0 and gdist0 > 1.0 and not evading and not (movers and not self.in_band):    # waiting outside a mover band is the plan, not a stall (the penalty made the rover turn away and leave)
                 score -= float(self.get_parameter('stand_still_pen').value)
-            if exc is not None and soft_cap > 0.0:
-                ex_ = float(exc[:n_ok].max())
-                if ex_ > 0.0:
-                    score -= 0.3 + soft_w * ex_   # soft wall: over the tape only as the last forward choice, by the least amount
+            ex_ = float(exc[:n_ok].max()) if (exc is not None and soft_cap > 0.0) else 0.0
+            if ex_ > 0.0:
+                score -= 0.3 + soft_w * ex_       # soft wall: over the tape only as the last forward choice, by the least amount
             if _dbg is not None and (v > 0.0 or (v == 0.0 and abs(w) < 0.2)):
                 _dbg.append((round(v, 2), round(w, 2), n_ok, 'S', round(score, 2), round(progress, 2), round(herr, 2), round(min_clr, 2),
                              0.0 if apf is None or not apf[0].shape[0] else round(apf[3] * math.tanh(u / 5.0), 2), bool(hit.size)))
@@ -2062,10 +2161,14 @@ class LocalPlannerNode(Node):
         c, s_ = math.cos(yaw), math.sin(yaw)
         line = self.lane_line[:4]
         hl = float(self.get_parameter('lane_half_width').value)
-        b = blk[int(np.argmin(blk[:, 0]))]
         ahead = obs[(obs[:, 0] > -0.2) & (obs[:, 0] < float(self.get_parameter('lane_soft_ahead_m').value) + 0.5)]
         wx, wy = rx + c * ahead[:, 0] - s_ * ahead[:, 1], ry + s_ * ahead[:, 0] + c * ahead[:, 1]
         lat, alg = lane_lat_along(wx, wy, line)
+        bwx_all = rx + c * blk[:, 0] - s_ * blk[:, 1]
+        bwy_all = ry + s_ * blk[:, 0] + c * blk[:, 1]
+        blat_all, _ = lane_lat_along(bwx_all, bwy_all, line)
+        in_lane_idx = np.flatnonzero(np.abs(blat_all) < hl + blk[:, 2])
+        b = blk[in_lane_idx[int(np.argmin(blk[in_lane_idx, 0]))]] if in_lane_idx.size else blk[int(np.argmin(blk[:, 0]))]
         bwx, bwy = rx + c * b[0] - s_ * b[1], ry + s_ * b[0] + c * b[1]
         blat, balg = (float(q[0]) for q in lane_lat_along([bwx], [bwy], line))
         grp = (np.abs(alg - balg) < 2.0 * self.HALF_L + ahead[:, 2] + float(b[2])) & (np.abs(lat) < hl + ahead[:, 2])
@@ -2165,7 +2268,22 @@ class LocalPlannerNode(Node):
             return None
         # corridor centre line q = 0.5 (aL + aR) + b u: its signed distance from base_link (origin), + = centre to the left
         off = 0.5 * (aL + aR) * math.cos(a_rel)
-        w = max(-0.6, min(0.6, 1.5 * off + 2.0 * ang))      # 2.0 (was 1.2): a rover pointing 11 deg into the wall turned at 0.15 rad/s for 20 s (S9 run 7)
+        w_cap = 0.50 if width < 1.35 else 0.60
+        w = max(-w_cap, min(w_cap, 1.5 * off + 2.0 * ang))
+        if getattr(self, 'us_enabled', False) and getattr(self, 'us_latest', None):
+            now_us = self.get_clock().now().nanoseconds * 1e-9
+            def _us_r(nm):
+                val = self.us_latest.get(nm)
+                if val is None or (now_us - val[1]) > 0.6 or not math.isfinite(val[0]) or val[0] < self.us_min_range:
+                    return 9.0
+                return val[0]
+            # Rotating left (w > 0) swings FL left and RR right; rotating right (w < 0) swings FR right and RL left.
+            d_left_swing = min(_us_r('fl'), _us_r('rr'))
+            d_right_swing = min(_us_r('fr'), _us_r('rl'))
+            if d_left_swing < 0.19 and d_right_swing >= 0.19:
+                w = min(w, -0.15 if d_left_swing < 0.15 else 0.0)
+            elif d_right_swing < 0.19 and d_left_swing >= 0.19:
+                w = max(w, 0.15 if d_right_swing < 0.15 else 0.0)
         v = min(0.3, self.max_v)
         if self.speed_limit > 0.0:
             v = min(v, self.speed_limit)
@@ -2348,6 +2466,8 @@ class LocalPlannerNode(Node):
         # pose jump (test teleport): world-frame state belongs to the old place. The pose is stored on every tick that reads it.
         if self.prev_pose_t is not None and math.hypot(rx - self.prev_pose_t[0], ry - self.prev_pose_t[1]) > self.pose_jump_m:
             self.mem = {}
+            self.us_mem.clear()
+            self.us_pending.clear()
             self.tape = {}
             self.dyn_tracks = []
             self.movers = []
@@ -2364,6 +2484,24 @@ class LocalPlannerNode(Node):
             self.evade_last_t = -1e9
             self.unmeasured_ok_after = 0.0
             self.meas_speed = 0.0
+            self.scan_pts = np.zeros((0, 2))
+            self.scan_new = False
+            self.pose_hist = []
+            self.lane_line = None
+            self.lane_line_hist = []
+            self.lane_hist = []
+            self.lane_int = 0.0
+            self.lane_shift = 0.0
+            self.gap_shift = 0.0
+            self.lane_cost_cue = None
+            self.lane_t = -1e9
+            self.odo_last = None
+            self.pitch_hist = []
+            self.tilted = False
+            self.gate_r = math.inf
+            self.yaw_gain = 1.0
+            self.last_yaw = None
+            self.cor_last = None
             self.get_logger().info(f'Pose jump > {self.pose_jump_m:.2f} m: planner memory and tracks cleared.')
         elif (self.prev_pose_t is not None and now - self.prev_pose_t[2] < 0.5
               and math.hypot(rx - self.prev_pose_t[0], ry - self.prev_pose_t[1]) > max(self.POSE_STEP_M, 1.5 * self.max_v * (now - self.prev_pose_t[2]))):
@@ -2531,9 +2669,16 @@ class LocalPlannerNode(Node):
                     if not self.early_detours or now - self.early_detours[-1][0] > 3.0:      # one entry per distinct start
                         self.early_detours.append((now, dist_goal))
                     self.get_logger().info(f'{why}: detour to the {"left" if side > 0 else "right"} now.')
+        in_traversable_zone = any(z[0] <= rx <= z[2] and z[1] <= ry <= z[3] for z in self.zones)
+        if in_traversable_zone or self.tilted:
+            self.lane_line = None
+            self.lane_line_hist = []
+            self.lane_shift = 0.0
+            self.gap_shift = 0.0
+            self.lane_int = 0.0
         tx, ty = gx, gy
         L_ = float(self.get_parameter('lane_carrot_m').value)
-        if L_ > 0.0 and self.lane_line is not None and dist_goal > 1.5:
+        if L_ > 0.0 and self.lane_line is not None and dist_goal > 1.5 and not in_traversable_zone and not self.tilted:
             px_, py_, a_, k_ = self.lane_line[:4]
             gb_ = math.atan2(gy - ry, gx - rx)
             dev_ = math.atan2(math.sin(gb_ - a_), math.cos(gb_ - a_))
@@ -2567,7 +2712,8 @@ class LocalPlannerNode(Node):
         dt = 0.1 if self.last_plan_t is None else max(0.0, min(0.5, now - self.last_plan_t))
         self.last_plan_t = now
         use = False
-        fresh = now - self.lane_t < self.get_parameter('lane_cue_timeout_s').value
+        fresh = (not in_traversable_zone and not self.tilted
+                 and now - self.lane_t < self.get_parameter('lane_cue_timeout_s').value)
         # the HARD lane edge is refreshed whenever the cue is good, also in a sharp turn, an escape or a detour (the soft goal shift below
         # is not): S9 e00 2026-12-03 dropped the edge in the right U-turn (goal off the lane axis) and the escape leg crossed the tape
         edge_ok = (self.get_parameter('lane_enabled').value and fresh and self.lane_conf >= 0.5 and self._lane_consistent()

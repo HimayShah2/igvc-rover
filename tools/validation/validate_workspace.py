@@ -31,6 +31,7 @@ UART_PAYLOAD_CONTRACT = {
     0x02: ("ArmFeedback", 21),
     0x10: ("CmdVel", 8),
     0x11: ("ArmCommand", 17),
+    0x05: ("Ultrasonic", 10),
     0x20: ("IMUData", 40),
 }
 
@@ -300,6 +301,7 @@ def check_uart_serial_bridge():
     checks = [
         ("0x01 EncoderState (29B RX)", bool(re.search(r'msg_id\s*==\s*0x01\s+and\s+length\s*==\s*29', text))),
         ("0x02 ArmFeedback (21B RX)", bool(re.search(r'msg_id\s*==\s*0x02\s+and\s+length\s*==\s*21', text))),
+        ("0x05 Ultrasonic (10B RX)", bool(re.search(r'msg_id\s*==\s*0x05\s+and\s+length\s*==\s*10', text))),
         ("0x20 IMUData (40B RX)", bool(re.search(r'msg_id\s*==\s*0x20\s+and\s+length\s*==\s*40', text))),
         ("0x10 CmdVel (<ff TX)", "'<ff'" in text and "0x10" in text),
         ("0x11 ArmCommand (<ffffB TX)", "'<ffffB'" in text and "0x11" in text),
