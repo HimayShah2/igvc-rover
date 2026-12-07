@@ -116,6 +116,7 @@ class TaskStateMachineNode(Node):
         # (camera 0.325 m ahead of base_link, plus the sign face offset), so 0.75 m -> halt 1.31-1.41 m from the sign, stopped <= ~1.47 m (s2b limit 1.55 m).
         self.declare_parameter('max_stop_dist_m', 0.75)
         self.declare_parameter('max_signal_dist_m', 3.0)
+        self.declare_parameter('red_reread_block_s', 20.0)   # after a RED/AMBER hold ended by signal_hold_max_s (no GREEN), RED/AMBER reads are ignored this long (a false lamp read must not re-latch the hold for ever); <= 0 = off
         self.declare_parameter('signal_hold_max_s', 60.0)   # RED/AMBER hold safety limit if GREEN is never read (<= 0 = wait for GREEN only); not used for STOP signs
         self.declare_parameter('max_arrow_dist_m', 2.0)
         self.declare_parameter('max_speed_dist_m', 2.5)
@@ -390,6 +391,7 @@ class TaskStateMachineNode(Node):
         self._last_sign_tag = None
         self._last_sign_time = 0.0
         self._sign_streak = 0
+        self._red_block_until = 0.0   # time (s) until which RED / AMBER reads are ignored after a timed-out hold
         self._sign_stash = {}         # tag -> (streak, time) of the tags left by an interleaved stream (see _confirm_sign_streak)
         self._wp_repub_tick = 0
 
@@ -703,6 +705,9 @@ class TaskStateMachineNode(Node):
         is_sign = t_stop or t_red or t_amber or t_green or t_limit or t_arrow_l or t_arrow_r
         if not is_sign:
             return
+        if (t_red or t_amber) and self.get_clock().now().nanoseconds * 1e-9 < self._red_block_until:
+            self.get_logger().info('RED/AMBER read ignored: a RED hold just ended by its time limit (red_reread_block_s)', throttle_duration_sec=5.0)
+            return
         if self.state == CompetitionState.PAYLOAD_GRASP and (t_stop or t_red or t_amber):
             return                           # the grasp controller owns /cmd_vel and the planner goal here; a red payload read as a STOP sign / RED lamp must not zero /cmd_vel, move the hold waypoint or latch a hold for after the pick (S4b 3 objects)
         wps = getattr(self, 'waypoints', None) or []
@@ -910,6 +915,10 @@ class TaskStateMachineNode(Node):
                 if self.traffic_stop_timer > 0:
                     self.traffic_stop_timer -= 1
                     if self.traffic_stop_timer == 0:
+                        if not self.stop_sign_hold:         # a RED / AMBER hold that ran out without a GREEN: do not let the same read latch it again
+                            blk = float(self.get_parameter('red_reread_block_s').value)
+                            if blk > 0.0:
+                                self._red_block_until = self.get_clock().now().nanoseconds * 1e-9 + blk
                         self.traffic_stop = False
                         self.stop_sign_hold = False
                         self._set_cap('amber', 0.0)

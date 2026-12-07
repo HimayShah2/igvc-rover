@@ -224,6 +224,9 @@ class CameraPerceptionNode(Node):
         self.declare_parameter('light_housing_dark_frac', 0.55)
         self.declare_parameter('light_slot_check', True)
         self.declare_parameter('light_max_cross', 2.8)
+        self.declare_parameter('light_min_fill', 0.55)
+        self.declare_parameter('light_lens_min_v', 120)
+        self.declare_parameter('light_min_contrast', 2.0)
         self.declare_parameter('sign_stage1_scale', 0.5)
         self.declare_parameter('sign_track_match_px', 60.0)
         self.declare_parameter('sign_track_expire', 3)
@@ -762,6 +765,9 @@ class CameraPerceptionNode(Node):
             light_housing_dark_frac=gp('light_housing_dark_frac').value,
             light_slot_check=gp('light_slot_check').value,
             light_max_cross=gp('light_max_cross').value,
+            light_min_fill=gp('light_min_fill').value,
+            light_lens_min_v=gp('light_lens_min_v').value,
+            light_min_contrast=gp('light_min_contrast').value,
             sign_stage1_scale=gp('sign_stage1_scale').value,
             sign_track_match_px=gp('sign_track_match_px').value,
             sign_track_expire=gp('sign_track_expire').value,

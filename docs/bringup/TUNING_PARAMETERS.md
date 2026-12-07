@@ -1704,6 +1704,14 @@ Longest RED / AMBER hold if GREEN is never read. 0 = wait for GREEN only. Defaul
 2. **How to find it.** No documented method. Keep 60 s.
 3. **How to set it.** Restart needed. task_state_machine_node reads this value once, at start. Set it, then restart task_state_machine_node (a live Set is stored but not used). Editor range 0 to 300 s (not a hard node limit). Change by steps of 1 s.
 
+#### `red_reread_block_s`
+
+After a RED hold ended by its time limit, RED / AMBER reads are ignored this long. 0 = off. Default `20` s. Live.
+
+1. **What it does.** When a RED hold ends because signal_hold_max_s ran out (no GREEN read), new RED / AMBER reads are ignored for this long, so one false or far lamp read cannot latch the hold again for ever.
+2. **How to find it.** Set it to the time the rover needs to drive past the place of the false read: about 20 s at 0.3 m/s covers 6 m. 0 turns it off. Default 20 s.
+3. **How to set it.** Live. Press Set: task_state_machine_node uses the new value on its next cycle. Editor range 0 to 120 s (not a hard node limit). Change by steps of 1 s. Order: With signal_hold_max_s.
+
 #### `max_arrow_dist_m`
 
 Range at which an arrow sign is acted on. Default `2` m. Restart needed.
@@ -2201,6 +2209,30 @@ Widest housing across its axis, in lens diameters. Default `2.8` x lens. Live.
 1. **What it does.** Widest dark housing across its long axis, in lens diameters (a signal housing is about 1.6). A car body or a wall is wider and is not a lamp.
 2. **How to find it.** Measure housing width / lens diameter on the real lamp. Set it about 1.5 times that.
 3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 1.2 to 8 x lens (not a hard node limit). Change by steps of 0.1 x lens. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `light_min_fill`
+
+Lowest share of the lens hull that is lit. Default `0.55`. Live.
+
+1. **What it does.** A lit lens is a filled disc. The speckled outline of a dim red sign face passes the colour mask only in scattered pixels, so its lit share is low.
+2. **How to find it.** Look at the grey rejected boxes ("lens not filled"). Raise it if dim red signs are read as lamps, lower it if a real lamp with a big glare core is rejected. Default 0.55.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0.1 to 1 (not a hard node limit). Change by steps of 0.05. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `light_lens_min_v`
+
+Lowest median brightness of a lit lens. Default `120`. Live.
+
+1. **What it does.** A lit lens is bright in absolute terms: its median brightness (HSV V) must reach this value. A STOP sign face in a dark tunnel reaches only about 100.
+2. **How to find it.** Read the V of a lit lens in the image at the farthest distance you need (blur lowers it). Set it about 20 below that. Default 120.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 20 to 255 (not a hard node limit). Change by steps of 1. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `light_min_contrast`
+
+Lens brightness / housing brightness. A dim red sign face is not a lamp. Default `2` x. Live.
+
+1. **What it does.** A lit lens is much brighter than its dark housing and background: lens brightness / housing brightness must reach this value. A sign face is as dark as its surroundings (ratio about 1).
+2. **How to find it.** Divide the V of the lit lens by the V of the housing in the image. Set it to about half of that. Default 2.0.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 1 to 10 x (not a hard node limit). Change by steps of 0.1 x. Order: Part of the shape-first sign detector (sign_detect.py).
 
 #### `sign_track_match_px`
 

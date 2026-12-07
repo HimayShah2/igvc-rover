@@ -55,6 +55,9 @@ class SignConfig:
     light_housing_dark_v: int = 110
     light_housing_dark_frac: float = 0.55
     light_slot_check: bool = True
+    light_min_fill: float = 0.55          # share of the lens hull that is lit (a speckled outline of a dim sign face is not a lens)
+    light_lens_min_v: int = 120           # median brightness of a lit lens (absolute)
+    light_min_contrast: float = 2.0       # lens brightness / housing brightness
     light_max_cross: float = 2.8          # housing thickness across its axis, in lens diameters (a car body or wall is wider)
     # consensus / drawing
     sign_stage1_scale: float = 0.5        # stage 1 (candidate boxes) runs on a copy of the frame at this scale
@@ -293,6 +296,25 @@ def detect_lights(hsv, cfg, fx, pitch, cam_z, light_cut_row, rejects, ox=0, oy=0
                     if (hx.max() - hx.min() + 1) >= 0.5 * w or (hy.max() - hy.min() + 1) >= 0.5 * h:
                         rej('text inside')
                         continue
+            # a lit lens is a filled disc that is bright in absolute terms and much brighter than its housing (a dim red sign face on a dark
+            # background passes the colour mask only as speckle, and its surroundings are as dark as its own face)
+            hm_ = np.zeros((h, w), np.uint8)
+            cv2.fillConvexPoly(hm_, (cnt - np.array([[x, y]])).astype(np.int32), 1)
+            lit = (m[y:y + h, x:x + w] > 0) & (hm_ > 0)
+            if lit.sum() < cfg.light_min_fill * max(1.0, float(hm_.sum())):
+                rej('lens not filled')
+                continue
+            vch = hsv[y:y + h, x:x + w, 2]
+            lens_v = float(np.median(vch[lit]))
+            ring_ = cv2.dilate(hm_, np.ones((int(0.6 * d) | 1, int(0.6 * d) | 1), np.uint8)) > 0
+            ry0, ry1, rx0, rx1 = max(0, y - int(0.3 * d)), min(H, y + h + int(0.3 * d)), max(0, x - int(0.3 * d)), min(W, x + w + int(0.3 * d))
+            around = hsv[ry0:ry1, rx0:rx1, 2].astype(np.float32)
+            inner_mask = np.zeros(around.shape, bool)
+            inner_mask[y - ry0:y - ry0 + h, x - rx0:x - rx0 + w] = hm_ > 0
+            house_v = float(np.percentile(around[~inner_mask], 30)) if (~inner_mask).any() else 255.0
+            if lens_v < cfg.light_lens_min_v or lens_v < cfg.light_min_contrast * max(house_v, 20.0):
+                rej('lens not brighter than its surroundings')
+                continue
             true_d = cfg.light_lens_m * fx / max(float(h), 1.0)
             z = cam_height(cy + oy, true_d, fx, pitch, cam_z, cy0)
             if not (0.2 <= true_d <= cfg.light_max_dist_m) or not (cfg.light_height_min_m <= z <= cfg.light_height_max_m):

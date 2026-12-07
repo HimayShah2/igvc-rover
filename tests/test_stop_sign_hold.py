@@ -30,6 +30,8 @@ def reset(n):
     n.state = CompetitionState.NAVIGATE
     n.traffic_stop, n.traffic_stop_timer, n.stop_sign_hold, n.stop_cooldown = False, 0, False, 0
     n._last_sign_tag = None
+    n._red_block_until = 0.0
+    n._sign_stash = {}
 
 
 def test_green_does_not_end_stop_sign_hold(node):
