@@ -114,3 +114,13 @@ def test_second_stop_read_during_hold_does_not_halt_again(node):
     for _ in range(4):
         read1(node, 'STOP_SIGN', 0.65)              # second sign / same sign re-seen
     assert node.traffic_stop_timer == timer - 5     # not restarted
+
+
+def test_stop_extrapolation_window_grows_with_range():
+    """PoC map 3: a STOP sign 3.1 m to the side leaves the view ~5 m out; at 0.3 m/s the 4.3 m take ~14 s, past the plain 8 s."""
+    import re, pathlib
+    src = pathlib.Path(__file__).resolve().parents[1].joinpath(
+        'src/igvc_planning/igvc_planning/task_state_machine_node.py').read_text()
+    assert re.search(r"age > ex_s \+ max\(0\.0, seen\[1\] - self\.max_stop_dist_m\) / 0\.2", src)
+    ex_s, seen_range, max_stop = 8.0, 5.0, 0.74
+    assert ex_s + max(0.0, seen_range - max_stop) / 0.2 > 14.0

@@ -635,7 +635,10 @@ class TaskStateMachineNode(Node):
         if seen is None or self.traffic_stop or self.stop_cooldown > 0 or self.current_pose is None:
             return
         age = self.get_clock().now().nanoseconds * 1e-9 - seen[0]
-        if age > float(self.get_parameter('stop_extrapolate_s').value):
+        # The time limit grows with the range still to drive (at 0.2 m/s): a STOP sign 3.1 m to the side (PoC map 3) leaves the view ~5 m
+        # out, and 4.3 m at 0.3 m/s takes ~14 s, past the plain 8 s. Passing the sign is caught by the distance rule below (left < -1 m).
+        ex_s = float(self.get_parameter('stop_extrapolate_s').value)
+        if ex_s <= 0.0 or age > ex_s + max(0.0, seen[1] - self.max_stop_dist_m) / 0.2:
             self._stop_seen = None
             return
         if age < 0.3:

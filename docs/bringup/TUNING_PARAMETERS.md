@@ -1532,7 +1532,7 @@ Closer sign reads are ignored. Default `0.35` m. Restart needed.
 
 A STOP sign that left the view is acted on this long from its last range. 0 = off. Default `8` s. Live.
 
-1. **What it does.** A STOP sign that left the (narrow) view is still acted on this long, from its last range minus the distance driven. 0 = off.
+1. **What it does.** A STOP sign that left the (narrow) view is still acted on this long (plus 5 s per metre of range still to drive), from its last range minus the distance driven. 0 = off.
 2. **How to find it.** No documented method. Keep 8 s (sim result, poc_bench 2026-12-05).
 3. **How to set it.** Live. Press Set: task_state_machine_node uses the new value on its next cycle. Editor range 0 to 30 s (not a hard node limit). Change by steps of 0.5 s.
 

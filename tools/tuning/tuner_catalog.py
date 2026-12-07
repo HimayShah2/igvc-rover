@@ -684,7 +684,7 @@ _h(TS, 'signal_hold_max_s', 'Longest RED/AMBER hold when GREEN is never read. 0 
 _h(TS, 'max_arrow_dist_m', 'Range at which an arrow sign is acted on.', NODOC + 'Keep 2.0 m.', '')
 _h(TS, 'max_speed_dist_m', 'Range at which a speed-limit sign is acted on.', NODOC + 'Keep 2.5 m.', '')
 _h(TS, 'min_sign_dist_m', 'Sign reads closer than this are ignored.', NODOC + 'Keep 0.35 m.', '')
-_h(TS, 'stop_extrapolate_s', 'A STOP sign that left the (narrow) view is still acted on this long, from its last range minus the distance driven. 0 = off.', NODOC + 'Keep 8 s (sim result, poc_bench 2026-12-05).', '')
+_h(TS, 'stop_extrapolate_s', 'A STOP sign that left the (narrow) view is still acted on this long (plus 5 s per metre of range still to drive), from its last range minus the distance driven. 0 = off.', NODOC + 'Keep 8 s (sim result, poc_bench 2026-12-05).', '')
 _h(TS, 'sign_confirm_count', 'Reads needed to confirm a sign.', NODOC + 'Keep 2.', 'With sign_confirm_window_s.')
 _h(TS, 'sign_confirm_window_s', 'Time window for those reads (STOP, RED, AMBER).', NODOC + 'Keep 0.8 s.', 'With sign_confirm_count.')
 _h(TS, 'sign_confirm_window_green_s', 'Time window for GREEN, which is read only every 2 to 4 s.', NODOC + 'Keep 5 s.', '')
