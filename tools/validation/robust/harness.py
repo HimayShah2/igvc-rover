@@ -31,6 +31,14 @@ def arm_on():
     return os.environ.get('IGVC_ARM', '0') == '1'
 
 
+def down_camera_on():
+    """IGVC_DOWN_CAMERA=0 = the lane cue reads the main camera (down_camera:=false). Default 1 = the downward front camera (added 2026-12-07)."""
+    return os.environ.get('IGVC_DOWN_CAMERA', '1') != '0'
+
+
+DOWN_NODE_PARAMS = {'lane_estimator_node': ['down_camera:=true'], 'local_planner_node': ['tape_view_down:=true']}
+
+
 def yaw_of(q):
     return math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
 
@@ -107,7 +115,7 @@ class Sim:
         import signal
         for sg in (signal.SIGINT, signal.SIGTERM):      # make Ctrl-C / kill tear the simulation down instead of leaking it
             signal.signal(sg, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
-        self._spawn(['ros2', 'launch', 'igvc_simulation', 'simulation.launch.py', 'gui:=false', 'start_stack:=false', f'arm_enabled:={"true" if arm_on() else "false"}']
+        self._spawn(['ros2', 'launch', 'igvc_simulation', 'simulation.launch.py', 'gui:=false', 'start_stack:=false', f'arm_enabled:={"true" if arm_on() else "false"}', f'down_camera:={"true" if down_camera_on() else "false"}']
                     + ([f'world_file:={self.world_file}'] if self.world_file else []), 'sim')
         if os.environ.get('IGVC_SIM_GUI') == '1':
             # IGVC_SIM_GUI=1: a Gazebo window for visual runs, as its own client on the hardware GPU (forced llvmpipe made
@@ -120,7 +128,7 @@ class Sim:
             self.env = env
         if self.stack:
             for pkg, exe in [q for q in STACK if q[1] not in self.skip] + self.extra_nodes:
-                self._spawn(['ros2', 'run', pkg, exe, '--ros-args', '-p', 'use_sim_time:=true'] + sum([['-p', q] for q in self.node_params.get(exe, [])], []), exe)
+                self._spawn(['ros2', 'run', pkg, exe, '--ros-args', '-p', 'use_sim_time:=true'] + sum([['-p', q] for q in (DOWN_NODE_PARAMS.get(exe, []) if down_camera_on() else []) + self.node_params.get(exe, [])], []), exe)
         self.gt = GroundTruth()
         t0 = time.time()
         while time.time() - t0 < timeout:

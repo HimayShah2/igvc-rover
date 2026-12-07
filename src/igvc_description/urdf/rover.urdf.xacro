@@ -3,6 +3,8 @@
 
   <!-- with_arm:=false removes the whole manipulator (links, joints, gripper, Gazebo joint controllers): the PoC rover has no arm (default true = unchanged) -->
   <xacro:arg name="with_arm" default="true"/>
+  <!-- with_down_camera:=false removes the downward-looking front camera (camera_down_link, tape / lane only; default true) -->
+  <xacro:arg name="with_down_camera" default="true"/>
 
   <!-- ================= PROPERTIES ================= -->
   <!-- geometry numbers live in ../config/robot_geometry.yaml (single source; edit there) -->
@@ -251,6 +253,30 @@
     <!-- Pitched camera_pitch (yaml) downward so ground lane boundaries and elevated signs/QR are both in FoV -->
     <origin xyz="${geo['camera_x']} ${geo['camera_y']} ${geo['camera_z']}" rpy="${geo['camera_roll']} ${geo['camera_pitch']} ${geo['camera_yaw']}"/>
   </joint>
+
+  <xacro:if value="$(arg with_down_camera)">
+  <!-- DOWNWARD FRONT CAMERA (tape / lane only; ASSUMED mount, robot_geometry.yaml camera_down_*). No collision: a camera body, not a bumper. -->
+  <link name="camera_down_link">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.02 0.06 0.02"/>
+      </geometry>
+      <material name="silver_down">
+        <color rgba="0.8 0.8 0.8 1.0"/>
+      </material>
+    </visual>
+    <inertial>
+      <mass value="0.05"/>
+      <inertia ixx="0.00005" ixy="0" ixz="0" iyy="0.00005" iyz="0" izz="0.00005"/>
+    </inertial>
+  </link>
+  <joint name="camera_down_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="camera_down_link"/>
+    <origin xyz="${geo['camera_down_x']} ${geo['camera_down_y']} ${geo['camera_down_z']}" rpy="0 ${geo['camera_down_pitch']} 0"/>
+  </joint>
+  </xacro:if>
 
   <xacro:if value="$(arg with_arm)">
   <!-- 4-DOF MANIPULATOR ARM (waist, shoulder, elbow, wrist + gripper) -->
@@ -569,6 +595,35 @@
       </camera>
     </sensor>
   </gazebo>
+
+  <xacro:if value="$(arg with_down_camera)">
+  <!-- DOWNWARD FRONT CAMERA SENSOR (ASSUMED wide webcam, 640x360 @ camera_down_rate_hz) -> /camera_down/image_raw (+ /camera_down/camera_info) -->
+  <gazebo reference="camera_down_link">
+    <sensor name="camera_down" type="camera">
+      <always_on>true</always_on>
+      <update_rate>${geo['camera_down_rate_hz']}</update_rate>
+      <visualize>false</visualize>
+      <topic>camera_down/image_raw</topic>
+      <camera>
+        <horizontal_fov>${geo['camera_down_hfov']}</horizontal_fov>
+        <image>
+          <width>${geo['camera_down_width_px']}</width>
+          <height>${geo['camera_down_height_px']}</height>
+          <format>R8G8B8</format>
+        </image>
+        <clip>
+          <near>0.05</near>
+          <far>10.0</far>
+        </clip>
+        <noise>
+          <type>gaussian</type>
+          <mean>0.0</mean>
+          <stddev>0.007</stddev>
+        </noise>
+      </camera>
+    </sensor>
+  </gazebo>
+  </xacro:if>
 
   <!-- 6WD DIFFERENTIAL/SKID-STEER DRIVE CONTROLLER -->
   <gazebo>

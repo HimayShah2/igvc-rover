@@ -103,6 +103,7 @@ Fuse block: the BOM lists one 6-way blade fuse block with LED. Fuses: 4 x 15 A +
 | U1 | Mega USB-B | Pi USB-A | `/dev/ttyMEGA`, 115200 8N1, powers the Mega | USB A-B + ferrite (BOM) | USB | ND |
 | U2 | RPLiDAR | Pi USB-A | `/dev/ttyRPLIDAR`, 460800 (C1, R2) | USB cable of the LiDAR | USB | ND |
 | U3 | USB webcam (optional) | Pi USB-A | `/camera/image_raw` needs a driver node | webcam cable | USB | ND |
+| U3b | USB webcam for the DOWNWARD camera (optional, `down_camera:=true`) | Pi USB-A | `/dev/video_down` (udev alias per USB port, not written yet), `/camera_down/image_raw` by `v4l2_camera` | webcam cable | USB | ND |
 | U4 | Gamepad (teleop only) | Pi USB-A | `joy` | gamepad cable | USB | ND |
 
 ## 4. Ground and return paths
@@ -154,7 +155,7 @@ Rule used: the firmware config wins. The old guide is archived (`archive/2026-12
 
 * udev rules (`tools/99-igvc-rover.rules`) give `/dev/ttyMEGA` and `/dev/ttyRPLIDAR`. See [Raspberry Pi setup](SETUP_RASPBERRY_PI.md).
 * Which physical Pi port each device uses is **ASSUMED**: the repo does not say.
-* A USB webcam adds load on the Pi USB bus. `CLAUDE.md` recommends the CSI camera for that reason.
+* A USB webcam adds load on the Pi USB bus. `CLAUDE.md` recommends the CSI camera for that reason. The second (downward) webcam adds a second load; mount it about 0.40 m ahead of `base_link`, 0.30 m high, tilted 35 degrees down (ASSUMED, see the [bring-up guide](BRINGUP_GUIDE.md) section 4.4a).
 
 ## 8. Wiring checks before power
 

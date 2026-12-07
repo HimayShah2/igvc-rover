@@ -1,0 +1,75 @@
+"""Downward front camera (camera_down_*, 2026-12-07): the projection model, the planner's view test and the lane estimator on its geometry."""
+import math
+import os
+import sys
+
+import numpy as np
+import yaml
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+sys.path.insert(0, os.path.join(ROOT, 'tests'))
+sys.path.insert(0, os.path.join(ROOT, 'src', 'igvc_perception', 'igvc_perception'))
+sys.path.insert(0, os.path.join(ROOT, 'src', 'igvc_description'))
+from lane_geometry import GroundProjector  # noqa: E402
+from igvc_description.geometry import camera_ground_view  # noqa: E402
+
+with open(os.path.join(ROOT, 'src', 'igvc_description', 'config', 'robot_geometry.yaml')) as f:
+    G = yaml.safe_load(f)['robot_geometry']
+
+
+def projector():
+    return GroundProjector(width=G['camera_down_width_px'], height=G['camera_down_height_px'], hfov=G['camera_down_hfov'],
+                           cam_x=G['camera_down_x'], cam_y=G['camera_down_y'], cam_z=G['camera_down_z'], pitch=G['camera_down_pitch'])
+
+
+def test_known_ground_point_projects_to_the_right_pixel_and_back():
+    p = projector()
+    # a point straight ahead on the optical axis: ground distance = z / tan(pitch) from the camera
+    x_axis = G['camera_down_x'] + G['camera_down_z'] / math.tan(G['camera_down_pitch'])
+    u, v, ok = p.ground_to_pixel(x_axis, 0.0)
+    assert bool(ok) and abs(float(u) - G['camera_down_width_px'] / 2) < 1e-6 and abs(float(v) - G['camera_down_height_px'] / 2) < 1e-6
+    for x, y in [(0.7, 0.0), (1.0, 0.4), (1.3, -0.6), (1.8, 0.9), (0.9, -0.2)]:
+        u, v, ok = p.ground_to_pixel(x, y)
+        assert bool(ok), (x, y)
+        gx, gy = p.pixel_to_ground(float(u), float(v))
+        assert abs(gx - x) < 1e-6 and abs(gy - y) < 1e-6
+    # left (+y) is the smaller u; farther ground is higher (smaller v)
+    ul, _, _ = p.ground_to_pixel(1.0, 0.3); ur, _, _ = p.ground_to_pixel(1.0, -0.3)
+    _, vn, _ = p.ground_to_pixel(0.8, 0.0); _, vf, _ = p.ground_to_pixel(1.6, 0.0)
+    assert ul < ur and vf < vn
+
+
+def test_view_footprint_matches_the_projector_and_sees_the_blind_zone_of_the_main_camera():
+    p = projector()
+    xs, ys = np.meshgrid(np.linspace(0.2, 3.0, 57), np.linspace(-1.5, 1.5, 61))
+    inside = camera_ground_view(xs, ys, G['camera_down_x'], G['camera_down_y'], G['camera_down_z'], G['camera_down_pitch'],
+                                G['camera_down_hfov'], G['camera_down_width_px'], G['camera_down_height_px'])
+    _, _, ok = p.ground_to_pixel(xs, ys)
+    assert np.array_equal(inside, ok)
+    # the main camera sees nothing nearer than about 1.15 m; the down camera sees the ground in front of the nose on the centre line
+    for x in (0.7, 0.9, 1.1):
+        assert bool(camera_ground_view(x, 0.0, G['camera_down_x'], G['camera_down_y'], G['camera_down_z'], G['camera_down_pitch'],
+                                       G['camera_down_hfov'], G['camera_down_width_px'], G['camera_down_height_px']))
+    # nothing behind the camera, and the margin shrinks the footprint
+    assert not bool(camera_ground_view(0.1, 0.0, G['camera_down_x'], 0.0, G['camera_down_z'], G['camera_down_pitch'], 1.4, 640, 360))
+    full = camera_ground_view(xs, ys, 0.4, 0.0, 0.30, 0.611, 1.4, 640, 360).sum()
+    small = camera_ground_view(xs, ys, 0.4, 0.0, 0.30, 0.611, 1.4, 640, 360, 20.0).sum()
+    assert 0 < small < full
+
+
+def test_lane_estimator_reads_the_single_visible_tape_with_the_down_camera_geometry():
+    """Rover 0.3-0.4 m off the centre: one tape is inside the +-0.75 m wide view. With the down-mode estimator settings (assumed lane width 1.76 m,
+    shorter minimum lengths) the offset comes out within 0.12 m and the heading within 0.06 rad. (A centred rover sees both tapes only at the far end
+    of the view: that case is NOT asserted, a short pair at the view border reads poorly; see docs/bringup/BRINGUP_GUIDE.md 4.4a.)"""
+    import pytest
+    pytest.importorskip('cv2')
+    from lane_estimator import LaneEstimator
+    from lane_synth import GROUNDS, TAPES, render
+    p = projector()
+    p.make_bev(x_min=0.55, x_max=2.1)
+    down = dict(assumed_width=1.76, min_len_m=0.30, stripe_min_len_m=0.20, single_min_len=0.50, full_len=0.80)
+    for lat, hdg in ((0.3, 0.0), (0.4, 0.0), (-0.4, 0.0), (-0.3, 0.0)):
+        img = render(p, GROUNDS['green'], tapes=(TAPES['white'], TAPES['white']), lat=lat, hdg=hdg)
+        o = LaneEstimator(p, x_max=2.1, max_dir=0.7, **down).estimate(img, None, None)
+        assert o['conf'] > 0.3, (lat, hdg, o['conf'])
+        assert abs(o['lat'] - lat) < 0.12 and abs(o['hdg'] - hdg) < 0.06, (lat, hdg, o['lat'], o['hdg'])

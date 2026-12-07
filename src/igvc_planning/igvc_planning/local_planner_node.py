@@ -19,6 +19,10 @@ except ImportError:  # geometry yaml package not installed: keep the built-in de
     def geo(name, default, logger=None):
         return default
 try:
+    from igvc_description.geometry import camera_ground_view
+except ImportError:
+    camera_ground_view = None
+try:
     from igvc_description.geometry import lidar_self_mask
 except ImportError:
     def lidar_self_mask(x, y, margin=None):
@@ -632,6 +636,10 @@ class LocalPlannerNode(Node):
         self.declare_parameter('tape_confirm_hits', 3)        # frames that must see a cell before it is a wall (2 = a 70-130 ms glare artefact, audit)
         self.declare_parameter('tape_view_x', [0.8, 2.2])      # m ahead: band the camera reliably sees (cells there that stay unseen fade)
         self.declare_parameter('tape_view_hfov', geo('camera_hfov', 1.229))        # rad, camera horizontal FOV (camera_node 16:9 stub)
+        # tape_view_down: the tape comes from the DOWNWARD front camera (launch argument down_camera): a cell fades only when it lies in that camera's
+        # ground footprint (camera_down_* in robot_geometry.yaml, 20 px kept free at the image border) AND in the band tape_view_down_x.
+        self.declare_parameter('tape_view_down', False)
+        self.declare_parameter('tape_view_down_x', [0.65, 1.9])   # m ahead: band the down camera reliably sees (ground x 0.57-2.2 m at the default mount)
         self.declare_parameter('map_save_dir', '~/.ros/igvc_maps')   # after the run: map saved here (kept, never read back)
         self.tape = {}                     # cell -> [x, y, hits, last seen]
         self.pose_hist = []                # (stamp, x, y, yaw) for placing tape points at their image time
@@ -778,7 +786,8 @@ class LocalPlannerNode(Node):
                 e[0] += 0.3 * (wx - e[0]); e[1] += 0.3 * (wy - e[1]); e[2] = min(e[2] + 1, 10); e[3] = now
         # A cell inside the band the camera sees well that this frame did NOT confirm loses a hit (a false tape fades). A cell next
         # to a LiDAR obstacle is skipped: the lane estimator drops tape hidden behind obstacles, so 'not seen' there is no evidence.
-        x0, x1 = self.get_parameter('tape_view_x').value
+        down = bool(self.get_parameter('tape_view_down').value) and camera_ground_view is not None
+        x0, x1 = self.get_parameter('tape_view_down_x' if down else 'tape_view_x').value
         th = math.tan(0.45 * float(self.get_parameter('tape_view_hfov').value))
         mem = np.array([m[:2] for m in self.mem.values()]) if self.mem else np.zeros((0, 2))
         for key, e in list(self.tape.items()):
@@ -786,7 +795,12 @@ class LocalPlannerNode(Node):
                 continue
             dx, dy = e[0] - px, e[1] - py
             bx, by = dx * c + dy * s, -dx * s + dy * c
-            if not (x0 <= bx <= x1 and abs(by) <= bx * th):
+            if down:
+                if not (x0 <= bx <= x1 and bool(camera_ground_view(
+                        bx, by, geo('camera_down_x', 0.40), geo('camera_down_y', 0.0), geo('camera_down_z', 0.30), geo('camera_down_pitch', 0.611),
+                        geo('camera_down_hfov', 1.4), geo('camera_down_width_px', 640), geo('camera_down_height_px', 360), 20.0))):
+                    continue
+            elif not (x0 <= bx <= x1 and abs(by) <= bx * th):
                 continue
             if mem.shape[0] and float(np.min(np.hypot(mem[:, 0] - e[0], mem[:, 1] - e[1]))) < 0.5:
                 continue

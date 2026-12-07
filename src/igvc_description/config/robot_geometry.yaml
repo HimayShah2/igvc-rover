@@ -49,6 +49,19 @@ robot_geometry:
   camera_z: 0.40            # camera_link height (was: chassis_height + wheel_radius + 0.05)
   camera_pitch: 0.08        # rad, nose-down. ASSUMED mount (checked on paper for 78 deg diagonal: nearest ground 0.81 m, top of view +17.1 deg, payload foot in view from 0.9 m); set the real mount to match
 
+  # ---------------------------------------------------------------- second, DOWNWARD-looking front camera (tape / lane only; added 2026-12-07, user OK)
+  # The main camera sees the ground only 1.15-2.41 m ahead: in tight bends the inner tape is in its blind zone. This camera looks at the ground just ahead of the
+  # nose (flat ground: x 0.57-2.2 m, wider than 1.0 m each side from x 1.4 m). The main camera stays for signs, traffic light and QR. ALL values ASSUMED (no real mount yet).
+  # Mount: ahead of the chassis front (0.375 m), 0.30 m high: low enough that the main camera (z 0.40, 0.075 m behind) looks over its body, and the LiDAR (x 0.425, z 0.15) is outside its view.
+  camera_down_x: 0.40       # camera_down_link ahead of base_link
+  camera_down_y: 0.0        # left of base_link
+  camera_down_z: 0.30       # height above the ground (base_link)
+  camera_down_pitch: 0.611  # rad, nose-down (35 deg). ASSUMED mount; measure the real tilt with a phone level on the camera body
+  camera_down_hfov: 1.4     # rad, HORIZONTAL FOV, ASSUMED wide webcam (80 deg); set it from the real camera (see the main camera note)
+  camera_down_width_px: 640
+  camera_down_height_px: 360
+  camera_down_rate_hz: 15   # Gazebo sensor update rate (the real webcam is run at the same rate)
+
   # ---------------------------------------------------------------- ultrasonic sensors (5x on the top plate, connected to Mega)
   # 4 corner sensors (FL, FR, RL, RR) inset from the chassis top plate edges + 1 rear-center sensor pointing straight back.
   ultrasonic_z: 0.365               # m above ground (0.015 m above the 0.35 m top plate)

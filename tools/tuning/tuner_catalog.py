@@ -44,7 +44,9 @@ NODE_SOURCES = {
 # Parameters that the code reads again later but that only act at start (the value is used once, e.g. to build a projection
 # on the first camera image, or to set a timer period). The AST check cannot see this, so they are listed by hand.
 STARTUP_ONLY_EVEN_IF_READ_LATER = {
-    ('lane_estimator_node', n) for n in ('publish_rate_hz', 'cam_x', 'cam_z', 'cam_pitch', 'hfov', 'x_max', 'assumed_width')
+    ('lane_estimator_node', n) for n in ('publish_rate_hz', 'cam_x', 'cam_z', 'cam_pitch', 'hfov', 'x_max', 'assumed_width', 'down_cam_x', 'down_cam_y', 'down_cam_z', 'down_cam_pitch',
+                                  'down_hfov', 'down_x_min', 'down_x_max', 'down_assumed_width', 'down_min_len_m', 'down_stripe_min_len_m',
+                                  'down_single_min_len', 'down_full_len')
 } | {('task_state_machine_node', 'arm_enabled')}      # arm_enabled: __init__ decides the stow / grasp set-up, later reads only gate it
 # Parameters read only in __init__ but kept live by an add_on_set_parameters_callback.
 LIVE_VIA_CALLBACK = {('local_planner_node', 'boundary_margin_m')}
@@ -191,6 +193,19 @@ _f(T, N, 'cam_z', 0.4, 0.05, 1.0, 0.005, 'm', 'Camera lens height above the grou
 _f(T, N, 'hfov', 1.229, 0.5, 2.5, 0.005, 'rad', 'Camera horizontal field of view. From the checkerboard calibration (guide 9.1).')
 _f(T, N, 'x_max', 2.4, 1.0, 6.0, 0.1, 'm', 'Farthest ground distance the estimator uses.')
 _f(T, N, 'assumed_width', 0.0, 0.0, 4.0, 0.01, 'm', 'Real lane width. 0 = learn it (guide 9.5).')
+_b(T, N, 'down_camera', False, 'Read the downward front camera (/camera_down/image_raw) instead of the main camera. Set by the launch argument down_camera.')
+_f(T, N, 'down_cam_x', 0.40, 0.0, 1.0, 0.005, 'm', 'Down camera lens position ahead of base_link.')
+_f(T, N, 'down_cam_y', 0.0, -0.5, 0.5, 0.005, 'm', 'Down camera lens position left of base_link.')
+_f(T, N, 'down_cam_z', 0.30, 0.05, 1.0, 0.005, 'm', 'Down camera lens height above the ground.')
+_f(T, N, 'down_cam_pitch', 0.611, 0.1, 1.4, 0.005, 'rad', 'Down camera nose-down angle. Critical: 0.02 rad moves the tape about 0.05 m.')
+_f(T, N, 'down_hfov', 1.4, 0.5, 2.5, 0.005, 'rad', 'Down camera horizontal field of view.')
+_f(T, N, 'down_x_min', 0.55, 0.2, 1.5, 0.05, 'm', 'Nearest ground distance the estimator uses with the down camera.')
+_f(T, N, 'down_x_max', 2.1, 1.0, 4.0, 0.1, 'm', 'Farthest ground distance the estimator uses with the down camera.')
+_f(T, N, 'down_assumed_width', 1.76, 0.0, 4.0, 0.01, 'm', 'Real lane width with the down camera. 0 = learn it (needs a view that shows both tapes).')
+_f(T, N, 'down_min_len_m', 0.30, 0.1, 1.0, 0.05, 'm', 'Shortest tape piece the down camera detector keeps.')
+_f(T, N, 'down_stripe_min_len_m', 0.20, 0.1, 1.0, 0.05, 'm', 'Shortest thin-stripe tape piece the down camera detector keeps.')
+_f(T, N, 'down_single_min_len', 0.50, 0.2, 2.0, 0.05, 'm', 'Tape length that fixes the lane alone (one tape visible), down camera.')
+_f(T, N, 'down_full_len', 0.80, 0.3, 2.0, 0.05, 'm', 'Tape length that counts as fully seen, down camera.')
 _f(T, N, 'max_rate_hz', 10.0, 1.0, 30.0, 1.0, 'Hz', 'Most camera frames processed per second.', False)
 _f(T, N, 'publish_rate_hz', 20.0, 5.0, 50.0, 1.0, 'Hz', 'Rate of /lane_offset_v2 between frames.')
 _f(T, N, 'hold_s', 1.0, 0.0, 10.0, 0.1, 's', 'How long the last lane is kept when the tape is lost.')
@@ -220,6 +235,7 @@ _f(T, N, 'lane_soft_ahead_m', 2.5, 0.5, 6.0, 0.1, 'm', 'An obstacle this close a
 _f(T, N, 'squeeze_pad_use_m', 0.03, 0.0, 0.05, 0.005, 'm', 'Part of the LiDAR cluster pad the cone side may use in a squeeze.', False)
 _b(T, N, 'tape_map_enabled', True, 'Keep seen tape points in a world-frame wall map.', False)
 _i(T, N, 'tape_confirm_hits', 3, 1, 10, 'frames', 'Frames that must see a tape cell before it is a wall.', False)
+_b(T, N, 'tape_view_down', False, 'The tape comes from the downward front camera: cells fade only inside that camera footprint. Set by the launch argument down_camera.', False)
 _b(T, N, 'tape_curvature', True, 'Lane curvature from a circle fit to the tape map.', False)
 _b(T, N, 'goal_chord_curvature', True, 'Bend prior from a goal far off the lane direction.', False)
 _b(T, N, 'gap_aim', True, 'Shift the goal into the legal gap beside static obstacles.', False)
@@ -476,6 +492,22 @@ _h(LP, 'narrow_stop_release_s', 'Longest narrow-mode stop on a straight line.', 
 _h(LE, 'cam_pitch', 'Camera nose-down angle used to project the image onto the ground. A 0.02 rad error moves the tape about 0.1 m at 2 m.',
    'Measure the mount angle (guide 1), then check: two tape strips 1.76 m apart, rover centred, /lane_offset_v2 x must be about 0; move 0.3 m left and x must read about +0.3 (TG 9.2). Pitch + = nose down (REP 103, y left).',
    'Edit it in robot_geometry.yaml camera_pitch (Geometry tab). Do not change it without redoing TG 9.2.')
+_h(LE, 'down_camera', 'true = this node reads the downward front camera (/camera_down/image_raw) with the down_* values below. false = the main camera.',
+   'Set by the launch argument down_camera (simulation.launch.py default true, rover_bringup.launch.py default false until the second webcam is fitted).', 'Keep it equal to tape_view_down of local_planner_node.')
+_h(LE, 'down_cam_x', 'Down camera lens ahead of base_link, for the ground projection.', 'Tape-measure from the middle of the wheel axles (on the ground) to the lens, along x forward (TG 1; frames.md).', 'Edit in the Geometry tab (camera_down_x).')
+_h(LE, 'down_cam_y', 'Down camera lens left of base_link (+ = left).', 'Tape-measure from the rover centre line to the lens (0 when it is on the centre line).', 'Edit in the Geometry tab (camera_down_y).')
+_h(LE, 'down_cam_z', 'Down camera lens height above the ground.', 'Tape-measure the lens height above the floor (TG 1).', 'Edit in the Geometry tab (camera_down_z).')
+_h(LE, 'down_cam_pitch', 'Down camera nose-down angle used to project the image onto the ground. 0.02 rad moves the tape about 0.05 m.',
+   'Put a phone level on the camera body and read the angle below the horizontal. Check: lay two tape strips 1.76 m apart, rover centred, /lane_offset_v2 x about 0; move the rover 0.3 m left, x about +0.3.',
+   'Edit in the Geometry tab (camera_down_pitch). Set the lens height first.')
+_h(LE, 'down_hfov', 'Down camera horizontal field of view. Sets the width of the ground view.', 'Calibrate the webcam with a checkerboard (camera_calibration package): hfov = 2 x atan((width / 2) / focal_px). The webcam field of view is not published.', 'Edit in the Geometry tab (camera_down_hfov).')
+_h(LE, 'down_x_min', 'Nearest ground distance (ahead of base_link) of the bird eye view of the down camera.', 'About the ground distance of the bottom image row: x = camera_down_x + camera_down_z / tan(pitch + half vertical FOV). Default 0.55 m.', 'Keep it just beyond the bottom row; a smaller value only adds black rows.')
+_h(LE, 'down_x_max', 'Farthest ground distance of the down camera view that is used.', 'The far ground rows are stretched and noisy; the default 2.1 m is just under the top image row of the default mount.', '')
+_h(LE, 'down_assumed_width', 'Real lane width for the down camera. The view shows both tapes only at the far end, so the width cannot be learned.', 'Measure the distance between the two tape centre lines on the real course (TG 9.5). Keep it equal to 2 x lane_half_width of local_planner_node.', '')
+_h(LE, 'down_min_len_m', 'Shortest tape piece (m) the Hough step keeps with the down camera. The down view is only 1.5 m deep.', NODOC + 'Keep 0.30 (main camera: 0.45).', '')
+_h(LE, 'down_stripe_min_len_m', 'Shortest thin-stripe tape piece (m) kept with the down camera.', NODOC + 'Keep 0.20 (main camera: 0.30).', '')
+_h(LE, 'down_single_min_len', 'Tape length (m) at which one visible tape fixes the lane alone, down camera. Too low: a short piece of anything gives a lane.', NODOC + 'Keep 0.50 (main camera: 0.90).', '')
+_h(LE, 'down_full_len', 'Tape length (m) at which a side counts as fully seen (confidence), down camera.', NODOC + 'Keep 0.80 (main camera: 1.20).', '')
 _h(LE, 'cam_x', 'Camera lens position ahead of base_link, for the ground projection.', 'Tape-measure from the middle of the wheel axles (on the ground) to the lens, along x forward (TG 1; frames.md).', 'Edit in the Geometry tab (camera_x).')
 _h(LE, 'cam_z', 'Camera lens height above the ground.', 'Tape-measure the lens height above the floor (TG 1).', 'Edit in the Geometry tab (camera_z).')
 _h(LE, 'hfov', 'Camera horizontal field of view, for the ground projection.', 'Calibrate the camera with a checkerboard (camera_calibration package) and compute hfov = 2 x atan((width / 2) / focal_px) (TG 9.1).', 'Set hfov and camera_focal_px together.')
@@ -511,6 +543,7 @@ _h(LP, 'lane_soft_ahead_m', 'An obstacle this close ahead in the lane allows the
 _h(LP, 'squeeze_pad_use_m', 'Part of the LiDAR cluster pad that the cone side may use in a squeeze.', NODOC + 'Keep 0.03 m.', '')
 _h(LP, 'tape_map_enabled', 'Keep every seen tape point in a world-frame wall map for the whole run.', NODOC + 'Keep True.', '')
 _h(LP, 'tape_confirm_hits', 'Camera frames that must see a tape cell before it becomes a wall. Too low: glare artefacts become walls.', NODOC + 'Keep 3.', '')
+_h(LP, 'tape_view_down', 'true = the tape comes from the downward front camera, so a tape cell fades only when it lies in that camera ground footprint (camera_down_* geometry) and in the band 0.65-1.9 m ahead.', 'Set by the launch argument down_camera. Keep it equal to down_camera of lane_estimator_node.', '')
 _h(LP, 'tape_curvature', 'Lane curvature from a circle fit to the tape map.', NODOC + 'Keep True.', '')
 _h(LP, 'goal_chord_curvature', 'Bend prior from a goal far off the lane direction (only with an obstacle ahead).', NODOC + 'Keep True.', '')
 _h(LP, 'gap_aim', 'Shift the goal into the legal gap beside the static obstacles ahead.', NODOC + 'Keep True.', '')

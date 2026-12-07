@@ -12,10 +12,11 @@ def generate_launch_description():
     rviz_config = os.path.join(pkg_share, 'rviz', 'rover.rviz')
 
     robot_description = {'robot_description': ParameterValue(
-        Command([FindExecutable(name='xacro'), ' ', xacro_file, ' with_arm:=', LaunchConfiguration('with_arm')]), **{'value_type': str})}
+        Command([FindExecutable(name='xacro'), ' ', xacro_file, ' with_arm:=', LaunchConfiguration('with_arm'), ' with_down_camera:=', LaunchConfiguration('with_down_camera')]), **{'value_type': str})}
 
     return LaunchDescription([
         DeclareLaunchArgument('with_arm', default_value='true', description='false = the model has no manipulator (PoC rover)'),
+        DeclareLaunchArgument('with_down_camera', default_value='true', description='false = the model has no downward front camera (camera_down_link)'),
         Node(
             package='robot_state_publisher',
             executable='robot_state_publisher',

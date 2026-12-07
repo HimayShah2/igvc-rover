@@ -55,6 +55,17 @@ def generate_launch_description():
         'camera_jpeg_quality', default_value='80', description='JPEG quality 1..100 of /camera/image_annotated/compressed (lower = smaller, blurrier)'
     )
 
+    down_camera_arg = DeclareLaunchArgument(
+        'down_camera', default_value='false',
+        description='true = a second USB webcam looks DOWN at the ground ahead of the nose (tape / lane only): start its v4l2_camera driver on '
+                    '/camera_down/image_raw and the JPEG copy /camera_down/image_raw/compressed. Default false until the camera is fitted (2026-12-07, user OK). '
+                    'Needs ros-jazzy-v4l2-camera (NOT installed on the dev machine when this was written)'
+    )
+    down_camera_device_arg = DeclareLaunchArgument(
+        'down_camera_device', default_value='/dev/video_down',
+        description='Device node of the down camera (make a udev alias per webcam: both webcams are the same model; see docs/bringup/WIRING_HARNESS.md)'
+    )
+
     # BNO08x Modern C++ SH-2 I2C Driver Node (active when imu_source == 'bno08x_driver')
     bno08x_driver_node = Node(
         package='bno08x_driver',
@@ -127,6 +138,32 @@ def generate_launch_description():
         respawn_delay=2.0
     )
 
+    # 2a2. Downward front camera (USB webcam, v4l2_camera). The DRIVER publishes /camera_down/image_raw (rgb8, 640x360 at 15 Hz).
+    down_camera_driver = Node(
+        package='v4l2_camera',
+        executable='v4l2_camera_node',
+        name='camera_down_driver',
+        namespace='camera_down',
+        output='screen',
+        parameters=[{'video_device': LaunchConfiguration('down_camera_device'), 'image_size': [640, 360], 'output_encoding': 'rgb8',
+                     'time_per_frame': [1, 15]}],
+        condition=IfCondition(LaunchConfiguration('down_camera')),
+        respawn=True,
+        respawn_delay=2.0
+    )
+
+    # JPEG copy of the raw down-camera image for the laptop GUI over Wi-Fi
+    down_camera_compress = Node(
+        package='image_transport',
+        executable='republish',
+        name='camera_down_compress',
+        output='screen',
+        parameters=[{'in_transport': 'raw', 'out_transport': 'compressed',
+                     'out.compressed.jpeg_quality': ParameterValue(LaunchConfiguration('camera_jpeg_quality'), **{'value_type': int})}],
+        remappings=[('in', '/camera_down/image_raw'), ('out/compressed', '/camera_down/image_raw/compressed')],
+        condition=IfCondition(PythonExpression(["'", LaunchConfiguration('compress_camera'), "' == 'true' and '", LaunchConfiguration('down_camera'), "' == 'true'"])),
+    )
+
     # 2b. Camera Perception Node (QR / AprilTag / Obstacle perception)
     camera_node = Node(
         package='igvc_perception',
@@ -177,10 +214,14 @@ def generate_launch_description():
         enable_camera_driver_arg,
         compress_camera_arg,
         jpeg_quality_arg,
+        down_camera_arg,
+        down_camera_device_arg,
         sllidar_node,
         bno08x_driver_node,
         bno085_i2c_node,
         camera_ros_node,
+        down_camera_driver,
+        down_camera_compress,
         camera_node,
         camera_compress,
         lidar_obstacle_node,
