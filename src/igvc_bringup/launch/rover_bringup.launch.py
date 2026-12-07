@@ -6,6 +6,7 @@ from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 from igvc_bringup.serial_ports import find_mega_port
 
 def generate_launch_description():
@@ -61,12 +62,19 @@ def generate_launch_description():
                     'in the simulator it was not better than the motor model on flat texture (archive/2026-12-06/docs/PLAN_NEXT_PHASE.md rule b)'
     )
 
+    down_camera_arg = DeclareLaunchArgument(
+        'down_camera', default_value='false',
+        description='true = a second USB webcam looks down at the ground ahead of the nose (tape / lane): its driver starts (sensors.launch.py) and '
+                    'lane_estimator_node + local_planner_node use it. Default false until fitted (2026-12-07, user OK)'
+    )
+    down_on = ParameterValue(LaunchConfiguration('down_camera'), **{'value_type': bool})
+
     # 1. Robot Model & URDF State Publisher
     robot_description_launch = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             os.path.join(pkg_description, 'launch', 'display.launch.py')
         ),
-        launch_arguments={'rviz': 'false', 'with_arm': LaunchConfiguration('arm_enabled')}.items()
+        launch_arguments={'rviz': 'false', 'with_arm': LaunchConfiguration('arm_enabled'), 'with_down_camera': LaunchConfiguration('down_camera')}.items()
     )
 
     # 2. Hardware Bridge Node (Arduino Mega, one USB-Serial link)
@@ -106,6 +114,7 @@ def generate_launch_description():
             'params_file': LaunchConfiguration('params_file'),
             'imu_source': LaunchConfiguration('imu_source'),
             'arm_enabled': LaunchConfiguration('arm_enabled'),
+            'down_camera': LaunchConfiguration('down_camera'),
         }.items()
     )
 
@@ -144,7 +153,7 @@ def generate_launch_description():
         executable='local_planner_node',
         name='local_planner_node',
         output='screen',
-        parameters=[LaunchConfiguration('params_file')]
+        parameters=[LaunchConfiguration('params_file'), {'tape_view_down': down_on}]
     )
 
     # Camera lane cue (needs /camera/image_raw; harmless and idle until a camera driver runs)
@@ -153,7 +162,7 @@ def generate_launch_description():
         executable='lane_estimator_node',
         name='lane_estimator_node',
         output='screen',
-        parameters=[LaunchConfiguration('params_file')]
+        parameters=[LaunchConfiguration('params_file'), {'down_camera': down_on}]
     )
 
     # Encoder-less speed: camera ground speed (/vo_speed) corrects the motor model inside pose_estimator_node (speed_source=fused)
@@ -186,6 +195,7 @@ def generate_launch_description():
 
     return LaunchDescription([
         arm_enabled_arg,
+        down_camera_arg,
         params_arg,
         speed_source_arg,
         battery_arg,

@@ -290,9 +290,10 @@ class TimePlot(QtWidgets.QWidget):
 class CameraView(QtWidgets.QWidget):
     """Latest camera frame (rate limited by the owner timer) with the lane guide and payload overlay."""
 
-    def __init__(self, hub):
+    def __init__(self, hub, down=False):
         super().__init__()
         self.hub = hub
+        self.down = down        # True: the downward front camera (camera_down_* geometry, no payload overlay)
         self.qimg = None
         self.note = 'no frame yet'
         self.setMinimumSize(640, 400)
@@ -325,14 +326,19 @@ class CameraView(QtWidgets.QWidget):
         # lane guide from /lane_offset_v2 (drawing only; real data of the topic)
         lane = self.hub.last('/lane_offset_v2')
         if lane is not None and self.hub.age('/lane_offset_v2') < 2.0 and self.hub.show_overlay:
-            pts = V.lane_guide_pixels(lane.x, lane.y, g['camera_x'], g['camera_z'], g['camera_pitch'], g['camera_focal_px'] * self.qimg.width() / g['camera_width_px'],
-                                      self.qimg.width(), self.qimg.height())
+            if self.down:
+                focal = (g['camera_down_width_px'] / 2.0) / math.tan(g['camera_down_hfov'] / 2.0)
+                pts = V.lane_guide_pixels(lane.x, lane.y, g['camera_down_x'], g['camera_down_z'], g['camera_down_pitch'], focal * self.qimg.width() / g['camera_down_width_px'],
+                                          self.qimg.width(), self.qimg.height(), d0=0.6, d1=2.0)
+            else:
+                pts = V.lane_guide_pixels(lane.x, lane.y, g['camera_x'], g['camera_z'], g['camera_pitch'], g['camera_focal_px'] * self.qimg.width() / g['camera_width_px'],
+                                          self.qimg.width(), self.qimg.height())
             if len(pts) > 1:
                 p.setPen(QtGui.QPen(QtGui.QColor(255, 0, 255), 3))
                 p.drawPolyline(QtGui.QPolygonF([QtCore.QPointF(ox + u * sc, oy + v * sc) for u, v in pts]))
                 p.drawText(QtCore.QPointF(ox + pts[-1][0] * sc + 6, oy + pts[-1][1] * sc), 'lane centre (offset %.2f m, heading %.2f rad, conf %.2f)' % (lane.x, lane.y, lane.z))
         pl = self.hub.last('/payload_target')
-        if pl is not None and self.hub.age('/payload_target') < 2.0 and self.hub.show_overlay:
+        if not self.down and pl is not None and self.hub.age('/payload_target') < 2.0 and self.hub.show_overlay:
             p.setPen(QtGui.QColor(255, 235, 59))
             p.drawText(QtCore.QPointF(ox + 8, oy + 18), 'payload target (arm_base_link): x %.2f y %.2f z %.2f m' % (pl.point.x, pl.point.y, pl.point.z))
         p.setPen(QtGui.QColor('white'))

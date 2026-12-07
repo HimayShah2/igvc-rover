@@ -75,7 +75,7 @@ sudo apt install -y \
 
 Optional:
 * `ros-jazzy-rviz2`: only for a screen on the Pi. `igvc_description/package.xml` lists it, so `rosdep install` wants it. `colcon build` does not need it (**ASSUMED**).
-* `ros-jazzy-camera-ros` (CSI camera, `docs/camera_recommendations.md`) or `ros-jazzy-v4l2-camera` (USB webcam). The three driver packages (`camera_ros`, `v4l2_camera`, `usb_cam`) exist in the Jazzy apt index on amd64 (2026-12-06); arm64 is not checked, and `camera_ros` is not installed on the development PC.
+* `ros-jazzy-camera-ros` (CSI camera, `docs/camera_recommendations.md`) or `ros-jazzy-v4l2-camera` (USB webcam; also the driver of the second, downward webcam: `sensors.launch.py` `down_camera:=true`). The three driver packages (`camera_ros`, `v4l2_camera`, `usb_cam`) exist in the Jazzy apt index on amd64 (2026-12-06); arm64 is not checked, and `camera_ros` is not installed on the development PC.
 * `ultralytics`, `scipy`: not imported by the real packages (grep result in DEPLOY.md). Skip them.
 * Do not run `pip install -r requirements.txt` on the system Python: Ubuntu 24.04 refuses it (externally managed).
 

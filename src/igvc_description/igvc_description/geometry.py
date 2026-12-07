@@ -51,3 +51,21 @@ def lidar_self_mask(x, y, margin=None, footprint_length=None, footprint_width=No
     m = geo('lidar_self_margin', 0.03) if margin is None else margin
     bx = np.asarray(x, dtype=float) + (geo('lidar_x', 0.425) if lidar_x is None else lidar_x)
     return (np.abs(bx) < hl + m) & (np.abs(np.asarray(y, dtype=float)) < hw + m)
+
+
+def camera_ground_view(x, y, cam_x, cam_y, cam_z, pitch, hfov, width, height, margin_px=0.0):
+    """True where the ground point (x, y) in base_link falls inside a pinhole camera image (flat ground, camera pitched `pitch` rad nose-down,
+    horizontal FOV `hfov`, square pixels), with `margin_px` kept free at every border. Same model as igvc_perception.lane_geometry.GroundProjector.
+    x, y: floats or numpy arrays. Used by the planner to know which tape cells the camera could see."""
+    import math
+    import numpy as np
+    x = np.asarray(x, dtype=float); y = np.asarray(y, dtype=float)
+    f_px = (width / 2.0) / math.tan(hfov / 2.0)
+    c, s = math.cos(pitch), math.sin(pitch)
+    dx, dy, dz = x - cam_x, y - cam_y, -cam_z
+    fwd = c * dx - s * dz
+    up = s * dx + c * dz
+    with np.errstate(divide='ignore', invalid='ignore'):
+        u = width / 2.0 - f_px * dy / fwd
+        v = height / 2.0 - f_px * up / fwd
+    return (fwd > 1e-6) & (u >= margin_px) & (u <= width - 1 - margin_px) & (v >= margin_px) & (v <= height - 1 - margin_px)
