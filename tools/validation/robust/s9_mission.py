@@ -360,7 +360,7 @@ def run_mission():
                 for nm in ('dynamic_obstacle', 'dynamic_obstacle_2'):
                     q = sim.gt.get(nm)
                     mgt += [q[0], q[1]] if q else ['', '']
-                    if q: gt_ext[nm].append((now, q[0], q[1], q[2]))
+                    if q: gt_ext.setdefault(nm, []).append((now, q[0], q[1], q[2]))
                 for nm in payload_names:
                     q = sim.gt.get(nm)
                     if q: gt_ext[nm].append((now, q[0], q[1], q[2]))
