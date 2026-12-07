@@ -36,7 +36,7 @@ def down_camera_on():
     return os.environ.get('IGVC_DOWN_CAMERA', '1') != '0'
 
 
-DOWN_NODE_PARAMS = {'lane_estimator_node': ['down_camera:=true'], 'local_planner_node': ['tape_view_down:=true']}
+DOWN_NODE_PARAMS = {'lane_estimator_node': ['down_camera:=true'], 'local_planner_node': ['tape_view_down:=true'], 'camera_node': ['lane_enabled:=false']}
 
 
 def yaw_of(q):

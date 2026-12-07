@@ -170,7 +170,8 @@ def generate_launch_description():
         executable='camera_node',
         name='camera_node',
         output='screen',
-        parameters=[LaunchConfiguration('params_file'), {'arm_enabled': PythonExpression(["'", LaunchConfiguration('arm_enabled'), "' == 'true'"])}],
+        parameters=[LaunchConfiguration('params_file'), {'arm_enabled': PythonExpression(["'", LaunchConfiguration('arm_enabled'), "' == 'true'"]),
+                                                                   'lane_enabled': PythonExpression(["'", LaunchConfiguration('down_camera'), "' != 'true'"])}],
         respawn=True,
         respawn_delay=2.0
     )

@@ -73,3 +73,50 @@ def test_lane_estimator_reads_the_single_visible_tape_with_the_down_camera_geome
         o = LaneEstimator(p, x_max=2.1, max_dir=0.7, **down).estimate(img, None, None)
         assert o['conf'] > 0.3, (lat, hdg, o['conf'])
         assert abs(o['lat'] - lat) < 0.12 and abs(o['hdg'] - hdg) < 0.06, (lat, hdg, o['lat'], o['hdg'])
+
+
+# ------------------------------------------------------------------ topic wiring: one job per camera
+def _wiring(args):
+    """Start lane_estimator_node and camera_node with the given parameter overrides; return {node: set(image topics it subscribes to)} and camera_node's pubs."""
+    import pytest
+    rclpy = pytest.importorskip('rclpy')
+    os.environ['ROS_DOMAIN_ID'] = '97'
+    from igvc_perception.lane_estimator_node import LaneEstimatorNode
+    from igvc_perception.camera_node import CameraPerceptionNode
+    rclpy.init(args=['--ros-args'] + args)
+    try:
+        nodes = {'lane': LaneEstimatorNode(), 'cam': CameraPerceptionNode()}
+        out = {}
+        for k, n in nodes.items():
+            out[k] = {t for t in ('/camera/image_raw', '/camera_down/image_raw') for i in n.get_subscriptions_info_by_topic(t)
+                      if i.node_name == n.get_name()}
+            out[k + '_pub'] = {t for t in ('/lane_offset',) for i in n.get_publishers_info_by_topic(t) if i.node_name == n.get_name()}
+        for n in nodes.values():
+            n.destroy_node()
+        return out
+    finally:
+        rclpy.shutdown()
+
+
+def test_topic_wiring_down_camera_true_one_job_per_camera():
+    w = _wiring(['-p', 'down_camera:=true', '-p', 'lane_enabled:=false'])
+    assert w['lane'] == {'/camera_down/image_raw'}          # lane / tape: bottom camera only
+    assert w['cam'] == {'/camera/image_raw'}                # signs, light, QR: top camera only
+    assert w['cam_pub'] == set()                            # camera_node publishes no /lane_offset
+
+
+def test_topic_wiring_down_camera_false_unchanged():
+    w = _wiring([])
+    assert w['lane'] == {'/camera/image_raw'}
+    assert w['cam'] == {'/camera/image_raw'}
+    assert w['cam_pub'] == {'/lane_offset'}
+
+
+def test_launch_files_tie_the_flags_together():
+    sim = open(os.path.join(ROOT, 'src/igvc_simulation/launch/simulation.launch.py')).read()
+    sen = open(os.path.join(ROOT, 'src/igvc_bringup/launch/sensors.launch.py')).read()
+    for text in (sim, sen):
+        assert "'lane_enabled'" in text and "LaunchConfiguration('down_camera')" in text
+    assert "'down_camera': down_on" in sim and "'tape_view_down': down_on" in sim
+    har = open(os.path.join(ROOT, 'tools/validation/robust/harness.py')).read()
+    assert "'camera_node': ['lane_enabled:=false']" in har

@@ -220,7 +220,7 @@ def generate_launch_description():
         executable='camera_node',
         name='camera_node',
         output='screen',
-        parameters=[{'use_sim_time': True, 'arm_enabled': arm_on}],
+        parameters=[{'use_sim_time': True, 'arm_enabled': arm_on, 'lane_enabled': PythonExpression(["'", LaunchConfiguration('down_camera'), "' != 'true'"])}],
         condition=IfCondition(start_stack),
     )
 
