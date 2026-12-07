@@ -128,7 +128,7 @@ class Sim:
             self.env = env
         if self.stack:
             for pkg, exe in [q for q in STACK if q[1] not in self.skip] + self.extra_nodes:
-                self._spawn(['ros2', 'run', pkg, exe, '--ros-args', '-p', 'use_sim_time:=true'] + sum([['-p', q] for q in (DOWN_NODE_PARAMS.get(exe, []) if down_camera_on() else []) + self.node_params.get(exe, [])], []), exe)
+                self._spawn(['ros2', 'run', pkg, exe, '--ros-args', '-p', 'use_sim_time:=true'] + (['-p', 'movers_enabled:=' + os.environ.get('IGVC_MOVERS_ENABLED', 'false')] if exe in ('dynamic_obstacle_node', 'local_planner_node', 'task_state_machine_node') else []) + sum([['-p', q] for q in (DOWN_NODE_PARAMS.get(exe, []) if down_camera_on() else []) + self.node_params.get(exe, [])], []), exe)
         self.gt = GroundTruth()
         t0 = time.time()
         while time.time() - t0 < timeout:

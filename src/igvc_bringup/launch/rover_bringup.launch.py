@@ -21,6 +21,11 @@ def generate_launch_description():
         description='true = the manipulator is fitted: start the arm nodes and use the payload stage. Default false (PoC round, no arm)'
     )
 
+    movers_enabled_arg = DeclareLaunchArgument(
+        'movers_enabled', default_value='false',
+        description='true = treat moving obstacles as movers (wait-and-dash, bands). Default false (PoC round): nothing is a mover, every obstacle is an ordinary LiDAR-memory obstacle'
+    )
+
     params_arg = DeclareLaunchArgument(
         'params_file',
         default_value=default_params,
@@ -114,6 +119,7 @@ def generate_launch_description():
             'params_file': LaunchConfiguration('params_file'),
             'imu_source': LaunchConfiguration('imu_source'),
             'arm_enabled': LaunchConfiguration('arm_enabled'),
+            'movers_enabled': LaunchConfiguration('movers_enabled'),
             'down_camera': LaunchConfiguration('down_camera'),
         }.items()
     )
@@ -153,7 +159,7 @@ def generate_launch_description():
         executable='local_planner_node',
         name='local_planner_node',
         output='screen',
-        parameters=[LaunchConfiguration('params_file'), {'tape_view_down': down_on}]
+        parameters=[LaunchConfiguration('params_file'), {'tape_view_down': down_on, 'movers_enabled': PythonExpression(["'", LaunchConfiguration('movers_enabled'), "' == 'true'"])}]
     )
 
     # Camera lane cue (needs /camera/image_raw; harmless and idle until a camera driver runs)
@@ -181,7 +187,7 @@ def generate_launch_description():
         output='screen',
         parameters=[
             LaunchConfiguration('params_file'),
-            {'checkpoint_file': LaunchConfiguration('checkpoint_file'), 'arm_enabled': PythonExpression(["'", LaunchConfiguration('arm_enabled'), "' == 'true'"])}
+            {'checkpoint_file': LaunchConfiguration('checkpoint_file'), 'movers_enabled': PythonExpression(["'", LaunchConfiguration('movers_enabled'), "' == 'true'"]), 'arm_enabled': PythonExpression(["'", LaunchConfiguration('arm_enabled'), "' == 'true'"])}
         ]
     )
 
@@ -195,6 +201,7 @@ def generate_launch_description():
 
     return LaunchDescription([
         arm_enabled_arg,
+        movers_enabled_arg,
         down_camera_arg,
         params_arg,
         speed_source_arg,

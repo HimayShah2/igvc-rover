@@ -130,6 +130,7 @@ class TaskStateMachineNode(Node):
         self.declare_parameter('amber_slow_ticks', 10)
         self.declare_parameter('amber_slow_speed_mps', 0.20)
         self.declare_parameter('decision_wait_only', True)
+        self.declare_parameter('movers_enabled', False)           # False (PoC): /dynamic_obstacles is ignored (also the enable_dynamic_stop stop)
         self.declare_parameter('enable_dynamic_stop', False)
         self.declare_parameter('decision_timeout_s', 20.0)      # DECISION_ZONE: no readable QR after this long -> default (RIGHT) branch
         self.declare_parameter('grasp_align_timeout_s', 30.0)   # vision ALIGN stage overall limit -> fixed-pose fallback
@@ -427,6 +428,11 @@ class TaskStateMachineNode(Node):
         self._zone_future = None
         self._zone_client = self.create_client(SetParameters, '/local_planner_node/set_parameters')
         self.create_timer(1.0, self._send_zones)
+        # /estop (std_msgs/Bool, latched by the safety source / harness / the Mega via serial_bridge_node): the FSM pauses. No waypoint
+        # advances, no tick counter runs down, and the wall-clock stamps it compares against are moved forward by the pause length on clear.
+        self.estop = False
+        self._estop_t0 = None
+        self.create_subscription(Bool, '/estop', self.estop_cb, 10)
         self.timer = self.create_timer(0.1, self.fsm_tick)
         self.get_logger().info('TaskStateMachineNode initialized in INIT state.')
 
@@ -444,7 +450,8 @@ class TaskStateMachineNode(Node):
         self.obs_mem.add(self.get_clock().now().nanoseconds * 1e-9, circles)
 
     def dyn_cb(self, msg: ObstacleList):
-        self.dynamic_active = self.enable_dynamic_stop and (len(msg.obstacles) > 0)
+        self.dynamic_active = (self.enable_dynamic_stop and bool(self.get_parameter('movers_enabled').value)
+                               and (len(msg.obstacles) > 0))
         self._dyn_last_t = self.get_clock().now().nanoseconds * 1e-9
 
     def slip_cb(self, msg: SlipRatio):
@@ -821,7 +828,33 @@ class TaskStateMachineNode(Node):
         # Insert branch waypoints directly after decision waypoint (index 3)
         self.waypoints[self.current_waypoint_idx + 1:self.current_waypoint_idx + 1] = branch_pts
 
+    def estop_cb(self, msg: Bool):
+        new = bool(msg.data)
+        now = self.get_clock().now().nanoseconds * 1e-9
+        if new and not self.estop:
+            self._estop_t0 = now
+            self.get_logger().warn(f'E-STOP: mission paused in state {self.state.name}, waypoint {self.current_waypoint_idx}.')
+        elif not new and self.estop:
+            if self._estop_t0 is not None:
+                self._shift_timers(now - self._estop_t0)
+            self._estop_t0 = None
+            self.get_logger().info('E-stop cleared: mission resumes.')
+        self.estop = new
+
+    def _shift_timers(self, dt):
+        """Move the wall-clock stamps the FSM compares against forward by dt (the E-stop pause), so no timeout runs out during it."""
+        for name in ('_near_t0', '_stow_t', 'vg_enter_t', '_last_sign_time', '_terrain_last_t', '_dyn_last_t'):
+            v = getattr(self, name, None)
+            if isinstance(v, (int, float)) and v > 0.0:
+                setattr(self, name, v + dt)
+        ss = getattr(self, '_stop_seen', None)
+        if ss is not None:
+            self._stop_seen = (ss[0] + dt,) + tuple(ss[1:])
+
     def fsm_tick(self):
+        if self.estop:
+            self.cmd_pub.publish(Twist())          # zero command; the planner also holds (the Mega already zeroes the motors)
+            return
         now_s = self.get_clock().now().nanoseconds * 1e-9
         if self.state == CompetitionState.IDLE:
             self.cmd_pub.publish(Twist())
