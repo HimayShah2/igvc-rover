@@ -1938,6 +1938,30 @@ Draw rejected candidates in grey with the reason. Default `True`. Live.
 2. **How to find it.** Keep True while tuning.
 3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. True or False. Order: Part of the shape-first sign detector (sign_detect.py).
 
+#### `sign_stage1_scale`
+
+Scale of the copy of the frame on which candidate boxes are found. Default `0.5` x. Live.
+
+1. **What it does.** Stage 1 of the sign detector finds coloured candidate boxes on a copy of the frame at this scale; the shape tests run only inside those boxes at full resolution. Smaller = faster, but thin rings and small lenses can disappear.
+2. **How to find it.** Lower it until a small far sign (about 20 px) is no longer found, then go one step back up. Default 0.5 is tested in the bank.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0.25 to 1 x (not a hard node limit). Change by steps of 0.05 x. Order: Part of the shape-first sign detector (sign_detect.py).
+
+#### `sign_idle_every_n`
+
+Nothing tracked: sign and lamp detection runs on 1 frame in N. Default `2` frames. Live.
+
+1. **What it does.** While no sign or lamp is tracked, the detector looks at only 1 frame in N (every frame once something is tracked). It saves CPU on the Pi.
+2. **How to find it.** Raise it while the CPU is busy. A sign needs 2 looked-at frames to be confirmed, so N = 2 at 15 Hz adds about 0.13 s. Default 2.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 1 to 10 frames (not a hard node limit). Change by steps of 1 frames. Order: Part of the CPU budget.
+
+#### `qr_full_every_n`
+
+QR: whole-frame decode on 1 frame in N when no candidate box gave a code. Default `10` frames. Live.
+
+1. **What it does.** QR codes are decoded inside candidate boxes (dense black/white blocks). When no box gives a code, the whole frame is decoded on 1 frame in N, so a small or low-contrast code is still found.
+2. **How to find it.** Raise it to save CPU. A code that stage 1 misses is then found N frames later at the latest. Default 10.
+3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 1 to 100 frames (not a hard node limit). Change by steps of 1 frames. Order: Part of the CPU budget.
+
 ## Serial bridge
 
 ### serial_bridge_node

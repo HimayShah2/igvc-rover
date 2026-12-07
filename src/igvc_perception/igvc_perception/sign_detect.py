@@ -57,6 +57,7 @@ class SignConfig:
     light_slot_check: bool = True
     light_max_cross: float = 2.8          # housing thickness across its axis, in lens diameters (a car body or wall is wider)
     # consensus / drawing
+    sign_stage1_scale: float = 0.5        # stage 1 (candidate boxes) runs on a copy of the frame at this scale
     sign_track_match_px: float = 60.0
     sign_track_expire: int = 3
     sign_annotate_rejects: bool = True
@@ -245,10 +246,14 @@ def _dark_run(dark, x, y, direction, band, limit, min_frac=0.6, max_gap=2):
     return last
 
 
-def detect_lights(hsv, cfg, fx, pitch, cam_z, light_cut_row, rejects):
+def detect_lights(hsv, cfg, fx, pitch, cam_z, light_cut_row, rejects, ox=0, oy=0, full_h=None, full_w=None, post=True):
+    """Lamps in `hsv`. `hsv` may be a crop of a bigger frame whose top-left corner is (ox, oy) there: every returned position is in FULL-frame pixels
+    (full_h / full_w = the size of that frame); light_cut_row is a full-frame row. post=False skips the pair veto (the caller does it over all crops)."""
     H, W = hsv.shape[:2]
-    cy0 = H / 2.0
-    upper = hsv[:max(1, light_cut_row), :]
+    Hf, Wf = (full_h or H), (full_w or W)
+    cy0 = Hf / 2.0
+    upper = hsv[:max(1, light_cut_row - oy), :]
+    local_rej = []
     out = []
     dark = (hsv[:, :, 2] < cfg.light_housing_dark_v)
     for tag, ranges in _LIGHT_HUES.items():
@@ -275,7 +280,7 @@ def detect_lights(hsv, cfg, fx, pitch, cam_z, light_cut_row, rejects):
 
             def rej(reason):
                 if 12 <= d <= 60:
-                    rejects.append(Det(tag, 'LIGHT', cx, cy, w, h, 0.0, 0, 0, outline=cnt, reason=reason))
+                    local_rej.append(Det(tag, 'LIGHT', cx, cy, w, h, 0.0, 0, 0, outline=cnt, reason=reason))
             if not (0.55 <= asp <= 1.8) or circ < 0.6:
                 rej('lens shape')
                 continue
@@ -289,7 +294,7 @@ def detect_lights(hsv, cfg, fx, pitch, cam_z, light_cut_row, rejects):
                         rej('text inside')
                         continue
             true_d = cfg.light_lens_m * fx / max(float(h), 1.0)
-            z = cam_height(cy, true_d, fx, pitch, cam_z, cy0)
+            z = cam_height(cy + oy, true_d, fx, pitch, cam_z, cy0)
             if not (0.2 <= true_d <= cfg.light_max_dist_m) or not (cfg.light_height_min_m <= z <= cfg.light_height_max_m):
                 rej('size/height gate')
                 continue
@@ -330,9 +335,27 @@ def detect_lights(hsv, cfg, fx, pitch, cam_z, light_cut_row, rejects):
                 rej('slot/colour mismatch')
                 continue
             score = _clip01(0.5 * _clip01((frac - 0.4) / 0.4) + 0.5 * _clip01((circ - 0.5) / 0.4))
-            dist, lat = published_range(cfg.light_lens_m, h, cx, W, fx)
+            dist, lat = published_range(cfg.light_lens_m, h, cx + ox, Wf, fx)
             out.append(Det(tag, 'LIGHT', cx, cy, w, h, score, dist, lat, true_d, z, cnt))
-    # a traffic light shows ONE lit lens: two similar lit lenses side by side (brake lights, a pair of lamps) are not a signal state
+    _shift(out, ox, oy)
+    _shift(local_rej, ox, oy)
+    rejects.extend(local_rej)
+    if not post:
+        return out
+    return lamp_pair_veto(out, rejects)
+
+
+def _shift(dets, ox, oy):
+    if ox or oy:
+        for d in dets:
+            d.cx += ox
+            d.cy += oy
+            if d.outline is not None:
+                d.outline = np.asarray(d.outline, np.int32).reshape(-1, 2) + np.array([ox, oy], np.int32)
+
+
+def lamp_pair_veto(out, rejects):
+    """A traffic light shows ONE lit lens: two similar lit lenses side by side (brake lights, a pair of lamps) are not a signal state."""
     keep = []
     for a_ in out:
         pair = any(b_ is not a_ and math.hypot(a_.cx - b_.cx, a_.cy - b_.cy) <= 3.5 * max(a_.w, a_.h, b_.w, b_.h)
@@ -357,10 +380,15 @@ def _nms(dets):
 
 
 # ------------------------------------------------------------------------------------------------ red signs
-def detect_red_signs(bgr, hsv, gray, cfg, fx, pitch, cam_z, red_cut_row, lamps, rejects):
+def detect_red_signs(bgr, hsv, gray, cfg, fx, pitch, cam_z, red_cut_row, lamps, rejects, ox=0, oy=0, full_h=None, full_w=None):
+    """STOP and speed-limit signs in `hsv` / `gray` (a crop with top-left corner (ox, oy) of a bigger frame, or the whole frame). Positions of the
+    result are FULL-frame pixels; red_cut_row and `lamps` are in full-frame pixels too."""
     H, W = hsv.shape[:2]
-    cy0 = H / 2.0
-    mask = red_mask(hsv, cfg, red_cut_row)
+    Hf, Wf = (full_h or H), (full_w or W)
+    cy0 = Hf / 2.0
+    local_rej = []
+    cut_row = red_cut_row - oy
+    mask = red_mask(hsv, cfg, cut_row)
     if cv2.countNonZero(mask) < 40:
         return []
     tight = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
@@ -379,18 +407,18 @@ def detect_red_signs(bgr, hsv, gray, cfg, fx, pitch, cam_z, red_cut_row, lamps, 
         area_c = cv2.contourArea(cnt)
         if cv2.countNonZero(mask[y:y + h, x:x + w]) < max(30, 0.04 * w * h):
             continue
-        clipped = (y + h >= red_cut_row - 2)
+        clipped = (y + h >= cut_row - 2)
         asp = w / float(h)
         cxb, cyb = x + w / 2.0, y + h / 2.0
         big_ = max(w, h)
 
         def rej(reason):
             if max(w, h) >= 20 and len(rejects) < 24:
-                rejects.append(Det('RED', 'STOP', cxb, cyb, w, h, 0.0, 0, 0, outline=cv2.convexHull(cnt), reason=reason))
+                local_rej.append(Det('RED', 'STOP', cxb, cyb, w, h, 0.0, 0, 0, outline=cv2.convexHull(cnt), reason=reason))
         if not (0.7 <= asp <= (1.8 if clipped else 1.35)):
             rej('aspect')
             continue
-        if any(x <= l.cx <= x + w and y <= l.cy <= y + h and big_ < 4.5 * max(l.w, l.h) for l in lamps):
+        if any(x <= l.cx - ox <= x + w and y <= l.cy - oy <= y + h and big_ < 4.5 * max(l.w, l.h) for l in lamps):
             rej('lit lens in housing')
             continue
         hull = cv2.convexHull(cnt)
@@ -426,7 +454,7 @@ def detect_red_signs(bgr, hsv, gray, cfg, fx, pitch, cam_z, red_cut_row, lamps, 
                 ring = (sc, ccx, ccy, R)
         # ---------- octagon (STOP)
         stop = None
-        if stop_ok and red_in >= cfg.stop_min_red_fill and solidity >= cfg.stop_min_solidity:
+        if stop_ok and red_in >= cfg.stop_min_red_fill and solidity >= cfg.stop_min_solidity and circ >= 0.80:    # triangles / squares are not octagons
             # letters = non-red, non-black pixels INSIDE the filled red outline (not in the hull: a disc's hull may include background)
             cm = np.zeros((h, w), np.uint8)
             cv2.drawContours(cm, [cnt - np.array([[x, y]])], -1, 1, -1)
@@ -451,7 +479,7 @@ def detect_red_signs(bgr, hsv, gray, cfg, fx, pitch, cam_z, red_cut_row, lamps, 
                 stop = (sc, n)
         # ---------- decide
         cand = None
-        if ring is not None and (stop is None or ring[0] >= stop[0]):
+        if ring is not None and (stop is None or ring[0] + 0.15 >= stop[0]):       # a white centre with a red rim is a ring even when a thick rim also scores as an octagon
             if ring[0] >= 0.55:
                 cand = 'SPEED'
         elif stop is not None and stop[0] >= cfg.stop_min_score:
@@ -461,11 +489,11 @@ def detect_red_signs(bgr, hsv, gray, cfg, fx, pitch, cam_z, red_cut_row, lamps, 
             continue
         size = cfg.speed_size_m if cand == 'SPEED' else cfg.stop_size_m
         true_d = size * fx / float(big)
-        z = cam_height(cyb, true_d, fx, pitch, cam_z, cy0)
+        z = cam_height(cyb + oy, true_d, fx, pitch, cam_z, cy0)
         if not (cfg.sign_min_dist_m <= true_d <= cfg.sign_max_dist_m) or not (cfg.sign_height_min_m <= z <= cfg.sign_height_max_m):
             rej('size/height gate')
             continue
-        dist, lat = published_range(cfg.sign_range_basis_m, h, cxb, W, fx)
+        dist, lat = published_range(cfg.sign_range_basis_m, h, cxb + ox, Wf, fx)
         if cand == 'STOP':
             out.append(Det('STOP_SIGN', 'STOP', cxb, cyb, w, h, stop[0], dist, lat, true_d, z, hull))
         else:
@@ -476,11 +504,130 @@ def detect_red_signs(bgr, hsv, gray, cfg, fx, pitch, cam_z, red_cut_row, lamps, 
                 if lab:
                     tag = 'SPEED_LIMIT_' + lab
             out.append(Det(tag, 'SPEED', cxb, cyb, w, h, ring[0], dist, lat, true_d, z, hull))
-    return _nms(out)
+    out = _nms(out)
+    _shift(out, ox, oy)
+    _shift(local_rej, ox, oy)
+    rejects.extend(local_rej)
+    return out
 
 
-def detect_signs_and_lights(bgr, cfg, fx, pitch, cam_z, red_cut_row, light_cut_row, gray=None, hsv=None):
-    """(detections, rejected candidates). Lamps are found first and veto the red-sign candidates around them."""
+def _cross_class_suppress(allx, rejects):
+    """A smaller detection of ANOTHER class whose centre lies inside a bigger detection is a part of it (a letter blob of a STOP sign read as a
+    lens, a digit blob read as a ring): drop it."""
+    keep = []
+    for d in allx:
+        inside = any(o is not d and o.kind != d.kind and o.w * o.h > 1.5 * d.w * d.h
+                     and abs(d.cx - o.cx) <= o.w / 2.0 and abs(d.cy - o.cy) <= o.h / 2.0 for o in allx)
+        if inside:
+            d.reason = 'part of a bigger sign'
+            rejects.append(d)
+        else:
+            keep.append(d)
+    return keep
+
+
+def _merge_boxes(boxes):
+    """Union of boxes (x0, y0, x1, y1) that overlap or touch."""
+    boxes = [list(b) for b in boxes]
+    changed = True
+    while changed:
+        changed = False
+        out = []
+        for b in boxes:
+            for o in out:
+                if b[0] <= o[2] and o[0] <= b[2] and b[1] <= o[3] and o[1] <= b[3]:
+                    o[0], o[1], o[2], o[3] = min(o[0], b[0]), min(o[1], b[1]), max(o[2], b[2]), max(o[3], b[3])
+                    changed = True
+                    break
+            else:
+                out.append(b)
+        boxes = out
+    return [tuple(b) for b in boxes]
+
+
+def stage1_boxes(bgr, cfg, red_cut_row, light_cut_row, search=None):
+    """Stage 1, cheap, on a reduced copy of the frame: coloured blobs that can be a sign (red) or a lit lens (red / amber / green).
+    Returns (red boxes, lamp boxes) in FULL-frame pixels as (x0, y0, x1, y1) with the margin stage 2 needs already added.
+    Only the image band where signs / lamps can be is looked at (rows above the ground cut). `search` = optional list of full-frame boxes
+    (grown boxes of last frame's detections): only these rows / columns are searched."""
+    Hf, Wf = bgr.shape[:2]
+    sc = float(cfg.sign_stage1_scale)
+    small = cv2.resize(bgr, None, fx=sc, fy=sc, interpolation=cv2.INTER_AREA)
+    hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+    inv = 1.0 / sc
+    k = max(3, int(round(5 * sc)) | 1)
+    reds, lamps = [], []
+    # red signs: the same red mask as stage 2, joined (a thin ring breaks into arcs)
+    rm = red_mask(hsv, cfg, int(red_cut_row * sc))
+    rm = cv2.dilate(rm, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+    for c in cv2.findContours(rm, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
+        x, y, w, h = cv2.boundingRect(c)
+        if min(w, h) * inv < cfg.sign_min_px * 0.8 or not (0.35 <= w / float(h) <= 2.9):
+            continue
+        m = int(0.3 * max(w, h) * inv + 6)
+        reds.append((max(0, int(x * inv) - m), max(0, int(y * inv) - m), min(Wf, int((x + w) * inv) + m), min(red_cut_row, int((y + h) * inv) + m)))
+    # lamps: bright saturated lens colours above the ground cut
+    cut = max(1, int(light_cut_row * sc))
+    up = hsv[:cut]
+    lm = None
+    for ranges in _LIGHT_HUES.values():
+        for lo, hi in ranges:
+            mm = cv2.inRange(up, np.array([lo, cfg.light_min_sat, cfg.light_min_val]), np.array([hi, 255, 255]))
+            lm = mm if lm is None else (lm | mm)
+    if lm is not None and cv2.countNonZero(lm) >= 2:
+        lm = cv2.dilate(lm, np.ones((3, 3), np.uint8))
+        for c in cv2.findContours(lm, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
+            x, y, w, h = cv2.boundingRect(c)
+            d = max(w, h) * inv
+            if d < cfg.light_min_lens_px or d > 140 or not (0.4 <= w / float(h) <= 2.5):      # a lens is small; big green / red areas are ground, sky, walls
+                continue
+            if cv2.contourArea(c) < 0.45 * w * h:                                              # a lens is a filled disc, not a ragged region
+                continue
+            m = int(4.5 * d)                          # the housing reaches up to ~4 lens diameters along its axis
+            lamps.append((max(0, int(x * inv) - m), max(0, int(y * inv) - m), min(Wf, int((x + w) * inv) + m), min(light_cut_row, int((y + h) * inv) + m)))
+    if search:
+        def inside(b):
+            return any(b[0] < s[2] and s[0] < b[2] and b[1] < s[3] and s[1] < b[3] for s in search)
+        reds, lamps = [b for b in reds if inside(b)], [b for b in lamps if inside(b)]
+    return _merge_boxes(reds), _merge_boxes(lamps)
+
+
+def detect_signs_and_lights(bgr, cfg, fx, pitch, cam_z, red_cut_row, light_cut_row, gray=None, hsv=None, info=None, search=None, hints=None):
+    """(detections, rejected candidates). Stage 1 finds coloured candidate boxes on a half-size copy; stage 2 (shape tests, digit templates, lit slot)
+    runs only inside those boxes, cropped at full resolution. Lamps are found first and veto the red-sign candidates around them.
+    hints = [(kind, (x0, y0, x1, y1)), ...]: boxes of last frame's detections (grown); stage 2 looks inside them even when stage 1 finds nothing there.
+    info (dict, optional) receives: 'red_boxes', 'lamp_boxes', 'stage2_px', 'frame_px'."""
+    Hf, Wf = bgr.shape[:2]
+    reds, lamps_b = stage1_boxes(bgr, cfg, red_cut_row, light_cut_row, search)
+    if hints:
+        reds = _merge_boxes(reds + [b for k, b in hints if k != 'LIGHT'])
+        lamps_b = _merge_boxes(lamps_b + [(b[0], b[1], b[2], min(b[3], light_cut_row)) for k, b in hints if k == 'LIGHT'])
+    rejects, lamps = [], []
+    px = 0
+    for x0, y0, x1, y1 in lamps_b:
+        if x1 - x0 < 4 or y1 - y0 < 4:
+            continue
+        px += (x1 - x0) * (y1 - y0)
+        crop = cv2.cvtColor(bgr[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)
+        lamps += detect_lights(crop, cfg, fx, pitch, cam_z, light_cut_row, rejects, ox=x0, oy=y0, full_h=Hf, full_w=Wf, post=False)
+    lamps = lamp_pair_veto(lamps, rejects)
+    signs = []
+    for x0, y0, x1, y1 in reds:
+        if x1 - x0 < 4 or y1 - y0 < 4:
+            continue
+        px += (x1 - x0) * (y1 - y0)
+        cb = bgr[y0:y1, x0:x1]
+        signs += detect_red_signs(cb, cv2.cvtColor(cb, cv2.COLOR_BGR2HSV), cv2.cvtColor(cb, cv2.COLOR_BGR2GRAY), cfg, fx, pitch, cam_z,
+                                  red_cut_row, lamps, rejects, ox=x0, oy=y0, full_h=Hf, full_w=Wf)
+    signs = _nms(signs)
+    keep = _cross_class_suppress(lamps + signs, rejects)
+    if info is not None:
+        info.update(red_boxes=reds, lamp_boxes=lamps_b, stage2_px=px, frame_px=Hf * Wf)
+    return keep, rejects
+
+
+def detect_signs_and_lights_full(bgr, cfg, fx, pitch, cam_z, red_cut_row, light_cut_row, gray=None, hsv=None):
+    """Whole-frame path (the stage-2 code on the full image). Kept for timing comparison and tests; the node uses detect_signs_and_lights."""
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV) if hsv is None else hsv
     gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY) if gray is None else gray
     rejects = []
@@ -499,6 +646,34 @@ def detect_signs_and_lights(bgr, cfg, fx, pitch, cam_z, red_cut_row, light_cut_r
         else:
             keep.append(d)
     return keep, rejects
+
+
+# ------------------------------------------------------------------------------------------------ QR candidate boxes
+def qr_candidate_boxes(gray, scale=0.75, min_px=20, max_boxes=6, grad_thr=60):
+    """Stage 1 for QR codes: blocks of dense black/white edges (a QR code is the densest texture of the scene) on a reduced copy.
+    Returns up to max_boxes boxes (x0, y0, x1, y1) in full-frame pixels, with a margin, biggest first."""
+    H, W = gray.shape[:2]
+    small = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    gx = cv2.Sobel(small, cv2.CV_16S, 1, 0, ksize=3)
+    gy = cv2.Sobel(small, cv2.CV_16S, 0, 1, ksize=3)
+    edge = ((np.abs(gx) + np.abs(gy)) > grad_thr).astype(np.float32)
+    k = max(5, int(round(11 * scale)) | 1)
+    dens = cv2.boxFilter(edge, -1, (k, k))                          # share of edge pixels around each pixel: a thin line stays low, a QR is dense
+    blob = (dens > 0.30).astype(np.uint8) * 255
+    blob = cv2.morphologyEx(blob, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+    edge = (edge * 255).astype(np.uint8)
+    inv = 1.0 / scale
+    boxes = []
+    for c in cv2.findContours(blob, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
+        x, y, w, h = cv2.boundingRect(c)
+        if min(w, h) * inv < min_px or not (0.4 <= w / float(h) <= 2.5):
+            continue
+        if cv2.countNonZero(edge[y:y + h, x:x + w]) < 0.25 * w * h:       # a solid blob of edge pixels, not a thin outline
+            continue
+        m = int(0.15 * max(w, h) * inv + 8)
+        boxes.append((max(0, int(x * inv) - m), max(0, int(y * inv) - m), min(W, int((x + w) * inv) + m), min(H, int((y + h) * inv) + m)))
+    boxes.sort(key=lambda b: -(b[2] - b[0]) * (b[3] - b[1]))
+    return boxes[:max_boxes]
 
 
 # ------------------------------------------------------------------------------------------------ consensus per sign

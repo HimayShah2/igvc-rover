@@ -35,7 +35,8 @@ NAMES = {14: 'STOP', 0: 'SPEED_20', 1: 'SPEED_30', 2: 'SPEED_50'}
 
 
 def have_data(root=DEFAULT_ROOT):
-    return bool(glob.glob(os.path.join(root, 'gtsrb', '**', '*.csv'), recursive=True)) and \
+    return bool(glob.glob(os.path.join(root, 'gtsrb', '**', 'GT-final_test.csv'), recursive=True)
+                + glob.glob(os.path.join(root, 'gtsrb', '**', 'GTSRB_Final_Test_GT.csv'), recursive=True)) and \
         bool(glob.glob(os.path.join(root, 'gtsrb', '**', '*.ppm'), recursive=True))
 
 
@@ -44,7 +45,8 @@ def read_img(path):
 
 
 def load_gtsrb(root):
-    csv_path = glob.glob(os.path.join(root, 'gtsrb', '**', 'GTSRB_Final_Test_GT.csv'), recursive=True)[0]
+    csv_path = (glob.glob(os.path.join(root, 'gtsrb', '**', 'GT-final_test.csv'), recursive=True)
+                + glob.glob(os.path.join(root, 'gtsrb', '**', 'GTSRB_Final_Test_GT.csv'), recursive=True))[0]
     base = os.path.dirname(csv_path)
     imgs = {os.path.basename(p): p for p in glob.glob(os.path.join(root, 'gtsrb', '**', '*.ppm'), recursive=True)}
     rows = []

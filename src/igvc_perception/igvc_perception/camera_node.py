@@ -224,9 +224,12 @@ class CameraPerceptionNode(Node):
         self.declare_parameter('light_housing_dark_frac', 0.55)
         self.declare_parameter('light_slot_check', True)
         self.declare_parameter('light_max_cross', 2.8)
+        self.declare_parameter('sign_stage1_scale', 0.5)
         self.declare_parameter('sign_track_match_px', 60.0)
         self.declare_parameter('sign_track_expire', 3)
         self.declare_parameter('sign_annotate_rejects', True)
+        self.declare_parameter('sign_idle_every_n', 2)         # nothing tracked: sign / lamp detection runs on 1 frame in N (every frame while something is tracked)
+        self.declare_parameter('qr_full_every_n', 10)          # QR: whole-frame decode every N frames when no QR candidate box was found (candidates: every frame, inside their box)
         self.declare_parameter('sign_arm_mask_pad_px', 40)     # arm mask pad for sign detection (gripper palm ~64 px wide near the camera)
         self.declare_parameter('sign_arm_hist_s', 2.5)         # sign detection masks every arm pose reported in this window (servo lag)
         self.declare_parameter('sign_ground_obj_max_h_m', 1.5)  # a blue blob that fits a ground-standing object this tall is not an arrow board
@@ -306,6 +309,11 @@ class CameraPerceptionNode(Node):
         self.consensus_buffer = collections.deque(maxlen=self.window_size)
         self.last_emitted_event = None
         self.sign_tracker = sign_detect.SignTracker(match_px=60.0, expire=3)
+        self._tracked_dets = []          # (Det, frames since seen) of the last detections: their grown boxes are searched first
+        self._sign_stats = [0, 0.0]      # frames run, summed share of the frame that stage 2 looked at
+        self._sign_frame_n = 0
+        self._qr_frame_n = 0
+        self._qr_stats = [0, 0, 0.0]     # frames, frames with candidate boxes, summed share of pixels decoded
         self._sign_err_warned = 0.0
         self.cooldown_counter = 0
 
@@ -391,7 +399,7 @@ class CameraPerceptionNode(Node):
         # 2. Multi-Stage QR & AprilTag Decoding with Homography Unwarping
         # No QR decoding while the vision grasp drives the rover (/planner_pause): a checkpoint reset would move the odom frame under the tracked
         # payload, and the multi-tier decode costs ~130 ms per frame, which starved the payload detector (1-3 frames/s with 2-3 objects in view).
-        qr_hits = [] if (self.planner_paused and self.skip_qr_while_paused) else self.decode_qr_all_multi_tier(
+        qr_hits = [] if (self.planner_paused and self.skip_qr_while_paused) else self._decode_qr_roi(
             proc_gray, width, height, cv_image if self.enable_homography else None
         )
         for tag_str, norm_x, norm_y, bbox_pts in qr_hits:
@@ -418,19 +426,30 @@ class CameraPerceptionNode(Node):
         # (S9 e00: the rover held at RED for 60 s because two QR boards blocked every GREEN read at the stop pose).
         if self.enable_sign_detection:
             sign_bgr, sign_gray = self._mask_arm(proc_bgr, proc_gray)
-            # Independent detectors every frame (STOP, speed limit, lamps as lists), then the other features (arrows, parking, zebra,
-            # payload, cone: one result). Each sign is confirmed on its own track (class + image position), so one cannot block another.
-            try:
-                sign_dets = self.detect_signs_and_lights(sign_bgr, sign_gray, annotated)
-            except Exception as e:  # noqa: BLE001
-                self._warn_sign_error(e)
-                sign_dets = []
-            other_tag, other_x, other_y = self._detect_other_features(sign_bgr, sign_gray, annotated)
-            if other_tag:
-                od = sign_detect.Det(other_tag, 'OTHER', 0.0, 0.0, 0.0, 0.0, 1.0, other_x, other_y)
-                od.anywhere = True                 # no image position: one track per tag
-                sign_dets = sign_dets + [od]
-            if self.enable_consensus:
+            # Independent detectors (STOP, speed limit, lamps as lists), then the other features (arrows, parking, zebra, payload, cone: one
+            # result). Each sign is confirmed on its own track (class + image position), so one cannot block another.
+            # Nothing tracked: only 1 frame in sign_idle_every_n is searched (the whole detection is cheap but not free on the Pi).
+            self._sign_frame_n += 1
+            idle_n = max(1, int(self.get_parameter('sign_idle_every_n').value))
+            busy = bool(self._tracked_dets) or self.sign_tracker.tracks
+            run_signs = busy or idle_n <= 1 or (self._sign_frame_n % idle_n == 0)
+            sign_dets = []
+            if run_signs:
+                try:
+                    sign_dets = self.detect_signs_and_lights(sign_bgr, sign_gray, annotated)
+                except Exception as e:  # noqa: BLE001
+                    self._warn_sign_error(e)
+                    sign_dets = []
+                self._tracked_dets = [(d, 0) for d in sign_dets] + [(d, a + 1) for d, a in self._tracked_dets if a < int(self.get_parameter('sign_track_expire').value)
+                                                                    and not any(n.kind == d.kind and abs(n.cx - d.cx) < 60 for n in sign_dets)]
+                other_tag, other_x, other_y = self._detect_other_features(sign_bgr, sign_gray, annotated)
+                if other_tag:
+                    od = sign_detect.Det(other_tag, 'OTHER', 0.0, 0.0, 0.0, 0.0, 1.0, other_x, other_y)
+                    od.anywhere = True                 # no image position: one track per tag
+                    sign_dets = sign_dets + [od]
+            if not run_signs:
+                confirmed = []
+            elif self.enable_consensus:
                 self.sign_tracker.match_px = float(self.get_parameter('sign_track_match_px').value)
                 self.sign_tracker.expire = int(self.get_parameter('sign_track_expire').value)
                 confirmed = self.sign_tracker.update(sign_dets)
@@ -640,6 +659,33 @@ class CameraPerceptionNode(Node):
                 out.append((data, cx, cy, pts))
         return out
 
+    def _decode_qr_roi(self, gray, width, height, bgr_raw=None):
+        """QR decoding only inside candidate boxes (dense black/white texture blocks found on a reduced copy), not on the whole frame.
+        When no candidate box gives a code, the whole frame is decoded on 1 frame in qr_full_every_n (a small or low-contrast code that stage 1
+        misses is still found). Returns the same list as decode_qr_all_multi_tier, with positions normalised to the FULL frame."""
+        self._qr_frame_n += 1
+        self._qr_stats[0] += 1
+        n_full = max(1, int(self.get_parameter('qr_full_every_n').value))
+        boxes = sign_detect.qr_candidate_boxes(gray)
+        hits = {}
+        if boxes:
+            self._qr_stats[1] += 1
+            for x0, y0, x1, y1 in boxes:
+                ch, cw = y1 - y0, x1 - x0
+                if cw < 16 or ch < 16:
+                    continue
+                self._qr_stats[2] += cw * ch / float(width * height)
+                crop_bgr = bgr_raw[y0:y1, x0:x1] if bgr_raw is not None else None
+                for tag, nx, ny, pts in self.decode_qr_all_multi_tier(gray[y0:y1, x0:x1], cw, ch, crop_bgr):
+                    px = nx * cw / 2.0 + cw / 2.0 + x0
+                    py = ny * ch / 2.0 + ch / 2.0 + y0
+                    if pts is not None:
+                        pts = np.asarray(pts, dtype=np.int32).reshape(-1, 2) + np.array([x0, y0], np.int32)
+                    hits.setdefault(tag, (tag, (px - width / 2.0) / (width / 2.0), (py - height / 2.0) / (height / 2.0), pts))
+        if not hits and self._qr_frame_n % n_full == 0:
+            return self.decode_qr_all_multi_tier(gray, width, height, bgr_raw)
+        return list(hits.values())
+
     def rectify_and_decode_quads(self, gray, width: int, height: int):
         """
         Finds perspective-distorted quadrilateral regions (e.g. tilted at 45°-60° angles)
@@ -716,6 +762,7 @@ class CameraPerceptionNode(Node):
             light_housing_dark_frac=gp('light_housing_dark_frac').value,
             light_slot_check=gp('light_slot_check').value,
             light_max_cross=gp('light_max_cross').value,
+            sign_stage1_scale=gp('sign_stage1_scale').value,
             sign_track_match_px=gp('sign_track_match_px').value,
             sign_track_expire=gp('sign_track_expire').value,
             sign_annotate_rejects=gp('sign_annotate_rejects').value,
@@ -723,13 +770,24 @@ class CameraPerceptionNode(Node):
 
     def detect_signs_and_lights(self, bgr_image, gray_image, annotated=None):
         """STOP signs, speed-limit signs and traffic lights of one frame as a LIST of sign_detect.Det (every one with its own position).
-        Independent of the other features: a sign in view cannot hide a lamp. Draws detections (and grey rejects) on `annotated`."""
+        Two stages: cheap coloured candidate boxes on a half-size copy, then the shape / digit / housing tests only inside those boxes (full
+        resolution crops). Boxes of last frame's detections are searched first (hints). Independent of the other features: a sign in view cannot
+        hide a lamp. Draws candidate boxes (grey), rejected candidates (grey, reason) and detections on `annotated`."""
         cfg = self._sign_cfg()
         h, w = bgr_image.shape[:2]
         fx = float(self.focal_length) if self.focal_length > 1.0 else (w / 2.0) / math.tan(CAMERA_HFOV / 2.0)
+        hints = [(d.kind, (max(0, int(d.cx - 0.9 * d.w - 10)), max(0, int(d.cy - 0.9 * d.h - 10)), min(w, int(d.cx + 0.9 * d.w + 10)),
+                           min(h, int(d.cy + 0.9 * d.h + 10)))) for d, age in self._tracked_dets if age <= 1]
+        info = {}
         dets, rejects = sign_detect.detect_signs_and_lights(
             bgr_image, cfg, fx, float(self.get_parameter('camera_pitch_rad').value), float(self.get_parameter('camera_z_m').value),
-            self._ground_row(w, h, float(self.get_parameter('sign_red_ground_cut_m').value)), self._ground_row(w, h, 1.82), gray=gray_image)
+            self._ground_row(w, h, float(self.get_parameter('sign_red_ground_cut_m').value)), self._ground_row(w, h, 1.82), gray=gray_image,
+            info=info, hints=hints)
+        self._sign_stats[0] += 1
+        self._sign_stats[1] += info.get('stage2_px', 0) / float(max(1, info.get('frame_px', 1)))
+        if annotated is not None:
+            for x0, y0, x1, y1 in info.get('red_boxes', []) + info.get('lamp_boxes', []):
+                cv2.rectangle(annotated, (x0, y0), (x1, y1), (110, 110, 110), 1)
         sign_detect.draw(annotated, dets, rejects, cfg)
         return dets
 

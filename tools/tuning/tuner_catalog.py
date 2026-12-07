@@ -356,6 +356,9 @@ _f(T, N, 'light_max_cross', 2.8, 1.2, 8.0, 0.1, 'x lens', 'Widest housing across
 _f(T, N, 'sign_track_match_px', 60.0, 5.0, 300.0, 5.0, 'px', 'Distance within which two detections are the same sign.', False)
 _i(T, N, 'sign_track_expire', 3, 0, 30, 'frames', 'Frames a track survives without a detection.', False)
 _b(T, N, 'sign_annotate_rejects', True, 'Draw rejected candidates in grey with the reason.', False)
+_f(T, N, 'sign_stage1_scale', 0.5, 0.25, 1.0, 0.05, 'x', 'Scale of the copy of the frame on which candidate boxes are found.', False)
+_i(T, N, 'sign_idle_every_n', 2, 1, 10, 'frames', 'Nothing tracked: sign and lamp detection runs on 1 frame in N.', False)
+_i(T, N, 'qr_full_every_n', 10, 1, 100, 'frames', 'QR: whole-frame decode on 1 frame in N when no candidate box gave a code.', False)
 
 # ---------------------------------------------------------------- Serial bridge (all read at start)
 T, N = TAB_SERIAL, 'serial_bridge_node'
@@ -719,6 +722,9 @@ _h(CAM, 'light_max_cross', 'Widest dark housing across its long axis, in lens di
 _h(CAM, 'sign_track_match_px', 'Per-sign consensus: a detection joins the track of the same tag within this distance (or 0.6 x its size). Two signs farther apart stay two tracks.', 'Default 60 px (the tested default; change it only when real signs fail).', 'Part of the shape-first sign detector (sign_detect.py).')
 _h(CAM, 'sign_track_expire', 'After this many missed frames the track is dropped.', 'Default 3 (the tested default; change it only when real signs fail).', 'Part of the shape-first sign detector (sign_detect.py).')
 _h(CAM, 'sign_annotate_rejects', 'Shows why a blob was not a sign in /camera/image_annotated/compressed. Costs a little CPU.', 'Keep True while tuning.', 'Part of the shape-first sign detector (sign_detect.py).')
+_h(CAM, 'sign_stage1_scale', 'Stage 1 of the sign detector finds coloured candidate boxes on a copy of the frame at this scale; the shape tests run only inside those boxes at full resolution. Smaller = faster, but thin rings and small lenses can disappear.', 'Lower it until a small far sign (about 20 px) is no longer found, then go one step back up. Default 0.5 is tested in the bank.', 'Part of the shape-first sign detector (sign_detect.py).')
+_h(CAM, 'sign_idle_every_n', 'While no sign or lamp is tracked, the detector looks at only 1 frame in N (every frame once something is tracked). It saves CPU on the Pi.', 'Raise it while the CPU is busy. A sign needs 2 looked-at frames to be confirmed, so N = 2 at 15 Hz adds about 0.13 s. Default 2.', 'Part of the CPU budget.')
+_h(CAM, 'qr_full_every_n', 'QR codes are decoded inside candidate boxes (dense black/white blocks). When no box gives a code, the whole frame is decoded on 1 frame in N, so a small or low-contrast code is still found.', 'Raise it to save CPU. A code that stage 1 misses is then found N frames later at the latest. Default 10.', 'Part of the CPU budget.')
 
 # ---- Serial bridge
 _h(SB, 'port', 'Serial port of the Arduino Mega.', 'Use the udev alias (BG, SETUP_RASPBERRY_PI): /dev/ttyMEGA. Port names like ttyUSB0 change between boots.', 'Before the stack starts.')

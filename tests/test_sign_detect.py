@@ -157,22 +157,90 @@ def test_bank_multi_sign_frames_report_every_sign():
 
 
 # ---------------------------------------------------------------- CPU
-def test_time_per_frame_with_five_or_more_signs():
-    frames = []
-    for seed in range(2000, 2400):
-        img, gt, scen = B.make_frame(seed, 'mixed' if seed % 2 else 'multi_speed')
-        if len(gt) >= 3:
-            frames.append(img)
-        if len(frames) >= 20:
-            break
-    frames.append(frame('combo_red_0'))
+def _time(fn, frames, rep=3):
     ts = []
-    for img in frames * 3:
+    for img in frames * rep:
         t = time.perf_counter()
-        detect(img)
+        fn(img)
         ts.append((time.perf_counter() - t) * 1000.0)
-    print('sign detector: mean %.1f ms, max %.1f ms on %d frames (640x360)' % (np.mean(ts), np.max(ts), len(frames)))
-    assert np.mean(ts) < 30.0                                 # Pi 5 budget: well below one 15 Hz frame period
+    return float(np.mean(ts)), float(np.max(ts))
+
+
+def test_time_per_frame_roi_path_vs_full_frame_path():
+    cfg = CFG
+    full = lambda im: sd.detect_signs_and_lights_full(im, cfg, B.FX, B.PITCH, B.CAMZ, B.RED_CUT, B.LIGHT_CUT)
+    share = []
+
+    def roi(im):
+        info = {}
+        sd.detect_signs_and_lights(im, cfg, B.FX, B.PITCH, B.CAMZ, B.RED_CUT, B.LIGHT_CUT, info=info)
+        share.append(info['stage2_px'] / float(info['frame_px']))
+    sets = {'0 signs': [B.bg_frame('bg_%d.jpg' % i) for i in range(6)],
+            '1 sign': [B.make_frame(s, 'stop')[0] for s in range(3000, 3012)]}
+    many = []
+    for s in range(4000, 4600):
+        img, gt, scen = B.make_frame(s, ['mixed', 'multi_speed', 'multi_stop'][s % 3])
+        if len(gt) >= 3:
+            many.append(img)
+        if len(many) >= 12:
+            break
+    many.append(frame('combo_red_0'))
+    sets['3+ signs'] = many
+    for name, fr in sets.items():
+        share.clear()
+        f_mean, f_max = _time(full, fr)
+        r_mean, r_max = _time(roi, fr)
+        print('%-9s full frame %.1f ms (max %.1f)   ROI path %.1f ms (max %.1f)   stage 2 looked at %.0f %% of the pixels'
+              % (name, f_mean, f_max, r_mean, r_max, 100 * np.mean(share)))
+        assert r_mean < 30.0                              # Pi 5 budget: well below one 15 Hz frame period
+    assert r_mean < 25.0
+
+
+# ---------------------------------------------------------------- QR only inside candidate boxes
+def test_qr_candidate_boxes_find_the_code_and_not_the_empty_scene():
+    q = cv2.imread(os.path.join(HERE, '..', 'src', 'igvc_simulation', 'textures', 'qr_cp01.png'))
+    for i in range(6):
+        area = sum((b[2] - b[0]) * (b[3] - b[1]) for b in sd.qr_candidate_boxes(cv2.cvtColor(frame('bg_%d' % i), cv2.COLOR_BGR2GRAY)))
+        assert area < 0.15 * 640 * 360          # an empty scene may give a stray box (costs a decode there), never a big share of the frame
+    for sz in (40, 60, 100, 180):
+        img = frame('bg_1')
+        img[100:100 + sz, 300:300 + sz] = cv2.resize(q, (sz, sz), interpolation=cv2.INTER_AREA)
+        boxes = sd.qr_candidate_boxes(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY))
+        m = int(0.1 * sz)          # the white quiet zone of the texture has no edges: the box may sit a few px inside
+        assert any(b[0] <= 300 + m and b[1] <= 100 + m and b[2] >= 300 + sz - m and b[3] >= 100 + sz - m for b in boxes), (sz, boxes)
+
+
+def test_qr_decode_in_boxes_equals_whole_frame_decode():
+    rclpy = pytest.importorskip('rclpy')
+    from igvc_perception.camera_node import CameraPerceptionNode
+    mine = not rclpy.ok()
+    if mine:
+        rclpy.init()
+    n = CameraPerceptionNode()
+    try:
+        q = cv2.imread(os.path.join(HERE, '..', 'src', 'igvc_simulation', 'textures', 'qr_cp01.png'))
+        img = frame('bg_1')
+        img[90:90 + 150, 330:330 + 150] = cv2.resize(q, (150, 150), interpolation=cv2.INTER_AREA)
+        g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+        whole = n.decode_qr_all_multi_tier(g, 640, 360, img)
+        if not whole:
+            pytest.skip('no QR decoder (pyzbar / cv2) reads the texture on this machine')
+        n._qr_frame_n = 1
+        roi = n._decode_qr_roi(g, 640, 360, img)
+        assert [h[0] for h in roi] == [h[0] for h in whole]
+        assert abs(roi[0][1] - whole[0][1]) < 0.06 and abs(roi[0][2] - whole[0][2]) < 0.06      # normalised to the FULL frame in both
+        # an empty scene is decoded whole-frame only on 1 frame in qr_full_every_n
+        calls = []
+        n.decode_qr_all_multi_tier = lambda *a, **k: calls.append(1) or []
+        empty = cv2.cvtColor(frame('bg_2'), cv2.COLOR_BGR2GRAY)
+        n._qr_frame_n = 0
+        for _ in range(20):
+            n._decode_qr_roi(empty, 640, 360, None)
+        assert len(calls) == 2
+    finally:
+        n.destroy_node()
+        if mine:
+            rclpy.shutdown()
 
 
 # ---------------------------------------------------------------- camera_node wiring
