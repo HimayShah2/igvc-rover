@@ -53,8 +53,8 @@ Exit codes of the scripts in `tools/real/`: 0 = PASS, 1 = FAIL, 2 = inconclusive
    python3 tools/real/check_estop.py
    ```
    Expected: `PASS start state`, `PASS latch`, `PASS clear`, exit 0. The script ends with `/estop` = False.
-3. Press the hardware switch while no script runs: `ros2 topic echo /encoder_state --field estop` must show `true`. Release it, then clear the latch with a true to false edge. A single `false` does NOT clear it: the bridge sends the clear frame only on a true to false edge. Publish `true`, then `false`: `ros2 topic pub -t 1 -w 1 /estop std_msgs/msg/Bool "{data: true}"`, then `ros2 topic pub -t 1 -w 1 /estop std_msgs/msg/Bool "{data: false}"`. `/encoder_state` `estop` must then go `false`, and only if the pin reads healthy (50 ms).
-4. Exit 2 means no `/encoder_state` (bridge not running or the Mega is silent). Exit 1 with "stays True": the switch is open or pin 30 is not at GND.
+3. Hardware E-stop to `/estop` (merge rule of `serial_bridge_node`, 2026-12-08, unit tests and simulator only): press the hardware switch while no script runs. The Mega reports the latch in frame `0x01`, and the bridge publishes `/estop` = True itself (re-sent at 2 Hz while latched). Check: `ros2 topic echo /estop --once` and `ros2 topic echo /encoder_state --field estop` show `true`; the motors stop.
+   Clear procedure: (a) find and remove the cause; (b) release the switch (the pin must read healthy for 50 ms); (c) publish a clear: `ros2 topic pub -t 1 -w 1 /estop std_msgs/msg/Bool "{data: false}"`. The bridge sends the clear frame, the Mega unlatches, and `/estop` then goes `false`. A `false` sent while the switch is still pressed is ignored (the bridge sets `/estop` True again at once): a software command can never lift the hardware latch. A software latch (`/estop` True published by a GUI or a script) needs the same `false` to clear it.
 ASSUMED: the Mega reports its latch in the `estop` field of frame `0x01` (the firmware source has `estop_active` in that packet). Not seen on a board.
 
 ## 4. LiDAR
@@ -77,6 +77,47 @@ Mounting yaw and field of view: [calibration](../../tools/bringup/CALIBRATION.md
   python3 tools/real/check_topic_rates.py --window 5 --only /vo_speed
   ```
   Then follow [tuning guide section 5](../REAL_ROVER_TUNING_GUIDE.md). Without the flow sensor, leave it off: `speed_source:=flow` then uses the motor model and the IMU.
+
+### 5b. Switches that are OFF by default, and how to turn them on
+
+| Switch | Default | Turn on | Needs first |
+|---|---|---|---|
+| `arm_enabled` | `false` | `arm_enabled:=true` | the arm fitted and wired; arm servos on their own 6-7.4 V rail. The PoC runs without the arm |
+| `movers_enabled` | `false` | `movers_enabled:=true` | nothing fitted, but the mover logic was only tested in the simulator and has a false-positive problem: leave it off |
+| `down_camera` | `false` | `down_camera:=true` | the bottom USB webcam, udev alias `/dev/video_down`, `ros-jazzy-v4l2-camera` ([DEPLOY.md section 3b](DEPLOY.md)); calibrate it (section 5c) |
+| `top_camera_usb` | `false` | `top_camera_usb:=true` (and leave `enable_camera_driver` false) | top USB webcam, alias `/dev/video_top` (DEPLOY.md section 3b) |
+| `compress_camera` | `true` | `compress_camera:=false` to turn it off | `ros-jazzy-image-transport-plugins` |
+| `enable_flow_vo` | `false` (node parameter of `serial_bridge_node`, no launch argument) | add `enable_flow_vo: true` to `src/igvc_bringup/config/rover_params.yaml` (the `ros__parameters` block that holds `port`), rebuild is not needed with `--symlink-install`, restart the launch | MTF-02P on a Mega UART, Mega frame `0x04`; axis signs, baud and level shifter are NOT verified; then `check_topic_rates.py --only /vo_speed` |
+| `scan_match_enabled` | `false` | `scan_match_enabled:=true landmark_map:=/path/map.yaml` | a surveyed `landmark_map` of the real venue ([ROUTE_AND_MAP.md](ROUTE_AND_MAP.md)). `landmark_map.yaml` here is an empty template. Since 2026-12-07 `fix_gate.py` refuses a fix that jumps more than 0.35 m unless 3 fixes in a row agree (then it applies it in steps of at most 0.25 m); the gate was tested in the simulator and in unit tests only. It reduces the harm of a wrong match; it does not replace a correct map |
+| `require_route` | `true` (fixed in `rover_bringup.launch.py`) | give `route_file:=...` | no route = ERROR, IDLE, zero `/cmd_vel` |
+
+## 5c. Camera calibration (once per camera, after mounting; the mount must not move afterwards)
+
+Calibration scripts exist in `tools/calibration/` and were run on simulator images only. They were NEVER run on a real camera. The numbers in `robot_geometry.yaml` (focal length, mount height, pitch) are simulator values (UNMEASURED).
+1. Print the checkerboard: `docs/bringup/checkerboard_9x6_25mm.pdf` (9 x 6 inner corners, 25 mm squares). Print at 100 % scale, no "fit to page". Measure one square with a ruler: it must be 25 mm. Glue the sheet on a flat, stiff board.
+2. Intrinsics (lens, per camera; start the camera driver first):
+   ```bash
+   python3 tools/calibration/camera_intrinsics.py --camera top      # /camera/image_raw
+   python3 tools/calibration/camera_intrinsics.py --camera bottom   # /camera_down/image_raw
+   ```
+   Hold the board, move it near and far, tilted. It keeps sharp, different views and writes `src/igvc_description/config/camera_<top|bottom>_intrinsics.yaml`. Exit 0 = saved. Set the parameter `intrinsics_file` (top camera) or `down_intrinsics_file` (bottom camera), both on `lane_estimator_node`, to the full path of the file, restart that node. Only the lane projection reads them: `camera_node` (signs, lights, QR) does not use the file. Calibrate at the image size the camera runs at (640x360).
+3. Mount (height, pitch, roll, yaw; rover on a flat floor, board flat on the floor in front):
+   ```bash
+   python3 tools/calibration/camera_mount.py --camera bottom --board-x 1.20
+   python3 tools/calibration/camera_mount.py --camera top --board-x 2.00
+   ```
+   `--board-x` is the distance from the wheel axle centre (base_link, on the ground) to the middle of the corner grid, in metres (`--board-y` for a sideways offset, + = left). Exit 0 = ground error under 2 cm. Put the printed values into `robot_geometry.yaml` and the matching node parameters (`camera_z_m`, `camera_pitch_rad`, and so on), and measure the real mount height with a tape.
+4. The same scripts run from the tuning GUI: Calibration tab (Mode A, laptop), one button per script, with the confirmation dialog and "Apply to parameter" ([TUNING_GUI.md](../bringup/TUNING_GUI.md)).
+
+## 5d. Sign and light colour thresholds (tune on the real signs, in the real light)
+
+The sign and traffic-light detector uses colour masks (HSV) with floors that were fitted to simulator renders (UNMEASURED on a real camera). Real signs under the sun, in shade and in a hall look different. Tune in the tuning GUI (Parameters tab, node `camera_node`, with the Camera tab showing `/camera/image_annotated/compressed`; `sign_annotate_rejects` draws rejected candidates):
+* `sign_red_min_val` (default 30): V floor of the red mask. Raise it if dark red objects or shadows give false STOP signs; lower it if a real STOP face in shade is missed.
+* `sign_min_px` (14), `sign_min_dist_m` (0.3), `sign_max_dist_m` (8.0): size and range limits of a sign.
+* `sign_height_min_m` / `sign_height_max_m` (0.05 / 2.2): the real height range of your sign poles.
+* `light_min_sat` / `light_min_val` (100 / 100), `light_housing_dark_v` (110), `light_housing_dark_frac` (0.55), `light_slot_check`: traffic-light lamp colour and housing check.
+Procedure: hold each real sign at 1, 3 and 6 m, at three angles, in the real light. Note the detections on the Camera tab. Change one value, repeat. Save with Profiles > Export to config. Test D in section 9 is the pass check. Parameters are read at start: restart `camera_node` after a change from a file.
+Camera exposure: lock exposure and white balance on the webcam if the driver allows (`v4l2-ctl -d /dev/video_top --set-ctrl=auto_exposure=1`, control names differ per camera: list them with `v4l2-ctl -d /dev/video_top -l`).
 
 ## 6. Teleop (wheels off the ground, then on the floor)
 
@@ -122,6 +163,16 @@ Record every result in the table at the end of the [tuning guide](../REAL_ROVER_
 
 Stop everything: press the E-stop, then `Ctrl+C` the launch. Only stop processes that you started.
 
-## 10. Not yet run on the rover
+## 10. New parameters from the poc-final merge (2026-12-08)
+
+All were developed and tested in the simulator and in unit tests (`tests/`). None ran on the rover.
+* `checkpoint_correction_node`: `scan_match_max_jump_m` 0.35, `scan_match_confirm_k` 3, `scan_match_confirm_tol_m` 0.25, `scan_match_max_step_m` 0.25 (the `fix_gate.py` gate), `scan_match_ambig_ratio` 0.8, `scan_match_one_axis_max_m` 0.6, `scan_match_one_axis_min_eig` 40, `scan_match_max_tilt_deg` 2.5, `scan_match_max_gyro` 0.3 rad/s. They only matter when `scan_match_enabled:=true`.
+* `camera_node`: `sign_*` and `light_*` colour and size limits (section 5d), `sign_idle_every_n`, `sign_stage1_scale`, `lane_enabled`.
+* `lane_estimator_node`: `intrinsics_file`, `down_intrinsics_file`; down-camera lane geometry.
+* `serial_bridge_node`: the E-stop merge rule (section 3), `enable_flow_vo`.
+* Planner: lane-exit logic and ramp-zone handling of the camera lane pull. Fitted to simulator ramps.
+Every value fitted in the simulator is UNMEASURED on the rover and needs a floor check.
+
+## 11. Not yet run on the rover
 
 Everything above. The scripts were tested only without hardware (they exit 1 or 2). Values that need the rover: all rates, E-stop round trip, watchdog time, all PoC results.

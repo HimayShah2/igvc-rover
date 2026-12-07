@@ -51,6 +51,16 @@ def generate_launch_description():
         description='Start camera_ros (libcamera) CSI-2 driver for RPi Camera Module 3 (off by default in sim)'
     )
 
+    top_camera_usb_arg = DeclareLaunchArgument(
+        'top_camera_usb', default_value='false',
+        description='true = the TOP camera (signs / lights / QR) is a USB webcam: start v4l2_camera on /camera/image_raw instead of camera_ros (CSI). '
+                    'Use it together with enable_camera_driver:=false. Needs ros-jazzy-v4l2-camera. Never run on hardware (2026-12-08)'
+    )
+    top_camera_device_arg = DeclareLaunchArgument(
+        'top_camera_device', default_value='/dev/video_top',
+        description='Device node of the top USB camera (udev alias per webcam: see docs/real_rover/DEPLOY.md section 3b)'
+    )
+
     compress_camera_arg = DeclareLaunchArgument(
         'compress_camera', default_value='true',
         description='Start the image_transport republisher that makes /camera/image_annotated/compressed (JPEG) from /camera/image_annotated. '
@@ -143,6 +153,20 @@ def generate_launch_description():
         respawn_delay=2.0
     )
 
+    # 2a1. Top camera as a USB webcam (v4l2_camera). Namespace 'camera' gives /camera/image_raw, the topic camera_node reads.
+    top_camera_usb_driver = Node(
+        package='v4l2_camera',
+        executable='v4l2_camera_node',
+        name='camera_driver_node',
+        namespace='camera',
+        output='screen',
+        parameters=[{'video_device': LaunchConfiguration('top_camera_device'), 'image_size': [640, 360], 'output_encoding': 'rgb8',
+                     'time_per_frame': [1, 15]}],
+        condition=IfCondition(LaunchConfiguration('top_camera_usb')),
+        respawn=True,
+        respawn_delay=2.0
+    )
+
     # 2a2. Downward front camera (USB webcam, v4l2_camera). The DRIVER publishes /camera_down/image_raw (rgb8, 640x360 at 15 Hz).
     down_camera_driver = Node(
         package='v4l2_camera',
@@ -220,6 +244,8 @@ def generate_launch_description():
         imu_source_arg,
         enable_lidar_arg,
         enable_camera_driver_arg,
+        top_camera_usb_arg,
+        top_camera_device_arg,
         compress_camera_arg,
         jpeg_quality_arg,
         down_camera_arg,
@@ -228,6 +254,7 @@ def generate_launch_description():
         bno08x_driver_node,
         bno085_i2c_node,
         camera_ros_node,
+        top_camera_usb_driver,
         down_camera_driver,
         down_camera_compress,
         camera_node,
