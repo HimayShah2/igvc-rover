@@ -2268,8 +2268,8 @@ class LocalPlannerNode(Node):
             return None
         # corridor centre line q = 0.5 (aL + aR) + b u: its signed distance from base_link (origin), + = centre to the left
         off = 0.5 * (aL + aR) * math.cos(a_rel)
-        w_cap = 0.30 if width < 1.35 else 0.55
-        w = max(-w_cap, min(w_cap, 1.2 * off + 1.3 * ang))
+        w_cap = 0.50 if width < 1.35 else 0.60
+        w = max(-w_cap, min(w_cap, 1.5 * off + 2.0 * ang))
         if getattr(self, 'us_enabled', False) and getattr(self, 'us_latest', None):
             now_us = self.get_clock().now().nanoseconds * 1e-9
             def _us_r(nm):
@@ -2280,10 +2280,10 @@ class LocalPlannerNode(Node):
             # Rotating left (w > 0) swings FL left and RR right; rotating right (w < 0) swings FR right and RL left.
             d_left_swing = min(_us_r('fl'), _us_r('rr'))
             d_right_swing = min(_us_r('fr'), _us_r('rl'))
-            if d_left_swing < 0.24:
-                w = min(w, -0.15 if d_left_swing < 0.18 else 0.0)
-            if d_right_swing < 0.24:
-                w = max(w, 0.15 if d_right_swing < 0.18 else 0.0)
+            if d_left_swing < 0.19 and d_right_swing >= 0.19:
+                w = min(w, -0.15 if d_left_swing < 0.15 else 0.0)
+            elif d_right_swing < 0.19 and d_left_swing >= 0.19:
+                w = max(w, 0.15 if d_right_swing < 0.15 else 0.0)
         v = min(0.3, self.max_v)
         if self.speed_limit > 0.0:
             v = min(v, self.speed_limit)
@@ -2484,6 +2484,24 @@ class LocalPlannerNode(Node):
             self.evade_last_t = -1e9
             self.unmeasured_ok_after = 0.0
             self.meas_speed = 0.0
+            self.scan_pts = np.zeros((0, 2))
+            self.scan_new = False
+            self.pose_hist = []
+            self.lane_line = None
+            self.lane_line_hist = []
+            self.lane_hist = []
+            self.lane_int = 0.0
+            self.lane_shift = 0.0
+            self.gap_shift = 0.0
+            self.lane_cost_cue = None
+            self.lane_t = -1e9
+            self.odo_last = None
+            self.pitch_hist = []
+            self.tilted = False
+            self.gate_r = math.inf
+            self.yaw_gain = 1.0
+            self.last_yaw = None
+            self.cor_last = None
             self.get_logger().info(f'Pose jump > {self.pose_jump_m:.2f} m: planner memory and tracks cleared.')
         elif (self.prev_pose_t is not None and now - self.prev_pose_t[2] < 0.5
               and math.hypot(rx - self.prev_pose_t[0], ry - self.prev_pose_t[1]) > max(self.POSE_STEP_M, 1.5 * self.max_v * (now - self.prev_pose_t[2]))):
@@ -2651,9 +2669,16 @@ class LocalPlannerNode(Node):
                     if not self.early_detours or now - self.early_detours[-1][0] > 3.0:      # one entry per distinct start
                         self.early_detours.append((now, dist_goal))
                     self.get_logger().info(f'{why}: detour to the {"left" if side > 0 else "right"} now.')
+        in_traversable_zone = any(z[0] <= rx <= z[2] and z[1] <= ry <= z[3] for z in self.zones)
+        if in_traversable_zone or self.tilted:
+            self.lane_line = None
+            self.lane_line_hist = []
+            self.lane_shift = 0.0
+            self.gap_shift = 0.0
+            self.lane_int = 0.0
         tx, ty = gx, gy
         L_ = float(self.get_parameter('lane_carrot_m').value)
-        if L_ > 0.0 and self.lane_line is not None and dist_goal > 1.5:
+        if L_ > 0.0 and self.lane_line is not None and dist_goal > 1.5 and not in_traversable_zone and not self.tilted:
             px_, py_, a_, k_ = self.lane_line[:4]
             gb_ = math.atan2(gy - ry, gx - rx)
             dev_ = math.atan2(math.sin(gb_ - a_), math.cos(gb_ - a_))
@@ -2687,7 +2712,8 @@ class LocalPlannerNode(Node):
         dt = 0.1 if self.last_plan_t is None else max(0.0, min(0.5, now - self.last_plan_t))
         self.last_plan_t = now
         use = False
-        fresh = now - self.lane_t < self.get_parameter('lane_cue_timeout_s').value
+        fresh = (not in_traversable_zone and not self.tilted
+                 and now - self.lane_t < self.get_parameter('lane_cue_timeout_s').value)
         # the HARD lane edge is refreshed whenever the cue is good, also in a sharp turn, an escape or a detour (the soft goal shift below
         # is not): S9 e00 2026-12-03 dropped the edge in the right U-turn (goal off the lane axis) and the escape leg crossed the tape
         edge_ok = (self.get_parameter('lane_enabled').value and fresh and self.lane_conf >= 0.5 and self._lane_consistent()
@@ -2907,7 +2933,7 @@ class LocalPlannerNode(Node):
             v = max(self.prev_v - st_, min(self.prev_v + st_, v)) if v < 0.0 or self.prev_v < 0.0 else v
         self.prev_v, self.prev_v_t = float(v), t_now
         cmd.linear.x = float(v)
-        w_out = w if (mode == 'CORRIDOR' or v < 0.0) else (w / self.yaw_gain)
+        w_out = w / self.yaw_gain if v >= 0.0 else w
         cmd.angular.z = float(max(-self.max_w, min(self.max_w, w_out)))
         self.prev_w = float(max(-self.max_w, min(self.max_w, w)))
         self.last_cmd = (cmd.linear.x, cmd.angular.z)
