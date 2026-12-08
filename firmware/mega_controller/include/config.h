@@ -7,8 +7,8 @@
 // --- Motor PWM: 20 kHz on Timer3 (pins 5, 2) and Timer4 (pins 6, 7) ---
 // Open loop (no encoders: the Rhino IG32 heavy-duty motors in the 2026-12-01 quotation have none): all three motors on a side
 // get the same duty, so each side uses ONE R/L PWM pair. One BTS7960 module is ONE full H-bridge (one motor channel).
-// 4 modules bought: per side, 2 modules on the same R/L PWM pair (one drives 2 motors in parallel, one drives 1), or 1 module for
-// all 3 motors (3 x 7.5 A max load = 22.5 A, above the ~15 A continuous of an uncooled module) plus a spare. Confirm wiring.
+// 6 modules (owner decision 2026-12-08): ONE module per motor. Per side the 3 modules share the same R/L PWM pair (3 inputs per pin;
+// bench check, docs/bringup/WIRING_HARNESS.md). Each carries 7.5 A max load (under the ~15 A uncooled). Module VCC/EN: separate 5 V logic net.
 // Do NOT move these to pins 44-46 (Timer5 belongs to the Servo library) or 4/13 (Timer0 = millis).
 #define PIN_LEFT_PWM_R    5   // OC3A
 #define PIN_LEFT_PWM_L    2   // OC3B

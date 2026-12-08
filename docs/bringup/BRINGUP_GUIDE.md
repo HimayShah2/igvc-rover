@@ -112,10 +112,10 @@ Full wiring schematic, Mega pin-out, cable table, ground plan: [WIRING_HARNESS.m
 | Battery | Pro-Range IFR32650 4S2P LiFePO4, 12.8 V nominal, 12 Ah, 3C = 36 A continuous, 14.6 V full, 10 V cutoff | INVENTORY section 1 |
 | BMS | 40 A continuous | BOM section 5 |
 | Main fuse | 30 A blade (BOM). The old wiring guide says 40 A. Use 30 A until you decide otherwise; BOM section 4 now says a 50 deg climb needs more (size OPEN) | BOM section 4; wiring guide |
-| Branch fuses | 15 A per BTS7960 driver, 7.5 A Pi buck input, 10 A servo buck input | BOM section 4 |
-| Wire | 12 AWG battery to bus; 14 AWG to drivers and motors; 16 AWG servo-buck input; 18 AWG Pi side; 14 AWG servo output | BOM section 4 |
-| Pi 5 rail | 5.1 V, 5 A (25.5 W). Input about 2.2 A at 12.8 V | BOM section 6 |
-| Pi buck | BOM: 5.1 V 10 A. INVENTORY: two "12 A 300 W" bucks bought (about 8 A real) | BOM; INVENTORY |
+| Branch fuses | 10 A per BTS7960 module (owner, one per motor; motor 7.5 A max load, stall not stated), 10 A servo buck input, 2 A logic buck input (**ASSUMED**). No Pi fuse | owner 2026-12-08; BOM section 4 |
+| Wire | 12 AWG battery to bus; 14 AWG to drivers and motors; 16 AWG servo-buck input; 14 AWG servo output | BOM section 4 |
+| Pi 5 supply | Own 4-cell battery shield on the Pi (model: owner fills in). Needs 5.1 V, 5 A (25.5 W) per the BOM. NOT on the motor bus | owner 2026-12-08; BOM section 6 |
+| Logic 5 V for the 6 modules | Recommended: separate 5 V buck from the motor battery (buck 1 of the two "12 A 300 W" bucks, freed because the Pi has no buck), 5.0 V **ASSUMED**, not the Mega 5 V pin | INVENTORY; `WIRING_HARNESS.md` section 3.3 |
 | Servo rail | 6.0 V start, up to 7.4 V (RKI-1248 rated 6 to 8.4 V). Add 2200 uF at the buck output | INVENTORY section 2; owner decision |
 | Mega | about 100 mA, powered from the Pi USB | BOM section 6 |
 | Ground | one star-ground stud near battery minus | wiring guide section 4 |
@@ -123,7 +123,7 @@ Full wiring schematic, Mega pin-out, cable table, ground plan: [WIRING_HARNESS.m
 Rules:
 * The Pi must never share the servo rail (servo current steps reset the Pi). Source: INVENTORY section 2.
 * Pi 5 fed from the 5 V pins: set `usb_max_current_enable=1` in `config.txt` or USB is limited to 600 mA (BOM section 6; marked unverified there). **ASSUMED**: confirm against the Raspberry Pi documentation.
-* The E-stop relay cuts the drive rail only. The Pi and the Mega stay on (BOM section 7.1). Wiring is **ASSUMED** (Figure 7).
+* The E-stop relay cuts the drive rail only. The Pi (own battery shield) and the Mega stay on. Wiring is **ASSUMED** (Figure 7).
 * Add TVS and 2200 uF at the motor bus (BOM section 7.1).
 
 ### 2.2 Current budget
@@ -135,9 +135,9 @@ Rules:
 | 6 motors, 50 deg ramp | about 36.9 A | same model [E] |
 | 6 motors, max load | 6 x 7.5 A = 45 A | INVENTORY: Rhino IG32 listing, "7.5 A max load" |
 | 6 motors, stall | **not documented** | IG32 stall current is not stated. The old 12 A per motor / 72 A figure was a model of a different motor (RMCS-5030 analogue) and was removed from the BOM. Measure it (BOM risk 2) |
-| Pi 5 + LiDAR + Mega + webcam | 2.2 A at the bus (Pi 5.1 V x 5 A) | BOM section 6 |
+| Pi 5 + LiDAR + Mega + webcam | 0 A on the motor bus (own battery shield) | owner 2026-12-08 |
 | Servos (arm, off in PoC) | stall not stated; realistic peak 7 to 8 A (**ASSUMED**, INVENTORY) | INVENTORY section 2 |
-| System, 50 deg ramp | about 40 A | BOM section 4 [E] |
+| System, 50 deg ramp | about 37 A on the motor bus | BOM section 4 [E] |
 
 The 45 A max load is above the 36 A (3C) battery rating and above a 30 A fuse, and so is the modelled 50 deg climb (about 40 A, [E]; BOM sections 4 and 5 list the fuse size as OPEN). A fuse and BMS that trip on stall also trip on a long climb at max load. Watch the current with a panel meter (BOM section 7.5).
 
@@ -170,19 +170,19 @@ $$V_{adc} = \frac{ADC}{1023}\cdot 5\,\mathrm{V} \qquad V_{bat} = V_{adc}\cdot k 
 ### 3.1 What the firmware does (`firmware/mega_controller`)
 
 * The drive is open loop. All motors on one side get the same duty.
-* Each side uses ONE RPWM/LPWM pair from the Mega, fanned out to its BTS7960 modules. `R_EN` and `L_EN` are tied high. `CLAUDE.md` says "6 channels"; the firmware and the INVENTORY say two PWM pairs. Follow the firmware.
-* 4 modules were bought (INVENTORY). INVENTORY recommends 2 modules per side (2 motors + 1 motor), not 1 module for 3 motors (22.5 A is above the about 15 A that an uncooled module carries). The firmware comment allows either. **ASSUMED**: 2 modules per side. Confirm.
+* Each side uses ONE RPWM/LPWM pair from the Mega, fanned out to its 3 BTS7960 modules (one module per motor, 6 modules). `R_EN` and `L_EN` are tied high (to the `5V-LOG` net, `WIRING_HARNESS.md` section 3.3). `CLAUDE.md` says "6 channels"; the firmware and the INVENTORY say two PWM pairs. Follow the firmware.
+* Owner decision 2026-12-08: ONE module per motor, 6 modules (INVENTORY lists 4 in the quotation; the owner says he has 6: confirm). Each module carries 7.5 A max load, under the about 15 A of an uncooled module. Fan-out: 3 module inputs per Mega pin (bench check, `WIRING_HARNESS.md` section 3.2).
 * Positive duty drives `RPWM`, negative duty drives `LPWM`. The other input is set to 0 first.
 
 ### 3.2 Pin table (all six motors)
 
 | Side | Motor (URDF wheel) | Module | Mega pin | Signal | Timer output |
 |---|---|---|---|---|---|
-| Left | front, middle, rear (`wheel_fl`, `wheel_ml`, `wheel_rl`) | modules 1 and 2 (**ASSUMED** split 2 + 1 motors) | 5 | RPWM | OC3A |
+| Left | front, middle, rear (`wheel_fl`, `wheel_ml`, `wheel_rl`) | modules L1, L2, L3 (one each) | 5 | RPWM | OC3A |
 | Left | same | same | 2 | LPWM | OC3B |
-| Right | front, middle, rear (`wheel_fr`, `wheel_mr`, `wheel_rr`) | modules 3 and 4 (**ASSUMED**) | 6 | RPWM | OC4A |
+| Right | front, middle, rear (`wheel_fr`, `wheel_mr`, `wheel_rr`) | modules R1, R2, R3 (one each) | 6 | RPWM | OC4A |
 | Right | same | same | 7 | LPWM | OC4B |
-| all | all | all | 5 V | `R_EN`, `L_EN`, `VCC` | not a Mega pin: see Figure 4 |
+| all | all | all | 5 V logic buck (net `5V-LOG`, recommended) | `R_EN`, `L_EN`, `VCC` | not a Mega pin: see Figure 4 |
 
 Do not move motor PWM to pins 44 to 46 (Servo library uses Timer5) or to pins 4 and 13 (Timer0 is `millis()`).
 
@@ -582,7 +582,7 @@ flowchart TD
 * Purpose: find wiring faults before any power.
 * Do:
   1. Battery fuse removed. Compare the wiring with Figures 1, 2, 4, 5, 6, 7.
-  2. Multimeter, continuity: battery + to bus is NOT connected to ground (no short between bus and star ground). Each BTS7960 `B+` has its 15 A fuse. No Mega pin touches the 12.8 V bus.
+  2. Multimeter, continuity: battery + to bus is NOT connected to ground (no short between bus and star ground). Each BTS7960 `B+` has its 10 A fuse. The harness is built with the [team procedure](WIRING_HARNESS.md#8-team-build-procedure-power-off-until-step-5) and the [wiring card](WIRING_CARD.md). No Mega pin touches the 12.8 V bus.
   3. Mega pin 30 to GND: closed (low ohms) with the E-stop released, open when pressed.
   4. Divider: R1 + R2 about 40 k between bus and GND; A1 node about 1/4 of the bus voltage.
   5. Motor leads twisted, 0.1 uF across each motor, signal wires 5 cm from motor leads.
@@ -593,9 +593,9 @@ flowchart TD
 
 * Purpose: check the rails.
 * Do: disconnect the motor leads (or open the drive-rail fuses). Insert the main fuse, close the master switch. Measure with the multimeter.
-* Expected: bus 12.2 to 13.2 V (LiFePO4 nominal 12.8 V); Pi buck 5.1 V; servo buck 6.0 V (arm off: may stay unconnected).
+* Expected: bus 12.2 to 13.2 V (LiFePO4 nominal 12.8 V); logic buck 5.0 V (**ASSUMED**); Pi 5.1 V from its battery shield; servo buck 6.0 V (arm off: may stay unconnected).
 * Pass: every rail within 0.1 V of the target; nothing warm in 60 s.
-* If it fails: switch off at once. Check the buck input fuse and polarity. A Pi that reboots under load: check the 5 A path and `usb_max_current_enable`.
+* If it fails: switch off at once. Check the buck input fuse and polarity. A Pi that reboots under load: check the battery shield (5 A path) and `usb_max_current_enable`.
 
 ### (c) Mega flash and serial link
 
@@ -702,7 +702,7 @@ Use only the drivers (`bench.launch.py`). Start with the drive fuses in and the 
 | Left side only, forward | `{linear: {x: 0.1}, angular: {z: -0.306}}` | left 3 wheels, right stopped |
 | Spin left | `{angular: {z: 0.5}}` | left side backward, right side forward (counter-clockwise from above) |
 
-* Pass: every wheel turns the right way. If one side is reversed, swap that side's motor leads (`M+`, `M-`) or the RPWM/LPWM wires. Stop with Ctrl-C and check the 500 ms watchdog.
+* Pass: every wheel turns the right way. If one wheel or one side is reversed, swap `M+` and `M-` of that module (of the 3 modules of the side). Never swap the RPWM/LPWM wires. Stop with Ctrl-C and check the 500 ms watchdog.
 * If a side does not move: check the module `R_EN`/`L_EN` (high), the fuse, the PWM pin with a scope (20 kHz), `B+`/`B-`.
 * Heat: touch the modules after 2 minutes. Stop if too hot.
 
@@ -936,7 +936,7 @@ Exit 0 = pass, 1 = fail, 2 = inconclusive. A pass applies only to the property c
 
 ### Appendix C. List of **ASSUMED** values to confirm
 
-1. Two BTS7960 modules per side (2 + 1 motors), 4 bought.
+1. Six BTS7960 modules, one per motor (owner: has 6; the quotation lists 4). Logic 5 V from a separate buck (5.0 V, 2 A fuse: ASSUMED). Fan-out of 3 inputs per Mega pin: bench check.
 2. E-stop relay wiring and a second switch contact for the pin-30 loop (Figure 7).
 3. MTF-02P: baud 115200, 3.3 V TX and the level shifter, 5 V supply source, level-shifter reference, sensor pin order, axis signs, mount height and position.
 4. Camera: which camera, its driver node, the 78 degree diagonal FOV, mount pitch 0.0 rad (0.08 with one camera), 640 x 360.
@@ -945,7 +945,7 @@ Exit 0 = pass, 1 = fail, 2 = inconclusive. A pass applies only to the property c
 7. BNO085: 5 V tolerance of the I2C lines, pull-ups present, breakout power pin.
 8. BNO085 reports the accelerometer with gravity (`flow_accel_has_gravity` true).
 9. R_IS and L_IS current-sense pins left open.
-10. Main fuse 30 A (BOM) vs 40 A (wiring guide); 15 A per driver; 10 A servo buck input.
+10. Main fuse 30 A (BOM) vs 40 A (wiring guide), size OPEN; 10 A per module (owner); 10 A servo buck input. Pi shield model.
 11. Motor typical current 1.5 A each; IG32 stall current unknown.
 12. Gamepad buttons 4 and 5 for teleop.
 13. `icr_x` 0.04 m, `max_decel` 1.2, camera extrinsics, footprint: all sim- or CAD-derived.
