@@ -980,6 +980,126 @@ Measured speed below this is standing still. Default `0.03` m/s. Live.
 2. **How to find it.** Noise of the speed estimate at rest (/odometry/filtered_own twist, 20 s at rest).
 3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0 to 0.2 m/s (not a hard node limit). Change by steps of 0.005 m/s. Order: Three times the rest noise.
 
+#### `narrow_stage_enabled`
+
+Stage before a narrow zone: drive to a point on the bridge axis, turn there, stand still, measure the opening, re-align, then cross. Off = the old direct entry. Default `True`. Live.
+
+1. **What it does.** Stage before a narrow zone: drive to a point on the bridge axis, turn there, stand still, measure the opening, re-align, then cross. Off = the old direct entry.
+2. **How to find it.** Run a bridge map with it off and on; with it on the log shows "narrow staging:" lines before "narrow surface mode started".
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. True or False. Order: Keep on. Off only to compare.
+
+#### `narrow_stage_dist_m`
+
+Staging point on the bridge axis this far before the ramp foot (the zone entry edge). The rover turns and measures there. Default `1.2` m. Live.
+
+1. **What it does.** Staging point on the bridge axis this far before the ramp foot (the zone entry edge). The rover turns and measures there.
+2. **How to find it.** Needs room for the 0.6 m turning radius of the body and for the LiDAR to see the ramp sides (they start this far ahead).
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.6 to 3 m (not a hard node limit). Change by steps of 0.1 m. Order: Keep 1.2 m. Shorter: the turn swings onto the ramp. Longer: the curb ends are far for the LiDAR.
+
+#### `narrow_stage_trigger_m`
+
+Staging starts when the rover is this close to a narrow zone and the goal is at or past it. Default `4` m. Live.
+
+1. **What it does.** Staging starts when the rover is this close to a narrow zone and the goal is at or past it.
+2. **How to find it.** The distance at which the rover starts to head for the bridge in the log.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 1.5 to 8 m (not a hard node limit). Change by steps of 0.5 m. Order: Keep 4 m.
+
+#### `narrow_stage_tol_m`
+
+Measured offset of the opening centre from the rover that counts as aligned. Above it the rover does an S-move. Default `0.06` m. Live.
+
+1. **What it does.** Measured offset of the opening centre from the rover that counts as aligned. Above it the rover does an S-move.
+2. **How to find it.** Slack of the deck: the footprint 0.733 m on a 1.2 m deck leaves 0.23 m per side. Pick well below it.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.01 to 0.3 m (not a hard node limit). Change by steps of 0.01 m. Order: Keep 0.06 m; lower = more S-moves, higher = a worse entry.
+
+#### `narrow_stage_measure_s`
+
+Stand still this long at the staging point and collect the opening measurement (median). Default `1` s. Live.
+
+1. **What it does.** Stand still this long at the staging point and collect the opening measurement (median).
+2. **How to find it.** Count the measured_offset samples in the log at 10 Hz: at least 5 are enough.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.2 to 5 s (not a hard node limit). Change by steps of 0.1 s. Order: Keep 1 s.
+
+#### `narrow_stage_measure_timeout_s`
+
+No usable measurement after this long: go on with the map line (and log it). Never holds forever. Default `4` s. Live.
+
+1. **What it does.** No usable measurement after this long: go on with the map line (and log it). Never holds forever.
+2. **How to find it.** Look for "no measurement: map line" in the log.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 1 to 15 s (not a hard node limit). Change by steps of 0.5 s. Order: Keep 4 s.
+
+#### `narrow_stage_max_tries`
+
+S-moves (sideways re-alignments) tried at the staging point before the rover goes on with the best offset. Default `3`. Live.
+
+1. **What it does.** S-moves (sideways re-alignments) tried at the staging point before the rover goes on with the best offset.
+2. **How to find it.** Count "align_turn" lines in the log for one crossing.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0 to 10 (not a hard node limit). Change by steps of 1. Order: Keep 3.
+
+#### `narrow_stage_retries`
+
+Times the rover may go back to the staging point after a guard hit or a bad state in the zone. Then it holds and logs. Default `2`. Live.
+
+1. **What it does.** Times the rover may go back to the staging point after a guard hit or a bad state in the zone. Then it holds and logs.
+2. **How to find it.** Count "retreat" lines in the log for one crossing.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0 to 10 (not a hard node limit). Change by steps of 1. Order: Keep 2.
+
+#### `narrow_stage_hold_s`
+
+Hold time after the retries are used up. Then one more round of retries starts. Default `15` s. Live.
+
+1. **What it does.** Hold time after the retries are used up. Then one more round of retries starts.
+2. **How to find it.** The time an operator needs to step in.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 1 to 120 s (not a hard node limit). Change by steps of 1 s. Order: Keep 15 s.
+
+#### `narrow_stage_meas_ahead_m`
+
+Look-ahead of the staging measurement (from the rover), longer than narrow_meas_ahead_m because the ramp starts 1.2 m ahead. Default `2.5` m. Live.
+
+1. **What it does.** Look-ahead of the staging measurement (from the rover), longer than narrow_meas_ahead_m because the ramp starts 1.2 m ahead.
+2. **How to find it.** The distance at which curb ends and ramp sides give LiDAR returns (log: n= is non-zero).
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 1 to 5 m (not a hard node limit). Change by steps of 0.1 m. Order: Keep 2.5 m.
+
+#### `narrow_stage_retreat_max_m`
+
+No retreat to the staging point from deeper than this on the deck: the old short back-off is used there. Default `3` m. Live.
+
+1. **What it does.** No retreat to the staging point from deeper than this on the deck: the old short back-off is used there.
+2. **How to find it.** Length of the ramp that is safe to reverse.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.5 to 10 m (not a hard node limit). Change by steps of 0.5 m. Order: Keep 3 m.
+
+#### `narrow_stage_bad_yaw_deg`
+
+Inside the zone, a heading error above this to the tracked line sends the rover back out to the staging point. Default `25` deg. Live.
+
+1. **What it does.** Inside the zone, a heading error above this to the tracked line sends the rover back out to the staging point.
+2. **How to find it.** Heading error at which the log shows the wheels leaving the deck.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 5 to 90 deg (not a hard node limit). Change by steps of 1 deg. Order: Keep 25 deg.
+
+#### `narrow_stage_bad_cross_m`
+
+Inside the zone, an offset from the tracked line above this sends the rover back out to the staging point. Default `0.22` m. Live.
+
+1. **What it does.** Inside the zone, an offset from the tracked line above this sends the rover back out to the staging point.
+2. **How to find it.** Deck slack per side (0.23 m for the 1.2 m deck).
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.05 to 0.6 m (not a hard node limit). Change by steps of 0.01 m. Order: Keep 0.22 m.
+
+#### `narrow_ramp_pitch_rad`
+
+IMU pitch above this means the rover is on the ramp: the yaw rate is limited to narrow_ramp_w_max. Default `0.08` rad. Live.
+
+1. **What it does.** IMU pitch above this means the rover is on the ramp: the yaw rate is limited to narrow_ramp_w_max.
+2. **How to find it.** Pitch in the trace while climbing (-0.17 rad on the sim ramp).
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.02 to 0.4 rad (not a hard node limit). Change by steps of 0.01 rad. Order: Keep 0.08 rad.
+
+#### `narrow_ramp_w_max`
+
+Yaw rate limit on the ramp. The slope allows no turning; the lateral error is fixed before the ramp. Default `0.15` rad/s. Live.
+
+1. **What it does.** Yaw rate limit on the ramp. The slope allows no turning; the lateral error is fixed before the ramp.
+2. **How to find it.** Compare commanded w and real yaw change on the ramp in the trace.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0 to 0.6 rad/s (not a hard node limit). Change by steps of 0.01 rad/s. Order: Keep 0.15 rad/s.
+
 ## Lane
 
 ### lane_estimator_node

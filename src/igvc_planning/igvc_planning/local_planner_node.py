@@ -33,6 +33,7 @@ from igvc_planning.approach_limits import turn_speed_cap, parking_speed_cap
 from igvc_planning.detour_recovery import SideLock, choose_side, nose_gap_ahead, rev_commit_tick, reverse_needed, side_commit_extend
 from igvc_planning.sensor_use import SensorUse, arc_cut_source
 from igvc_planning.tilt_gate import TiltGate, quat_roll_pitch
+from igvc_planning.narrow_staging import NarrowStaging, Out
 from igvc_planning.narrow_centre import BackoffGuard, LineShift, guard_hit, measure_offset, shift_from_measure, shift_line
 from igvc_planning.mover_definition import MoverLimits, judge, place_ok
 from igvc_planning.mover_model import Mover, motion_from_history, on_straight_wall, ray_state, door_open, timed_clearance, band_clearance, MOVER_KEEP_S, CROSS_COS_MAX
@@ -463,6 +464,23 @@ class LocalPlannerNode(Node):
         self.declare_parameter('narrow_guard_retries', 2)         # back-off retries before the guard holds the stop
         self.declare_parameter('narrow_stall_s', 2.0)             # s: commanded >= 0.1 m/s but measured below narrow_stall_v: counts as a hit
         self.declare_parameter('narrow_stall_v', 0.03)            # m/s: measured speed below this is standing still
+        # Staging before a narrow zone (narrow_staging.py, 2026-12-08): drive to a point on the bridge axis, turn there (flat ground), stand
+        # still, measure the opening, re-align sideways, then hand over to the line tracker. Never a turn on the ramp.
+        self.declare_parameter('narrow_stage_enabled', True)
+        self.declare_parameter('narrow_stage_dist_m', 1.2)         # m: staging point before the ramp foot (zone entry edge), on the axis
+        self.declare_parameter('narrow_stage_trigger_m', 4.0)      # m: staging starts when the rover is this close to the zone and the goal is at / past it
+        self.declare_parameter('narrow_stage_tol_m', 0.06)         # m: measured offset of the opening centre that counts as aligned
+        self.declare_parameter('narrow_stage_measure_s', 1.0)      # s: stand still this long and measure
+        self.declare_parameter('narrow_stage_measure_timeout_s', 4.0)   # s: no measurement by then: go on with the map line
+        self.declare_parameter('narrow_stage_max_tries', 3)        # re-align S-moves before going on
+        self.declare_parameter('narrow_stage_retries', 2)          # back-to-staging retries (guard hit / bad state) before the hold
+        self.declare_parameter('narrow_stage_hold_s', 15.0)        # s: hold after the retries are used up, then one more round
+        self.declare_parameter('narrow_stage_meas_ahead_m', 2.5)   # m: look-ahead of the staging measurement
+        self.declare_parameter('narrow_stage_retreat_max_m', 3.0)  # m: no retreat to the staging point from deeper than this on the deck
+        self.declare_parameter('narrow_stage_bad_yaw_deg', 25.0)   # deg: in the zone a heading error above this sends the rover back out
+        self.declare_parameter('narrow_stage_bad_cross_m', 0.22)   # m: in the zone an offset from the tracked line above this sends it back out
+        self.declare_parameter('narrow_ramp_pitch_rad', 0.08)      # rad: pitch above this = on the ramp
+        self.declare_parameter('narrow_ramp_w_max', 0.15)          # rad/s: yaw rate limit on the ramp (the slope allows no turning)
         self.declare_parameter('narrow_stop_release_s', 4.0)   # s a narrow-mode stop may hold on a straight line before the normal planner gets that cycle (forward arcs only)
         # Repulsion SCORE TERM inside the rollout score (user 2026-12-03). The planner is NOT APF (retired): the apf_* names only keep the
         # old term name. For each arc end the score loses apf_w * tanh(u / 5), where u = sum over remembered obstacles within apf_range_m of
@@ -590,6 +608,10 @@ class LocalPlannerNode(Node):
         self.narrow_stop_t = None          # time the narrow-mode stop began (None = not stopped)
         self.nshift = LineShift()          # measured lateral shift of the narrow line (narrow_centre.py)
         self.nguard = BackoffGuard()       # stop / back off / retry for narrow + corridor mode
+        self.stage = NarrowStaging()       # staging before a narrow zone (narrow_staging.py)
+        self.stage_latch = None            # zone already staged for this crossing
+        self.stage_msg = ''
+        self.nar_last = (0.0, 0.0)         # (cross, herr) of the last narrow-mode cycle
         self.stall_t = None                # time the commanded motion started to produce no measured speed
         self.guard_msg_t = -1e9
         self._contact = False              # a LiDAR point touches / lies inside the footprint (set by _best_arc_once)
@@ -2751,6 +2773,13 @@ class LocalPlannerNode(Node):
         else:
             self.ok_t = None
         act, bv = g.step(now, hit)
+        if act == 'back' and self.stage.state == 'ready':
+            # staging owns the retry: back to the staging point, re-measure, re-align (not a 0.25 m back-off on the same line)
+            self._stage_retreat(now, f'guard hit={hit}')
+            if self.stage.state in ('retreat', 'hold'):
+                g.reset()
+                self.stall_t, self.stall_latch = None, False
+                return 0.0, 0.0
         if act == 'back':
             rear = self.us_latest.get('rear') if getattr(self, 'us_enabled', False) else None
             if rear is not None and now - rear[1] < 0.6 and math.isfinite(rear[0]) and rear[0] < g.back_m + 0.2:
@@ -2766,6 +2795,100 @@ class LocalPlannerNode(Node):
         if act in ('stop', 'retry'):
             return 0.0, 0.0
         return v, w
+
+    def _rear_ok(self, now, dist=0.4):
+        rear = self.us_latest.get('rear') if getattr(self, 'us_enabled', False) else None
+        return not (rear is not None and now - rear[1] < 0.6 and math.isfinite(rear[0]) and rear[0] < dist)
+
+    def _publish_direct(self, v, w):
+        cmd = Twist()
+        cmd.linear.x = float(v)
+        cmd.angular.z = float(max(-self.max_w, min(self.max_w, w)))
+        self.prev_v, self.prev_w = float(v), cmd.angular.z
+        self.prev_v_t = self.get_clock().now().nanoseconds * 1e-9
+        self.last_cmd = (cmd.linear.x, cmd.angular.z)
+        self.cmd_pub.publish(cmd)
+
+    def _stage_retreat(self, now, why):
+        """Guard hit / bad state while crossing: back to the staging point (bounded). False when the retries are used up (hold)."""
+        st = self.stage
+        if st.geo is None:
+            return False
+        rx_, ry_ = self.current_pose.pose.position.x, self.current_pose.pose.position.y
+        along, _ = st.coords(rx_, ry_)
+        if along > float(self.get_parameter('narrow_stage_retreat_max_m').value):
+            return False
+        st.max_retries = int(self.get_parameter('narrow_stage_retries').value)
+        ok = st.retreat(now, why)
+        self.get_logger().info(st.last_msg)
+        return ok
+
+    def _stage_step(self, rx, ry, yaw, gx, gy, now):
+        """Staging before a narrow zone. None = not active (the usual planner); Out with own=True = drive to out.goal or publish (v, w)."""
+        gp = self.get_parameter
+        self.stage_near = False
+        if not self.narrow or not gp('narrow_stage_enabled').value or self.paused:
+            return None
+        st = self.stage
+        ent = float(gp('narrow_entry_m').value)
+        trig = float(gp('narrow_stage_trigger_m').value)
+        dz = [rect_distance(rx, ry, z) for z in self.narrow]
+        dmin = min(dz)
+        in_zone = dmin <= 0.2
+        a = self.prev_target if self.prev_target is not None else (rx, ry)
+        near_goal = any(rect_distance(gx, gy, z) <= ent or segment_hits_rect(a[0], a[1], gx, gy, z, 0.3) for z in self.narrow)
+        self.stage_near = near_goal and dmin <= trig
+        if st.state == 'idle':
+            if in_zone or self.narrow_on or not self.stage_near:
+                return None
+            zi = int(np.argmin(dz))
+            if self.stage_latch == self.narrow[zi]:
+                return None
+            self.stage_latch = self.narrow[zi]
+            st.dist_before = float(gp('narrow_stage_dist_m').value)
+            st.begin(self.narrow[zi], rx, ry, now)
+            self.get_logger().info(f'narrow staging: begins, zone {self.narrow[zi]}, staging point ({st.geo[4]:.2f},{st.geo[5]:.2f}), '
+                                   f'axis yaw {math.degrees(st.axis_yaw()):+.0f} deg, rover ({rx:.2f},{ry:.2f}) yaw {math.degrees(yaw):+.0f} deg')
+        if st.state == 'ready':
+            if dmin > trig + 1.0:
+                st.reset()
+                self.stage_latch = None
+                return None
+            if in_zone:
+                cross, herr = self.nar_last
+                along, _ = st.coords(rx, ry)
+                bad_y, bad_c = math.radians(float(gp('narrow_stage_bad_yaw_deg').value)), float(gp('narrow_stage_bad_cross_m').value)
+                if abs(herr) > bad_y or abs(cross) > bad_c:
+                    self._stage_retreat(now, f'bad state in the zone: yaw error {math.degrees(herr):+.0f} deg, offset {cross:+.2f} m')
+                    if st.state in ('retreat', 'hold'):
+                        return st.update(now, rx, ry, yaw, None, in_zone, self._rear_ok(now))
+            return None
+        # active states
+        st.tol_m = float(gp('narrow_stage_tol_m').value)
+        st.measure_s, st.measure_timeout_s = float(gp('narrow_stage_measure_s').value), float(gp('narrow_stage_measure_timeout_s').value)
+        st.max_tries, st.max_retries = int(gp('narrow_stage_max_tries').value), int(gp('narrow_stage_retries').value)
+        st.hold_s = float(gp('narrow_stage_hold_s').value)
+        st.goto_tol_m = max(0.15, self.goal_tol + 0.03)      # must be looser than goal_tol: the normal planner stops (zero cmd) inside goal_tol
+        moff = None
+        if st.state == 'measure':
+            pts = self.scan_pts if self.scan_t is not None and now - self.scan_t < 0.5 else np.zeros((0, 2))
+            m = measure_offset(pts, st.axis_yaw() - yaw, float(gp('narrow_half_gap_m').value), float(gp('narrow_gap_tol_m').value),
+                               u_max=float(gp('narrow_stage_meas_ahead_m').value), q_inner=0.1, q_outer=1.6,
+                               min_pts=int(gp('narrow_meas_min_pts').value))
+            moff = None if m is None else m[0]
+        before = st.state
+        out = st.update(now, rx, ry, yaw, moff, in_zone, self._rear_ok(now))
+        if st.state != before:
+            self.get_logger().info(st.last_msg + f' at ({rx:.2f},{ry:.2f}) yaw {math.degrees(yaw):+.0f} deg'
+                                   + ('' if st.shift is None else f' centre {st.shift:+.2f} m from the axis'))
+        if out.own and out.goal is None and out.v == 0.0 and out.w != 0.0:
+            obs_ = self._update_memory(rx, ry, yaw, now)
+            x_, y_, th_ = self._rollout(0.0, out.w)
+            if obs_.shape[0] and self._clearance(x_, y_, th_, obs_).min() < self.margin * 0.5:
+                out = Out(0.0, 0.0)                 # the swing is blocked: wait (the turn times out and goes on)
+        if out.own and out.goal is None:
+            self._note_mode(now, 'NARROW', f'staging {st.state}')
+        return out
 
     def _narrow_step(self, rx, ry, yaw, gx, gy, obs, now=0.0, corridor=False):   # corridor=True (tests only): corridor ownership suppresses it
         """Narrow-surface mode. Returns (v, w, released) while the rover is in / about to enter a `narrow_zones` rectangle and the line
@@ -2815,9 +2938,17 @@ class LocalPlannerNode(Node):
             shift, mstate = self.nshift.update(now, None if moff is None else shift_from_measure(cross0, moff[0]))
             a, b = shift_line(a, b, shift)
             self.sensor_use.narrow(mstate)
+            stg_ = getattr(self, 'stage', None)
+            if mstate == 'map' and stg_ is not None and stg_.shift is not None and stg_.state == 'ready' and stg_.measured_ok:
+                sh_ = max(-self.nshift.max_shift, min(self.nshift.max_shift, stg_.shift))
+                ldir_ = math.atan2(b[1] - a[1], b[0] - a[0])
+                if abs(math.atan2(math.sin(ldir_ - stg_.axis_yaw()), math.cos(ldir_ - stg_.axis_yaw()))) < 0.35:
+                    shift, mstate = sh_, 'staged'
+                    a, b = shift_line(a, b, shift)       # the measured staging centre, until a better measurement comes
         v, w, cross, herr = narrow_line_cmd(rx, ry, yaw, a[0], a[1], b[0], b[1], look, v_cap, 0.6)
         if mstate in ('measured', 'held') and abs(cross) > float(gp('narrow_enter_tol_m').value) and min(rect_distance(rx, ry, z_) for z_ in self.narrow) > 0.2:
             v = min(v, float(gp('narrow_enter_v').value))               # still before the zone and off the measured centre: creep while the turn lines up
+        self.nar_last = (cross, herr)
         v = min(v, max(0.08, 0.9 * math.hypot(gx - rx, gy - ry)))        # slow down for the goal
         released = False
         if self._narrow_blocked(v, w, obs):
@@ -2904,6 +3035,8 @@ class LocalPlannerNode(Node):
             self.yaw_gain = 1.0
             self.last_yaw = None
             self.cor_last = None
+            self.stage.reset()
+            self.stage_latch = None
             self.get_logger().info(f'Pose jump > {self.pose_jump_m:.2f} m: planner memory and tracks cleared.')
         elif (self.prev_pose_t is not None and now - self.prev_pose_t[2] < 0.5
               and math.hypot(rx - self.prev_pose_t[0], ry - self.prev_pose_t[1]) > max(self.POSE_STEP_M, 1.5 * self.max_v * (now - self.prev_pose_t[2]))):
@@ -2917,8 +3050,16 @@ class LocalPlannerNode(Node):
 
         gx = self.target_waypoint.pose.position.x
         gy = self.target_waypoint.pose.position.y
+        stg = self._stage_step(rx, ry, yaw, gx, gy, now)
+        if stg is not None and stg.own:
+            if stg.goal is None:
+                self._publish_direct(stg.v, stg.w)
+                return
+            gx, gy = stg.goal                     # drive to the staging point with the normal planner
         dist_goal = math.hypot(gx - rx, gy - ry)
         hd_active = self.heading is not None and math.hypot(gx - self.heading[0], gy - self.heading[1]) < 0.3
+        if self.stage.state != 'idle' or getattr(self, 'stage_near', False):
+            hd_active = False                     # never a turn on the spot near / inside a narrow zone: the staging turns on flat ground
         self.goal_has_heading = hd_active
         if hd_active and dist_goal < self.goal_tol:
             self.arrived = (gx, gy)
@@ -3301,6 +3442,9 @@ class LocalPlannerNode(Node):
                 ok = True
             else:
                 v, w, ok = nar[0], nar[1], True
+                if self.pitch_hist and abs(self.pitch_hist[-1]) > float(self.get_parameter('narrow_ramp_pitch_rad').value):
+                    wm_ = float(self.get_parameter('narrow_ramp_w_max').value)
+                    w = max(-wm_, min(wm_, w))        # on the ramp: keep straight, a lateral error can only be fixed before it
             self.progress_ref = (dist_goal, now, gx, gy)
             self.escape_goal = None
             self.detour = None
