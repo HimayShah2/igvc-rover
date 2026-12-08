@@ -540,6 +540,78 @@ Lean around parked obstacles without waiting for the 6 s stall. Default `True`. 
 2. **How to find it.** No documented method. Keep True.
 3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. True or False.
 
+#### `rev_commit_enabled`
+
+Blocked nose: reverse straight first to get turning room, then pass on one committed side. Default `True`. Live.
+
+1. **What it does.** Blocked nose: reverse straight first, then pass on one committed side.
+2. **How to find it.** Planner log lines "reverse-commit:" and the trace v < 0 at a barrel in the lane centre (map 2, 2026-12-08).
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. True or False. Order: Keep True.
+
+#### `rev_commit_trigger_m`
+
+Gap between the front edge and an obstacle ahead below which a rover that stands still starts the straight reverse. Default `0.35` m. Live.
+
+1. **What it does.** Nose gap below which a still rover reverses straight first.
+2. **How to find it.** Nose gap = block x in the "plan:" log minus the front edge 0.477 m; the barrel stall showed 0.12 m.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.1 to 0.8 m (not a hard node limit). Change by steps of 0.01 m. Order: Keep 0.35 m: above it the normal arcs can still turn.
+
+#### `rev_commit_turn_clear_m`
+
+Gap in front of the nose the reverse aims for: room to turn past the obstacle. Default `0.7` m. Live.
+
+1. **What it does.** Nose gap the straight reverse aims for.
+2. **How to find it.** Rotate the real rover on the spot beside a post and note the nose gap at which the corners clear it.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.3 to 1.5 m (not a hard node limit). Change by steps of 0.05 m. Order: Keep 0.70 m.
+
+#### `rev_commit_max_m`
+
+Longest straight reverse. It is cut to the free room behind (obstacles, tape, boundary). Default `1` m. Live.
+
+1. **What it does.** Longest straight reverse.
+2. **How to find it.** Free lane length behind the rover on the real floor.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.2 to 2 m (not a hard node limit). Change by steps of 0.05 m. Order: Keep 1.0 m.
+
+#### `rev_commit_min_m`
+
+Least free room behind that still allows the reverse. Less: the older back-off and escape logic runs. Default `0.15` m. Live.
+
+1. **What it does.** Least free room behind that still allows the reverse.
+2. **How to find it.** Rear ultrasonic / LiDAR range behind the rover in a tight lane.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.05 to 0.5 m (not a hard node limit). Change by steps of 0.01 m. Order: Keep 0.15 m.
+
+#### `rev_commit_still_s`
+
+The rover must stand still this long, nose blocked, before the reverse starts. Default `1.5` s. Live.
+
+1. **What it does.** Time the rover stands still with a blocked nose before the reverse starts.
+2. **How to find it.** Planner log "stop:" durations at obstacles.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0 to 10 s (not a hard node limit). Change by steps of 0.1 s. Order: Keep 1.5 s.
+
+#### `rev_commit_max_tries`
+
+Straight reverses at one obstacle within 90 s. After that the older escape logic runs. Default `3`. Live.
+
+1. **What it does.** Straight reverses at one obstacle within 90 s.
+2. **How to find it.** Count "reverse-commit:" lines per obstacle in the planner log.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0 to 10 (not a hard node limit). Change by steps of 1. Order: Keep 3.
+
+#### `side_hold_s`
+
+Time the side chosen at the reverse is kept. Detour starts and side changes in that time use it: no left / right flip-flop. Default `12` s. Live.
+
+1. **What it does.** Time the side chosen at the reverse is kept.
+2. **How to find it.** Planner log: "detour to the left/right" lines must not alternate at one obstacle.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0 to 60 s (not a hard node limit). Change by steps of 0.5 s. Order: Keep 12 s.
+
+#### `side_commit_max_s`
+
+The 14 s side commitment for a static obstacle is renewed while the same obstacle still blocks, up to this total age. Default `90` s. Live.
+
+1. **What it does.** Total age up to which the static-obstacle side commitment is renewed while the obstacle still blocks.
+2. **How to find it.** Planner log "obstacle ahead: side=" lines: a change of side at one obstacle after 14 s is the fault.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 10 to 600 s (not a hard node limit). Change by steps of 5 s. Order: Keep 90 s.
+
 #### `look_ext_w`
 
 Penalty for an arc whose straight continuation meets an obstacle. 0 = off. Default `0.3`. Live.
