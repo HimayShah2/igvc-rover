@@ -164,7 +164,8 @@ serial_bridge_node:
 Start:
 
 ```bash
-ros2 launch igvc_bringup rover_bringup.launch.py params_file:=$HOME/rover_params_field.yaml
+ros2 launch igvc_bringup rover_bringup.launch.py params_file:=$HOME/rover_params_field.yaml \
+    route_file:=$HOME/routes/venue.yaml top_camera_usb:=true down_camera:=true
 ```
 
 | Argument | Default | PoC use |
@@ -177,10 +178,14 @@ ros2 launch igvc_bringup rover_bringup.launch.py params_file:=$HOME/rover_params
 | `use_camera_speed` | `false` | keep `false` when the flow sensor publishes `/vo_speed` (one publisher only) |
 | `params_file` | `rover_params.yaml` of the package | your copy |
 | `checkpoint_file` | `checkpoint_map.yaml` | not used since the QR pose correction was removed |
+| `route_file` | empty | the venue route. On `real-rover` it is required: without it the rover stays IDLE |
+| `top_camera_usb` / `top_camera_device` | `false` / `/dev/video_top` | `true` for the USB top webcam (signs, lights, QR). Needs `ros-jazzy-v4l2-camera`: if it is missing, the whole launch stops |
+| `down_camera` / `down_camera_device` | `false` / `/dev/video_down` | `true` when the bottom webcam (lane) is fitted and calibrated |
+| `scan_match_enabled` / `landmark_map` | `false` / empty template | LiDAR landmark fix: only after a survey of the venue |
 
-`rover_bringup.launch.py --show-args` also lists the arguments of the included `sensors.launch.py`: `use_sim_time` (false), `enable_lidar` (true), `enable_camera_driver` (false), `compress_camera` (true: the real rover publishes `/camera/image_annotated/compressed` by default) and `camera_jpeg_quality` (80). Passing them on the command line was not run here. There is no `rviz` argument: the launch starts no `rviz2` (it passes `rviz:=false` to the model launch). Parameters such as `scan_match_enabled` and `enable_flow_vo` are NOT launch arguments: put them in the params copy. Run `ros2 launch igvc_bringup rover_bringup.launch.py --show-args` to see the real list.
+`rover_bringup.launch.py --show-args` also lists the arguments of the included launch files: `use_sim_time` (false), `enable_lidar` (true), `enable_camera_driver` (false, CSI camera only), `compress_camera` (true: the real rover publishes `/camera/image_annotated/compressed` by default), `camera_jpeg_quality` (80), `rviz`, `with_arm` and `with_down_camera`. `rviz` is listed but has no effect: the launch passes `rviz:=false` to the model launch and starts no `rviz2`. `with_arm` and `with_down_camera` follow `arm_enabled` and `down_camera`. `enable_flow_vo` is NOT a launch argument: put it in the params copy. Run `ros2 launch igvc_bringup rover_bringup.launch.py --show-args` to see the real list.
 
-Expected log line: `Connected to Arduino Mega on /dev/ttyMEGA`. Expected nodes (real-rover `BRINGUP_AND_TEST.md` step 7): `serial_bridge_node`, `sllidar_node`, `camera_node`, `lidar_obstacle_node`, `dynamic_obstacle_node`, `pose_estimator_node`, `checkpoint_correction_node`, `slip_detector_node`, `occupancy_grid_mapping_node`, `lane_estimator_node`, `local_planner_node`, `task_state_machine_node`, `robot_state_publisher`, `joint_state_publisher`.
+Expected log line: `Connected to Arduino Mega on /dev/ttyMEGA`. Expected nodes (seen in a probe start on 2026-12-08, see `docs/real_rover/LAUNCH_TREE.md` on the `real-rover` branch): `serial_bridge_node`, `sllidar_node`, `camera_node`, `republish` (camera_annotated_compress), `lidar_obstacle_node`, `pose_estimator_node`, `checkpoint_correction_node`, `slip_detector_node`, `occupancy_grid_mapping_node`, `lane_estimator_node`, `local_planner_node`, `task_state_machine_node`, `robot_state_publisher`, `joint_state_publisher` (14). `dynamic_obstacle_node` starts only with `movers_enabled:=true`. With both USB cameras add the two `v4l2_camera_node` drivers and `camera_down_compress` (17).
 
 The speed cap for first runs (state machine may overwrite it at a STOP or speed sign):
 
