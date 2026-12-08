@@ -106,7 +106,7 @@ Unit price Rs, [E] unless a source is named.
 | Item | Qty | Spec | Why | Rs | Own/Buy |
 |---|---|---|---|---|---|
 | Rhino IG32 motors (no encoder) | 6 | 12 V 60 rpm 40 kg.cm | in the 2026-12-01 quotation (price not in this repo) | not counted | Bought |
-| BTS7960 modules | 6 | | 2 PWM pairs, one module per motor, 3 per side (owner decision 2026-12-08; the quotation lists 4, the owner says he has 6: confirm. If 2 are missing, buy 2) | not counted | Owned (confirm) |
+| BTS7960 modules | 6 | | 2 PWM pairs, one module per motor, 3 per side (owner decision 2026-12-08; 6 in hand, owner confirmed; the quotation listed 4) | not counted | Owned |
 | BTS7960 spare | 1 | | field failure | 400 | Optional |
 | Inline fuse 10 A + holder | 6 | one per module | owner has them | not counted | Owned |
 | Mega screw-terminal shield | 1 | | wiring reliability | 450 | Buy |

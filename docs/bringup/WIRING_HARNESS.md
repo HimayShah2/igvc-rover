@@ -84,7 +84,7 @@ Left is +y of `base_link`. Front is +x. Wheel names are the URDF names used in `
 
 All motors of a side get the same duty (open loop, no encoders). Per module: one motor, 7.5 A max load (INVENTORY), 10 A fuse. The BOM says an uncooled module carries about 15 A continuous [E, U], so one motor per module has margin. That is better than the old 2 + 1 split.
 
-Buying: the owner has 6 modules and 6 fuses with inline holders. The 2026-12-01 quotation listed 4 modules. Confirm that the 6 modules are in hand before the build day. If 2 are missing, buy 2 more: the build needs all 6.
+Buying: nothing. The owner has the 6 modules and the 6 fuses (10 A) with inline holders (confirmed 2026-12-08). The 2026-12-01 quotation listed only 4 modules; the other 2 came separately.
 
 ### 3.2 Fan-out: 3 module inputs on each Mega pin
 
@@ -358,7 +358,7 @@ Use section 8 steps 2 to 4 and steps (a) and (b) of the [bring-up guide](BRINGUP
 
 Owner to fill in or confirm:
 * Pi battery shield model and cell type (section 4.3). Does it supply 5.1 V at 5 A with the LiDAR, camera and Mega on USB?
-* The 6 BTS7960 modules are in hand (the quotation lists 4). If 2 are missing, buy 2.
+* The 6 BTS7960 modules and 6 inline 10 A fuses are in hand (owner confirmed 2026-12-08; the quotation listed 4 modules).
 * Main fuse size (30 A first choice, OPEN). Motor stall and loaded current (measure).
 * Logic 5 V: use buck 1 (reused from the Pi) set to 5.0 V, 2 A input fuse: both ASSUMED. Measured logic current.
 * Fan-out bench result for 3 modules on one Mega pin (section 3.2).
