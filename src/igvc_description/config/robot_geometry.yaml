@@ -47,7 +47,7 @@ robot_geometry:
   camera_roll: 0.0          # rad (URDF only)
   camera_yaw: 0.0           # rad (URDF only)
   camera_z: 0.40            # camera_link height (was: chassis_height + wheel_radius + 0.05)
-  camera_pitch: 0.08        # rad, nose-down. ASSUMED mount (checked on paper for 78 deg diagonal: nearest ground 0.81 m, top of view +17.1 deg, payload foot in view from 0.9 m); set the real mount to match
+  camera_pitch: 0.0         # rad, nose-down (2026-12-08: level; with down_camera the top camera reads only signs, lights, QR, so it looks level to keep raised signs in view. With ONE camera on the real rover set 0.08 again for the lane). ASSUMED mount (checked on paper for 78 deg diagonal: nearest ground 0.81 m, top of view +17.1 deg, payload foot in view from 0.9 m); set the real mount to match
 
   # ---------------------------------------------------------------- second, DOWNWARD-looking front camera (tape / lane only; added 2026-12-07, user OK)
   # The main camera sees the ground only 1.15-2.41 m ahead: in tight bends the inner tape is in its blind zone. This camera looks at the ground just ahead of the

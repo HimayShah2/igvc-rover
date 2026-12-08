@@ -188,7 +188,7 @@ class CameraPerceptionNode(Node):
         self.declare_parameter('payload_min_score', 0.30)
         self.declare_parameter('camera_x_m', geo('camera_x', 0.325))            # camera_link x in base_link (URDF: chassis_length/2 - 0.05)
         self.declare_parameter('camera_z_m', geo('camera_z', 0.40))             # camera_link z in base_link
-        self.declare_parameter('camera_pitch_rad', geo('camera_pitch', 0.08))       # nose-down pitch
+        self.declare_parameter('camera_pitch_rad', geo('camera_pitch', 0.0))       # nose-down pitch
         # Red mask is blanked below the row where flat ground this far ahead appears (floor tape). 1.39 m was 'bottom 35 %' of the 85 deg
         # 640x480 view; the 65 deg 640x360 camera sees ground only from ~0.96 m and a STOP sign 1.2 m away reaches down to row ~300, so the
         # cut must sit near the nearest visible ground or the sign is clipped (wrong aspect, short height, range read too far).

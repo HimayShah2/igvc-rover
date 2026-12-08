@@ -440,6 +440,9 @@ class LocalPlannerNode(Node):
         # most parking_v_cap m/s inside parking_slow_radius_m. Free speed (dash, evading) and reverse arcs are never capped. 0 = off.
         self.declare_parameter('turn_cap_w_free', 0.9)           # rad/s: turn rate up to which max_v is allowed (0 = no turn cap)
         self.declare_parameter('turn_cap_v', 0.2)                # m/s: speed cap at max_w
+        # Lateral-acceleration cap: v * |w| <= max_lat_accel (m/s^2; 0 = off). PoC maps 2/4 2026-12-08: the first bend was entered at
+        # v 0.6 / w 0.7 (0.42 m/s^2), the body swung wide, the bottom camera lost the tape and the rover left the lane.
+        self.declare_parameter('max_lat_accel', 0.25)
         self.declare_parameter('parking_slow_radius_m', 2.5)     # m: distance to a goal with a wanted heading inside which parking_v_cap applies (0 = off)
         self.declare_parameter('parking_v_cap', 0.3)             # m/s
         # Tilt-gated tape recording (tilt_gate.py): no tape point is recorded while |pitch| or |roll| from /imu/data exceeds tape_tilt_angle_rad,
@@ -1937,7 +1940,9 @@ class LocalPlannerNode(Node):
         wf_, vt_ = float(gp_('turn_cap_w_free').value), float(gp_('turn_cap_v').value)
         # Turn cap applies in every mode with a pose except the dash (straight anyway). Evading was exempt at first; PoC map 5 2026-12-07
         # then swung 1.55 m over the tape with v 0.6 / w 1.4 during an evasion U-turn. A fast sharp turn sweeps the body wide in any mode.
-        acap = (lambda w_: turn_speed_cap(w_, self.max_v, self.max_w, wf_, vt_)) if (pose is not None and dash is None) else (lambda w_: math.inf)
+        alat_ = float(gp_('max_lat_accel').value)
+        acap = (lambda w_: min(turn_speed_cap(w_, self.max_v, self.max_w, wf_, vt_), alat_ / abs(w_) if alat_ > 0.0 and abs(w_) > 1e-3 else math.inf)) \
+            if (pose is not None and dash is None) else (lambda w_: math.inf)
         cands = [(float(v), float(w)) for v in self.v_samples if v <= v_cap + 1e-6 for w in self.w_samples if v <= acap(float(w)) + 1e-6]
         if v_cap < self.v_samples[-1]:
             cands += [(float(min(v_cap, acap(float(w)))), float(w)) for w in self.w_samples]

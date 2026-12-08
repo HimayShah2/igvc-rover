@@ -836,6 +836,14 @@ Speed limit of an arc that turns at max_w. A sharp turn is made at crawl speed, 
 2. **How to find it.** Watch the footprint corners in a full-rate turn: the swing radius is about v / max_w.
 3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.05 to 0.6 m/s (not a hard node limit). Change by steps of 0.01 m/s. Order: Keep 0.2 m/s.
 
+#### `max_lat_accel`
+
+Lateral acceleration cap: an arc may not have speed x turn rate above this. Slows the rover in bends so it stays inside the tape. 0 = off. Default `0.25` m/s^2. Live.
+
+1. **What it does.** Upper limit of v x w for every arc (not the mover dash). In a bend of radius R the speed is at most sqrt(max_lat_accel x R).
+2. **How to find it.** Drive a marked bend of known radius at rising /speed_limit; note the speed where the rover starts to run wide or the camera loses the tape; set max_lat_accel to about v*v/R at 80 % of that speed.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0 to 1 m/s^2 (not a hard node limit). Change by steps of 0.01 m/s^2. Order: Keep 0.25 m/s^2 (simulator: 0.42 left the lane in the first bend of PoC maps 2/4).
+
 #### `parking_slow_radius_m`
 
 Inside this distance to a goal that has a wanted heading (parking bay, pick bay) the speed is limited to parking_v_cap. 0 = off. Default `2.5` m. Live.

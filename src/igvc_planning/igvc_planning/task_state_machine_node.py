@@ -333,7 +333,7 @@ class TaskStateMachineNode(Node):
         # Camera geometry for the range error model and the arm mask prediction (same values as the camera_node parameters)
         self.declare_parameter('camera_x_m', geo('camera_x', 0.325))
         self.declare_parameter('camera_z_m', geo('camera_z', 0.40))
-        self.declare_parameter('camera_pitch_rad', geo('camera_pitch', 0.08))
+        self.declare_parameter('camera_pitch_rad', geo('camera_pitch', 0.0))
         self.declare_parameter('camera_focal_px', geo('camera_focal_px', 453.4))
         self.declare_parameter('camera_width_px', geo('camera_width_px', 640))
         self.declare_parameter('camera_height_px', geo('camera_height_px', 360))
