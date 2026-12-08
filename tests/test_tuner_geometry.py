@@ -202,3 +202,9 @@ def test_ultrasonic_help_names_the_model_limit():
     what, find, how = G.help_for(G.ITEMS_BY_KEY['ultrasonic_corner_inset_x'])
     assert 'cannot place a sensor' in what and 'Tape-measure' in find
     assert 'protractor' in G.help_for(G.ITEMS_BY_KEY['ultrasonic_fl_yaw'])[1].lower()
+
+
+def test_every_yaml_value_survives_the_editor_rounding():
+    """The editor rounds to the decimals of the step: a value with more decimals would be rewritten by Save to YAML without the user touching it."""
+    for it in G.ITEMS:
+        assert abs(round(GEO[it.key], it.decimals) - GEO[it.key]) < 1e-9, '%s = %r has more decimals than the step %r' % (it.key, GEO[it.key], it.step)

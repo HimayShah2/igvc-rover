@@ -3008,7 +3008,7 @@ Axis direction of the front-left sensor from the rover x axis (+ = left). Defaul
 
 1. **What it does.** Direction the front-left sensor looks, from the rover x axis, + = left (REP 103). Wrong value: its echo point is placed on the wrong ray.
 2. **How to find it.** Lay a protractor or phone angle app along the sensor axis against the rover centre line. Check: put a post 0.5 m in front of the sensor; the point must appear in the LiDAR tab ultrasonic cone.
-3. **How to set it.** Live on: local_planner_node (press Apply to running nodes). Restart needed: URDF (restart robot_state_publisher). Editor range -3.1416 to 3.1416 rad (not a hard limit). Change by steps of 0.005 rad. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: After the insets.
+3. **How to set it.** Live on: local_planner_node (press Apply to running nodes). Restart needed: URDF (restart robot_state_publisher). Editor range -3.1416 to 3.1416 rad (not a hard limit). Change by steps of 0.0001 rad. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: After the insets.
 
 #### `ultrasonic_fr_yaw`
 
@@ -3016,7 +3016,7 @@ Axis direction of the front-right sensor. Default -45 deg. Unit: rad.
 
 1. **What it does.** Direction the front-right sensor looks (+ = left, so a right-looking sensor is negative).
 2. **How to find it.** Protractor against the centre line; same post check.
-3. **How to set it.** Live on: local_planner_node (press Apply to running nodes). Restart needed: URDF (restart robot_state_publisher). Editor range -3.1416 to 3.1416 rad (not a hard limit). Change by steps of 0.005 rad. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: After the insets.
+3. **How to set it.** Live on: local_planner_node (press Apply to running nodes). Restart needed: URDF (restart robot_state_publisher). Editor range -3.1416 to 3.1416 rad (not a hard limit). Change by steps of 0.0001 rad. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: After the insets.
 
 #### `ultrasonic_rl_yaw`
 
@@ -3024,7 +3024,7 @@ Axis direction of the rear-left sensor. Default +135 deg. Unit: rad.
 
 1. **What it does.** Direction the rear-left sensor looks (+ = left; 135 deg is back and to the left).
 2. **How to find it.** Protractor against the centre line; same post check.
-3. **How to set it.** Live on: local_planner_node (press Apply to running nodes). Restart needed: URDF (restart robot_state_publisher). Editor range -3.1416 to 3.1416 rad (not a hard limit). Change by steps of 0.005 rad. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: After the insets.
+3. **How to set it.** Live on: local_planner_node (press Apply to running nodes). Restart needed: URDF (restart robot_state_publisher). Editor range -3.1416 to 3.1416 rad (not a hard limit). Change by steps of 0.0001 rad. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: After the insets.
 
 #### `ultrasonic_rr_yaw`
 
@@ -3032,7 +3032,7 @@ Axis direction of the rear-right sensor. Default -135 deg. Unit: rad.
 
 1. **What it does.** Direction the rear-right sensor looks (-135 deg is back and to the right).
 2. **How to find it.** Protractor against the centre line; same post check.
-3. **How to set it.** Live on: local_planner_node (press Apply to running nodes). Restart needed: URDF (restart robot_state_publisher). Editor range -3.1416 to 3.1416 rad (not a hard limit). Change by steps of 0.005 rad. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: After the insets.
+3. **How to set it.** Live on: local_planner_node (press Apply to running nodes). Restart needed: URDF (restart robot_state_publisher). Editor range -3.1416 to 3.1416 rad (not a hard limit). Change by steps of 0.0001 rad. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: After the insets.
 
 #### `ultrasonic_rear_yaw`
 
@@ -3040,7 +3040,7 @@ Axis direction of the rear sensor. Default 180 deg (straight back). Unit: rad.
 
 1. **What it does.** Direction the rear sensor looks (180 deg = straight back). The back-off of the narrow guard and the reverse use this sensor.
 2. **How to find it.** Protractor against the centre line.
-3. **How to set it.** Live on: local_planner_node (press Apply to running nodes). Restart needed: URDF (restart robot_state_publisher). Editor range -3.1416 to 3.1416 rad (not a hard limit). Change by steps of 0.005 rad. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: After rear_inset_x.
+3. **How to set it.** Live on: local_planner_node (press Apply to running nodes). Restart needed: URDF (restart robot_state_publisher). Editor range -3.1416 to 3.1416 rad (not a hard limit). Change by steps of 0.0001 rad. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: After rear_inset_x.
 
 #### `ultrasonic_fov`
 
@@ -3048,7 +3048,7 @@ Total cone angle of the sensors (one value for all). Default 30 deg. Unit: rad.
 
 1. **What it does.** Total cone angle of the sensors. The planner uses it to clear old echo points inside the cone when a newer reading shows free space, and the serial bridge writes it in the Range message.
 2. **How to find it.** Data sheet of the sensor (the repo names no part). Or measure: move a thin post sideways at 1 m until the reading is lost; fov = 2 x atan(offset / 1 m).
-3. **How to set it.** Live on: local_planner_node (press Apply to running nodes). Restart needed: serial_bridge_node; URDF (restart robot_state_publisher). Editor range 0.05 to 1.5 rad (not a hard limit). Change by steps of 0.005 rad. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: Planner reads it live; the serial bridge at start.
+3. **How to set it.** Live on: local_planner_node (press Apply to running nodes). Restart needed: serial_bridge_node; URDF (restart robot_state_publisher). Editor range 0.05 to 1.5 rad (not a hard limit). Change by steps of 0.0001 rad. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: Planner reads it live; the serial bridge at start.
 
 #### `ultrasonic_min_range`
 
