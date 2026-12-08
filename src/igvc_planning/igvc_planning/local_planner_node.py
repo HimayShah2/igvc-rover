@@ -30,8 +30,10 @@ except ImportError:
 from igvc_planning.crossing_wait import CrossingWait, Decision as CwDecision
 from igvc_planning.ultrasonic_avoidance import ULTRASONIC_NAMES, UltrasonicMemory, compute_sensor_poses, range_to_base_point
 from igvc_planning.approach_limits import turn_speed_cap, parking_speed_cap
+from igvc_planning.detour_recovery import SideLock, choose_side, nose_gap_ahead, rev_commit_tick, reverse_needed, side_commit_extend
 from igvc_planning.sensor_use import SensorUse, arc_cut_source
 from igvc_planning.tilt_gate import TiltGate, quat_roll_pitch
+from igvc_planning.narrow_staging import NarrowStaging, Out
 from igvc_planning.narrow_centre import BackoffGuard, LineShift, guard_hit, measure_offset, shift_from_measure, shift_line
 from igvc_planning.mover_definition import MoverLimits, judge, place_ok
 from igvc_planning.mover_model import Mover, motion_from_history, on_straight_wall, ray_state, door_open, timed_clearance, band_clearance, MOVER_KEEP_S, CROSS_COS_MAX
@@ -438,6 +440,9 @@ class LocalPlannerNode(Node):
         # most parking_v_cap m/s inside parking_slow_radius_m. Free speed (dash, evading) and reverse arcs are never capped. 0 = off.
         self.declare_parameter('turn_cap_w_free', 0.9)           # rad/s: turn rate up to which max_v is allowed (0 = no turn cap)
         self.declare_parameter('turn_cap_v', 0.2)                # m/s: speed cap at max_w
+        # Lateral-acceleration cap: v * |w| <= max_lat_accel (m/s^2; 0 = off). PoC maps 2/4 2026-12-08: the first bend was entered at
+        # v 0.6 / w 0.7 (0.42 m/s^2), the body swung wide, the bottom camera lost the tape and the rover left the lane.
+        self.declare_parameter('max_lat_accel', 0.25)
         self.declare_parameter('parking_slow_radius_m', 2.5)     # m: distance to a goal with a wanted heading inside which parking_v_cap applies (0 = off)
         self.declare_parameter('parking_v_cap', 0.3)             # m/s
         # Tilt-gated tape recording (tilt_gate.py): no tape point is recorded while |pitch| or |roll| from /imu/data exceeds tape_tilt_angle_rad,
@@ -462,6 +467,23 @@ class LocalPlannerNode(Node):
         self.declare_parameter('narrow_guard_retries', 2)         # back-off retries before the guard holds the stop
         self.declare_parameter('narrow_stall_s', 2.0)             # s: commanded >= 0.1 m/s but measured below narrow_stall_v: counts as a hit
         self.declare_parameter('narrow_stall_v', 0.03)            # m/s: measured speed below this is standing still
+        # Staging before a narrow zone (narrow_staging.py, 2026-12-08): drive to a point on the bridge axis, turn there (flat ground), stand
+        # still, measure the opening, re-align sideways, then hand over to the line tracker. Never a turn on the ramp.
+        self.declare_parameter('narrow_stage_enabled', True)
+        self.declare_parameter('narrow_stage_dist_m', 1.2)         # m: staging point before the ramp foot (zone entry edge), on the axis
+        self.declare_parameter('narrow_stage_trigger_m', 4.0)      # m: staging starts when the rover is this close to the zone and the goal is at / past it
+        self.declare_parameter('narrow_stage_tol_m', 0.06)         # m: measured offset of the opening centre that counts as aligned
+        self.declare_parameter('narrow_stage_measure_s', 1.0)      # s: stand still this long and measure
+        self.declare_parameter('narrow_stage_measure_timeout_s', 4.0)   # s: no measurement by then: go on with the map line
+        self.declare_parameter('narrow_stage_max_tries', 3)        # re-align S-moves before going on
+        self.declare_parameter('narrow_stage_retries', 2)          # back-to-staging retries (guard hit / bad state) before the hold
+        self.declare_parameter('narrow_stage_hold_s', 15.0)        # s: hold after the retries are used up, then one more round
+        self.declare_parameter('narrow_stage_meas_ahead_m', 2.5)   # m: look-ahead of the staging measurement
+        self.declare_parameter('narrow_stage_retreat_max_m', 3.0)  # m: no retreat to the staging point from deeper than this on the deck
+        self.declare_parameter('narrow_stage_bad_yaw_deg', 25.0)   # deg: in the zone a heading error above this sends the rover back out
+        self.declare_parameter('narrow_stage_bad_cross_m', 0.22)   # m: in the zone an offset from the tracked line above this sends it back out
+        self.declare_parameter('narrow_ramp_pitch_rad', 0.08)      # rad: pitch above this = on the ramp
+        self.declare_parameter('narrow_ramp_w_max', 0.15)          # rad/s: yaw rate limit on the ramp (the slope allows no turning)
         self.declare_parameter('narrow_stop_release_s', 4.0)   # s a narrow-mode stop may hold on a straight line before the normal planner gets that cycle (forward arcs only)
         # Repulsion SCORE TERM inside the rollout score (user 2026-12-03). The planner is NOT APF (retired): the apf_* names only keep the
         # old term name. For each arc end the score loses apf_w * tanh(u / 5), where u = sum over remembered obstacles within apf_range_m of
@@ -478,6 +500,16 @@ class LocalPlannerNode(Node):
         # no gentler safe arc exists (never a hard filter: that could leave no safe arc). Not applied while evading a mover.
         self.declare_parameter('early_detour', True)       # overtake / parked lean without waiting for the 6 s stall (2026-12-03)
         self.declare_parameter('w_slew', 0.5)              # rad/s per planner cycle
+        # blocked-nose recovery (2026-12-08, map 2 barrel deadlock): reverse straight first, then one committed side
+        self.declare_parameter('rev_commit_enabled', True)
+        self.declare_parameter('rev_commit_trigger_m', 0.35)     # m: nose gap below this (rover still) starts the straight reverse
+        self.declare_parameter('rev_commit_turn_clear_m', 0.70)  # m: nose gap wanted after the reverse (room to turn)
+        self.declare_parameter('rev_commit_max_m', 1.0)          # m: longest straight reverse
+        self.declare_parameter('rev_commit_min_m', 0.15)         # m: less free room behind than this = no reverse
+        self.declare_parameter('rev_commit_still_s', 1.5)        # s the rover must stand still before the reverse starts
+        self.declare_parameter('rev_commit_max_tries', 3)        # reverses per obstacle (90 s window), then the old escape logic
+        self.declare_parameter('side_hold_s', 12.0)              # s the side chosen after the reverse is kept (no left / right flip)
+        self.declare_parameter('side_commit_max_s', 90.0)        # s a side commitment is renewed while the same obstacle still blocks
         self.declare_parameter('evade_hold_s', 2.5)        # s the evade stays latched (mover predicted from its last measured state) after the measured track is lost
         self.declare_parameter('lane_score_w', 1.0)        # rollout score weight of the arc END offset from the lane centre (0 = off); needs the lane cue
         self.declare_parameter('lane_score_hw', 0.5)       # same for the arc end heading versus the lane direction
@@ -579,6 +611,10 @@ class LocalPlannerNode(Node):
         self.narrow_stop_t = None          # time the narrow-mode stop began (None = not stopped)
         self.nshift = LineShift()          # measured lateral shift of the narrow line (narrow_centre.py)
         self.nguard = BackoffGuard()       # stop / back off / retry for narrow + corridor mode
+        self.stage = NarrowStaging()       # staging before a narrow zone (narrow_staging.py)
+        self.stage_latch = None            # zone already staged for this crossing
+        self.stage_msg = ''
+        self.nar_last = (0.0, 0.0)         # (cross, herr) of the last narrow-mode cycle
         self.stall_t = None                # time the commanded motion started to produce no measured speed
         self.guard_msg_t = -1e9
         self._contact = False              # a LiDAR point touches / lies inside the footprint (set by _best_arc_once)
@@ -693,6 +729,10 @@ class LocalPlannerNode(Node):
         self.side_commit = None            # ordered side choice (side_choice): dict(side, kind, wx, wy, until) held until the obstacle is passed
         self.approach_cap = 0.0            # m/s cap while a static obstacle blocks the path within 1.5 m of the nose (0 = none)
         self.early_start_t = -1e9          # time of the last early lean-past detour start
+        self.rev_commit = None             # straight reverse before a detour: dict(x0, y0, dist, side, t0, tmax)
+        self.rc_counts = {}                # obstacle cell -> (reverses started, time)
+        self.side_lock = SideLock()        # side chosen at the reverse, held side_hold_s
+        self.still_since = None            # time the rover has been standing still since
         self.early_block_until = 0.0       # no early static lean before this time (the last lean ended in the cycle it started)
         self.early_detours = []            # (time, dist_goal) of early lean-past detours started in the last 20 s (futility check)
 
@@ -1032,6 +1072,8 @@ class LocalPlannerNode(Node):
             self.progress_ref = None
             self.escape_goal = None
             self.detour = None
+            self.rev_commit = None
+            self.side_lock.clear()
             self.arrived = None
             self.creep_ref = None
         self.target_waypoint = msg
@@ -1898,7 +1940,9 @@ class LocalPlannerNode(Node):
         wf_, vt_ = float(gp_('turn_cap_w_free').value), float(gp_('turn_cap_v').value)
         # Turn cap applies in every mode with a pose except the dash (straight anyway). Evading was exempt at first; PoC map 5 2026-12-07
         # then swung 1.55 m over the tape with v 0.6 / w 1.4 during an evasion U-turn. A fast sharp turn sweeps the body wide in any mode.
-        acap = (lambda w_: turn_speed_cap(w_, self.max_v, self.max_w, wf_, vt_)) if (pose is not None and dash is None) else (lambda w_: math.inf)
+        alat_ = float(gp_('max_lat_accel').value)
+        acap = (lambda w_: min(turn_speed_cap(w_, self.max_v, self.max_w, wf_, vt_), alat_ / abs(w_) if alat_ > 0.0 and abs(w_) > 1e-3 else math.inf)) \
+            if (pose is not None and dash is None) else (lambda w_: math.inf)
         cands = [(float(v), float(w)) for v in self.v_samples if v <= v_cap + 1e-6 for w in self.w_samples if v <= acap(float(w)) + 1e-6]
         if v_cap < self.v_samples[-1]:
             cands += [(float(min(v_cap, acap(float(w)))), float(w)) for w in self.w_samples]
@@ -2305,6 +2349,88 @@ class LocalPlannerNode(Node):
             elif done:
                 self.get_logger().info(f'stuck: back-off done ({got:.2f} m), forward again')
 
+    def _rear_free_m(self, pose, obs, now, limit=1.5):
+        """Free straight room behind the rover (m, 0.05 m steps up to `limit`): footprint clear of the obstacle memory, tape map, taped path, boundary."""
+        if pose is None or self._rear_unsafe(pose, now):
+            return 0.0
+        d_safe = 0.0
+        for k in range(1, int(round(limit / 0.05)) + 1):
+            d = 0.05 * k
+            x, z = np.array([-d]), np.zeros(1)
+            if self._clearance(x, z, z, obs).min() < self.margin * 0.5 or not self._recovery_ok(x, z, z, pose):
+                break
+            d_safe = d
+        return d_safe
+
+    def _rev_commit_step(self, rx, ry, yaw, obs, dist_goal, now, mover_near, in_cor):
+        """Blocked nose: reverse straight far enough to turn, then pass on ONE side (side_lock). Returns (v, w, True) while the reverse runs, else None.
+        Start: nose gap < rev_commit_trigger_m, the rover has stood still rev_commit_still_s, no mover near, goal > 0.8 m, outside narrow / corridor,
+        at most rev_commit_max_tries per obstacle. The reverse is driven to its distance by the direct command, not by arc scores."""
+        gp_ = self.get_parameter
+        if abs(self.meas_speed) < 0.05:
+            self.still_since = now if self.still_since is None else self.still_since
+        else:
+            self.still_since = None
+        pose = (rx, ry, yaw)
+        rc = self.rev_commit
+        if rc is not None:
+            moved = math.hypot(rx - rc['x0'], ry - rc['y0'])
+            left_ = max(0.05, min(0.3, rc['dist'] - moved))     # only the stretch still to drive has to be free
+            xr = -np.arange(1, int(round(left_ / 0.05)) + 1) * 0.05
+            zr = np.zeros(xr.shape)
+            rear_ok = (not self._rear_unsafe(pose, now) and float(self._clearance(xr, zr, zr, obs).min()) >= self.margin * 0.5
+                       and self._recovery_ok(xr, zr, zr, pose))
+            st = rev_commit_tick(moved, rc['dist'], now - rc['t0'], rc['tmax'], rear_ok)
+            if st == 'go':
+                return self.rev_v, 0.0, True
+            self.rev_commit = None
+            self.still_since = None                           # the next start needs a fresh stand-still: no retry storm
+            self.side_lock.refresh(now, float(gp_('side_hold_s').value))
+            self.detour = (0.4 * rc['side'], now + float(gp_('side_hold_s').value))
+            gap_ = nose_gap_ahead(obs, self.HALF_L, self.HALF_W)
+            self.get_logger().info(f'reverse-commit: {st}, moved {moved:.2f} of {rc["dist"]:.2f} m, nose gap {gap_:.2f} m, passing on the '
+                                   f'{"left" if rc["side"] > 0 else "right"} (side held {float(gp_("side_hold_s").value):.0f} s)')
+            return None
+        if (not gp_('rev_commit_enabled').value or self.narrow_on or in_cor or mover_near or dist_goal <= 0.8 or not obs.shape[0]
+                or self.still_since is None or now - self.still_since < float(gp_('rev_commit_still_s').value)):
+            return None
+        gap = nose_gap_ahead(obs, self.HALF_L, self.HALF_W)
+        if gap >= float(gp_('rev_commit_trigger_m').value):
+            return None
+        ahead = obs[(obs[:, 0] > 0.0) & (np.abs(obs[:, 1]) < self.HALF_W + 0.1)]
+        o = ahead[int(np.argmin(ahead[:, 0]))]
+        c_, s_ = math.cos(yaw), math.sin(yaw)
+        key = (round((rx + c_ * o[0] - s_ * o[1]) / 0.5), round((ry + s_ * o[0] + c_ * o[1]) / 0.5))
+        self.rc_counts = {k: q for k, q in self.rc_counts.items() if now - q[1] < 90.0}
+        n = self.rc_counts.get(key, (0, now))[0]
+        if n >= int(gp_('rev_commit_max_tries').value):
+            return None                                           # bounded: the escape waypoint / computed back-off take over
+        rear = self._rear_free_m(pose, obs, now, float(gp_('rev_commit_max_m').value))
+        dist, st = reverse_needed(gap, float(gp_('rev_commit_turn_clear_m').value), rear, float(gp_('rev_commit_max_m').value),
+                                  float(gp_('rev_commit_min_m').value))
+        if st != 'ok':
+            return None
+        blk_ = obs[(obs[:, 0] > 0.0) & (obs[:, 0] < self.HALF_L + 3.0) & (np.abs(obs[:, 1]) < self.HALF_W + 0.6)]
+        side = self.side_lock.get(now)
+        why = 'held'
+        if side == 0.0:
+            fs = self._free_sides(blk_, obs, rx, ry, yaw)
+            side = choose_side(fs[0], fs[1], tie=-1.0 if float(np.mean(blk_[:, 1])) > 0.0 else 1.0) if fs is not None else 1.0
+            if self.side_commit is not None and now <= self.side_commit['until']:
+                side, why = self.side_commit['side'], 'obstacle side commitment'
+            else:
+                why = f'gap left {fs[0]:.2f} m / right {fs[1]:.2f} m' if fs is not None else 'no gap data'
+            side = self.side_lock.set(side, now, float(gp_('side_hold_s').value))
+        self.rc_counts[key] = (n + 1, now)
+        self.detour = None
+        self.escape_goal = None
+        self.backout_plan = None
+        self.backout_until = 0.0
+        self.rev_commit = dict(x0=rx, y0=ry, dist=dist, side=side, t0=now, tmax=dist / abs(self.rev_v) + 3.0)
+        self.get_logger().info(f'reverse-commit: nose gap {gap:.2f} m < {float(gp_("rev_commit_trigger_m").value):.2f} m, reversing {dist:.2f} m straight '
+                               f'(room behind {rear:.2f} m) to get turning room, then the {"left" if side > 0 else "right"} ({why}) [try {n + 1}/{int(gp_("rev_commit_max_tries").value)}]')
+        return self.rev_v, 0.0, True
+
     BOXED_IN_GAP = 0.30      # m: an obstacle this close to the nose (inside the footprint width) leaves no forward arc
 
     def _boxed_in(self, obs):
@@ -2345,9 +2471,22 @@ class LocalPlannerNode(Node):
         soft pass). Held (side_commit) until the obstacle is passed. One log line per decision."""
         if self.lane_line is None or not blk.shape[0]:
             return None
+        c, s_ = math.cos(yaw), math.sin(yaw)
+        prev_out_ = None
+        if self.side_commit is not None and now > self.side_commit['until']:
+            # the 14 s timer ran out while the same obstacle still blocks. An INSIDE-lane side is kept (map 2 barrel: right, then left
+            # after 14 s). An OUTSIDE side (tape crossing) is not kept: a legal inside gap that shows up later wins (user rule: tape only
+            # when no legal gap exists); only a second outside decision keeps the old side.
+            bn_ = blk[int(np.argmin(blk[:, 0]))]
+            ext_ = side_commit_extend(self.side_commit, (rx + c * bn_[0] - s_ * bn_[1], ry + s_ * bn_[0] + c * bn_[1]), now,
+                                      self.DETOUR_HOLD_S, self.side_commit.get('born', now), float(self.get_parameter('side_commit_max_s').value))
+            if ext_ is not None and ext_['kind'] == 'inside':
+                self.side_commit = ext_
+                self.get_logger().info(f'obstacle ahead: side commitment renewed ({"left" if ext_["side"] > 0 else "right"}, inside the lane)')
+            elif ext_ is not None:
+                prev_out_ = ext_
         if side_commit_valid(self.side_commit, rx, ry, yaw, now, self.HALF_L):
             return 0.4 * self.side_commit['side']
-        c, s_ = math.cos(yaw), math.sin(yaw)
         line = self.lane_line[:4]
         hl = float(self.get_parameter('lane_half_width').value)
         ahead = obs[(obs[:, 0] > -0.2) & (obs[:, 0] < float(self.get_parameter('lane_soft_ahead_m').value) + 0.5)]
@@ -2364,7 +2503,13 @@ class LocalPlannerNode(Node):
         side, kind, room, cross = side_choice(lat[grp], ahead[grp, 2], blat, hl, self.HALF_W, self.margin,
                                               float(self.get_parameter('lane_edge_margin_m').value),
                                               tie=-1.0 if float(np.mean(blk[:, 1])) > 0.0 else 1.0)
-        self.side_commit = dict(side=side, kind=kind, wx=bwx, wy=bwy, until=now + self.DETOUR_HOLD_S)
+        born_ = now
+        if prev_out_ is not None:
+            born_ = prev_out_.get('born', now)
+            if kind == 'outside' and side != prev_out_['side']:
+                self.get_logger().info(f'obstacle ahead: outside-lane side kept ({"left" if prev_out_["side"] > 0 else "right"}), no flip')
+                side = prev_out_['side']
+        self.side_commit = dict(side=side, kind=kind, wx=bwx, wy=bwy, until=now + self.DETOUR_HOLD_S, born=born_)
         nm = 'left' if side > 0 else 'right'
         self.get_logger().info(f'obstacle ahead: side={nm} inside-lane room={room:.2f} m' if kind == 'inside'
                                else f'obstacle ahead: side={nm} outside-lane (no room inside) tape crossing={cross:.2f} m, soft pass')
@@ -2633,6 +2778,13 @@ class LocalPlannerNode(Node):
         else:
             self.ok_t = None
         act, bv = g.step(now, hit)
+        if act == 'back' and self.stage.state == 'ready':
+            # staging owns the retry: back to the staging point, re-measure, re-align (not a 0.25 m back-off on the same line)
+            self._stage_retreat(now, f'guard hit={hit}')
+            if self.stage.state in ('retreat', 'hold'):
+                g.reset()
+                self.stall_t, self.stall_latch = None, False
+                return 0.0, 0.0
         if act == 'back':
             rear = self.us_latest.get('rear') if getattr(self, 'us_enabled', False) else None
             if rear is not None and now - rear[1] < 0.6 and math.isfinite(rear[0]) and rear[0] < g.back_m + 0.2:
@@ -2648,6 +2800,100 @@ class LocalPlannerNode(Node):
         if act in ('stop', 'retry'):
             return 0.0, 0.0
         return v, w
+
+    def _rear_ok(self, now, dist=0.4):
+        rear = self.us_latest.get('rear') if getattr(self, 'us_enabled', False) else None
+        return not (rear is not None and now - rear[1] < 0.6 and math.isfinite(rear[0]) and rear[0] < dist)
+
+    def _publish_direct(self, v, w):
+        cmd = Twist()
+        cmd.linear.x = float(v)
+        cmd.angular.z = float(max(-self.max_w, min(self.max_w, w)))
+        self.prev_v, self.prev_w = float(v), cmd.angular.z
+        self.prev_v_t = self.get_clock().now().nanoseconds * 1e-9
+        self.last_cmd = (cmd.linear.x, cmd.angular.z)
+        self.cmd_pub.publish(cmd)
+
+    def _stage_retreat(self, now, why):
+        """Guard hit / bad state while crossing: back to the staging point (bounded). False when the retries are used up (hold)."""
+        st = self.stage
+        if st.geo is None:
+            return False
+        rx_, ry_ = self.current_pose.pose.position.x, self.current_pose.pose.position.y
+        along, _ = st.coords(rx_, ry_)
+        if along > float(self.get_parameter('narrow_stage_retreat_max_m').value):
+            return False
+        st.max_retries = int(self.get_parameter('narrow_stage_retries').value)
+        ok = st.retreat(now, why)
+        self.get_logger().info(st.last_msg)
+        return ok
+
+    def _stage_step(self, rx, ry, yaw, gx, gy, now):
+        """Staging before a narrow zone. None = not active (the usual planner); Out with own=True = drive to out.goal or publish (v, w)."""
+        gp = self.get_parameter
+        self.stage_near = False
+        if not self.narrow or not gp('narrow_stage_enabled').value or self.paused:
+            return None
+        st = self.stage
+        ent = float(gp('narrow_entry_m').value)
+        trig = float(gp('narrow_stage_trigger_m').value)
+        dz = [rect_distance(rx, ry, z) for z in self.narrow]
+        dmin = min(dz)
+        in_zone = dmin <= 0.2
+        a = self.prev_target if self.prev_target is not None else (rx, ry)
+        near_goal = any(rect_distance(gx, gy, z) <= ent or segment_hits_rect(a[0], a[1], gx, gy, z, 0.3) for z in self.narrow)
+        self.stage_near = near_goal and dmin <= trig
+        if st.state == 'idle':
+            if in_zone or self.narrow_on or not self.stage_near:
+                return None
+            zi = int(np.argmin(dz))
+            if self.stage_latch == self.narrow[zi]:
+                return None
+            self.stage_latch = self.narrow[zi]
+            st.dist_before = float(gp('narrow_stage_dist_m').value)
+            st.begin(self.narrow[zi], rx, ry, now)
+            self.get_logger().info(f'narrow staging: begins, zone {self.narrow[zi]}, staging point ({st.geo[4]:.2f},{st.geo[5]:.2f}), '
+                                   f'axis yaw {math.degrees(st.axis_yaw()):+.0f} deg, rover ({rx:.2f},{ry:.2f}) yaw {math.degrees(yaw):+.0f} deg')
+        if st.state == 'ready':
+            if dmin > trig + 1.0:
+                st.reset()
+                self.stage_latch = None
+                return None
+            if in_zone:
+                cross, herr = self.nar_last
+                along, _ = st.coords(rx, ry)
+                bad_y, bad_c = math.radians(float(gp('narrow_stage_bad_yaw_deg').value)), float(gp('narrow_stage_bad_cross_m').value)
+                if abs(herr) > bad_y or abs(cross) > bad_c:
+                    self._stage_retreat(now, f'bad state in the zone: yaw error {math.degrees(herr):+.0f} deg, offset {cross:+.2f} m')
+                    if st.state in ('retreat', 'hold'):
+                        return st.update(now, rx, ry, yaw, None, in_zone, self._rear_ok(now))
+            return None
+        # active states
+        st.tol_m = float(gp('narrow_stage_tol_m').value)
+        st.measure_s, st.measure_timeout_s = float(gp('narrow_stage_measure_s').value), float(gp('narrow_stage_measure_timeout_s').value)
+        st.max_tries, st.max_retries = int(gp('narrow_stage_max_tries').value), int(gp('narrow_stage_retries').value)
+        st.hold_s = float(gp('narrow_stage_hold_s').value)
+        st.goto_tol_m = max(0.15, self.goal_tol + 0.03)      # must be looser than goal_tol: the normal planner stops (zero cmd) inside goal_tol
+        moff = None
+        if st.state == 'measure':
+            pts = self.scan_pts if self.scan_t is not None and now - self.scan_t < 0.5 else np.zeros((0, 2))
+            m = measure_offset(pts, st.axis_yaw() - yaw, float(gp('narrow_half_gap_m').value), float(gp('narrow_gap_tol_m').value),
+                               u_max=float(gp('narrow_stage_meas_ahead_m').value), q_inner=0.1, q_outer=1.6,
+                               min_pts=int(gp('narrow_meas_min_pts').value))
+            moff = None if m is None else m[0]
+        before = st.state
+        out = st.update(now, rx, ry, yaw, moff, in_zone, self._rear_ok(now))
+        if st.state != before:
+            self.get_logger().info(st.last_msg + f' at ({rx:.2f},{ry:.2f}) yaw {math.degrees(yaw):+.0f} deg'
+                                   + ('' if st.shift is None else f' centre {st.shift:+.2f} m from the axis'))
+        if out.own and out.goal is None and out.v == 0.0 and out.w != 0.0:
+            obs_ = self._update_memory(rx, ry, yaw, now)
+            x_, y_, th_ = self._rollout(0.0, out.w)
+            if obs_.shape[0] and self._clearance(x_, y_, th_, obs_).min() < self.margin * 0.5:
+                out = Out(0.0, 0.0)                 # the swing is blocked: wait (the turn times out and goes on)
+        if out.own and out.goal is None:
+            self._note_mode(now, 'NARROW', f'staging {st.state}')
+        return out
 
     def _narrow_step(self, rx, ry, yaw, gx, gy, obs, now=0.0, corridor=False):   # corridor=True (tests only): corridor ownership suppresses it
         """Narrow-surface mode. Returns (v, w, released) while the rover is in / about to enter a `narrow_zones` rectangle and the line
@@ -2697,9 +2943,17 @@ class LocalPlannerNode(Node):
             shift, mstate = self.nshift.update(now, None if moff is None else shift_from_measure(cross0, moff[0]))
             a, b = shift_line(a, b, shift)
             self.sensor_use.narrow(mstate)
+            stg_ = getattr(self, 'stage', None)
+            if mstate == 'map' and stg_ is not None and stg_.shift is not None and stg_.state == 'ready' and stg_.measured_ok:
+                sh_ = max(-self.nshift.max_shift, min(self.nshift.max_shift, stg_.shift))
+                ldir_ = math.atan2(b[1] - a[1], b[0] - a[0])
+                if abs(math.atan2(math.sin(ldir_ - stg_.axis_yaw()), math.cos(ldir_ - stg_.axis_yaw()))) < 0.35:
+                    shift, mstate = sh_, 'staged'
+                    a, b = shift_line(a, b, shift)       # the measured staging centre, until a better measurement comes
         v, w, cross, herr = narrow_line_cmd(rx, ry, yaw, a[0], a[1], b[0], b[1], look, v_cap, 0.6)
         if mstate in ('measured', 'held') and abs(cross) > float(gp('narrow_enter_tol_m').value) and min(rect_distance(rx, ry, z_) for z_ in self.narrow) > 0.2:
             v = min(v, float(gp('narrow_enter_v').value))               # still before the zone and off the measured centre: creep while the turn lines up
+        self.nar_last = (cross, herr)
         v = min(v, max(0.08, 0.9 * math.hypot(gx - rx, gy - ry)))        # slow down for the goal
         released = False
         if self._narrow_blocked(v, w, obs):
@@ -2757,6 +3011,8 @@ class LocalPlannerNode(Node):
             self.escape_goal = None
             self.detour = None
             self.side_commit = None
+            self.rev_commit = None
+            self.side_lock.clear()
             self.backout_until = 0.0
             self.progress_ref = None
             self.yield_state = 'GO'
@@ -2784,6 +3040,8 @@ class LocalPlannerNode(Node):
             self.yaw_gain = 1.0
             self.last_yaw = None
             self.cor_last = None
+            self.stage.reset()
+            self.stage_latch = None
             self.get_logger().info(f'Pose jump > {self.pose_jump_m:.2f} m: planner memory and tracks cleared.')
         elif (self.prev_pose_t is not None and now - self.prev_pose_t[2] < 0.5
               and math.hypot(rx - self.prev_pose_t[0], ry - self.prev_pose_t[1]) > max(self.POSE_STEP_M, 1.5 * self.max_v * (now - self.prev_pose_t[2]))):
@@ -2797,8 +3055,16 @@ class LocalPlannerNode(Node):
 
         gx = self.target_waypoint.pose.position.x
         gy = self.target_waypoint.pose.position.y
+        stg = self._stage_step(rx, ry, yaw, gx, gy, now)
+        if stg is not None and stg.own:
+            if stg.goal is None:
+                self._publish_direct(stg.v, stg.w)
+                return
+            gx, gy = stg.goal                     # drive to the staging point with the normal planner
         dist_goal = math.hypot(gx - rx, gy - ry)
         hd_active = self.heading is not None and math.hypot(gx - self.heading[0], gy - self.heading[1]) < 0.3
+        if self.stage.state != 'idle' or getattr(self, 'stage_near', False):
+            hd_active = False                     # never a turn on the spot near / inside a narrow zone: the staging turns on flat ground
         self.goal_has_heading = hd_active
         if hd_active and dist_goal < self.goal_tol:
             self.arrived = (gx, gy)
@@ -2866,6 +3132,8 @@ class LocalPlannerNode(Node):
         if (self.progress_ref is None or dist_goal < self.progress_ref[0] - 0.15
                 or math.hypot(gx - self.progress_ref[2], gy - self.progress_ref[3]) > 0.20):
             self.progress_ref = (dist_goal, now, gx, gy)
+        elif self.rev_commit is not None:
+            self.progress_ref = (dist_goal, now, gx, gy)      # the straight reverse is the stall response
         elif self.backout_plan is not None:
             self.progress_ref = (dist_goal, now, gx, gy)      # a computed back-off is the stall response: no escape / detour from the 6 s timer while it runs
         elif self.detour is not None and not futile_:
@@ -2945,6 +3213,8 @@ class LocalPlannerNode(Node):
                     sd_ = self._side_decision(blk, obs, rx, ry, yaw, now)      # ordered: inside the lane first, then outside
                     if sd_ is not None:
                         side = sd_
+                if self.side_lock.active(now):
+                    side = 0.4 * self.side_lock.get(now)      # the side chosen at the reverse stays (no left / right flip-flop)
                 if True:
                     self.detour = (side, now + self.DETOUR_HOLD_S)
                     self.progress_ref = (dist_goal, now, gx, gy)
@@ -3107,13 +3377,16 @@ class LocalPlannerNode(Node):
                 held_ = side_commit_valid(self.side_commit, rx, ry, yaw, now, self.HALF_L) and math.hypot(
                     rx + math.cos(yaw) * float(np.mean(blk_[:, 0])) - math.sin(yaw) * my_ - self.side_commit['wx'],
                     ry + math.sin(yaw) * float(np.mean(blk_[:, 0])) + math.cos(yaw) * my_ - self.side_commit['wy']) < 0.8
-                if self.detour[0] * my_ > 0.08 and not held_:      # the committed obstacle itself never flips the side
+                if self.detour[0] * my_ > 0.08 and not held_ and not self.side_lock.active(now):      # the committed obstacle itself never flips the side
                     fs_ = self._free_sides(blk_, obs, rx, ry, yaw)
                     new_ = (0.4 if fs_[0] > fs_[1] else -0.4) if fs_ is not None and abs(fs_[0] - fs_[1]) > 0.1 else (-0.4 if my_ > 0.0 else 0.4)
                     if new_ != self.detour[0]:
                         self.detour = (new_, self.detour[1])
                         self.get_logger().info(f'Detour side changed to the {"left" if new_ > 0 else "right"}: the next obstacle lies on the old side.')
                 bias = self.detour[0] * self.DETOUR_LEAN      # something still sits in front of the nose: keep leaning past it
+        if bias == 0.0 and self.side_lock.active(now) and obs.shape[0] and np.any(
+                (obs[:, 0] > 0.2) & (obs[:, 0] < self.HALF_L + 1.2) & (np.abs(obs[:, 1]) < self.HALF_W + 0.15)):
+            bias = self.side_lock.get(now) * self.DETOUR_LEAN      # still in front of the nose after the reverse: lean to the locked side
         # early avoid (old rpi code): a STATIC obstacle in the footprint corridor within APPROACH_CAP_M of the nose -> slow to APPROACH_CAP_V
         self.approach_cap = 0.0
         if (obs.shape[0] and not mover_near and not self.movers and not any(t['vok'] and not t.get('stat') for t in self.dyn_tracks)
@@ -3121,6 +3394,7 @@ class LocalPlannerNode(Node):
             self.approach_cap = self.APPROACH_CAP_V
         self._bo_ctx = (goal_b, obs, (rx, ry, yaw))
         self._backoff_tick(rx, ry, now)
+        rc_cmd = self._rev_commit_step(rx, ry, yaw, obs, dist_goal, now, mover_near, in_cor_)
         self._cut = set()
         v, w, ok = self._best_arc(goal_b, obs, bias, (rx, ry, yaw), now)
         changed_ = False
@@ -3140,7 +3414,7 @@ class LocalPlannerNode(Node):
         cor = self._corridor_hold(cor, obs, now) if self.get_parameter('corridor_mode').value else cor
         nar = self._narrow_step(rx, ry, yaw, gx, gy, obs, now)
         recovery = ('escape waypoint' if self.escape_goal is not None else 'detour' if self.detour is not None
-                    else 'back-out' if now < self.backout_until else None)
+                    else 'reverse-commit' if self.rev_commit is not None else 'back-out' if now < self.backout_until else None)
         mode, msg = self.arbiter.select(now, {'NARROW': nar is not None and 'inside a narrow zone',
                                               'CORRIDOR': cor is not None and 'both walls fitted',
                                               'RECOVERY': recovery})
@@ -3173,6 +3447,9 @@ class LocalPlannerNode(Node):
                 ok = True
             else:
                 v, w, ok = nar[0], nar[1], True
+                if self.pitch_hist and abs(self.pitch_hist[-1]) > float(self.get_parameter('narrow_ramp_pitch_rad').value):
+                    wm_ = float(self.get_parameter('narrow_ramp_w_max').value)
+                    w = max(-wm_, min(wm_, w))        # on the ramp: keep straight, a lateral error can only be fixed before it
             self.progress_ref = (dist_goal, now, gx, gy)
             self.escape_goal = None
             self.detour = None
@@ -3210,6 +3487,8 @@ class LocalPlannerNode(Node):
                 v, w, ok = self.rev_v, 0.0, True
             else:
                 self.closing_until = -1.0
+        if rc_cmd is not None and nar is None and mode in ('NORMAL', 'RECOVERY'):
+            v, w, ok = rc_cmd                                   # straight reverse first (bypasses the arc scoring on purpose)
         blk = ''
         if v < 0.02 and obs.shape[0]:
             front = obs[(obs[:, 0] > 0.0) & (obs[:, 0] < self.HALF_L + 2.0) & (np.abs(obs[:, 1]) < self.HALF_W + 0.15)]

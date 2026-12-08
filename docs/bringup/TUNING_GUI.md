@@ -63,14 +63,14 @@ or text), the unit, **Set**, **Default**, a marker, the result of the last set, 
 | Tab | Parameters | Of these, restart needed |
 |---|---|---|
 | Drive / motor model | 17 | 16 |
-| Localization | 26 | 22 |
-| Planner | 36 | 15 |
-| Lane | 37 | 11 |
-| Obstacles / movers | 16 | 13 |
-| Signs & state machine | 35 | 26 |
-| Serial bridge | 11 | 11 |
+| Localization | 33 | 29 |
+| Planner | 91 | 16 |
+| Lane | 53 | 26 |
+| Obstacles / movers | 41 | 13 |
+| Signs & state machine | 77 | 28 |
+| Serial bridge | 12 | 12 |
 
-Total 178 parameters, 114 need a restart. Most planner limits (`max_v`, `max_w`, `safety_margin`, `goal_tolerance`,
+Total 324 parameters, 140 need a restart (counted from `tuner_catalog.py` on 2026-12-08). Not in the catalogue on purpose: array and file-path parameters (`narrow_zones`, `boundary_polygon`, `traversable_zones`, `tape_view_x`, `route_file` ...), arm / payload grasp parameters (the PoC has no arm), topic names, frame names and geometry copies read from `robot_geometry.yaml` (use the Geometry tab). `tests/test_tuner_profiles.py` checks name, default and restart flag of every catalogue row against the node sources. Most planner limits (`max_v`, `max_w`, `safety_margin`, `goal_tolerance`,
 `horizon_s`, `max_decel`), the whole motor model (`motor_gain`, `motor_tau`, `motor_turn_k`, `nominal_voltage`, `icr_x`, flow settings),
 the lane camera values and everything of the serial bridge are read only at start.
 
@@ -97,6 +97,8 @@ pitch about y (+ = nose down), yaw about z (+ = turn left). The top view and the
 * **Regenerate Mega header** (after `wheel_radius` or `track_width`) runs `tools/geometry/gen_firmware_geometry.py` in a terminal. Then flash the Mega.
 * **TF check** runs `check_tf_tree.py` of the `ros2-troubleshooting` skill in a terminal (needs `robot_state_publisher`; restart it after a save).
 * y, roll, pitch and yaw of the LiDAR, IMU and camera are in the URDF only. The nodes still assume 0 for them, and the tab says so.
+* Group **Ultrasonic mounts** (12 keys): height, the corner insets, the 5 sensor directions (yaw), field of view and range limits of the 5 ultrasonic sensors. The planner (`local_planner_node`) places every echo point with them (`chassis_length` / `chassis_width` and the insets give the position). Limit of the model: 4 corner sensors with ONE inset pair, one height and one field of view, and the rear sensor on the centre line. A sensor at the front centre, on a side, or two corners with different insets cannot be expressed: pick the nearest corner values and accept the error, or extend the model (code change in `ultrasonic_avoidance.compute_sensor_poses` and the URDF). Measure with a tape from the chassis edge and a protractor for the yaw. The LiDAR tab draws the 5 cones and the range read on `/ultrasonic/<name>` (violet).
+* The MTF-02P flow sensor has no entry in `robot_geometry.yaml`. Its position is the two parameters `flow_pos_x` and `flow_pos_y` of `serial_bridge_node` (Serial bridge tab, metres from `base_link`); the URDF has no flow link.
 * `rover_params.yaml` has a stale `wheel_base: 0.720` (the real file value is `wheelbase: 0.754`). No node reads it.
 
 ### Help panel: what it does, how to find it, how to set it
@@ -121,7 +123,7 @@ reliable publishers); for a latched topic (`/speed_limit`) it uses reliable and 
 All views subscribe to existing topics only (CLAUDE.md section 3). The QoS follows the publishers (best-effort normally, reliable + latched for latched topics),
 and `check_qos_compat.py` reports no mismatch for any of them (see Test results below). The camera is the only heavy one.
 
-**LiDAR.** `/scan` in base_link (front = up) with range rings every metre, the sector the sensor really reports, the footprint and `lidar_x` from `robot_geometry.yaml`,
+**LiDAR.** `/scan` in base_link (front = up) with range rings every metre, the sector the sensor really reports, the footprint and `lidar_x` from `robot_geometry.yaml`, the 5 ultrasonic sensors as violet cones (field of view, from the Ultrasonic mounts group of `robot_geometry.yaml`) with the range read on `/ultrasonic/<name>` as a filled cone (`inf` = no echo, `-` = no message in 2 s),
 `/obstacle_list` (orange circles) and `/dynamic_obstacles` (red). The messages carry no velocity, so the arrow of a mover is estimated from two successive messages
 (nearest neighbour, ego motion removed with `/pose`). Wheel = zoom, drag = pan.
 ![LiDAR](img/sim_10_lidar.png)
@@ -147,6 +149,12 @@ sign contours / boxes / circles with `SIGN: ...` and `LIGHT: ...` labels, the ze
 look-ahead point, and the status line `ENV | CON`. Drawn by the GUI on top: the lane centre line from `/lane_offset_v2` (magenta, projected on the ground with the camera pose and
 focal length of `robot_geometry.yaml`) and the `/payload_target` text when present.
 ![Camera](img/run_camera_compressed.png)
+
+The detector boxes of the sign / light detector (`sign_detect.py`) are drawn by `camera_node` into `/camera/image_annotated`, so they show in this view through the compressed topic: accepted boxes as `STOP 0.80 3.2m`, `SPEED ...`, `LIGHT RED ...` (class, score, true distance), and rejected boxes in grey with `x <reason>` while `sign_annotate_rejects` is true. Use the grey reasons to decide which gate to tune ([REAL_ROVER_TUNING_GUIDE.md](../REAL_ROVER_TUNING_GUIDE.md) section 9b).
+
+**Down camera.** Tab `Down camera`: `/camera_down/image_raw/compressed` if it has a publisher, else `/camera_down/image_raw`. It subscribes only while the tab is shown. The magenta line is the lane centre from `/lane_offset_v2`, projected with the `camera_down_*` geometry. No detector boxes: the down camera runs no sign detector. With no publisher the tab says which topics it looked for (the camera driver or `down_camera:=true` is missing). The compressed down topic exists only when the launch runs the JPEG republisher for it (`compress_camera`).
+
+**Sensor-use counters.** The planner counters (`sensor use: cycles=... us_veto=... tape_veto=... narrow_measured=...`, every 30 s and at shutdown) and the lane line (`sensor use (lane_estimator): ...`) are log lines only. There is no panel for them. See them in the terminal of the launch, or with `grep "sensor use"` in the node log under `~/.ros/log`. Field meaning: [REAL_ROVER_TUNING_GUIDE.md](../REAL_ROVER_TUNING_GUIDE.md) section 11e.
 
 ### Calibration (run scripts inside the GUI)
 Scripts that exist in this checkout, each with what it measures, a form built from its real arguments (the GUI compares them with the script's `--help` and warns when they differ),
@@ -294,7 +302,9 @@ QT_QPA_PLATFORM=offscreen ROS_DOMAIN_ID=78 timeout -k 5 280 python3 tools/tuning
 QT_QPA_PLATFORM=offscreen ROS_DOMAIN_ID=78 GZ_PARTITION=tuner_runcheck timeout -k 5 700 python3 tools/tuning/igvc_tuner_gui.py --runcheck --lock /tmp/gz.lock --shots-dir docs/bringup/img
 ```
 
-Results of the last recorded runs. 167 of the 178 catalogue rows were read in that run: the 11 rows of the Serial bridge tab are the likely gap (the simulator runs `simulated_mega_bridge`, not `serial_bridge_node`; 167 + 11 = 178, not checked). 167 catalogue rows read from 9 running nodes and 0 missing (`ros2 param list` agrees); three live sets read back with a separate `ros2 param get`; GUI rates of `/scan`
+Run of 2026-12-08 (headless `simulation.launch.py gui:=false compress_camera:=true`, domain 78, 324 catalogue rows): `--selftest` with `--expect local_planner_node,task_state_machine_node,pose_estimator_node` passed (19 PASS lines, 0 FAIL; it needs the nodes running: without them it stops with `service /local_planner_node/get_parameters not available`). A separate rclpy check read every catalogue row from its live node: 301 of 324 present with the catalogue default, 0 missing, 3 differ only because the simulator launch overrides them (`camera_node.lane_enabled` false, `lane_estimator_node.down_camera` true, `local_planner_node.tape_view_down` true: `down_camera` is true in `simulation.launch.py`), and 20 rows were not in that run: `dynamic_obstacle_node` (8 rows; `simulation.launch.py` does not start it while `movers_enabled` is false) and `serial_bridge_node` (12 rows; the simulator runs `simulated_mega_bridge`). Those two nodes were started alone with `ros2 run` (serial bridge with a fake port): 19 of 20 rows equal the catalogue default, the 20th (`port`) was set by the test argument. The Camera tab showed `/camera/image_annotated/compressed` at 28 Hz; no sign was in view at the spawn point, so no detector box was seen in that run. The LiDAR tab with the ultrasonic cones was rendered offscreen with fake ranges (a test hub). It was not checked against the simulator's own `/ultrasonic/*` topics in that run. Nothing here ran on the real rover.
+
+Older run (167 of 178 rows, 2026-12-06): 167 of the 178 catalogue rows were read in that run: the 11 rows of the Serial bridge tab are the likely gap (the simulator runs `simulated_mega_bridge`, not `serial_bridge_node`; 167 + 11 = 178, not checked). 167 catalogue rows read from 9 running nodes and 0 missing (`ros2 param list` agrees); three live sets read back with a separate `ros2 param get`; GUI rates of `/scan`
 (10.0 Hz), `/pose` (49.7 Hz) and `/cmd_vel` (10.0 Hz) match `ros2 topic hz` (9.99, 49.48, 9.98); `check_qos_compat.py` exits 0 for all 17 view topics that have a publisher in the simulator;
 a node restart from the GUI picked up a changed value (`min_range` 0.2, read back with `ros2 param get`); the simulator started and stopped from the GUI left no process in its group (`pgrep -g`);
 the Calibration tab ran `check_qos_compat` (PASS, 0), `check_qos_compat` on a topic without nodes (INCONCLUSIVE, 2) and `check_odom_direction --wait-secs 60`, stopped with Stop (SIGTERM, then SIGKILL).

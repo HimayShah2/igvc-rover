@@ -618,7 +618,7 @@ class Hub:
         ('/cmd_vel', 'geometry_msgs/msg/Twist'), ('/target_waypoint', 'geometry_msgs/msg/PoseStamped'), ('/homing_path', 'nav_msgs/msg/Path'),
         ('/checkpoint_correction', 'igvc_msgs/msg/CheckpointCorrection'), ('/slip_ratio', 'igvc_msgs/msg/SlipRatio'),
         ('/lane_offset_v2', 'geometry_msgs/msg/Vector3'), ('/battery_voltage', 'std_msgs/msg/Float32'), ('/payload_target', 'geometry_msgs/msg/PointStamped'),
-    ]
+    ] + [('/ultrasonic/' + n_, 'sensor_msgs/msg/Range') for n_ in V.ULTRASONIC_NAMES]
     # preferred first: the JPEG copy (about 15 times smaller than the raw image, for Wi-Fi), then the annotated raw image, then the plain raw image
     CAMERA = [('/camera/image_annotated/compressed', 'sensor_msgs/msg/CompressedImage'), ('/camera/image_annotated', 'sensor_msgs/msg/Image'),
               ('/camera/image_raw', 'sensor_msgs/msg/Image')]
@@ -633,9 +633,12 @@ class Hub:
             g = G.read_values()
         except Exception:      # noqa: BLE001
             g = {}
-        d = {'footprint_length': 0.954, 'footprint_width': 0.733, 'lidar_x': 0.425, 'camera_x': 0.325, 'camera_z': 0.4, 'camera_pitch': 0.08,
+        d = {'footprint_length': 0.954, 'footprint_width': 0.733, 'lidar_x': 0.425, 'camera_x': 0.325, 'camera_z': 0.4, 'camera_pitch': 0.0,
              'camera_focal_px': 453.4, 'camera_width_px': 640, 'camera_down_x': 0.40, 'camera_down_z': 0.30, 'camera_down_pitch': 0.611,
-             'camera_down_hfov': 1.4, 'camera_down_width_px': 640}
+             'camera_down_hfov': 1.4, 'camera_down_width_px': 640, 'chassis_length': 0.75, 'chassis_width': 0.45, 'ultrasonic_corner_inset_x': 0.04,
+             'ultrasonic_corner_inset_y': 0.03, 'ultrasonic_rear_inset_x': 0.03, 'ultrasonic_fl_yaw': 0.7854, 'ultrasonic_fr_yaw': -0.7854,
+             'ultrasonic_rl_yaw': 2.3562, 'ultrasonic_rr_yaw': -2.3562, 'ultrasonic_rear_yaw': 3.1416, 'ultrasonic_fov': 0.5236,
+             'ultrasonic_min_range': 0.05, 'ultrasonic_max_range': 2.5}
         self.geo = {k: float(g.get(k, v)) for k, v in d.items()}
         self.lidar_x = self.geo['lidar_x']
         self.footprint = (self.geo['footprint_length'], self.geo['footprint_width'])
@@ -684,6 +687,15 @@ class Hub:
     def rate(self, topic):
         m = self.mons.get(topic)
         return 0.0 if m is None else m.rate_hz()
+
+    def ultrasonic(self):
+        """[(name, (x, y, yaw), range_m or None, age_s)] of the 5 ultrasonic sensors (poses from robot_geometry.yaml, range from /ultrasonic/<name>)."""
+        out = []
+        for n, pose in V.ultrasonic_poses(self.geo).items():
+            m = self.last('/ultrasonic/' + n)
+            r = None if m is None else float(m.range)
+            out.append((n, pose, r, self.age('/ultrasonic/' + n)))
+        return out
 
     def pose(self):
         return self.pose_hist[-1][1:4] if self.pose_hist else None
@@ -1538,7 +1550,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def _build_lidar(self):
         self.lidar_view = W.LidarView(self.hub)
         h = QtWidgets.QHBoxLayout()
-        h.addWidget(QtWidgets.QLabel('Real data from /scan, /obstacle_list and /dynamic_obstacles. The footprint and lidar_x come from robot_geometry.yaml.'))
+        h.addWidget(QtWidgets.QLabel('Real data from /scan, /obstacle_list, /dynamic_obstacles and /ultrasonic/*. The footprint, lidar_x and the ultrasonic mounts come from robot_geometry.yaml.'))
         h.addStretch(1)
         b = QtWidgets.QPushButton('Reset view')
         b.clicked.connect(lambda: (setattr(self.lidar_view, 'scale', 55.0), setattr(self.lidar_view, 'center', [0.0, 0.0]), self.lidar_view.update()))

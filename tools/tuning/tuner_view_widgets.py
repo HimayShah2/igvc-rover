@@ -123,6 +123,25 @@ class LidarView(_Zoom):
                     q0, q1 = self.w2s(x, y), self.w2s(x + vx, y + vy)
                     p.drawLine(q0, q1)
                     p.drawText(q1 + QtCore.QPointF(5, 0), '%.2f m/s' % math.hypot(vx, vy))
+        # ultrasonic sensors: pose from robot_geometry.yaml, cone = fov, filled length = the range read on /ultrasonic/<name>
+        us_txt = []
+        fov = h.geo.get('ultrasonic_fov', 0.5236)
+        rmax = h.geo.get('ultrasonic_max_range', 2.5)
+        for name, pose, rng, age_ in h.ultrasonic():
+            fresh = rng is not None and age_ < 2.0
+            hit = fresh and math.isfinite(rng)
+            full = V.ultrasonic_cone(pose, fov, rmax)
+            p.setPen(QtGui.QPen(QtGui.QColor('#6a1b9a' if fresh else '#4a4a4a'), 1, QtCore.Qt.DashLine))
+            p.setBrush(QtCore.Qt.NoBrush)
+            self._poly(p, full, True)
+            if hit:
+                p.setPen(QtGui.QPen(QtGui.QColor('#ce93d8'), 1))
+                p.setBrush(QtGui.QColor(206, 147, 216, 70))
+                self._poly(p, V.ultrasonic_cone(pose, fov, min(rng, rmax)), True)
+            p.setBrush(QtGui.QColor('#ce93d8'))
+            p.setPen(QtGui.QPen(QtGui.QColor('#ce93d8'), 1))
+            p.drawEllipse(self.w2s(pose[0], pose[1]), 3, 3)
+            us_txt.append('%s %s' % (name, ('%.2f m' % rng) if hit else ('inf' if fresh else '-')))
         # footprint
         fl, fw = h.footprint
         p.setPen(QtGui.QPen(QtGui.QColor('#66bb6a'), 2))
@@ -133,6 +152,7 @@ class LidarView(_Zoom):
         p.setPen(QtGui.QColor('#cfd8dc'))
         p.drawText(8, 16, 'LiDAR, base_link frame (front = up, left = left). Footprint %.3f x %.3f m, lidar_x %.3f m' % (fl, fw, h.lidar_x))
         p.drawText(8, 32, info)
+        p.drawText(8, 48, 'ultrasonic (violet cone = sensor field of view, filled = range read): ' + '   '.join(us_txt))
         nobs = len(obs.obstacles) if obs is not None else 0
         nd = len(dyn.obstacles) if dyn is not None else 0
         p.drawText(8, self.height() - 8, 'orange = /obstacle_list (%d)   red = /dynamic_obstacles (%d, arrow = velocity estimated from successive messages)   wheel: zoom, drag: pan' % (nobs, nd))

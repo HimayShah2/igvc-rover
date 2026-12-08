@@ -74,6 +74,14 @@
 
 > Note on the diagram (2026-12-06, doc audit): it is a simplified sketch and the box names are class-style names, not ROS node names. The real node names are `camera_node`, `lidar_obstacle_node`, `dynamic_obstacle_node`, `pose_estimator_node`, `checkpoint_correction_node`, `task_state_machine_node`, `local_planner_node`, `serial_bridge_node` and `arm_manipulator_node` (plus `arm_ik_solver_node`). There is no `BNO085IMUNode`: `/imu/data` comes from `serial_bridge_node` (the BNO085 on the Mega, default), or from `bno085_i2c_node` / `bno08x_driver` (`imu_source`). `/qr_detection` is read by `task_state_machine_node` (route choice), not by `checkpoint_correction_node`. The sketch leaves out `lane_estimator_node`, `slip_detector_node`, `occupancy_grid_mapping_node` and `visual_odometry_node`, and the flow sensor path (`/vo_speed`).
 
+> Update (2026-12-08, checked against the code): the sketch above still leaves out these nodes and paths.
+> * Two cameras. `camera_node` reads `/camera/image_raw` (top camera: OpenCV sign and traffic-light detector in `igvc_perception/sign_detect.py`, QR route codes, payload) and publishes `/camera/image_annotated` with the detector boxes. With `down_camera:=true` a second USB webcam publishes `/camera_down/image_raw` (`v4l2_camera`), `lane_estimator_node` reads it (parameter `down_camera`) and publishes `/lane_offset_v2` and `/lane_tape_points`, and `camera_node` runs with `lane_enabled:=false` (one job per camera). With `down_camera:=false` the top camera does both.
+> * `serial_bridge_node` also publishes `/ultrasonic/{fl,fr,rl,rr,rear}` (`sensor_msgs/Range`, Mega frame `0x05`) and `/estop` (from the E-stop byte of frame `0x01`, merged with software latches). `local_planner_node` uses the ultrasonic ranges as obstacle points, and pauses on `/estop` (zero `/cmd_vel`). `task_state_machine_node` pauses on `/estop` too.
+> * `local_planner_node` imports pure helper modules: `narrow_centre.py` (centring and guard on a bridge), `narrow_staging.py` (staging before the ramp), `detour_recovery.py` (reverse-commit), `approach_limits.py` (turn-rate and parking speed caps), `tilt_gate.py` (no tape recording while tilted), `sensor_use.py` (counters), `mover_definition.py` and `mover_model.py` (movers, off with `movers_enabled:=false`), `crossing_wait.py`, `ultrasonic_avoidance.py`. `checkpoint_correction_node` uses `igvc_localization/fix_gate.py` for the landmark fix.
+> * With `arm_enabled:=false` the simulated and RViz model has no arm links (xacro argument `with_arm`).
+> * Offline tools: `tools/calibration/camera_intrinsics.py` and `camera_mount.py` (checkerboard), `tools/validation/signs/eval_datasets.py` (sign detector on road-sign photos).
+> All of it ran in the simulator and in unit tests only. Nothing ran on the real rover.
+
 ---
 
 ## 2. QoS (Quality of Service) Profiles & Rate Contracts

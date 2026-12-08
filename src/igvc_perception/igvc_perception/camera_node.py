@@ -188,7 +188,7 @@ class CameraPerceptionNode(Node):
         self.declare_parameter('payload_min_score', 0.30)
         self.declare_parameter('camera_x_m', geo('camera_x', 0.325))            # camera_link x in base_link (URDF: chassis_length/2 - 0.05)
         self.declare_parameter('camera_z_m', geo('camera_z', 0.40))             # camera_link z in base_link
-        self.declare_parameter('camera_pitch_rad', geo('camera_pitch', 0.08))       # nose-down pitch
+        self.declare_parameter('camera_pitch_rad', geo('camera_pitch', 0.0))       # nose-down pitch
         # Red mask is blanked below the row where flat ground this far ahead appears (floor tape). 1.39 m was 'bottom 35 %' of the 85 deg
         # 640x480 view; the 65 deg 640x360 camera sees ground only from ~0.96 m and a STOP sign 1.2 m away reaches down to row ~300, so the
         # cut must sit near the nearest visible ground or the sign is clipped (wrong aspect, short height, range read too far).
@@ -224,6 +224,9 @@ class CameraPerceptionNode(Node):
         self.declare_parameter('light_housing_dark_frac', 0.55)
         self.declare_parameter('light_slot_check', True)
         self.declare_parameter('light_max_cross', 2.8)
+        self.declare_parameter('light_min_fill', 0.55)
+        self.declare_parameter('light_lens_min_v', 120)
+        self.declare_parameter('light_min_contrast', 2.0)
         self.declare_parameter('sign_stage1_scale', 0.5)
         self.declare_parameter('sign_track_match_px', 60.0)
         self.declare_parameter('sign_track_expire', 3)
@@ -762,6 +765,9 @@ class CameraPerceptionNode(Node):
             light_housing_dark_frac=gp('light_housing_dark_frac').value,
             light_slot_check=gp('light_slot_check').value,
             light_max_cross=gp('light_max_cross').value,
+            light_min_fill=gp('light_min_fill').value,
+            light_lens_min_v=gp('light_lens_min_v').value,
+            light_min_contrast=gp('light_min_contrast').value,
             sign_stage1_scale=gp('sign_stage1_scale').value,
             sign_track_match_px=gp('sign_track_match_px').value,
             sign_track_expire=gp('sign_track_expire').value,

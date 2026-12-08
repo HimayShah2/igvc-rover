@@ -124,3 +124,22 @@ def test_stop_extrapolation_window_grows_with_range():
     assert re.search(r"age > ex_s \+ max\(0\.0, seen\[1\] - self\.max_stop_dist_m\) / 0\.2", src)
     ex_s, seen_range, max_stop = 8.0, 5.0, 0.74
     assert ex_s + max(0.0, seen_range - max_stop) / 0.2 > 14.0
+
+
+def test_timed_out_red_hold_is_not_latched_again_by_the_same_false_read(node):
+    """Map 1 tunnel regression: a false RED read on every frame latched the hold again and again (signal_hold_max_s only restarted)."""
+    reset(node)
+    node._red_block_until = 0.0
+    for _ in range(2):
+        read1(node, 'TRAFFIC_LIGHT_RED', 2.5)
+    assert node.traffic_stop and not node.stop_sign_hold
+    node.traffic_stop_timer = 1                    # the safety limit runs out on the next tick
+    node.fsm_tick()
+    assert not node.traffic_stop
+    for _ in range(6):
+        read1(node, 'TRAFFIC_LIGHT_RED', 2.5)      # the false lamp is still in view
+    assert not node.traffic_stop
+    node._red_block_until = 0.0                    # after the block time a real RED holds again
+    for _ in range(2):
+        read1(node, 'TRAFFIC_LIGHT_RED', 2.5)
+    assert node.traffic_stop

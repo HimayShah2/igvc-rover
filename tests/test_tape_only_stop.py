@@ -29,6 +29,7 @@ def _run(extra=(), cone=None):
     wp = PoseStamped(); wp.header.frame_id = 'odom'
     gx, gy, _ = sim.course.at(sc['s1'], 0.0)
     step = 0
+    sim.cone_gap = 9.0                                         # smallest footprint gap to the injected cone
     while sim.t < 40:
         if step % 5 == 0:
             pm = sim._pose_msg(); sim.plan.pose_cb(pm); sim.dyn.pose_callback(pm); sim.plan.imu_cb(imu)
@@ -49,7 +50,10 @@ def _run(extra=(), cone=None):
         sim.x += sim.v * cs.DT * math.cos(sim.h); sim.y += sim.v * cs.DT * math.sin(sim.h)
         sim.ex, sim.ey = sim.x, sim.y
         sim.t += cs.DT; step += 1
+        if cone:
+            sim.cone_gap = min(sim.cone_gap, cs.foot_circle_gap(sim.x, sim.y, sim.h, *cone))
     sim.close()
+    _run.cone_gap = sim.cone_gap
     return sim.x
 
 
@@ -68,4 +72,8 @@ def test_misplaced_tape_with_a_legal_gap_beside_a_far_cone_does_not_stop_the_rov
 
 
 def test_a_cone_in_the_middle_still_blocks():
-    assert _run(cone=(5.2, 0.0, 0.15)) < 5.0         # LiDAR obstacles stay hard: the soft pass never drives through them
+    # LiDAR obstacles stay hard: the soft pass never drives through them. Before the blocked-nose reverse (2026-12-08) the rover stood at
+    # x < 5 m; with the reverse it gets turning room and passes the cone by the soft pass (tape crossed, allowed when no legal gap exists)
+    # without touching it. The hard rule is the footprint gap to the cone, not whether the rover stands.
+    _run(cone=(5.2, 0.0, 0.15))
+    assert _run.cone_gap > 0.05

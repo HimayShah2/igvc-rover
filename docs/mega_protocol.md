@@ -37,6 +37,7 @@ Frame name kept from the ESP32 era. The rover has NO wheel encoders: the Mega se
       uint8_t  estop_active;  // 1 = Hardware E-stop triggered, 0 = Normal
   };
   ```
+* **E-stop byte use (2026-12-08).** `estop_active` is 1 when the hardware pin 30 is open OR a software latch (frame `0x12 = 1`) is held. `serial_bridge_node` publishes `/estop` True on the rising edge and again every 0.5 s while it stays 1. It publishes False only when the byte is 0 and no software True is in force. `local_planner_node` and `task_state_machine_node` pause on `/estop` True (see `docs/bringup/BRINGUP_GUIDE.md` section 5.4). Tested with a pseudo-terminal (`tests/test_estop_hardware.py`), never on a wired board. `/encoder_state` itself is still read only by the dashboard.
 
 ### 2.2 `0x02`: ArmFeedback (Mega $\to$ RPi 5 @ 10 Hz)
 Emits current angular positions of the 4 arm joints (radians), gripper state, and measured gripper current.

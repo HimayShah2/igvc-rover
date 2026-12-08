@@ -244,3 +244,27 @@ def fmt_bw(bytes_per_s):
     if bytes_per_s >= 1e6:
         return '%.2f MB/s' % (bytes_per_s / 1e6)
     return '%.1f kB/s' % (bytes_per_s / 1e3)
+
+
+ULTRASONIC_NAMES = ('fl', 'fr', 'rl', 'rr', 'rear')
+
+
+def ultrasonic_poses(geo):
+    """{name: (x, y, yaw)} in base_link of the 5 ultrasonic sensors from robot_geometry.yaml values (same formula as
+    igvc_planning.ultrasonic_avoidance.compute_sensor_poses and the URDF: 4 inset corners of the chassis box + the rear centre)."""
+    x_abs = max(0.0, 0.5 * float(geo['chassis_length']) - float(geo['ultrasonic_corner_inset_x']))
+    y_abs = max(0.0, 0.5 * float(geo['chassis_width']) - float(geo['ultrasonic_corner_inset_y']))
+    rear_x = -max(0.0, 0.5 * float(geo['chassis_length']) - float(geo['ultrasonic_rear_inset_x']))
+    return {'fl': (x_abs, y_abs, float(geo['ultrasonic_fl_yaw'])), 'fr': (x_abs, -y_abs, float(geo['ultrasonic_fr_yaw'])),
+            'rl': (-x_abs, y_abs, float(geo['ultrasonic_rl_yaw'])), 'rr': (-x_abs, -y_abs, float(geo['ultrasonic_rr_yaw'])),
+            'rear': (rear_x, 0.0, float(geo['ultrasonic_rear_yaw']))}
+
+
+def ultrasonic_cone(pose, fov, length, n=8):
+    """Polygon (list of (x, y) in base_link) of a sensor cone: the sensor point, then an arc of radius `length` across the field of view."""
+    x, y, yaw = pose
+    pts = [(x, y)]
+    for i in range(n + 1):
+        a = yaw - fov / 2 + fov * i / n
+        pts.append((x + length * math.cos(a), y + length * math.sin(a)))
+    return pts

@@ -5,7 +5,7 @@
 <rect x="0" y="0" width="1120" height="700" fill="#ffffff"/>
 <text x="560" y="26" font-family="Helvetica, Arial, sans-serif" font-size="16" text-anchor="middle" font-weight="bold" fill="#000">Figure 1. System block diagram (solid = signal, dashed = power)</text>
 <rect x="30" y="50" width="170" height="64" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
-<text x="115.0" y="70.33333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" font-weight="bold" fill="#000">Battery</text>
+<text x="115.0" y="70.33333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" font-weight="bold" fill="#000">Motor battery</text>
 <text x="115.0" y="86.33333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">4S LiFePO4 12.8 V</text>
 <text x="115.0" y="102.33333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">12 Ah, BMS 40 A</text>
 <rect x="240" y="50" width="200" height="64" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
@@ -14,7 +14,7 @@
 <text x="340.0" y="102.33333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">relay cuts drive rail only</text>
 <rect x="490" y="50" width="190" height="64" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
 <text x="585.0" y="70.33333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" font-weight="bold" fill="#000">BTS7960 modules</text>
-<text x="585.0" y="86.33333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">4 bought, 2 per side</text>
+<text x="585.0" y="86.33333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">6 modules, 3 per side</text>
 <text x="585.0" y="102.33333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">RPWM/LPWM from the Mega</text>
 <rect x="730" y="50" width="200" height="64" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
 <text x="830.0" y="70.33333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" font-weight="bold" fill="#000">6 DC motors</text>
@@ -23,13 +23,12 @@
 <polyline points="200,82 240,82" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#ah)"/>
 <polyline points="440,82 490,82" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#ah)"/>
 <polyline points="680,82 730,82" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#ah)"/>
-<rect x="240" y="160" width="200" height="50" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
-<text x="340.0" y="181.33333333333334" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" font-weight="bold" fill="#000">Buck 5.1 V</text>
-<text x="340.0" y="197.33333333333334" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">feeds the Pi 5</text>
+<rect x="240" y="160" width="200" height="50" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4"/>
+<text x="340.0" y="181.33333333333334" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" font-weight="bold" fill="#000">Pi battery shield</text>
+<text x="340.0" y="197.33333333333334" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">4 cells, model: fill in</text>
 <rect x="240" y="225" width="200" height="50" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4"/>
 <text x="340.0" y="246.33333333333334" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" font-weight="bold" fill="#000">Buck 6.0-7.4 V</text>
 <text x="340.0" y="262.33333333333337" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">servo rail, arm off (PoC)</text>
-<polyline points="340,114 340,160" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#ah)"/>
 <polyline points="340,114 340,130 320,130 320,225" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4"/>
 <rect x="240" y="330" width="230" height="150" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
 <text x="355.0" y="377.3333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" font-weight="bold" fill="#000">Raspberry Pi 5 (16 GB)</text>

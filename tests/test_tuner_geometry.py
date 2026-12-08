@@ -89,6 +89,8 @@ def test_live_flag_matches_the_code():
             later = any(f not in ('__init__', None) for f in reads.get(param, set()))
             if (node, param) in C.STARTUP_ONLY_EVEN_IF_READ_LATER:
                 later = False
+            if (node, param) in C.LIVE_VIA_CALLBACK:
+                later = True            # read in __init__ and kept live by the node's set-parameters callback
             assert live == later, '%s.%s: live=%s but the code says %s' % (node, param, live, later)
 
 
@@ -171,3 +173,38 @@ def test_fmt_number():
     assert G.fmt_number(640.0, int_style=True) == '640'
     assert float(G.fmt_number(0.000123)) == 0.000123
     assert float(G.fmt_number(1.2290)) == 1.229
+
+
+def test_every_sensor_key_of_the_yaml_has_a_geometry_item():
+    """Every lidar_ / imu_ / camera_ / ultrasonic_ key (and the body and arm-base keys) of robot_geometry.yaml is editable in the GUI."""
+    for k in GEO:
+        if k.startswith(G.UNEDITED_PREFIXES):
+            continue
+        assert k in G.ITEMS_BY_KEY, 'robot_geometry.yaml key %s has no GeoItem (not editable in the Geometry tab)' % k
+
+
+def test_ultrasonic_group_is_complete_and_matches_the_planner_pose_model():
+    keys = [i.key for i in G.ITEMS if i.group == G.G_ULTRA]
+    assert set(keys) == {k for k in GEO if k.startswith('ultrasonic_')}
+    import tuner_views as V
+    sys.path.insert(0, os.path.join(ROOT, 'src', 'igvc_planning'))
+    from igvc_planning.ultrasonic_avoidance import compute_sensor_poses
+    yaws = {n: GEO['ultrasonic_%s_yaw' % n] for n in ('fl', 'fr', 'rl', 'rr', 'rear')}
+    want = compute_sensor_poses(GEO['chassis_length'], GEO['chassis_width'], GEO['ultrasonic_corner_inset_x'],
+                                GEO['ultrasonic_corner_inset_y'], GEO['ultrasonic_rear_inset_x'], yaws)
+    got = V.ultrasonic_poses(GEO)
+    assert set(got) == set(want)
+    for n in want:
+        assert all(abs(a - b) < 1e-9 for a, b in zip(got[n], want[n])), n
+
+
+def test_ultrasonic_help_names_the_model_limit():
+    what, find, how = G.help_for(G.ITEMS_BY_KEY['ultrasonic_corner_inset_x'])
+    assert 'cannot place a sensor' in what and 'Tape-measure' in find
+    assert 'protractor' in G.help_for(G.ITEMS_BY_KEY['ultrasonic_fl_yaw'])[1].lower()
+
+
+def test_every_yaml_value_survives_the_editor_rounding():
+    """The editor rounds to the decimals of the step: a value with more decimals would be rewritten by Save to YAML without the user touching it."""
+    for it in G.ITEMS:
+        assert abs(round(GEO[it.key], it.decimals) - GEO[it.key]) < 1e-9, '%s = %r has more decimals than the step %r' % (it.key, GEO[it.key], it.step)
