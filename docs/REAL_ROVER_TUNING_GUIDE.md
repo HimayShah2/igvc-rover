@@ -44,7 +44,7 @@ python3 tools/geometry/gen_firmware_geometry.py
 | `wheelbase` | 0.754 m | Front axle to rear axle |
 | `footprint_length` / `footprint_width` | 0.954 / 0.733 m | The overall outer size, WITH anything that sticks out (arm in stow pose, bumpers, cables). The planner uses this for every collision check |
 | `lidar_x`, `lidar_z` | 0.425 / 0.15 m | LiDAR centre ahead of / above `base_link`. In the URDF `base_link` is the point on the ground between the wheels (the wheel joints sit `wheel_radius` above it; `base_footprint` is at the same place). Frames follow REP 103: +x forward, +y left, +z up, +yaw counter-clockwise |
-| `camera_x`, `camera_z`, `camera_pitch` | 0.325 m / 0.40 m / 0.08 rad | Camera lens position, and the nose-down angle. **This is critical for lane detection**: a 0.02 rad pitch error moves the tape about 0.1 m at 2 m range |
+| `camera_x`, `camera_z`, `camera_pitch` | 0.325 m / 0.40 m / 0.0 rad | Camera lens position, and the nose-down angle. The pitch default is 0.0 (level, since 2026-12-08) because with the down camera the top camera reads signs, lights and QR only and a level view keeps raised signs in view. With ONE camera that also does the lane, set `camera_pitch` 0.08 again. **Critical for lane detection when this camera does the lane**: a 0.02 rad pitch error moves the tape about 0.1 m at 2 m range. Measure the real tilt with a phone level (`tools/calibration/camera_mount.py` also gives it, section 9) |
 | `imu_x/y/z` | 0, 0, 0.20 | BNO085 position |
 | `arm_base_x`, `arm_base_z` | 0.275 / 0.35 m | Arm base position (the deck top) |
 | Arm link lengths | 0.15 / 0.14 / 0.08 m | Measure the real extrusion-rod links (the arm is 3-DOF: waist, shoulder, elbow + gripper) |
@@ -192,11 +192,13 @@ error is < 3°. If it fails: first the flow scale (5), then the IMU heading (4),
 
 ## 9. Camera and lane detection
 
-1. Intrinsics: calibrate the real camera with a checkerboard (`camera_calibration` package). Set `camera_hfov` and
-   `camera_focal_px` in `robot_geometry.yaml` from the result (now ASSUMED 78° diagonal).
+1. Intrinsics and mount: calibrate each real camera with the repo tools `tools/calibration/camera_intrinsics.py` and `camera_mount.py`
+   (checkerboard `docs/bringup/checkerboard_9x6_25mm.pdf`; procedure in [BRINGUP_GUIDE.md](bringup/BRINGUP_GUIDE.md) section (k2), or the Calibration tab
+   of the tuning GUI). Paste the printed values into `robot_geometry.yaml` (`camera_hfov`, `camera_focal_px`, now ASSUMED 78° diagonal) and set
+   `intrinsics_file` / `down_intrinsics_file` of `lane_estimator_node` (empty = off). The tools were tested on synthetic images and in the simulator only.
 2. Pose: set `camera_x/z/pitch` from step 1. Check it: put 2 tape strips 1.76 m apart, rover centred. `/lane_offset_v2`
    must read x ≈ 0. Move the rover 0.3 m left: x must read about +0.3 m (± 0.05).
-3. View window: in the sim the camera sees the ground from 1.15 m to 2.41 m ahead. On a R 1.5 m bend, the inner tape is
+3. View window: in the sim, with the one-camera pitch 0.08 rad, the camera sees the ground from 1.15 m to 2.41 m ahead (the default pitch is 0.0 now; the window then starts farther out). On a R 1.5 m bend, the inner tape is
    NEVER in view (PHYSICAL LIMIT, 2026-12-05). Measure the real window: lay tape across the lane at 1.0, 1.5, 2.0 and 2.5 m
    and see which ones the estimator uses. A lower pitch sees nearer, a higher pitch sees further; do not change the pitch
    without redoing step 2.
@@ -210,6 +212,38 @@ error is < 3°. If it fails: first the flow scale (5), then the IMU heading (4),
    detector refuse a wrong-width pair at once (for example the gap between two rows).
 6. Exposure: fix the exposure and white balance, if the camera allows it. Auto-exposure changes the colours that the
    detector uses between sun and shade.
+
+### 9a. One camera or two (`down_camera`)
+
+* `down_camera:=true` (`simulation.launch.py` default; `rover_bringup.launch.py` and `sensors.launch.py` default `false`): a second USB webcam looks at the ground ahead of the nose
+  (`/camera_down/image_raw`, driver `v4l2_camera`, device `down_camera_device`, default `/dev/video_down`). It does the lane and the tape map. The top camera runs with
+  `lane_enabled:=false` and does signs, traffic light and QR only. One job per camera: never both.
+* `down_camera:=false` (rover default): the top camera does everything. Then set `camera_pitch` in `robot_geometry.yaml` back to 0.08 rad (the default is 0.0, level, for the two-camera
+  split) and redo steps 2 and 3, because the lane estimator reads `cam_pitch` from that file. The planner flag `tape_view_down` and the lane estimator flag `down_camera` must agree; the launch files set both.
+* The Down camera tab of the tuning GUI shows `/camera_down/image_raw/compressed` (or the raw image) with the lane centre line drawn from the down-camera geometry. It has no detector boxes: the down camera runs no sign detector.
+* Not verified on real cameras: the real-rover launch path for the down camera was never run (the `v4l2_camera` package was not installed on the development PC), and the two-webcam udev aliases are not written.
+
+### 9b. Sign and light detector (`camera_node`, `sign_detect.py`)
+
+What it does: finds STOP signs, speed-limit signs (20 / 30 / 50) and traffic-light lamps with OpenCV only, in two stages. Stage 1 finds candidate boxes on a half-scale copy
+(`sign_stage1_scale`). Stage 2 checks each box at full resolution: shape (octagon for STOP, ring for speed signs, lit lens in a dark housing for lights), then physical gates
+(real size gives the range, the box height gives the height above the ground). A per-sign tracker keeps a detection for `sign_track_expire` frames; QR codes are searched in candidate boxes too.
+The annotated image (`/camera/image_annotated`, JPEG copy `/camera/image_annotated/compressed`) draws accepted boxes, and rejected ones when `sign_annotate_rejects` is true. That is how you see why a sign was refused.
+
+How to tune on real signs (nothing below ran on a real sign; the gates were fitted to the simulator and to photo sets, see "Evidence"):
+1. Put the real signs and a traffic light at the real height. Measure the real sizes and set `stop_size_m`, `speed_size_m`, `light_lens_m`. Set `camera_z` and `camera_pitch` from the calibration (the height gate uses them).
+2. Open the Camera tab. A STOP sign at 2 to 6 m must get a box. If not, look at the rejected boxes: `sign_red_min_val` (red mask brightness floor; real signs in shade need a lower value, the simulator face renders at V about 52), `stop_min_score`, `stop_min_solidity`, `stop_min_red_fill`.
+3. False STOP on a red object: raise `stop_min_score` or `stop_min_white` (letters), or check `sign_red_ground_cut_m` (red below the nearest visible ground row is ignored).
+4. Traffic light: a lit lamp must pass the lens gates: `light_min_sat`, `light_min_val`, `light_lens_min_v` (absolute brightness), `light_min_fill` (lit share of the lens), `light_min_contrast` (lens against housing) and the housing gates `light_housing_dark_v`, `light_housing_dark_frac`, `light_max_cross`. A dim red STOP face read as a lamp was a false RED in the simulated tunnel (regression test `tests/test_sign_fixes.py`, map 1 tunnel frames); these gates fixed it in the simulator. Real lamps in sun may need lower `light_min_contrast`.
+5. After a RED / AMBER hold ends by its time limit (`signal_hold_max_s`) without GREEN, `task_state_machine_node` ignores further RED / AMBER reads for `red_reread_block_s` (20 s, 0 = off), so one false lamp cannot latch the hold again and again.
+6. STOP is acted on after the sign has left the view. The node remembers the last confirmed STOP read that was still out of range and halts when the range left (last read minus the distance driven) is inside `max_stop_dist_m`. The time limit for this is `stop_extrapolate_s` (8 s) PLUS (last read range - `max_stop_dist_m`) / 0.2 m/s, so it grows with the range still to drive. The memory is dropped when the rover has driven more than 1 m past the read range. A sign far to the side leaves the camera view several metres before the rover is inside `max_stop_dist_m`.
+7. Every parameter above is in the Signs & state machine tab (`camera_node`), with its own help text. `camera_node` builds the detector settings from the live parameters on every frame, so the `sign_*`, `stop_*`, `speed_*`, `ring_*` and `light_*` rows act at once (check the restart flag of each row in the GUI).
+
+Evidence: unit tests (`tests/test_sign_detect.py`, `tests/test_sign_fixes.py`, regression frames from PoC maps 1 to 6); real road-sign photos (GTSRB / GTSDB) through `python3 tools/validation/signs/eval_datasets.py` (the photos are not in the repo; set `--root`). Photos of road signs are not our signs: a pass there is a sanity check, not a field test.
+
+### 9c. Camera calibration
+
+See step 1 above and BRINGUP_GUIDE section (k2). Order: intrinsics, then mount, then paste into `robot_geometry.yaml`, then set the `intrinsics_file` parameters.
 
 ---
 
@@ -240,6 +274,50 @@ error is < 3°. If it fails: first the flow scale (5), then the IMU heading (4),
 Note: `rover_params.yaml` still holds the RETIRED APF parameters (`apf_*`), and `max_linear_speed` 1.5 m/s /
 `max_angular_speed` 1.2 rad/s. The rollout planner does not read them. Do not tune them; they should be removed.
 
+### 11a. Speed caps (`local_planner_node`)
+
+| Parameter | Default | What it limits | How to set it |
+|---|---|---|---|
+| `max_lat_accel` | 0.25 m/s² | Every arc: speed x turn rate must stay below it. Bend radius R allows at most sqrt(`max_lat_accel` x R) m/s. 0 = off. | Drive a marked bend of known radius at rising `/speed_limit`. Note the speed v where the body runs wide or the camera loses the tape. Set `max_lat_accel` to about v² / R at 80 percent of that speed. The 0.25 value comes from the simulator: 0.42 m/s² (v 0.6, w 0.7) left the lane in the first bend of PoC maps 2 and 4. The real rover's grip and camera are not measured. |
+| `turn_cap_w_free`, `turn_cap_v` | 0.9 rad/s, 0.2 m/s | An arc with turn rate above `turn_cap_w_free` may not be faster than the line from `max_v` down to `turn_cap_v` at `max_w`. Applies in every mode with a pose except the straight dash, also while evading. | Spin test (section 3c) and a sharp-turn run beside a tape line. Lower `turn_cap_v` if the body swings over the tape. 0 for `turn_cap_w_free` = no turn cap. |
+| `parking_slow_radius_m`, `parking_v_cap` | 2.5 m, 0.3 m/s | A goal with a wanted heading (`/target_heading`: parking) is approached at most at `parking_v_cap` inside that radius. 0 radius = off. | Park three times from 0.6 m/s; raise the radius if the rover overshoots the box. |
+
+The three caps combine: the lowest one wins. Reverse arcs and the mover dash are never capped. Tests: `tests/test_planner_polish.py`. Simulator only.
+
+### 11b. Bridge staging (`narrow_stage_*`, `narrow_ramp_*`)
+
+When a narrow zone is set (`narrow_zones`: flat list x0, y0, x1, y1, ... in odom, one rectangle per zone, empty = off; set it on `local_planner_node` from the surveyed course) and the goal lies at or past it, the planner does not drive straight onto the ramp. It:
+1. Starts when the rover is within `narrow_stage_trigger_m` (4.0 m) of the zone. Log line `narrow staging: begins, zone ..., staging point (x,y), axis yaw ...`.
+2. Drives to the staging point, `narrow_stage_dist_m` (1.2 m) before the zone entry edge on the zone axis. It counts as arrived within 0.2 m of that point (a fixed value in `narrow_staging.py`, looser than the planner `goal_tolerance`, which stops the rover earlier), or after 90 s (then it turns where it stands). After that it stops commanding the goal.
+3. Turns to the axis on flat ground, stands still `narrow_stage_measure_s` (1.0 s) and measures the opening centre with the LiDAR (curb ends, ramp edges). No measurement within `narrow_stage_measure_timeout_s` (4 s): it goes on with the map line.
+4. If the measured offset is above `narrow_stage_tol_m` (0.06 m) it makes a small sideways S-move (align turn, drive, back) and measures again, at most `narrow_stage_max_tries` (3) times.
+5. Hands over to the narrow line tracker (`narrow_v` 0.25 m/s). On the ramp (IMU pitch above `narrow_ramp_pitch_rad` 0.08) the yaw rate is limited to `narrow_ramp_w_max` 0.15 rad/s, because the slope allows no turning.
+6. Guard: a LiDAR or front-ultrasonic point inside the footprint corridor within `narrow_guard_stop_m` (0.15 m) of the nose stops it and backs off `narrow_guard_back_m` (0.25 m, only with the rear clear). A heading error above `narrow_stage_bad_yaw_deg` (25 deg) or an offset above `narrow_stage_bad_cross_m` (0.22 m) inside the zone sends it back to the staging point (`narrow_stage_retries` 2 times, then it holds `narrow_stage_hold_s` 15 s and tries one more round).
+
+What to watch: the log lines `narrow staging:`, `narrow guard:`, `narrow: cross=... yaw_err=...` and `narrow surface mode started / ended`; the `sensor use` counters `narrow_measured`, `narrow_held`, `narrow_map_fallback` (section 11e). Many `narrow_map_fallback` cycles mean the LiDAR does not see the curbs: check the LiDAR mount height against the curb height. Tune `narrow_stage_dist_m` to the real ramp: the rover must fit its length plus turning room on flat ground. Parameters are in the Planner tab. Simulator only; the bridge, its width and ramp slope on the real course are not known.
+
+### 11c. Reverse-commit (`rev_commit_*`)
+
+Fault it fixes (PoC map 2): the rover stood nose to nose with a barrel (nose gap 0.12 m) for 330 s because every forward arc hit it. Now, when the nose gap is below `rev_commit_trigger_m` (0.35 m) and the rover has stood still `rev_commit_still_s` (1.5 s), it reverses STRAIGHT until the nose gap reaches `rev_commit_turn_clear_m` (0.70 m), at most `rev_commit_max_m` (1.0 m). It does not reverse when less than `rev_commit_min_m` (0.15 m) is free straight behind. Free room is the footprint clear of the obstacle memory (LiDAR and ultrasonic points), the tape map, the taped path and the boundary. After the reverse it commits to ONE side to pass the obstacle (the side stays chosen while the same obstacle blocks, no left-right flip). `rev_commit_max_tries` (3) reverses per obstacle in a 90 s window, then the older escape logic runs. `rev_commit_enabled` false turns it off. Log lines start with `reverse-commit:`. Set the trigger above the real stopping distance. Simulator and unit tests (`tests/test_detour_recovery.py`) only.
+
+### 11d. Landmark fix gate (`checkpoint_correction_node`)
+
+A single LiDAR match can lock onto the wrong landmark (PoC maps 3 and 6: jumps of 2.2 m and 0.9 m with a correct estimate). The gate (`fix_gate.py`): a fix smaller than `scan_match_max_jump_m` (0.35 m) is applied; a bigger one needs `scan_match_confirm_k` (3) fixes in a row within `scan_match_confirm_tol_m` (0.25 m) of each other, then it is applied in steps of at most `scan_match_max_step_m` (0.25 m). A fix is refused when the scan plane is not level (`scan_match_max_tilt_deg` 2.5), the rover turns faster than `scan_match_max_gyro` (0.3 rad/s), another offset scores within `scan_match_ambig_ratio` (0.8) of the best, or only one direction is constrained and the offset exceeds `scan_match_one_axis_max_m` (0.6 m) without a long wall (`scan_match_one_axis_min_eig` 40). Heading is never touched. The landmark map is the ASSUMED simulator layout (`landmark_map.yaml`): on the real arena survey the fixed structures or set `scan_match_enabled:=false`.
+
+### 11e. Sensor-use counters
+
+`local_planner_node` logs one line every `sensor_use_log_s` (30 s; 0 = off) and at shutdown, and `lane_estimator_node` logs a lane line. Example fields: `cycles`, `us_veto` (cycles in which an ultrasonic point cut a candidate arc), `us_changed_arc`, `tape_veto`, `lidar_veto`, `narrow_measured` / `narrow_held` / `narrow_map_fallback`, `lane_cue` (with percent of cycles), `tape_frames`, `tape_skipped_tilt`, `lane_frames`. Read them in the terminal of the launch, or `grep "sensor use"` in the node log. `tools/validation/robust/poc_bench.py` copies the last line into `judge.txt`. In the tuning GUI there is no panel for them; they are log lines only (use the console of the launch terminal or the log file under `~/.ros/log`).
+Tape points are recorded only while the rover is level: `tape_tilt_gate` (true), `tape_tilt_angle_rad` 0.05, `tape_tilt_rate_rad_s` 0.15 and `tape_tilt_settle_s` 0.8 s decide it. A high `tape_skipped_tilt` count on a flat floor means the thresholds are too tight for the real IMU noise.
+
+### 11f. Ultrasonic ranges (`/ultrasonic/{fl,fr,rl,rr,rear}`)
+
+Five ultrasonic sensors on the top plate are read by the Mega (frame `0x05`, 10 Hz sweep, `docs/mega_protocol.md`) and published by `serial_bridge_node` as `sensor_msgs/Range` (`enable_ultrasonic`, field of view 0.5236 rad, range 0.05 to 2.5 m from `robot_geometry.yaml`). `local_planner_node` turns them into obstacle points (`ultrasonic_enabled`, kept `ultrasonic_mem_s` 2 s, used up to `ultrasonic_range_max_use_m` 1.8 m, dropped when a newer reading of a sensor that covers it measures free space more than `ultrasonic_clear_margin_m` beyond it). They see low curbs and close objects the LiDAR plane misses, and the rear sensor guards the back-off of the narrow guard. The mount positions and angles are ASSUMED (`ultrasonic_*` in `robot_geometry.yaml`: measure them). Bench check: `ros2 topic echo /ultrasonic/fl --once` with a hand 0.3 m in front. No real sensor has been connected; no sensor part is named in the repo.
+
+### 11g. Movers
+
+`movers_enabled` (default `false`, planner, state machine and `dynamic_obstacle_node`): off for the PoC. Every obstacle is then an ordinary LiDAR-memory obstacle and the mover logic (bands, wait and dash) is idle. The mover definition (size, speed, straight path, crossing angle, no mover while the rover turns) is in `mover_definition.py` and the `mover_*` parameters. In `simulation.launch.py` `dynamic_obstacle_node` is not started at all while `movers_enabled` is false (checked in the live run, 2026-12-08). Launch argument `movers_enabled:=true` turns the logic on; it is untested for the PoC.
+
+
 ---
 
 ## 12. Course maps (venue)
@@ -269,7 +347,7 @@ Note: `rover_params.yaml` still holds the RETIRED APF parameters (`apf_*`), and 
 | Step | Parameter | Sim value | Measured | Date | By |
 |---|---|---|---|---|---|
 | 1 | wheel_radius | 0.10 | | | |
-| 1 | camera_pitch | 0.08 | | | |
+| 1 | camera_pitch | 0.0 (0.08 with one camera) | | | |
 | 2 | BATTERY_DIVIDER_RATIO | 4.0 | | | |
 | 3b | MOTOR_MIN_DUTY | 0.0 | | | |
 | 3c | motor_gain | 1.0 | | | |

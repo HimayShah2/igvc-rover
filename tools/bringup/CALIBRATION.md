@@ -40,8 +40,8 @@ python3 .agents/skills/ros2-troubleshooting/scripts/check_odom_direction.py --to
 
 ## 3. Camera Intrinsics & Extrinsics
 The camera is a USB webcam (FINGERS 722, field of view not published) per `docs/INVENTORY_FINAL.md`; the RPi Camera Module 3 Wide is only a recommendation and is not bought.
-1. Print a 9x6 checkerboard (`25 mm` squares) and run `ros2 run camera_calibration cameracalibrator --size 8x5 --square 0.025 --ros-args -r image:=/camera/image_raw` (needs the `camera_calibration` package: check it is installed).
-2. Measure the physical mount `(x, z, pitch)` relative to `base_link` and set `camera_x`, `camera_z`, `camera_pitch` (and `camera_hfov`, `camera_width_px`, `camera_height_px`, `camera_focal_px`) in `robot_geometry.yaml`. The URDF reads them from there.
+1. Print `docs/bringup/checkerboard_9x6_25mm.pdf` (9 x 6 inner corners, 25 mm squares) and run the repo tools: `python3 tools/calibration/camera_intrinsics.py --camera top` (or `--camera bottom` for the downward camera), then `python3 tools/calibration/camera_mount.py --camera top --board-x <m>`. Procedure, pass criteria and the lines to paste: `docs/bringup/BRINGUP_GUIDE.md` section (k2) (also the Calibration tab of the tuning GUI). Set `intrinsics_file` / `down_intrinsics_file` of `lane_estimator_node` to the saved YAML (empty = off). Tested on synthetic images and in the simulator only, never on a real camera.
+2. Measure (or take from `camera_mount.py`) the physical mount `(x, z, pitch)` relative to `base_link` and set `camera_x`, `camera_z`, `camera_pitch` (and `camera_hfov`, `camera_width_px`, `camera_height_px`, `camera_focal_px`) in `robot_geometry.yaml`. The URDF reads them from there.
 
 ## 4. LiDAR Yaw Offset (`lidar_link` Alignment)
 1. Point the rover straight at a flat wall `2.0 m` ahead (`x = +2.0 m` in `base_link`).

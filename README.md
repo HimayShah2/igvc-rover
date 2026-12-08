@@ -24,7 +24,8 @@ The source of truth is section 1 of [CLAUDE.md](CLAUDE.md) (= [AGENTS.md](AGENTS
 | Heading sensor | BNO085 9-DOF IMU | **Sole heading authority.** Planned on the Mega I2C (pins 20/21, `0x4A`); `imu_source:=i2c` or `bno08x_driver` can read it on the Pi instead. 5 V I2C tolerance not yet checked. |
 | Ground speed sensor | MicoAir MTF-02P optical flow + ToF (in the 2026-12-01 quotation) | On Mega USART1 through a 3.3 V to 5 V level shifter (MicoLink). The Mega forwards it as frame `0x04`; `serial_bridge_node` publishes `/vo_speed` only with `enable_flow_vo:=true` (default `false`). Baud, level shifting and axis signs are UNVERIFIED: nothing ran on a real sensor. |
 | LiDAR | RPLiDAR C1 / M1 / R2, USB (`/dev/rplidar`) | Mounted with a 160 deg usable field of view. |
-| Camera | USB webcam FINGERS 722 (720p, field of view NOT published) per the quotation. The RPi Camera Module 3 Wide (102 deg, CSI-2) is only a recommendation, not bought. | Signs, QR route codes, lane cue, payload. The repo has only the CSI launch (`camera_ros`); a USB webcam needs `v4l2_camera` or `usb_cam` (ASSUMED). The simulator camera is a stub (640x360 px, HFOV 1.229 rad, ASSUMED 78 deg diagonal). |
+| Ultrasonic ranges (optional, NOT in the inventory, not bought) | 5 sensors on the top plate (front-left, front-right, rear-left, rear-right, rear), TRIG / ECHO on Mega pins 32 to 41 (`config.h`, `ULTRASONIC_ENABLE 1`) | Frame `0x05`, published as `/ultrasonic/{fl,fr,rl,rr,rear}` (`sensor_msgs/Range`). The part is not named in the repo; mount positions are ASSUMED. Used by `local_planner_node` (`ultrasonic_*`). Never ran on a real sensor. |
+| Camera | USB webcam FINGERS 722 (720p, field of view NOT published) per the quotation. The RPi Camera Module 3 Wide (102 deg, CSI-2) is only a recommendation, not bought. | Signs, traffic light, QR route codes, payload (top camera); lane and tape when only one camera exists. The repo has only the CSI launch (`camera_ros`) for the top camera; a USB webcam needs `v4l2_camera` or `usb_cam` (ASSUMED). Optional second USB webcam looking DOWN at the ground ahead of the nose (`down_camera:=true`, `/camera_down/image_raw`, driver `v4l2_camera`, `/dev/video_down`): it does the lane and tape, the top camera then does no lane (`lane_enabled:=false`). The simulator cameras are stubs (top 640x360 px, HFOV 1.229 rad, ASSUMED 78 deg diagonal; down camera ASSUMED 80 deg, 35 deg nose down). Nothing ran on a real camera. |
 | Arm (PoC: not fitted) | 5x RKI-1248 servos, 50 Hz from the Mega. Real arm: 3-DOF (waist, shoulder, elbow) + gripper, no wrist. The simulator URDF has a wrist joint that the software holds fixed (`arm_dof` 3) | Separate 6-7.4 V buck rail. RKI-1248 stall torque 1.52 N m at 6 V (the old 1.10 N m was the MG996R). Link lengths of the real arm are pending (the code uses ASSUMED 0.15 / 0.14 / 0.08 m). |
 | Kinematics | Rocker-bogie, 6-wheel skid steer | Wheel radius 0.100 m, wheel separation 0.653 m, footprint 0.954 x 0.733 m, URDF mass about 14.7 kg. |
 
@@ -83,7 +84,7 @@ Simulator results (commit a26a8d4, historical: it compared `flow` with the simul
 
 ### 3.2 LiDAR landmark fix (QR codes are NOT a pose reset)
 
-`checkpoint_correction_node` matches the LiDAR scan to static landmarks (`scan_match.py`) and publishes `/checkpoint_correction`; `pose_estimator_node` then sets $x$, $y$. The heading is NOT reset (it stays the IMU yaw). A fix is blocked while `/slip_ratio` reports slip. The landmark map (`landmark_map.yaml`) is the ASSUMED simulator layout. QR codes only select the route (LEFT / RIGHT / STRAIGHT, `igvc_planning/qr_route.py`, used by `task_state_machine_node`); since 2026-12-03 they never correct the pose.
+`checkpoint_correction_node` matches the LiDAR scan to static landmarks (`scan_match.py`) and publishes `/checkpoint_correction`; `pose_estimator_node` then sets $x$, $y$. The heading is NOT reset (it stays the IMU yaw). A fix is blocked while `/slip_ratio` reports slip. A fix gate (`fix_gate.py`, `scan_match_max_jump_m` and related) applies a big jump only after 3 agreeing fixes and in steps (guide section 11d); the scan plane must be level. The landmark map (`landmark_map.yaml`) is the ASSUMED simulator layout. QR codes only select the route (LEFT / RIGHT / STRAIGHT, `igvc_planning/qr_route.py`, used by `task_state_machine_node`); since 2026-12-03 they never correct the pose.
 
 ### 3.3 Slip ratio
 
@@ -100,14 +101,21 @@ Simulator results (commit a26a8d4, historical: it compared `flow` with the simul
 `local_planner_node` is a sample-and-score rollout planner (Dynamic-Window / Nav2-DWB family). It replaced the Artificial Potential Field planner on 2026-11-26; APF trapped in local minima and ignored the footprint. Details: [CLAUDE.md](CLAUDE.md) section 4C.
 
 Every 0.1 s it:
-1. Keeps LiDAR obstacles in a world-frame memory (30 s), because the LiDAR sees only 160 deg.
+1. Keeps LiDAR obstacles in a world-frame memory for the whole run (`obstacle_memory_s` default 1e9; a point goes only when the LiDAR sees its spot empty, or on a pose jump), because the LiDAR sees only 160 deg. Ultrasonic points (`/ultrasonic/*`) join the memory for 2 s (`ultrasonic_mem_s`).
 2. Rolls out constant $(v, \omega)$ arcs over 3 s ($v \le 0.6$ m/s, $|\omega| \le 1.4$ rad/s).
 3. Rejects arcs whose swept 0.954 x 0.733 m footprint comes within 0.07 m of an obstacle or cannot stop in time.
 4. Scores goal progress, end heading, clearance, speed and steering change.
 5. Uses an escape waypoint when stuck for 6 s, and a latched detour when the straight corridor to the goal is blocked.
 6. Optional `boundary_polygon` keeps the footprint inside a fence; optional lane cue (`/lane_offset_v2`, `lane_end_cost`) pulls the rover back to the lane centre after a dodge.
 
-Speed caps come from `/speed_limit` (signs), final headings from `/target_heading` (parking).
+Speed caps come from `/speed_limit` (signs), final headings from `/target_heading` (parking). More behaviour, each with its parameters and how to tune it in [docs/REAL_ROVER_TUNING_GUIDE.md](docs/REAL_ROVER_TUNING_GUIDE.md) section 11:
+- Speed caps inside the planner: lateral acceleration (`max_lat_accel` 0.25 m/s^2), turn rate (`turn_cap_*`, also while evading) and parking (`parking_v_cap`).
+- Bridge staging (`narrow_zones`, `narrow_stage_*`): turn, measure and centre on flat ground before a ramp, then the narrow line tracker with a guard and back-off.
+- Reverse-commit (`rev_commit_*`): reverse straight when the nose is blocked, then pass on one side.
+- Tape points are recorded only while the rover is level (`tape_tilt_*`). Sensor-use counters are logged every 30 s (`sensor_use_log_s`).
+- `movers_enabled` (default `false`): moving-obstacle logic is off for the PoC.
+- `/estop` True (hardware button via `serial_bridge_node`, or software) makes the planner publish zero `/cmd_vel` and the state machine pause.
+All of this ran only in the simulator and in unit tests.
 
 ---
 
@@ -170,7 +178,7 @@ igvc-rover-master/
 │   ├── igvc_bringup/       # rover_bringup / sensors / teleop launch files, params, web dashboard
 │   ├── igvc_description/   # URDF/Xacro of the chassis and the arm
 │   ├── igvc_localization/  # pose estimator (flow/fused), slip detector, LiDAR landmark fix, occupancy grid
-│   ├── igvc_perception/    # camera_node (signs, QR route codes, payload, arm mask), lane estimator, LiDAR clustering, VO
+│   ├── igvc_perception/    # camera_node (OpenCV sign / light detector, QR route codes, payload, arm mask), lane estimator (top or down camera), LiDAR clustering, VO
 │   ├── igvc_planning/      # rollout local planner, dynamic obstacles, task state machine, grasp plan
 │   ├── igvc_control/       # serial bridge (single Mega port), IK service
 │   ├── igvc_simulation/    # Gazebo Harmonic arena, simulated Mega bridge, sim flow sensor
@@ -180,9 +188,9 @@ igvc-rover-master/
 │   ├── mega_controller/    # ACTIVE: PlatformIO firmware for the Arduino Mega 2560
 │   └── (ESP32 firmware archived in archive/esp32/)
 ├── tools/
-│   ├── validation/         # validate_workspace.py, robust/ Gazebo suites (s0-s14, poc_bench, loc_drift, vo_probe, ...)
+│   ├── validation/         # validate_workspace.py, signs/eval_datasets.py (sign detector on road-sign photos), robust/ Gazebo suites (s0-s14, poc_bench, loc_drift, vo_probe, ...)
 │   ├── tuning/             # igvc_tuner (PyQt5 tuning GUI), keyboard tuners (arm jogger, IK tuner)
-│   ├── calibration/        # motor_calibration.py (floor test, moves the rover)
+│   ├── calibration/        # motor_calibration.py (floor test, moves the rover), camera_intrinsics.py / camera_mount.py (checkerboard), make_checkerboard.py
 │   ├── sim/                # PoC benchmark maps (poc_maps.py), S9 variant builder
 │   ├── bringup/            # bench.launch.py (drivers only), calibration notes, bag recorder
 │   ├── 99-igvc-rover.rules # udev rules (/dev/ttyMEGA, /dev/rplidar)
@@ -200,7 +208,10 @@ The frozen contract with publishers and subscribers is [CLAUDE.md](CLAUDE.md) se
 | `/encoder_state` | `igvc_msgs/EncoderState` | Seq and E-stop state; the tick fields are always 0 (no wheel encoders) |
 | `/imu/data` | `sensor_msgs/Imu` | BNO085 orientation and rates, 100 Hz |
 | `/scan` | `sensor_msgs/LaserScan` | RPLiDAR, 10 Hz |
-| `/camera/image_raw` | `sensor_msgs/Image` | Camera frames |
+| `/camera/image_raw` | `sensor_msgs/Image` | Top camera frames (signs, light, QR) |
+| `/camera_down/image_raw` | `sensor_msgs/Image` | Down camera frames (lane / tape), only with `down_camera:=true` |
+| `/camera/image_annotated/compressed` | `sensor_msgs/CompressedImage` | JPEG copy of the annotated top image (detector boxes) for Wi-Fi; `/camera_down/image_raw/compressed` is the JPEG copy of the down image |
+| `/ultrasonic/{fl,fr,rl,rr,rear}` | `sensor_msgs/Range` | Ultrasonic ranges from Mega frame `0x05` (optional sensors) |
 | `/pose`, `/odometry/filtered_own` | `PoseStamped`, `Odometry` | Fused pose, 50 Hz |
 | `/vo_speed` | `geometry_msgs/Vector3Stamped` | Ground speed from the flow sensor (`enable_flow_vo:=true`) / sim flow (default on in the sim) / camera VO |
 | `/battery_voltage` | `std_msgs/Float32` | Mega frame `0x03`, for the motor model |
@@ -209,12 +220,13 @@ The frozen contract with publishers and subscribers is [CLAUDE.md](CLAUDE.md) se
 | `/obstacle_list`, `/dynamic_obstacles` | `igvc_msgs/ObstacleList` | LiDAR clusters, moving obstacles |
 | `/target_waypoint`, `/target_heading` | `PoseStamped`, `Vector3` | Goal and final heading |
 | `/speed_limit` | `std_msgs/Float32` | Sign speed cap |
-| `/lane_offset`, `/lane_offset_v2` | `geometry_msgs/Vector3` | Lane cue (offset, heading error, confidence) |
+| `/lane_offset`, `/lane_offset_v2` | `geometry_msgs/Vector3` | Lane cue (offset, heading error, confidence): `/lane_offset` from `camera_node` (only when it does the lane), `/lane_offset_v2` from `lane_estimator_node` (planner default) |
+| `/lane_tape_points` | `sensor_msgs/PointCloud2` | Tape boundary points in `base_link` for the planner tape map |
 | `/qr_detection`, `/checkpoint_correction` | `igvc_msgs` | QR route code (route choice only); LiDAR landmark position fix |
 | `/slip_ratio` | `igvc_msgs/SlipRatio` | Traction metric |
 | `/arm_cmd`, `/arm_feedback` | `igvc_msgs` | Arm targets and measured joints / grip current |
 | `/payload_target`, `/planner_pause` | `PointStamped`, `Bool` | Payload position, vision grasp drives `/cmd_vel` |
-| `/estop` | `std_msgs/Bool` | Software E-stop latch |
+| `/estop` | `std_msgs/Bool` | E-stop latch: software, and the Mega hardware pin through `serial_bridge_node` (latched if either source is latched) |
 
 ---
 
@@ -249,13 +261,15 @@ The launch and node default `speed_source` is `flow` (the rover has no encoders;
 ros2 launch igvc_bringup rover_bringup.launch.py
 ```
 
-Arguments (`ros2 launch igvc_bringup rover_bringup.launch.py --show-args`, 2026-12-06): `speed_source` (`flow` default, or `fused`), `arm_enabled` (default `false`), `imu_source` (`serial` default / `bno08x_driver` / `i2c`), `use_battery_voltage` (default `false` until the divider is measured), `use_camera_speed` (default `false`), `params_file`, `checkpoint_file` (passed on, but the QR pose correction is gone: unused). The included `sensors.launch.py` adds `use_sim_time` (false), `enable_lidar` (true), `enable_camera_driver` (false), `compress_camera` (**true**: publishes the JPEG topic `/camera/image_annotated/compressed`, needs `ros-jazzy-image-transport` and `ros-jazzy-compressed-image-transport`) and `camera_jpeg_quality` (80). Node parameters such as `route_file`, `require_route` (default `false` on master: with no route the state machine drives the built-in SIMULATOR course; the `real-rover` branch sets it true, so there no route gives an ERROR and IDLE), `scan_match_enabled` (default true on master) and `enable_flow_vo` are put in a copy of `rover_params.yaml` (`params_file:=<copy>`). The flow sensor publishes `/vo_speed` only after `enable_flow_vo: true` is set for `serial_bridge_node` (default `false`); until then `flow` runs on the motor model + IMU. Nothing here has run on the real rover.
+Arguments (`ros2 launch igvc_bringup rover_bringup.launch.py --show-args`, 2026-12-06): `speed_source` (`flow` default, or `fused`), `arm_enabled` (default `false`), `movers_enabled` (default `false`), `down_camera` (default `false`: second USB webcam for the lane; sets `lane_enabled`, `tape_view_down` and the lane estimator input together), `down_camera_device` (default `/dev/video_down`), `imu_source` (`serial` default / `bno08x_driver` / `i2c`), `use_battery_voltage` (default `false` until the divider is measured), `use_camera_speed` (default `false`), `params_file`, `checkpoint_file` (passed on, but the QR pose correction is gone: unused). The included `sensors.launch.py` adds `use_sim_time` (false), `enable_lidar` (true), `enable_camera_driver` (false), `compress_camera` (**true**: publishes the JPEG topic `/camera/image_annotated/compressed`, needs `ros-jazzy-image-transport` and `ros-jazzy-compressed-image-transport`) and `camera_jpeg_quality` (80). Node parameters such as `route_file`, `require_route` (default `false` on master: with no route the state machine drives the built-in SIMULATOR course; the `real-rover` branch sets it true, so there no route gives an ERROR and IDLE), `scan_match_enabled` (default true on master) and `enable_flow_vo` are put in a copy of `rover_params.yaml` (`params_file:=<copy>`). The flow sensor publishes `/vo_speed` only after `enable_flow_vo: true` is set for `serial_bridge_node` (default `false`); until then `flow` runs on the motor model + IMU. Nothing here has run on the real rover.
 
 ### 8.4 Simulator
 
 ```bash
 ros2 launch igvc_simulation simulation.launch.py
 ```
+
+`simulation.launch.py` arguments (`--show-args`, 2026-12-08): `movers_enabled` (false), `arm_enabled` (false; with false the arm links are removed from the simulated and RViz model through the xacro argument `with_arm`), `down_camera` (**true** here: the model gets `camera_down_link`), `compress_camera`, `camera_jpeg_quality`, `gui` (true), `sim_flow`, `use_camera_speed`, `start_stack`, `world_file`, `rviz`.
 
 The simulated flow sensor is ON by default (`sim_flow:=false` or `IGVC_SIM_FLOW=0` turns it off). `IGVC_SIM_PLANT_RELAY=1` adds the battery/slip motor plant. `arm_enabled` defaults to `false` here too. `compress_camera` defaults to `false` here (the JPEG topic is off in the simulator; `compress_camera:=true` turns it on).
 
@@ -279,7 +293,7 @@ The older `stage_*.py` and `verify_*_suite.py` scripts from the original report 
 
 ### 9.1 Tuning and dashboard
 
-The tuning GUI (`tools/tuning/igvc_tuner`, guide: [docs/bringup/TUNING_GUI.md](docs/bringup/TUNING_GUI.md), values explained in [docs/bringup/TUNING_PARAMETERS.md](docs/bringup/TUNING_PARAMETERS.md)) sets 178 node parameters live with a help panel for each, edits the geometry and sensor mounts, shows live LiDAR / map / velocity / topic / camera views (the camera view prefers the JPEG topic `/camera/image_annotated/compressed`), runs the calibration scripts, starts and stops launch files, keeps profiles, and has an E-STOP button. Tested on a PC against the simulator; NOT tested on the real rover, over a real network or `ssh -X`. `python3 tools/tuning/tuner_menu.py` opens it (choice 1) and the keyboard tuners. The menu lists the arm jogger and the IK tuner (the motor PID tuner is removed: no wheel encoders; the APF tuner is archived: APF is retired). `ros2 run igvc_bringup dashboard_node` serves a web console on port 8080 (no launch file starts it; its APF sliders write keys that no node reads); its PID and APF tabs are historical too.
+The tuning GUI (`tools/tuning/igvc_tuner`, guide: [docs/bringup/TUNING_GUI.md](docs/bringup/TUNING_GUI.md), values explained in [docs/bringup/TUNING_PARAMETERS.md](docs/bringup/TUNING_PARAMETERS.md)) sets 323 node parameters live with a help panel for each, edits the geometry and sensor mounts, shows live LiDAR / map / velocity / topic / camera views (the camera view prefers the JPEG topic `/camera/image_annotated/compressed`), runs the calibration scripts, starts and stops launch files, keeps profiles, and has an E-STOP button. Tested on a PC against the simulator; NOT tested on the real rover, over a real network or `ssh -X`. `python3 tools/tuning/tuner_menu.py` opens it (choice 1) and the keyboard tuners. The menu lists the arm jogger and the IK tuner (the motor PID tuner is removed: no wheel encoders; the APF tuner is archived: APF is retired). `ros2 run igvc_bringup dashboard_node` serves a web console on port 8080 (no launch file starts it; its APF sliders write keys that no node reads); its PID and APF tabs are historical too.
 
 ---
 

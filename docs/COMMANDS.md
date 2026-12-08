@@ -113,7 +113,9 @@ Launch arguments (`name:=value`):
 | `world_file` | `igvc_arena.sdf` | full path to another world SDF |
 | `rviz` | `false` | `true` = also open RViz |
 | `sim_flow` | `true` | simulated optical-flow sensor publishes `/vo_speed` (the pose speed source: there are no wheel encoders). `false` turns it off (also `IGVC_SIM_FLOW=0`) |
-| `arm_enabled` | `false` | `true` = start the arm nodes and the payload stage. The PoC runs without the arm |
+| `arm_enabled` | `false` | `true` = start the arm nodes and the payload stage. The PoC runs without the arm. `false` also removes the arm from the simulated model (xacro argument `with_arm`) |
+| `movers_enabled` | `false` | `true` = the planner, state machine and `dynamic_obstacle_node` treat moving obstacles as movers (bands, wait and dash). Off for the PoC |
+| `down_camera` | `true` | the model gets the downward front camera (`/camera_down/image_raw`); `lane_estimator_node` reads it and `camera_node` runs with `lane_enabled:=false`. `false` = the top camera does the lane (then set `camera_pitch` 0.08 in `robot_geometry.yaml`) |
 | `use_camera_speed` | `false` | `true` = also run `visual_odometry_node` (a second `/vo_speed` publisher: do not combine with the sim flow sensor) |
 | `compress_camera` | `false` | `true` = start the `image_transport` republisher that makes `/camera/image_annotated/compressed` (JPEG; needs `ros-jazzy-image-transport` and `ros-jazzy-compressed-image-transport`) |
 | `camera_jpeg_quality` | `80` | JPEG quality 1..100 of that topic |
@@ -154,6 +156,9 @@ ros2 launch igvc_bringup rover_bringup.launch.py
 | :--- | :--- | :--- |
 | `params_file` | `igvc_bringup/config/rover_params.yaml` | all node parameters |
 | `arm_enabled` | `false` | `true` = the manipulator is fitted (arm nodes, payload stage). The PoC runs without it |
+| `movers_enabled` | `false` | `true` = moving-obstacle logic on (planner, state machine, `dynamic_obstacle_node`) |
+| `down_camera` | `false` | `true` = a second USB webcam looks down (`/camera_down/image_raw`, `v4l2_camera`); it does the lane, the top camera does not. Not fitted yet |
+| `down_camera_device` | `/dev/video_down` | video device of that webcam |
 | `checkpoint_file` | `igvc_bringup/config/checkpoint_map.yaml` | unused: QR codes only select the route, they never correct the pose. The file holds `checkpoints: {}` |
 | `imu_source` | `serial` | where `/imu/data` comes from: `serial` (Mega), `bno08x_driver` or `i2c` |
 | `speed_source` | `flow` | `flow` or `fused`. There is no `encoders` mode: the rover has no wheel encoders and the node raises an error for it |
@@ -165,7 +170,7 @@ ros2 launch igvc_bringup rover_bringup.launch.py
 | `compress_camera` | `true` | JPEG republisher for `/camera/image_annotated/compressed` (on by default on the rover; `false` in `simulation.launch.py`) |
 | `camera_jpeg_quality` | `80` | JPEG quality |
 
-The last five rows come from the included `sensors.launch.py`; `--show-args` lists them. Passing them to `rover_bringup.launch.py` was not run here. Node parameters (`scan_match_enabled`, `enable_flow_vo`, `route_file`, `require_route`) are NOT launch arguments: put them in a copy of `rover_params.yaml` and pass `params_file:=<copy>`.
+The rows `use_sim_time` to `camera_jpeg_quality` come from the included `sensors.launch.py`; `--show-args` lists them. Passing them to `rover_bringup.launch.py` was not run here. Node parameters (`scan_match_enabled`, `enable_flow_vo`, `route_file`, `require_route`) are NOT launch arguments: put them in a copy of `rover_params.yaml` and pass `params_file:=<copy>`.
 Sensors only, or teleop with a joystick:
 
 ```bash
@@ -176,7 +181,7 @@ ros2 launch igvc_bringup sensors.launch.py
 ros2 launch igvc_bringup teleop.launch.py joy_dev_id:=0
 ```
 
-Parameters: edit a copy of `src/igvc_bringup/config/rover_params.yaml` and pass `params_file:=<copy>`, or use the tuning GUI (`tools/tuning/igvc_tuner`, [docs/bringup/TUNING_GUI.md](bringup/TUNING_GUI.md): 178 parameters with help, geometry and mounts, live views, calibration scripts, start / stop, E-stop). Values set live are not kept; "Export to config" in the GUI writes them to the YAML. Not run on the real rover.
+Parameters: edit a copy of `src/igvc_bringup/config/rover_params.yaml` and pass `params_file:=<copy>`, or use the tuning GUI (`tools/tuning/igvc_tuner`, [docs/bringup/TUNING_GUI.md](bringup/TUNING_GUI.md): 323 parameters with help, geometry and mounts, live views, calibration scripts, start / stop, E-stop). Values set live are not kept; "Export to config" in the GUI writes them to the YAML. Not run on the real rover.
 
 ---
 

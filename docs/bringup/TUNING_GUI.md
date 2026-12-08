@@ -63,14 +63,14 @@ or text), the unit, **Set**, **Default**, a marker, the result of the last set, 
 | Tab | Parameters | Of these, restart needed |
 |---|---|---|
 | Drive / motor model | 17 | 16 |
-| Localization | 26 | 22 |
-| Planner | 36 | 15 |
-| Lane | 37 | 11 |
-| Obstacles / movers | 16 | 13 |
-| Signs & state machine | 35 | 26 |
-| Serial bridge | 11 | 11 |
+| Localization | 33 | 29 |
+| Planner | 91 | 16 |
+| Lane | 53 | 26 |
+| Obstacles / movers | 41 | 13 |
+| Signs & state machine | 76 | 27 |
+| Serial bridge | 12 | 12 |
 
-Total 178 parameters, 114 need a restart. Most planner limits (`max_v`, `max_w`, `safety_margin`, `goal_tolerance`,
+Total 323 parameters, 139 need a restart (counted from `tuner_catalog.py` on 2026-12-08). Not in the catalogue on purpose: array and file-path parameters (`narrow_zones`, `boundary_polygon`, `traversable_zones`, `tape_view_x`, `route_file` ...), arm / payload grasp parameters (the PoC has no arm), topic names, frame names and geometry copies read from `robot_geometry.yaml` (use the Geometry tab). `tests/test_tuner_profiles.py` checks name, default and restart flag of every catalogue row against the node sources. Most planner limits (`max_v`, `max_w`, `safety_margin`, `goal_tolerance`,
 `horizon_s`, `max_decel`), the whole motor model (`motor_gain`, `motor_tau`, `motor_turn_k`, `nominal_voltage`, `icr_x`, flow settings),
 the lane camera values and everything of the serial bridge are read only at start.
 
@@ -147,6 +147,12 @@ sign contours / boxes / circles with `SIGN: ...` and `LIGHT: ...` labels, the ze
 look-ahead point, and the status line `ENV | CON`. Drawn by the GUI on top: the lane centre line from `/lane_offset_v2` (magenta, projected on the ground with the camera pose and
 focal length of `robot_geometry.yaml`) and the `/payload_target` text when present.
 ![Camera](img/run_camera_compressed.png)
+
+The detector boxes of the sign / light detector (`sign_detect.py`) are drawn by `camera_node` into `/camera/image_annotated`, so they show in this view through the compressed topic: accepted boxes as `STOP 0.80 3.2m`, `SPEED ...`, `LIGHT RED ...` (class, score, true distance), and rejected boxes in grey with `x <reason>` while `sign_annotate_rejects` is true. Use the grey reasons to decide which gate to tune ([REAL_ROVER_TUNING_GUIDE.md](../REAL_ROVER_TUNING_GUIDE.md) section 9b).
+
+**Down camera.** Tab `Down camera`: `/camera_down/image_raw/compressed` if it has a publisher, else `/camera_down/image_raw`. It subscribes only while the tab is shown. The magenta line is the lane centre from `/lane_offset_v2`, projected with the `camera_down_*` geometry. No detector boxes: the down camera runs no sign detector. With no publisher the tab says which topics it looked for (the camera driver or `down_camera:=true` is missing). The compressed down topic exists only when the launch runs the JPEG republisher for it (`compress_camera`).
+
+**Sensor-use counters.** The planner counters (`sensor use: cycles=... us_veto=... tape_veto=... narrow_measured=...`, every 30 s and at shutdown) and the lane line (`sensor use (lane_estimator): ...`) are log lines only. There is no panel for them. See them in the terminal of the launch, or with `grep "sensor use"` in the node log under `~/.ros/log`. Field meaning: [REAL_ROVER_TUNING_GUIDE.md](../REAL_ROVER_TUNING_GUIDE.md) section 11e.
 
 ### Calibration (run scripts inside the GUI)
 Scripts that exist in this checkout, each with what it measures, a form built from its real arguments (the GUI compares them with the script's `--help` and warns when they differ),

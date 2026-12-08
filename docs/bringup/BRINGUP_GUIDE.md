@@ -304,11 +304,11 @@ UNVERIFIED bench items: sensor baud (`MICOLINK_BAUD`), the 3.3 V TX level and th
 
 * `CLAUDE.md`: not bought; RPi Camera Module 3 Wide recommended (CSI-2). INVENTORY: one FINGERS 722 USB webcam owned, 720p, FOV not published.
 * `sensors.launch.py` has `camera_ros` (libcamera, CSI) behind `enable_camera_driver:=true` (default false). There is NO driver node for a USB webcam in the repo. `camera_device_id` in `rover_params.yaml` is not opened by `camera_node`. For a USB webcam you need a node that publishes `/camera/image_raw` (e.g. a `v4l2_camera` or `usb_cam` package: **ASSUMED** to exist for Jazzy, not tested).
-* The perception code assumes: 640 x 360, `camera_link` at (0.325, 0, 0.40) m, pitch 0.08 rad nose down, focal 453.4 px, HFOV 1.229 rad. All **ASSUMED** (78 degree diagonal). Calibrate before trusting lane, sign or QR results (tuning guide section 9).
+* The perception code assumes: 640 x 360, `camera_link` at (0.325, 0, 0.40) m, pitch 0.0 rad (level; 0.08 rad nose down when only ONE camera does the lane, see 4.4a), focal 453.4 px, HFOV 1.229 rad. All **ASSUMED** (78 degree diagonal). Calibrate before trusting lane, sign or QR results (tuning guide section 9).
 
 ### 4.4a Downward front camera (second USB webcam, user decision 2026-12-07)
 
-* Why: the main camera sees the ground only 1.15-2.41 m ahead. In a tight bend (radius 1.2-1.5 m) the inner tape is in its blind zone. The second camera looks at the ground just ahead of the nose. The main camera does signs, traffic light and QR only: with `down_camera:=true` `camera_node` runs with `lane_enabled:=false` (no `/lane_offset`, no lane drawing) and nothing that builds the tape map reads it. With `down_camera:=false` the main camera does both, as before.
+* Why: the main camera (with the one-camera pitch 0.08 rad) sees the ground only 1.15-2.41 m ahead. In a tight bend (radius 1.2-1.5 m) the inner tape is in its blind zone. The second camera looks at the ground just ahead of the nose. The main camera does signs, traffic light and QR only: with `down_camera:=true` `camera_node` runs with `lane_enabled:=false` (no `/lane_offset`, no lane drawing) and nothing that builds the tape map reads it. With `down_camera:=false` the main camera does both, as before.
 * Topics (new, user OK): `/camera_down/image_raw` (`sensor_msgs/Image`, 640 x 360, 15 Hz) and `/camera_down/image_raw/compressed` (JPEG copy for the tuning GUI over Wi-Fi, made by the `image_transport` `republish` node when `compress_camera:=true`). In the simulator the camera is also bridged as `/camera_down/camera_info`.
 * Mount (all **ASSUMED**, `robot_geometry.yaml` `camera_down_*`): 0.40 m ahead of `base_link` (0.025 m beyond the chassis front), 0.30 m above the ground, centred, 35 degrees (0.611 rad) nose down, HFOV 1.4 rad (80 degrees, wide webcam, not measured). Low enough that the main camera (0.40 m high, 0.075 m behind) looks over its body. On flat ground (centre column) it sees x = 0.57 m ahead of `base_link` (9 cm beyond the bumper at 0.477 m; half width 0.26 m) to x = 2.16 m (half width 1.36 m); half width about 0.75 m at x = 1.3 m and 1.0 m at x = 1.6 m. A lane 1.76 m wide therefore shows BOTH tapes only at the far end of the view, so `lane_estimator_node` runs with `down_assumed_width` 1.76 m (ASSUMED arena) and shorter minimum tape lengths.
 * Launch: `down_camera:=true` in `simulation.launch.py` (default true: the model gets `camera_down_link`, `lane_estimator_node` reads `/camera_down/image_raw`, `local_planner_node` fades tape cells only inside the down camera footprint). On the rover `rover_bringup.launch.py` and `sensors.launch.py` have `down_camera` (default **false** until the camera is fitted) and `down_camera_device` (default `/dev/video_down`).
@@ -325,7 +325,7 @@ UNVERIFIED bench items: sensor baud (`MICOLINK_BAUD`), the 3.3 V TX level and th
 | `base_footprint` | `base_link` (inverse) | 0, 0, 0 | none | URDF |
 | `imu_link` | `base_link` | 0, 0, 0.20 | none | `robot_geometry.yaml` |
 | `lidar_link` | `base_link` | 0.425, 0, 0.15 | none | same |
-| `camera_link` | `base_link` | 0.325, 0, 0.40 | pitch 0.08 rad | same |
+| `camera_link` | `base_link` | 0.325, 0, 0.40 | pitch 0.0 rad (0.08 with one camera) | same |
 | `arm_base_link` | `base_link` | 0.275, 0, 0.35 | none | same |
 | flow sensor | none | no URDF link. `/vo_speed` is stamped `base_link` | | `serial_bridge_node` |
 
@@ -926,7 +926,7 @@ Exit 0 = pass, 1 = fail, 2 = inconclusive. A pass applies only to the property c
 | `icr_x` | same | 0.04 m | Gazebo value | |
 | `enable_flow_vo`, `flow_sign_x/y`, `flow_swap_axes`, `flow_height_offset_m`, `flow_good_status`, `flow_pos_x/y` | `serial_bridge_node` | false, 1, 1, false, 0.0, unset, 0, 0 | bench items | |
 | `lidar_x`, `lidar_z` | `robot_geometry.yaml` | 0.425, 0.15 m | UNMEASURED | |
-| `camera_x`, `camera_z`, `camera_pitch` | same | 0.325, 0.40 m, 0.08 rad | **ASSUMED** | |
+| `camera_x`, `camera_z`, `camera_pitch` | same | 0.325, 0.40 m, 0.0 rad (0.08 with one camera) | **ASSUMED** | |
 | `camera_focal_px`, `camera_hfov` | same | 453.4 px, 1.229 rad | **ASSUMED** | |
 | `max_v`, `max_w` | `local_planner_node` | 0.6, 1.4 | below real top speed? | |
 | `safety_margin` | same | 0.07 m | keep | |
@@ -939,7 +939,7 @@ Exit 0 = pass, 1 = fail, 2 = inconclusive. A pass applies only to the property c
 1. Two BTS7960 modules per side (2 + 1 motors), 4 bought.
 2. E-stop relay wiring and a second switch contact for the pin-30 loop (Figure 7).
 3. MTF-02P: baud 115200, 3.3 V TX and the level shifter, 5 V supply source, level-shifter reference, sensor pin order, axis signs, mount height and position.
-4. Camera: which camera, its driver node, the 78 degree diagonal FOV, mount pitch 0.08 rad, 640 x 360.
+4. Camera: which camera, its driver node, the 78 degree diagonal FOV, mount pitch 0.0 rad (0.08 with one camera), 640 x 360.
 5. `ROS_DOMAIN_ID=10` and a free Pi network.
 6. `usb_max_current_enable=1` needed when the Pi is fed from the 5 V pins.
 7. BNO085: 5 V tolerance of the I2C lines, pull-ups present, breakout power pin.

@@ -205,7 +205,7 @@ Frozen topics only (`CLAUDE.md` section 3). Check with the real-rover script on 
 | `/obstacle_list` | 10 Hz | |
 | `/slip_ratio` | 10 Hz (ratio 0 while flow is off) | |
 | `/cmd_vel` | 10 to 20 Hz when the planner drives | |
-| `/estop` | event only. `ros2 topic echo /encoder_state --field estop` shows the Mega latch | |
+| `/estop` | event, and repeated every 0.5 s while the Mega reports a latch. `serial_bridge_node` publishes it from the E-stop byte of frame `0x01`. `ros2 topic echo /estop` and `/encoder_state --field estop` show the latch | |
 
 Not healthy: `/encoder_state` silent (Mega not connected), `/scan` silent with code `80008004` in the log (LiDAR port), `/imu/data` silent (BNO085 wiring), `/pose` missing (no IMU yet).
 
@@ -213,7 +213,7 @@ Not healthy: `/encoder_state` silent (Mega not connected), `/scan` silent with c
 
 * Hardware button: press it to stop. The Mega zeroes the motor PWM at once and latches. It stays latched after you release the button.
 * Pi side, latch by software: `ros2 topic pub -t 1 -w 1 /estop std_msgs/msg/Bool "{data: true}"`.
-* **Clear.** Publish `true`, then `false`. A single `false` does NOT clear: the bridge sends a clear frame only on a true to false edge.
+* **Clear a software latch.** Publish `true`, then `false`. A single `false` does NOT clear a software latch that the bridge has not seen: it sends a clear frame only on a true to false edge. (When the Mega already reports a latch, a single `false` makes the bridge send the clear frame; the Mega applies it only when pin 30 reads healthy.)
 
 ```bash
 ros2 topic pub -t 1 -w 1 /estop std_msgs/msg/Bool "{data: true}"
@@ -221,12 +221,14 @@ ros2 topic pub -t 1 -w 1 /estop std_msgs/msg/Bool "{data: false}"
 ```
 
 (`-w 1` waits for one subscriber, so the message is not lost before discovery.)
-* **The hardware button is invisible to the autonomy stack** (bring-up guide section 5.4). While it is pressed the planner keeps publishing `/cmd_vel`, and the pose model can integrate motion that does not happen. After a clear the Mega drives on the very next `/cmd_vel` frame.
+* **The hardware button reaches the stack through `/estop`** (bring-up guide section 5.4). `serial_bridge_node` publishes `/estop` True when the Mega reports a latch. `local_planner_node` then publishes a zero `/cmd_vel` and plans nothing. `task_state_machine_node` pauses the mission and moves its timers forward by the pause length. `/estop` is latched when EITHER the Mega or a software publisher latches. A software `false` does not lift a hardware latch. This is tested with a pseudo-terminal that plays the Mega (`tests/test_estop_hardware.py`). It never ran on a wired board.
+* **Clear after a button press.** Release the button, then publish `/estop` `false`. The bridge sends the clear frame, the Mega clears only when pin 30 reads healthy, and the bridge publishes `false` when the Mega reports clear.
 * **Resume order, always:**
-  1. Stop the planner: `Ctrl+C` the launch terminal. (The mission restarts when you launch again. Put the rover back at the route origin.)
+  1. Decide: resume or stop. After a clear the Mega drives on the very next `/cmd_vel` frame, and the planner plans again from the current pose at the same moment (the mission continues). To NOT resume, stop the planner first: `Ctrl+C` the launch terminal. Never release a latched E-stop while the planner runs unless you want the mission to continue, with a person at the button.
   2. Release the button.
-  3. Launch again. If `estop` is still `true`, clear it with true then false.
-  4. Check that the wheels do not move before the first waypoint is expected.
+  3. Publish `/estop` `false` (or `true`, then `false`, for a software latch).
+  4. Check `ros2 topic echo /estop --once` shows `false` and `ros2 topic echo /encoder_state --field estop --once` shows `0`.
+  5. Check that the wheels do not move before the first waypoint is expected.
   Whether a relaunch resets the Mega through the serial port is **ASSUMED**, not tested: always check the `estop` field.
 * The Mega stops the motors by itself 500 ms after the last `/cmd_vel` (not verified on a board).
 
@@ -242,7 +244,7 @@ Normal stop at the end of a run:
 
 Emergency: press the E-stop first, then do the steps above.
 
-Never release a latched E-stop while the planner is still running (B.5).
+Release a latched E-stop only with the planner stopped, unless you want the mission to resume (B.5).
 
 ## B.7 Battery charging and storage (documented parts only)
 

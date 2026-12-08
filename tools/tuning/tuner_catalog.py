@@ -49,7 +49,8 @@ STARTUP_ONLY_EVEN_IF_READ_LATER = {
                                   'down_single_min_len', 'down_full_len')
 } | {('task_state_machine_node', 'arm_enabled')}      # arm_enabled: __init__ decides the stow / grasp set-up, later reads only gate it
 # Parameters read only in __init__ but kept live by an add_on_set_parameters_callback.
-LIVE_VIA_CALLBACK = {('local_planner_node', 'boundary_margin_m')}
+LIVE_VIA_CALLBACK = {('local_planner_node', n) for n in ('boundary_margin_m', 'ultrasonic_enabled', 'ultrasonic_mem_s', 'ultrasonic_range_max_use_m',
+                                                           'ultrasonic_point_radius_m', 'ultrasonic_clear_margin_m')}
 
 
 class Param:
@@ -223,6 +224,11 @@ _f(T, N, 'narrow_enter_v', 0.08, 0.02, 0.3, 0.01, 'm/s', 'Approach speed while t
 _f(T, N, 'narrow_guard_stop_m', 0.15, 0.02, 0.6, 0.01, 'm', 'A LiDAR or front-ultrasonic point inside the footprint corridor this close ahead of the nose stops the rover and starts a back-off.', False)
 _f(T, N, 'narrow_guard_margin_m', 0.03, 0.0, 0.2, 0.005, 'm', 'Margin added to the half width of the guard corridor.', False)
 _f(T, N, 'narrow_guard_back_m', 0.25, 0.05, 1.0, 0.05, 'm', 'Back-off distance straight back before the retry. Only done with the rear ultrasonic clear.', False)
+_b(T, N, 'ultrasonic_enabled', True, 'Use the 5 ultrasonic ranges (/ultrasonic/*) as obstacle points in the planner. Off: LiDAR only.', False)
+_f(T, N, 'ultrasonic_mem_s', 2.0, 0.0, 10.0, 0.1, 's', 'An ultrasonic point is kept this long after the last echo.', False)
+_f(T, N, 'ultrasonic_range_max_use_m', 1.8, 0.3, 4.0, 0.1, 'm', 'Echoes farther than this are not used.', False)
+_f(T, N, 'ultrasonic_point_radius_m', 0.05, 0.0, 0.3, 0.01, 'm', 'Radius given to an ultrasonic obstacle point.', False)
+_f(T, N, 'ultrasonic_clear_margin_m', 0.12, 0.0, 0.5, 0.01, 'm', 'A stored ultrasonic point is dropped when a newer sensor reading measures free space more than this beyond it.', False)
 _i(T, N, 'narrow_guard_retries', 2, 0, 10, '', 'Back-off retries before the guard holds the stop for 5 s.', False)
 _f(T, N, 'narrow_stall_s', 2.0, 0.5, 10.0, 0.5, 's', 'Commanded forward speed >= 0.1 m/s with measured speed below narrow_stall_v for this long counts as a hit (a wheel against a curb the scan plane cannot see).', False)
 _f(T, N, 'narrow_stall_v', 0.03, 0.0, 0.2, 0.005, 'm/s', 'Measured speed below this is standing still.', False)
@@ -244,7 +250,7 @@ _f(T, N, 'narrow_ramp_w_max', 0.15, 0.0, 0.6, 0.01, 'rad/s', 'Yaw rate limit on 
 
 # ---------------------------------------------------------------- Lane (guide step 9, planner lane terms)
 T, N = TAB_LANE, 'lane_estimator_node'
-_f(T, N, 'cam_pitch', 0.08, -0.5, 0.8, 0.005, 'rad', 'Camera nose-down angle. Critical: 0.02 rad moves the tape about 0.1 m at 2 m (guide 9.2).')
+_f(T, N, 'cam_pitch', 0.0, -0.5, 0.8, 0.005, 'rad', 'Top camera nose-down angle (default 0.0 = level; use 0.08 when this camera does the lane, down_camera false). Critical: 0.02 rad moves the tape about 0.1 m at 2 m (guide 9.2).')
 _f(T, N, 'cam_x', 0.325, 0.0, 1.0, 0.005, 'm', 'Camera lens position ahead of base_link.')
 _f(T, N, 'cam_z', 0.4, 0.05, 1.0, 0.005, 'm', 'Camera lens height above the ground.')
 _f(T, N, 'hfov', 1.229, 0.5, 2.5, 0.005, 'rad', 'Camera horizontal field of view. From the checkerboard calibration (guide 9.1).')
@@ -375,6 +381,7 @@ _s(T, N, 'checkpoint_file', '', 'Checkpoint file passed by the launch file.')
 _b(T, N, 'arm_enabled', False, 'Arm fitted. Off for the PoC (no stow, no pick and place).')
 _f(T, N, 'grip_min_current_a', 0.3, 0.0, 3.0, 0.05, 'A', 'Grip current below this after closing = nothing gripped. Halfway between empty and loaded (guide 10.5).', False)
 N = 'camera_node'
+_b(T, N, 'lane_enabled', True, 'This camera also does the lane / tape (/lane_offset). Off when the down camera does it (launch argument down_camera): this camera then does signs, light and QR only.')
 _b(T, N, 'enable_sign_detection', True, 'Detect traffic signs in the camera image.')
 _b(T, N, 'enable_consensus_filter', True, 'Confirm a sign over several frames.')
 _i(T, N, 'consensus_window_size', 5, 1, 30, 'frames', 'Frames in the consensus window.')
@@ -431,6 +438,7 @@ _s(T, N, 'port', '/dev/ttyMEGA', 'Serial port of the Arduino Mega.')
 _i(T, N, 'baud_rate', 115200, 9600, 2000000, 'baud', 'Serial speed. Must equal the firmware.')
 _b(T, N, 'enable_imu_serial', True, 'Publish /imu/data from the Mega 0x20 frames.')
 _b(T, N, 'arm_enabled', False, 'Send arm frames to the Mega. Off for the PoC.')
+_b(T, N, 'enable_ultrasonic', True, 'Publish the 5 ultrasonic ranges (/ultrasonic/*) from the Mega frames. Needs the sensors wired.')
 _b(T, N, 'enable_flow_vo', False, 'Publish /vo_speed from the flow sensor frames (0x04). Turn on after the bench test (guide 5).')
 _f(T, N, 'flow_height_offset_m', 0.0, -0.5, 0.5, 0.005, 'm', 'Offset added to the flow sensor height.')
 _b(T, N, 'flow_swap_axes', False, 'Swap the flow x and y axes (mount rotated).')
@@ -870,6 +878,14 @@ _h(SB, 'flow_sign_x', 'Sign of the flow x axis (1 or -1).', 'Push the rover forw
 _h(SB, 'flow_sign_y', 'Sign of the flow y axis (1 or -1).', 'Push the rover left by hand: /vo_speed y must be positive (TG 5.2). REP 103: y is left.', 'After flow_swap_axes.')
 _h(SB, 'flow_pos_x', 'Flow sensor position ahead of base_link.', 'Tape-measure from the mid-axle point on the ground to the sensor, x forward (BG appendix B bench item).', '')
 _h(SB, 'flow_pos_y', 'Flow sensor position to the left of base_link.', 'Tape-measure to the left of the centre line, y left (REP 103).', '')
+
+_h(LP, 'ultrasonic_enabled', 'Use the 5 ultrasonic ranges as obstacle points in the planner. Off: LiDAR only. They see low curbs and close objects the LiDAR plane misses.', 'Not measured. Turn off only if the sensors are not fitted or give false echoes.', 'Keep True when the sensors are wired. Never ran on real sensors (only simulation and unit tests).')
+_h(LP, 'ultrasonic_mem_s', 'An ultrasonic point is kept this long after the last echo, so the rover remembers a close object it just passed.', 'Time from last echo to when the object leaves the sensor view at your speed.', 'Keep 2 s.')
+_h(LP, 'ultrasonic_range_max_use_m', 'Echoes farther than this are not used. Far echoes are wide and noisy.', 'Put a post at known distances in front of one sensor; use the range where the reading is stable.', 'Keep 1.8 m.')
+_h(LP, 'ultrasonic_point_radius_m', 'Radius given to an ultrasonic obstacle point when the footprint is checked.', 'Ranging noise of the sensor on a post (a few cm).', 'Keep 0.05 m.')
+_h(LP, 'ultrasonic_clear_margin_m', 'A stored ultrasonic point is dropped when a newer reading of a sensor that covers it measures free space more than this beyond the point.', 'Mount and range error of the sensor (a few cm).', 'Keep 0.12 m.')
+_h(SB, 'enable_ultrasonic', 'Publish the 5 ultrasonic ranges (/ultrasonic/*) from the Mega frames.', 'Bench: ros2 topic echo /ultrasonic/<name> with a hand in front of each sensor.', 'Turn off if the sensors are not wired.')
+_h(CAM, 'lane_enabled', 'true = this camera also fits the lane / tape and publishes /lane_offset. false = it does signs, traffic light and QR only.', 'Set by the launch argument down_camera: true down camera = this value false. One camera does the lane, never both.', 'Keep it opposite to down_camera of lane_estimator_node.')
 
 
 def help_set_text(p):

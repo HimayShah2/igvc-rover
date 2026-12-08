@@ -964,6 +964,46 @@ Back-off distance straight back before the retry. Only done with the rear ultras
 2. **How to find it.** Enough to re-see the curb ends: about the sensor view distance minus the nose distance.
 3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.05 to 1 m (not a hard node limit). Change by steps of 0.05 m. Order: Keep 0.25 m.
 
+#### `ultrasonic_enabled`
+
+Use the 5 ultrasonic ranges (/ultrasonic/*) as obstacle points in the planner. Off: LiDAR only. Default `True`. Live.
+
+1. **What it does.** Use the 5 ultrasonic ranges as obstacle points in the planner. Off: LiDAR only. They see low curbs and close objects the LiDAR plane misses.
+2. **How to find it.** Not measured. Turn off only if the sensors are not fitted or give false echoes.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. True or False. Order: Keep True when the sensors are wired. Never ran on real sensors (only simulation and unit tests).
+
+#### `ultrasonic_mem_s`
+
+An ultrasonic point is kept this long after the last echo. Default `2` s. Live.
+
+1. **What it does.** An ultrasonic point is kept this long after the last echo, so the rover remembers a close object it just passed.
+2. **How to find it.** Time from last echo to when the object leaves the sensor view at your speed.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0 to 10 s (not a hard node limit). Change by steps of 0.1 s. Order: Keep 2 s.
+
+#### `ultrasonic_range_max_use_m`
+
+Echoes farther than this are not used. Default `1.8` m. Live.
+
+1. **What it does.** Echoes farther than this are not used. Far echoes are wide and noisy.
+2. **How to find it.** Put a post at known distances in front of one sensor; use the range where the reading is stable.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.3 to 4 m (not a hard node limit). Change by steps of 0.1 m. Order: Keep 1.8 m.
+
+#### `ultrasonic_point_radius_m`
+
+Radius given to an ultrasonic obstacle point. Default `0.05` m. Live.
+
+1. **What it does.** Radius given to an ultrasonic obstacle point when the footprint is checked.
+2. **How to find it.** Ranging noise of the sensor on a post (a few cm).
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0 to 0.3 m (not a hard node limit). Change by steps of 0.01 m. Order: Keep 0.05 m.
+
+#### `ultrasonic_clear_margin_m`
+
+A stored ultrasonic point is dropped when a newer sensor reading measures free space more than this beyond it. Default `0.12` m. Live.
+
+1. **What it does.** A stored ultrasonic point is dropped when a newer reading of a sensor that covers it measures free space more than this beyond the point.
+2. **How to find it.** Mount and range error of the sensor (a few cm).
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0 to 0.5 m (not a hard node limit). Change by steps of 0.01 m. Order: Keep 0.12 m.
+
 #### `narrow_guard_retries`
 
 Back-off retries before the guard holds the stop for 5 s. Default `2`. Live.
@@ -1114,7 +1154,7 @@ Yaw rate limit on the ramp. The slope allows no turning; the lateral error is fi
 
 #### `cam_pitch`
 
-Camera nose-down angle. Critical: 0.02 rad moves the tape about 0.1 m at 2 m (guide 9.2). Default `0.08` rad. Restart needed.
+Top camera nose-down angle (default 0.0 = level; use 0.08 when this camera does the lane, down_camera false). Critical: 0.02 rad moves the tape about 0.1 m at 2 m (guide 9.2). Default `0` rad. Restart needed.
 
 1. **What it does.** Camera nose-down angle used to project the image onto the ground. A 0.02 rad error moves the tape about 0.1 m at 2 m.
 2. **How to find it.** Measure the mount angle (guide 1), then check: two tape strips 1.76 m apart, rover centred, /lane_offset_v2 x must be about 0; move 0.3 m left and x must read about +0.3 (TG 9.2). Pitch + = nose down (REP 103, y left).
@@ -2090,6 +2130,14 @@ Grip current below this after closing = nothing gripped. Halfway between empty a
 
 ### camera_node
 
+#### `lane_enabled`
+
+This camera also does the lane / tape (/lane_offset). Off when the down camera does it (launch argument down_camera): this camera then does signs, light and QR only. Default `True`. Restart needed.
+
+1. **What it does.** true = this camera also fits the lane / tape and publishes /lane_offset. false = it does signs, traffic light and QR only.
+2. **How to find it.** Set by the launch argument down_camera: true down camera = this value false. One camera does the lane, never both.
+3. **How to set it.** Restart needed. camera_node reads this value once, at start. Set it, then restart camera_node (a live Set is stored but not used). True or False. Order: Keep it opposite to down_camera of lane_estimator_node.
+
 #### `enable_sign_detection`
 
 Detect traffic signs in the camera image. Default `True`. Restart needed.
@@ -2518,6 +2566,14 @@ Send arm frames to the Mega. Off for the PoC. Default `False`. Restart needed.
 2. **How to find it.** Turn on only with the arm fitted (TG 10).
 3. **How to set it.** Restart needed. serial_bridge_node reads this value once, at start. Set it, then restart serial_bridge_node (a live Set is stored but not used). True or False. Order: Same value as task_state_machine_node.
 
+#### `enable_ultrasonic`
+
+Publish the 5 ultrasonic ranges (/ultrasonic/*) from the Mega frames. Needs the sensors wired. Default `True`. Restart needed.
+
+1. **What it does.** Publish the 5 ultrasonic ranges (/ultrasonic/*) from the Mega frames.
+2. **How to find it.** Bench: ros2 topic echo /ultrasonic/<name> with a hand in front of each sensor.
+3. **How to set it.** Restart needed. serial_bridge_node reads this value once, at start. Set it, then restart serial_bridge_node (a live Set is stored but not used). True or False. Order: Turn off if the sensors are not wired.
+
 #### `enable_flow_vo`
 
 Publish /vo_speed from the flow sensor frames (0x04). Turn on after the bench test (guide 5). Default `False`. Restart needed.
@@ -2794,9 +2850,9 @@ Camera roll. No node reads it yet: the nodes assume 0. Only the URDF (RViz, simu
 
 #### `camera_pitch`
 
-Camera nose-down angle. Critical for lane detection: 0.02 rad moves the tape about 0.1 m at 2 m. Unit: rad.
+Camera nose-down angle. Default 0.0 (level, signs / lights / QR); 0.08 when this camera also does the lane (down_camera false). Critical for lane detection: 0.02 rad moves the tape about 0.1 m at 2 m. Unit: rad.
 
-1. **What it does.** Camera nose-down angle. Critical for lane detection: a 0.02 rad error moves the tape about 0.1 m at 2 m range.
+1. **What it does.** Camera nose-down angle. Default 0.0 (level). With ONE camera that also does the lane (down_camera false) use 0.08. Critical for lane detection: a 0.02 rad error moves the tape about 0.1 m at 2 m range.
 2. **How to find it.** Measure the mount angle, then verify (TG 9.2): two tape strips 1.76 m apart, rover centred, /lane_offset_v2 x about 0; move the rover 0.3 m left, x about +0.3 (+-0.05). REP 103: pitch + = nose down.
 3. **How to set it.** Live on: camera_node, task_state_machine_node (press Apply to running nodes). Restart needed: lane_estimator_node; URDF (restart robot_state_publisher). Editor range -0.5 to 0.8 rad (not a hard limit). Change by steps of 0.005 rad. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: Do not change it without redoing TG 9.2 and the view-window test (TG 9.3). Edit with camera_x and camera_z set first.
 
