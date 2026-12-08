@@ -2750,7 +2750,7 @@ class LocalPlannerNode(Node):
         st.measure_s, st.measure_timeout_s = float(gp('narrow_stage_measure_s').value), float(gp('narrow_stage_measure_timeout_s').value)
         st.max_tries, st.max_retries = int(gp('narrow_stage_max_tries').value), int(gp('narrow_stage_retries').value)
         st.hold_s = float(gp('narrow_stage_hold_s').value)
-        st.goto_tol_m = min(0.2, 0.8 * self.goal_tol)
+        st.goto_tol_m = max(0.15, self.goal_tol + 0.03)      # must be looser than goal_tol: the normal planner stops (zero cmd) inside goal_tol
         moff = None
         if st.state == 'measure':
             pts = self.scan_pts if self.scan_t is not None and now - self.scan_t < 0.5 else np.zeros((0, 2))

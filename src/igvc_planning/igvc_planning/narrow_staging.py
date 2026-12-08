@@ -50,11 +50,12 @@ class Out:
 class NarrowStaging:
     def __init__(self, dist_before=1.2, tol_m=0.06, measure_s=1.0, measure_timeout_s=4.0, max_tries=3, max_retries=2,
                  goto_tol_m=0.2, turn_tol_deg=4.0, align_v=0.1, align_max_fwd_m=0.6, retreat_max_m=3.0, hold_s=15.0,
-                 bad_yaw_deg=25.0, bad_cross_m=0.22, retreat_v=0.12, turn_timeout_s=15.0):
+                 bad_yaw_deg=25.0, bad_cross_m=0.22, retreat_v=0.12, turn_timeout_s=15.0, goto_timeout_s=90.0):
         self.dist_before, self.tol_m, self.measure_s, self.measure_timeout_s = dist_before, tol_m, measure_s, measure_timeout_s
         self.max_tries, self.max_retries, self.goto_tol_m, self.turn_tol = max_tries, max_retries, goto_tol_m, math.radians(turn_tol_deg)
         self.align_v, self.align_max_fwd_m, self.retreat_max_m, self.hold_s = align_v, align_max_fwd_m, retreat_max_m, hold_s
         self.bad_yaw, self.bad_cross, self.retreat_v, self.turn_timeout_s = math.radians(bad_yaw_deg), bad_cross_m, retreat_v, turn_timeout_s
+        self.goto_timeout_s = goto_timeout_s
         self.reset()
 
     def reset(self):
@@ -130,8 +131,8 @@ class NarrowStaging:
         if st == 'goto':
             if in_zone:
                 return self._to_retreat(now, 'inside the zone before staging')
-            if math.hypot(rx - self.geo[4], ry - self.geo[5]) < self.goto_tol_m:
-                self._set('turn', now)
+            if math.hypot(rx - self.geo[4], ry - self.geo[5]) < self.goto_tol_m or now - self.t_state > self.goto_timeout_s:
+                self._set('turn', now, 'at the staging point' if now - self.t_state <= self.goto_timeout_s else 'goto timed out: turning here')
             elif along > 0.3 and abs(yerr) < math.radians(40.0):
                 self._set('retreat', now, 'past the staging point, facing the bridge: reverse straight')
                 return Out(0.0, 0.0)

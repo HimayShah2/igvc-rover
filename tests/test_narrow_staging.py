@@ -209,3 +209,15 @@ def test_staging_is_latched_per_crossing():
     assert n._stage_step(13.0, -2.5, 0.0, 16.0, -2.5, 1.0) is None and n.stage.state == 'ready'
     n.stage.reset()                                                      # e.g. after the retreat budget: the latch keeps it from restarting
     assert n._stage_step(12.0, -2.5, 0.0, 16.0, -2.5, 2.0) is None
+
+
+def test_goto_never_waits_forever_and_arrives_before_the_planner_goal_tolerance():
+    st = NarrowStaging(goto_timeout_s=30.0)
+    st.begin(ZONE, 11.0, -2.5, 0.0)
+    st.goto_tol_m = 0.15
+    assert st.update(1.0, 12.95 - 0.12, -2.5, 0.0, None, False).goal is None and st.state == 'turn'   # arrived (planner goal_tol is 0.07)
+    st2 = NarrowStaging(goto_timeout_s=30.0)
+    st2.begin(ZONE, 11.0, -2.5, 0.0)
+    assert st2.update(10.0, 11.0, -2.9, 0.0, None, False).goal is not None
+    st2.update(31.0, 11.0, -2.9, 0.0, None, False)
+    assert st2.state == 'turn' and 'timed out' in st2.last_msg
