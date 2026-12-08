@@ -75,6 +75,63 @@ def test_published_stop_range_keeps_the_old_basis():
     assert d.true_dist_m > d.dist_m
 
 
+# ---------------------------------------------------------------- bench regression frames (maps 1-6, saved from the sim)
+import glob   # noqa: E402
+
+NEG = sorted(glob.glob(os.path.join(HERE, 'data', 'signs', 'neg_*.jpg')))
+POS_STOP = sorted(glob.glob(os.path.join(HERE, 'data', 'signs', 'pos_stop_*.jpg')))
+POS_RED = sorted(glob.glob(os.path.join(HERE, 'data', 'signs', 'pos_red_*.jpg')))
+
+
+def _via_node_preprocessing(img):
+    """The node detects on the illumination-adaptive copy of the frame, not on the raw one."""
+    rclpy = pytest.importorskip('rclpy')
+    from igvc_perception.camera_node import CameraPerceptionNode
+    mine = not rclpy.ok()
+    if mine:
+        rclpy.init()
+    n = CameraPerceptionNode()
+    try:
+        pb, pg, _ = n.preprocess_adaptive(img)
+        return n.detect_signs_and_lights(pb, pg, None)
+    finally:
+        n.destroy_node()
+        if mine:
+            rclpy.shutdown()
+
+
+@pytest.mark.parametrize('path', NEG)
+def test_negative_frames_tunnel_bridge_start_give_nothing(path):
+    img = cv2.imread(path)
+    assert detect(img) == [], os.path.basename(path)
+
+
+@pytest.mark.parametrize('path', POS_STOP)
+def test_dark_stop_faces_are_stop_and_never_a_red_lamp(path):
+    """Maps 3 / 5: the sign faces at yaw -1.57 render at V ~ 52. Map 1 tunnel (26.68, -2.60): the STOP sign seen through the tunnel exit was read
+    as TRAFFIC_LIGHT_RED on 3285 frames (the rover held for ever)."""
+    img = cv2.imread(path)
+    for d in (detect(img), _via_node_preprocessing(img)):
+        assert [x.tag for x in d] == ['STOP_SIGN'], (os.path.basename(path), tags(d))
+
+
+@pytest.mark.parametrize('path', POS_RED)
+def test_real_red_lamp_frames_still_give_red(path):
+    img = cv2.imread(path)
+    for d in (detect(img), _via_node_preprocessing(img)):
+        assert 'TRAFFIC_LIGHT_RED' in tags(d) and 'STOP_SIGN' not in tags(d), (os.path.basename(path), tags(d))
+
+
+def test_dim_red_sign_face_with_speckle_is_not_a_lens():
+    img = frame('bg_1')
+    rng = np.random.RandomState(3)
+    sp = B.stop_sprite(rng)
+    # a STOP face at V ~ 100 (the tunnel frame): colour-mask speckle around the lens threshold
+    B.place(img, sp, 70, (320, 150), 0.0, 0.0, rng, gain=0.45)
+    img = np.clip(img.astype(np.int16) + rng.randint(-6, 7, img.shape), 0, 255).astype(np.uint8)
+    assert not [x for x in detect(img) if x.kind == 'LIGHT']
+
+
 # ---------------------------------------------------------------- physical gates
 def test_red_lamp_without_housing_and_brake_pair_are_nothing():
     rng = np.random.RandomState(5)
