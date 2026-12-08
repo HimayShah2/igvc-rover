@@ -2348,13 +2348,16 @@ class LocalPlannerNode(Node):
         rc = self.rev_commit
         if rc is not None:
             moved = math.hypot(rx - rc['x0'], ry - rc['y0'])
-            xr, zr = np.array([-0.1, -0.2, -0.3]), np.zeros(3)
+            left_ = max(0.05, min(0.3, rc['dist'] - moved))     # only the stretch still to drive has to be free
+            xr = -np.arange(1, int(round(left_ / 0.05)) + 1) * 0.05
+            zr = np.zeros(xr.shape)
             rear_ok = (not self._rear_unsafe(pose, now) and float(self._clearance(xr, zr, zr, obs).min()) >= self.margin * 0.5
                        and self._recovery_ok(xr, zr, zr, pose))
             st = rev_commit_tick(moved, rc['dist'], now - rc['t0'], rc['tmax'], rear_ok)
             if st == 'go':
                 return self.rev_v, 0.0, True
             self.rev_commit = None
+            self.still_since = None                           # the next start needs a fresh stand-still: no retry storm
             self.side_lock.refresh(now, float(gp_('side_hold_s').value))
             self.detour = (0.4 * rc['side'], now + float(gp_('side_hold_s').value))
             gap_ = nose_gap_ahead(obs, self.HALF_L, self.HALF_W)
@@ -2442,13 +2445,19 @@ class LocalPlannerNode(Node):
         if self.lane_line is None or not blk.shape[0]:
             return None
         c, s_ = math.cos(yaw), math.sin(yaw)
+        prev_out_ = None
         if self.side_commit is not None and now > self.side_commit['until']:
-            # the 14 s timer ran out while the same obstacle still blocks: keep the side (map 2 barrel: right, then left after 14 s)
+            # the 14 s timer ran out while the same obstacle still blocks. An INSIDE-lane side is kept (map 2 barrel: right, then left
+            # after 14 s). An OUTSIDE side (tape crossing) is not kept: a legal inside gap that shows up later wins (user rule: tape only
+            # when no legal gap exists); only a second outside decision keeps the old side.
             bn_ = blk[int(np.argmin(blk[:, 0]))]
             ext_ = side_commit_extend(self.side_commit, (rx + c * bn_[0] - s_ * bn_[1], ry + s_ * bn_[0] + c * bn_[1]), now,
                                       self.DETOUR_HOLD_S, self.side_commit.get('born', now), float(self.get_parameter('side_commit_max_s').value))
-            if ext_ is not None:
+            if ext_ is not None and ext_['kind'] == 'inside':
                 self.side_commit = ext_
+                self.get_logger().info(f'obstacle ahead: side commitment renewed ({"left" if ext_["side"] > 0 else "right"}, inside the lane)')
+            elif ext_ is not None:
+                prev_out_ = ext_
         if side_commit_valid(self.side_commit, rx, ry, yaw, now, self.HALF_L):
             return 0.4 * self.side_commit['side']
         line = self.lane_line[:4]
@@ -2467,7 +2476,13 @@ class LocalPlannerNode(Node):
         side, kind, room, cross = side_choice(lat[grp], ahead[grp, 2], blat, hl, self.HALF_W, self.margin,
                                               float(self.get_parameter('lane_edge_margin_m').value),
                                               tie=-1.0 if float(np.mean(blk[:, 1])) > 0.0 else 1.0)
-        self.side_commit = dict(side=side, kind=kind, wx=bwx, wy=bwy, until=now + self.DETOUR_HOLD_S, born=now)
+        born_ = now
+        if prev_out_ is not None:
+            born_ = prev_out_.get('born', now)
+            if kind == 'outside' and side != prev_out_['side']:
+                self.get_logger().info(f'obstacle ahead: outside-lane side kept ({"left" if prev_out_["side"] > 0 else "right"}), no flip')
+                side = prev_out_['side']
+        self.side_commit = dict(side=side, kind=kind, wx=bwx, wy=bwy, until=now + self.DETOUR_HOLD_S, born=born_)
         nm = 'left' if side > 0 else 'right'
         self.get_logger().info(f'obstacle ahead: side={nm} inside-lane room={room:.2f} m' if kind == 'inside'
                                else f'obstacle ahead: side={nm} outside-lane (no room inside) tape crossing={cross:.2f} m, soft pass')

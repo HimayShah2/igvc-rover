@@ -70,3 +70,78 @@ def test_evasion_arcs_stay_available_at_the_turn_cap():
     # the turn cap keeps max_w arcs at turn_cap_v (0.2 m/s): the 0.1 and 0.2 m/s samples still exist, so a crawl turn is offered
     assert turn_speed_cap(1.4, 0.6, 1.4) >= 0.2 - 1e-9
     assert turn_speed_cap(1.4, 0.6, 1.4, 0.9, 0.2) > 0.1
+
+
+# ---- node integration (the real planner node inside the 2D course sim, no Gazebo)
+import pytest  # noqa: E402
+
+pytest.importorskip('rclpy')
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'tools', 'sim2d'))
+cs = pytest.importorskip('course_sim')
+
+
+def _plan():
+    sim = cs.Sim(0, 'warmup', 0.0, ['movers_enabled:=false'], False)
+    sim.place(0.0)
+    sim.plan.get_logger().set_level(40)
+    return sim.plan
+
+
+def _barrel(front_gap, d=0.0, plan=None):
+    x0 = plan.HALF_L + front_gap + 0.25
+    return np.array([[x0 - 0.25, d, 0.05], [x0, d - 0.2, 0.05], [x0, d + 0.2, 0.05]])
+
+
+def test_node_blocked_nose_reverses_the_full_distance_then_holds_one_side():
+    p = _plan()
+    p.meas_speed = 0.0
+    obs = _barrel(0.12, 0.0, p)
+    t = 100.0
+    rx = 0.0
+    assert p._rev_commit_step(rx, 0.0, 0.0, obs, 5.0, t, False, False) is None      # standing still: needs rev_commit_still_s first
+    t += 2.0
+    cmd = p._rev_commit_step(rx, 0.0, 0.0, obs, 5.0, t, False, False)
+    assert cmd is not None and cmd[0] < 0.0 and cmd[1] == 0.0                        # straight reverse, not an arc
+    assert p.rev_commit is not None and p.rev_commit['dist'] > 0.4
+    side = p.rev_commit['side']
+    assert side in (-1.0, 1.0) and p.side_lock.get(t) == side
+    dist = p.rev_commit['dist']
+    for k in range(1, 60):                                                            # drive back; arc scoring is not consulted
+        t += 0.1
+        rx = -0.02 * k
+        obs_k = obs.copy()
+        obs_k[:, 0] -= rx                                                             # obstacle moves away in the rover frame
+        cmd = p._rev_commit_step(rx, 0.0, 0.0, obs_k, 5.0, t, False, False)
+        if cmd is None:
+            break
+        assert cmd[0] < 0.0
+    assert p.rev_commit is None and abs(rx) >= dist - 0.03 and abs(rx) > 0.4        # not the 0.05 m abort of the log
+    assert p.detour is not None and p.detour[0] * side > 0.0
+    assert p.side_lock.get(t) == side                                                 # side still held for side_hold_s
+
+
+def test_node_far_obstacle_or_moving_rover_does_not_reverse():
+    p = _plan()
+    p.meas_speed = 0.0
+    obs = _barrel(1.5, 0.0, p)
+    for t in (100.0, 103.0):
+        assert p._rev_commit_step(0.0, 0.0, 0.0, obs, 5.0, t, False, False) is None
+    p2 = _plan()
+    p2.meas_speed = 0.3
+    obs = _barrel(0.12, 0.0, p2)
+    for t in (100.0, 103.0):
+        assert p2._rev_commit_step(0.0, 0.0, 0.0, obs, 5.0, t, False, False) is None
+
+
+def test_node_tries_are_bounded():
+    p = _plan()
+    p.meas_speed = 0.0
+    obs = _barrel(0.12, 0.0, p)
+    starts, t = 0, 100.0
+    for _ in range(8):
+        t += 2.0
+        p.still_since = t - 5.0
+        p.rev_commit = None
+        if p._rev_commit_step(0.0, 0.0, 0.0, obs, 5.0, t, False, False) is not None:
+            starts += 1
+    assert starts == 3                                                                # rev_commit_max_tries
