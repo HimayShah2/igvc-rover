@@ -58,6 +58,8 @@ Facts checked in the repo:
 * [DEPLOY.md](DEPLOY.md): set up a Pi 5.
 * [BRINGUP_AND_TEST.md](BRINGUP_AND_TEST.md): first power-on and PoC test procedure.
 * [ROUTE_AND_MAP.md](ROUTE_AND_MAP.md): how to write the real route file, pass it, and enable the LiDAR landmark fix after a survey. The simulator course and maps are NOT used on this branch.
+* [DEPLOY_DAY_CHECKLIST.md](DEPLOY_DAY_CHECKLIST.md): one-page checklist for the deploy day, in order.
+* [LAUNCH_TREE.md](LAUNCH_TREE.md): the deployment command and every node it starts.
 
 ## Keep the branch in sync with `master`
 
