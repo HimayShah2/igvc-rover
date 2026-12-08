@@ -565,17 +565,44 @@ Exit codes of the `tools/real/` scripts and of the skill checks: 0 = pass, 1 = f
 ```mermaid
 flowchart TD
   A["(a) visual and continuity, power OFF"] --> B["(b) power on, motors disconnected"]
-  B --> C["(c) Mega flash and serial link"]
-  C --> D["(d) E-stop"]
-  D --> E["(e) IMU"]
-  E --> F["(f) LiDAR"]
-  F --> G["(g) flow sensor"]
-  G --> H["(h) camera"]
-  H --> I["(i) motors, wheels off the ground"]
+  B --> B2["(b2) logic 5 V and PWM fan-out"]
+  B2 --> C["(c) Mega flash and serial link"]
+  C --> D["(d) hardware E-stop"]
+  D --> D2["(d2) /estop True and clear"]
+  D2 --> I["(i) motors per side, wheels up"]
   I --> J["(j) teleop"]
-  J --> K["(k) calibration"]
-  K --> L["(l) PoC tests on the floor"]
+  J --> E["(e) IMU"]
+  E --> F["(f) LiDAR"]
+  F --> F2["(f2) ultrasonics"]
+  F2 --> G["(g) flow sensor"]
+  G --> H["(h) cameras"]
+  H --> K["(k) calibration, (k2) cameras"]
+  K --> H2["(h2) sign and light detection"]
+  H2 --> L0["(l0) full stack, no route: IDLE"]
+  L0 --> L["(l) PoC tests on the floor"]
 ```
+
+The step letters are old names; the DO-IN-THIS-ORDER list is in section 10.1. Every PASS below is a bench or floor check. **Nothing in this section has been run on the real rover.** A line "Never ran on hardware" marks a step whose command is tested only in the simulator or in unit tests.
+
+### 10.1 Verify each subsystem: order, command, PASS
+
+Stop at the first FAIL. The detailed text of each step follows in (a) to (l).
+
+| # | Subsystem (step) | Exact command or action | PASS | Hardware status |
+|---|---|---|---|---|
+| 1 | Power and fuses, no motors (a), (b) | Fuses of the 6 modules OUT. Main fuse in. Multimeter on the bus, the logic buck, the Pi shield. | Bus 12.2 to 13.2 V; logic buck 5.0 V (**ASSUMED**); Pi 5.1 V; each rail within 0.1 V; nothing warm in 60 s; no short bus to star ground | Never ran on hardware |
+| 2 | Logic 5 V and PWM fan-out (b2) | [WIRING_HARNESS.md](WIRING_HARNESS.md) section 3.2 bench check: H-L to the 3 left modules, B+ OFF, `/cmd_vel` 0.1 at 10 Hz, scope or meter at the module header | 20 kHz, clean edges, same amplitude at the module end as at the Mega pin; `5V-LOG` 5.0 V at every header; logic current written on the wiring card | Never ran on hardware |
+| 3 | Mega link (c), (e) | `ros2 launch tools/bringup/bench.launch.py`, then `ros2 topic hz /encoder_state`, `ros2 topic hz /imu/data`, `ros2 topic hz /battery_voltage` | `/encoder_state` about 50 Hz (ticks 0, `seq` increases); `/imu/data` about 100 Hz (at least 80); `/battery_voltage` about 5 Hz and within 0.1 V of the multimeter | Never ran on hardware |
+| 4 | Hardware E-stop (d) | `ros2 topic echo /encoder_state --field estop` while a slow `/cmd_vel` runs; press the button | Wheels stop at once; `estop` shows `true` (1); stays latched after release | Never ran on hardware (firmware compiles; protocol tested with a pseudo-terminal) |
+| 5 | `/estop` True and clear (d2) | `ros2 topic echo /estop`; press the button; release; `ros2 topic pub -t 1 -w 1 /estop std_msgs/msg/Bool "{data: false}"` | `/estop` True within 0.5 s of the press and again every 0.5 s while latched; after the release plus `false`, `/estop` goes `false` and `estop` field 0; a `false` while the button is pressed does NOT clear it | Never ran on hardware |
+| 6 | Motors per side, wheels up (i), (j) | `ros2 topic pub -r 10 /cmd_vel geometry_msgs/msg/Twist "{linear: {x: 0.1}}"` and the other 4 rows of the table in (i); then teleop (j) | Each of the 6 wheels turns the right way in all 5 tests; side-only tests move only that side; Ctrl-C or LB released stops the wheels within 0.5 s | Never ran on hardware |
+| 7 | LiDAR (f) | `ros2 topic hz /scan` | About 10 Hz; a box 1 m ahead appears ahead, 1 m left appears left | Never ran on hardware |
+| 8 | Ultrasonics (f2) | `ros2 topic hz /ultrasonic/fl`; `ros2 topic echo /ultrasonic/fl --field range --once`; repeat for `fr`, `rl`, `rr`, `rear` | All 5 topics publish (about 10 Hz); a flat object 0.30 m in front of one sensor reads 0.30 m within 0.03 m (proposed limit); nothing inside 2.5 m reads `inf` | Never ran on hardware |
+| 9 | Top camera and down camera (h) | `ros2 topic hz /camera/image_raw`; with `down_camera:=true`: `ros2 topic hz /camera_down/image_raw` and `/camera_down/image_raw/compressed` | At least 10 Hz each (nominal 15 to 30 Hz top, 15 Hz down); the compressed topic publishes; image shows the expected scene | Never ran on hardware |
+| 10 | Camera calibration (k2) | `python3 tools/calibration/camera_intrinsics.py --camera bottom` (then `top`), `python3 tools/calibration/camera_mount.py --camera bottom --board-x 1.00` | RMS reprojection error under 0.5 px; ground error under 2 cm | Tested on synthetic images and in the simulator only |
+| 11 | Sign and light detection on real signs (h2) | Tuning GUI, Camera tab (annotated image), real STOP, speed and traffic-light props at 2 to 6 m | Each real sign gets a box with the right class and a true distance within 0.3 m of the tape measure; no box on non-signs; grey rejected boxes explain misses | Never ran on a real sign |
+| 12 | Full stack, no route (l0) | Params copy with `require_route: true`; `ros2 launch igvc_bringup rover_bringup.launch.py params_file:=<copy>` | Log `IDLE: no route given`; `ros2 topic echo /cmd_vel --once` shows all zeros; the wheels do not move | Never ran on hardware |
+| 13 | Floor tests (l) | Tests A to H of step (l) | Numbers of [REAL_ROVER_TUNING_GUIDE.md](../REAL_ROVER_TUNING_GUIDE.md) section 13 | Never ran on hardware |
 
 ### (a) Visual and continuity checks, power OFF
 
@@ -596,6 +623,13 @@ flowchart TD
 * Expected: bus 12.2 to 13.2 V (LiFePO4 nominal 12.8 V); logic buck 5.0 V (**ASSUMED**); Pi 5.1 V from its battery shield; servo buck 6.0 V (arm off: may stay unconnected).
 * Pass: every rail within 0.1 V of the target; nothing warm in 60 s.
 * If it fails: switch off at once. Check the buck input fuse and polarity. A Pi that reboots under load: check the battery shield (5 A path) and `usb_max_current_enable`.
+
+### (b2) Logic 5 V and PWM fan-out (no motor power)
+
+* Purpose: the 6 modules take their logic 5 V from the separate buck, and the Mega PWM pins drive 3 module inputs each.
+* Do: the 10 A fuses stay OUT. Follow [WIRING_HARNESS.md](WIRING_HARNESS.md) section 8 steps 5 and 6 and the bench check of section 3.2. Measure the logic buck output (5.0 V, **ASSUMED**) before the orange wire joins the modules, then the current with all 6 connected. Never join `5V-LOG` to the Mega 5 V pin.
+* Pass: 5.0 V at the header of every module; PWM at the module end is 20 kHz with clean edges and the same amplitude as at the Mega pin (pins 5 and 2 left, 6 and 7 right).
+* If it fails: shorten the signal lead, or ask the owner about one buffer per side (not in the BOM). Never ran on hardware.
 
 ### (c) Mega flash and serial link
 
@@ -641,6 +675,21 @@ python3 tools/real/check_estop.py               # real-rover branch
 * Note: the real-rover document `BRINGUP_AND_TEST.md` step 3.3 clears with a single `false`. That does not clear a hardware latch (section 5.2). Use true, then false.
 * Test the watchdog too: publish at 10 Hz, then Ctrl-C. The wheels must stop within 0.5 s. Not verified on a board.
 
+### (d2) `/estop` True and the clear procedure
+
+`serial_bridge_node` reads the E-stop byte of Mega frame `0x01` (hardware pin OR software latch) and publishes `/estop` (section 5.4). Run the bench drivers plus the planner and state machine only if the wheels are up and a person holds the button.
+
+```bash
+ros2 topic echo /estop                       # terminal 1
+ros2 topic echo /encoder_state --field estop # terminal 2
+```
+
+1. Press the hardware button. Pass: `/estop` shows `true` within 0.5 s and again about every 0.5 s while it stays latched; the field shows 1. If the planner runs, its log says `E-STOP latched: planner holds` and `/cmd_vel` is zero; the state machine log says `E-STOP: mission paused`.
+2. Publish a software `false` while the button is still pressed: `ros2 topic pub -t 1 -w 1 /estop std_msgs/msg/Bool "{data: false}"`. Pass: `/estop` goes back to `true` at once (a software False never lifts a hardware latch).
+3. Release the button, then publish `false` again. Pass: `/estop` goes `false`, the field shows 0, the planner log says `E-stop cleared: planner resumes`.
+4. Software latch: publish `true`, then `false`. Pass: both are followed; `/estop` ends `false`.
+5. Never ran on hardware: unit tests with a pseudo-terminal that plays the Mega (`tests/test_estop_hardware.py`) only. After a clear the Mega drives on the very next `0x10`, so keep the planner stopped when you do not want the mission to resume.
+
 ### (e) IMU
 
 ```bash
@@ -664,6 +713,19 @@ ros2 topic echo /scan --once
 * Expected: `/scan` about 10 Hz. A box 1 m ahead appears ahead in RViz, a box 1 m left appears left.
 * If it fails: `ls -l /dev/ttyRPLIDAR`, baud 460800 (C1/R2). `sllidar_node` logs `code: 80008004` for a missing port and restarts every 2 s. Mirrored scan: fix the mount yaw in the URDF or `inverted`. Self-hits: raise `lidar_self_margin`.
 
+### (f2) Ultrasonic ranges
+
+Five sensors on the top plate (Mega pins 32 to 41, `config.h`; frame `0x05`). `serial_bridge_node` publishes `sensor_msgs/Range` on `/ultrasonic/fl`, `/ultrasonic/fr`, `/ultrasonic/rl`, `/ultrasonic/rr` and `/ultrasonic/rear` (`enable_ultrasonic`, default true). The distance is the `range` field in metres; `inf` means no echo within the maximum range (a raw value of 0 mm).
+
+```bash
+for n in fl fr rl rr rear; do ros2 topic echo /ultrasonic/$n --field range --once; done
+ros2 topic hz /ultrasonic/fl
+```
+
+* Pass: all 5 topics publish at about 10 Hz (the Mega sweeps the 5 sensors at 10 Hz). Hold a flat object 0.30 m in front of one sensor at a time: that sensor reads 0.30 m within 0.03 m (proposed limit, not from the repo) and the other four do not. Nothing within 2.5 m: `inf`. Minimum range 0.05 m, maximum 2.5 m, field of view 0.5236 rad (from `robot_geometry.yaml`).
+* If a topic is missing: `enable_ultrasonic`, wiring of that TRIG / ECHO pair, `ULTRASONIC_ENABLE` in `config.h`. If a range is always `inf`: ECHO level, the 15 ms echo timeout.
+* Mount: set the real positions and directions in the tuning GUI, Geometry tab, group `Ultrasonic mounts` (`ultrasonic_*` keys of `robot_geometry.yaml`; the LiDAR tab draws the 5 cones and the ranges). The model has 4 corner sensors with one inset pair and the rear sensor on the centre line; other positions cannot be expressed (see `TUNING_GUI.md`). The pins 32 to 41 are in `config.h`; `WIRING_HARNESS.md` does not list them yet and the sensor part is not named in the repo. Never ran on hardware.
+
 ### (g) Flow sensor
 
 * Wire it (Figure 6). Turn on the flow in a params copy (section 4.3), set `speed_source` to `flow`, and use `serial_bridge_node` with `enable_flow_vo: true`.
@@ -679,16 +741,29 @@ python3 tools/real/check_topic_rates.py --window 5 --only /vo_speed
 * If the signs are wrong: `flow_sign_x`, `flow_sign_y`, `flow_swap_axes`. If `z` is always 0: `flow_good_status`, the sensor height (above 8 cm), the light (above 60 lux).
 * Without a working flow sensor leave the flag off: the speed then comes from the motor model + IMU only, and wheel slip is not detected.
 
-### (h) Camera
+### (h) Cameras (top and down)
 
-* Not bought. With a driver that publishes `/camera/image_raw`:
+* Top camera: a driver that publishes `/camera/image_raw` (CSI `camera_ros` with `ros2 launch igvc_bringup sensors.launch.py enable_camera_driver:=true`, **ASSUMED** to work, not run; or a USB webcam with `v4l2_camera`, also **ASSUMED**).
+* Down camera (optional, `down_camera:=true`, second USB webcam, driver `v4l2_camera`, device `down_camera_device`, default `/dev/video_down`): publishes `/camera_down/image_raw`. With `compress_camera:=true` (default on the rover) a republisher makes `/camera/image_annotated/compressed` and `/camera_down/image_raw/compressed`. One job per camera: with `down_camera:=true` the top camera does signs, lights and QR only (`lane_enabled:=false`); the lane comes from the down camera (section 4.4a).
 
 ```bash
-python3 tools/real/check_topic_rates.py --window 5 --only /camera/image_raw
+ros2 topic hz /camera/image_raw
+ros2 topic hz /camera_down/image_raw                      # only with down_camera:=true
+ros2 topic hz /camera_down/image_raw/compressed
+ros2 topic hz /camera/image_annotated/compressed
 ```
 
-* Pass: at least 10 Hz (nominal 15 to 30 Hz). For `camera_ros`: `ros2 launch igvc_bringup sensors.launch.py enable_camera_driver:=true` (**ASSUMED** to work: not run).
-* Skip lane, sign and QR tests until the camera is calibrated (tuning guide section 9).
+* Pass: at least 10 Hz on each (nominal 15 to 30 Hz top, 15 Hz down, 640 x 360). Look at both images in the tuning GUI (tabs Camera and Down camera): the scene is right way up and in focus; the down camera shows the ground ahead of the nose.
+* With ONE camera (`down_camera:=false`, the rover default) set `camera_pitch` 0.08 in `robot_geometry.yaml` (section 4.4a).
+* Skip lane, sign and QR tests until the cameras are calibrated (steps (k2), (h2), tuning guide section 9). Never ran on hardware.
+
+### (h2) Sign and light detection on real signs
+
+* Purpose: the OpenCV detector (`sign_detect.py`) was fitted to the simulator and to photo sets, never to a real sign. The camera must be calibrated first (k2).
+* Do: put a real STOP sign, a speed-limit sign and a traffic light (red, amber, green lit) at their real height. Open the tuning GUI Camera tab (the annotated image `/camera/image_annotated/compressed`). Move the rover or the props from 6 m down to 1 m.
+* Pass: each sign gets a box labelled `STOP`, `SPEED` or `LIGHT <colour>` with a score and a true distance within 0.3 m of the tape measure; the speed digits are right; a lit lamp gets the right colour; no box on non-signs (cones, red objects, shirts). A missed sign shows a grey box `x <reason>`: tune the gate in [REAL_ROVER_TUNING_GUIDE.md](../REAL_ROVER_TUNING_GUIDE.md) section 9b.
+* Also check the topic: `ros2 topic echo /speed_limit` after a speed sign, and the log line of `task_state_machine_node` for STOP and RED hold.
+* Never ran on a real sign. A pass on photos (`tools/validation/signs/eval_datasets.py`) is a sanity check only.
 
 ### (i) Motors, wheels off the ground, per side and direction
 
@@ -770,6 +845,13 @@ python3 tools/calibration/camera_mount.py --camera bottom --board-x 1.00 [--boar
 
 Not verified on the real cameras. The scripts and maths were tested only with synthetic checkerboard images and in the simulator.
 
+### (l0) Full stack without a route: the rover must stay IDLE
+
+* Purpose: with no route the state machine must not drive the built-in SIMULATOR course. The default of `require_route` is `false` (a simulator course exists), so the real rover must set it.
+* Do: put `task_state_machine_node: ros__parameters: require_route: true` in a copy of `rover_params.yaml` (no `route_file`), arms off, wheels up. Start `ros2 launch igvc_bringup rover_bringup.launch.py params_file:=<copy>`.
+* Pass: the log shows `IDLE: no route given: set route_file; refusing the built-in simulator course` every 10 s; `ros2 topic echo /cmd_vel --once` shows zero linear and angular; the wheels do not turn for 60 s.
+* If the wheels turn: `require_route` is not set for `task_state_machine_node`. Press the E-stop. Never ran on hardware.
+
 ### (l) PoC tests on the floor
 
 Setup: tape measure, a person at the E-stop, `/speed_limit` at 0.3 m/s for the first runs:
@@ -786,13 +868,21 @@ ros2 launch igvc_bringup rover_bringup.launch.py params_file:=<copy>
 
 Set `scan_match_enabled: false` under `checkpoint_correction_node` in the copy until you have a real landmark map. The rover starts at the route origin with the IMU yaw zero.
 
+Numbers come from [REAL_ROVER_TUNING_GUIDE.md](../REAL_ROVER_TUNING_GUIDE.md) section 13 (same list). Set `require_route: true` (step l0) and a route of your own.
+
 | Test | Run | Pass | If it fails |
 |---|---|---|---|
 | A. Straight run, accurate stop | route (0,0) to (10,0); measure the stop point | stop error under 0.15 m | motor model, flow scale, `icr_x`, stopping distance (tuning guide 3 to 6) |
 | B. Ramp and terrain | route over the ramp; watch `/slip_ratio` | no stall, no slide-out, runs on | battery voltage under load, lower `/speed_limit`; flow must be on to see slip |
-| C. Static obstacle avoid and resume | cone in the lane; `ros2 topic echo /obstacle_list --once` | no touch of cone or tape; back to lane centre | `/scan` rate and yaw, footprint, margin |
-| D. Traffic signs | show a STOP sign and a speed sign | correct action within 1 m of the sign | camera calibration and exposure |
-| E. Parking | route ends in a bay; heading on `/target_heading` | position under 0.15 m, heading under 5 degrees | IMU yaw offset, test A |
+| C. Static obstacle, avoid and resume | cone in the lane; `ros2 topic echo /obstacle_list --once` | no touch of cone or tape; back to lane centre | `/scan` rate and yaw, footprint, margin |
+| C2. Blocked nose, reverse-commit | a barrel in the lane centre, nose gap about 0.1 m, rover standing still | log `reverse-commit:` appears after 1.5 s; the rover reverses straight (at most 1.0 m, 3 tries), then passes on ONE side without touching the barrel or the tape | `rev_commit_*` (tuning guide 11c), rear free room |
+| D. Traffic signs | show a STOP sign and a speed sign | correct action within 1 m of the sign | cameras calibrated, step (h2), exposure |
+| E. Parking | route ends in a bay; heading on `/target_heading` | position under 0.15 m, heading under 5 degrees | IMU yaw offset, test A, `parking_v_cap` |
+| F. Bridge staging | a narrow bridge with ramps (`narrow_zones` set from the survey) | log `narrow staging: begins`; stops within 0.2 m of the staging point, turns to the axis, measures; goes on when the offset is under 0.06 m; no wheel on a curb; at most 2 guard retries | `narrow_stage_*`, `narrow_guard_*` (tuning guide 11b), LiDAR sees the curbs |
+| G. Bend speed | a marked bend, `/speed_limit` rising | the body stays inside the tape; no lane loss | `max_lat_accel` (tuning guide 11a) |
+| H. E-stop and watchdog on the floor | slow run, press the button | wheels stop at once, `/estop` `true`, planner holds; Ctrl-C of the publisher stops the wheels within 0.5 s | steps (d), (d2) |
+
+Never ran on hardware: all of A to H (the bridge, ramp and bend values come from the simulator).
 
 Record every result in the Record table at the end of the tuning guide. Stop everything with the E-stop, then Ctrl-C. Stop only processes you started.
 

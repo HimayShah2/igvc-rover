@@ -30,8 +30,9 @@ class GeoItem:
         return max(0, len(s.split('.')[1])) if '.' in s else 0
 
 
-G_CHASSIS, G_LIDAR, G_IMU, G_CAMERA, G_ARM = 'Chassis and wheels', 'LiDAR mount', 'IMU mount', 'Camera mount', 'Arm base and links (arm is off for the PoC)'
-GROUPS = [G_CHASSIS, G_LIDAR, G_IMU, G_CAMERA, G_ARM]
+G_CHASSIS, G_LIDAR, G_IMU, G_CAMERA, G_ULTRA, G_ARM = ('Chassis and wheels', 'LiDAR mount', 'IMU mount', 'Camera mount', 'Ultrasonic mounts',
+                                                        'Arm base and links (arm is off for the PoC)')
+GROUPS = [G_CHASSIS, G_LIDAR, G_IMU, G_CAMERA, G_ULTRA, G_ARM]
 
 NOT_USED = 'No node reads it yet: the nodes assume 0. Only the URDF (RViz, simulator) shows it.'
 
@@ -44,8 +45,10 @@ ITEMS = [
     GeoItem('track_width', G_CHASSIS, 'm', 0.2, 1.5, 0.001, 'Left wheel centre to right wheel centre.', [],
             [URDF, 'Mega header (gen_firmware_geometry.py)']),
     GeoItem('wheelbase', G_CHASSIS, 'm', 0.2, 1.5, 0.001, 'Front axle to rear axle. (rover_params.yaml has a stale wheel_base 0.720: no node reads it.)', [], [URDF]),
-    GeoItem('chassis_length', G_CHASSIS, 'm', 0.2, 1.5, 0.005, 'Body length (the box, without wheels).', [], [URDF]),
-    GeoItem('chassis_width', G_CHASSIS, 'm', 0.2, 1.2, 0.005, 'Body width.', [], [URDF]),
+    GeoItem('chassis_length', G_CHASSIS, 'm', 0.2, 1.5, 0.005, 'Body length (the box, without wheels). Also places the ultrasonic sensors (corner insets are measured from its edge).',
+            [('local_planner_node', 'chassis_length', True)], [URDF]),
+    GeoItem('chassis_width', G_CHASSIS, 'm', 0.2, 1.2, 0.005, 'Body width. Also places the ultrasonic sensors.',
+            [('local_planner_node', 'chassis_width', True)], [URDF]),
     GeoItem('chassis_height', G_CHASSIS, 'm', 0.05, 0.8, 0.005, 'Body height above the wheel-radius line.', [], [URDF]),
     GeoItem('footprint_length', G_CHASSIS, 'm', 0.3, 2.0, 0.001,
             'Overall length WITH anything that sticks out. The planner uses it for every collision check. Also = wheelbase + 2 x wheel_radius.',
@@ -99,6 +102,31 @@ ITEMS = [
     GeoItem('camera_down_width_px', G_CAMERA, 'px', 160.0, 4000.0, 1.0, 'Down camera image width.', [], [URDF, 'local_planner_node (tape view footprint)']),
     GeoItem('camera_down_height_px', G_CAMERA, 'px', 90.0, 3000.0, 1.0, 'Down camera image height.', [], [URDF, 'local_planner_node (tape view footprint)']),
     GeoItem('camera_down_rate_hz', G_CAMERA, 'Hz', 1.0, 60.0, 1.0, 'Down camera frame rate in the simulator (the real webcam is run at the same rate).', [], [URDF]),
+    # ---------------------------------------------------------------- ultrasonic sensors (5 on the top plate: fl, fr, rl, rr corners + rear centre)
+    GeoItem('ultrasonic_z', G_ULTRA, 'm', 0.0, 1.0, 0.001, 'Height of the 5 ultrasonic sensors above the ground (one value for all).',
+            [('local_planner_node', 'ultrasonic_z', False)], [URDF]),
+    GeoItem('ultrasonic_corner_inset_x', G_ULTRA, 'm', 0.0, 0.3, 0.001, 'Front and rear corner sensors sit this far in from the front / rear edge of the chassis box (one value for all four corners).',
+            [('local_planner_node', 'ultrasonic_corner_inset_x', True)], [URDF]),
+    GeoItem('ultrasonic_corner_inset_y', G_ULTRA, 'm', 0.0, 0.3, 0.001, 'Corner sensors sit this far in from the left / right edge of the chassis box (one value for all four corners).',
+            [('local_planner_node', 'ultrasonic_corner_inset_y', True)], [URDF]),
+    GeoItem('ultrasonic_rear_inset_x', G_ULTRA, 'm', 0.0, 0.3, 0.001, 'The rear sensor sits this far in from the rear edge, on the centre line (y = 0).',
+            [('local_planner_node', 'ultrasonic_rear_inset_x', True)], [URDF]),
+    GeoItem('ultrasonic_fl_yaw', G_ULTRA, 'rad', -3.1416, 3.1416, 0.005, 'Axis direction of the front-left sensor from the rover x axis (+ = left). Default +45 deg.',
+            [('local_planner_node', 'ultrasonic_fl_yaw', True)], [URDF]),
+    GeoItem('ultrasonic_fr_yaw', G_ULTRA, 'rad', -3.1416, 3.1416, 0.005, 'Axis direction of the front-right sensor. Default -45 deg.',
+            [('local_planner_node', 'ultrasonic_fr_yaw', True)], [URDF]),
+    GeoItem('ultrasonic_rl_yaw', G_ULTRA, 'rad', -3.1416, 3.1416, 0.005, 'Axis direction of the rear-left sensor. Default +135 deg.',
+            [('local_planner_node', 'ultrasonic_rl_yaw', True)], [URDF]),
+    GeoItem('ultrasonic_rr_yaw', G_ULTRA, 'rad', -3.1416, 3.1416, 0.005, 'Axis direction of the rear-right sensor. Default -135 deg.',
+            [('local_planner_node', 'ultrasonic_rr_yaw', True)], [URDF]),
+    GeoItem('ultrasonic_rear_yaw', G_ULTRA, 'rad', -3.1416, 3.1416, 0.005, 'Axis direction of the rear sensor. Default 180 deg (straight back).',
+            [('local_planner_node', 'ultrasonic_rear_yaw', True)], [URDF]),
+    GeoItem('ultrasonic_fov', G_ULTRA, 'rad', 0.05, 1.5, 0.005, 'Total cone angle of the sensors (one value for all). Default 30 deg.',
+            [('local_planner_node', 'ultrasonic_fov', True), ('serial_bridge_node', 'ultrasonic_fov', False)], [URDF]),
+    GeoItem('ultrasonic_min_range', G_ULTRA, 'm', 0.0, 1.0, 0.005, 'Nearest range the sensor reports; closer echoes are not used.',
+            [('local_planner_node', 'ultrasonic_min_range', True), ('serial_bridge_node', 'ultrasonic_min_range', False)], [URDF]),
+    GeoItem('ultrasonic_max_range', G_ULTRA, 'm', 0.5, 6.0, 0.05, 'Farthest range the sensor reports (the Mega firmware also cuts at 2500 mm). The planner declares this value but does not read it; the planner use limit is ultrasonic_range_max_use_m.',
+            [('serial_bridge_node', 'ultrasonic_max_range', False)], [URDF]),
     # ---------------------------------------------------------------- arm
     GeoItem('arm_base_x', G_ARM, 'm', -0.5, 1.0, 0.001, 'Arm base ahead of base_link.', [('camera_node', 'arm_base_x_m', True)],
             [URDF, 'grasp_plan ARM_BASE_X (task_state_machine_node): fixed at import', 'arm_view']),
@@ -118,6 +146,11 @@ SENSORS = {
     'imu': ('imu_x', 'imu_y', 'imu_z', 'imu_roll', 'imu_pitch', 'imu_yaw'),
     'camera': ('camera_x', 'camera_y', 'camera_z', 'camera_roll', 'camera_pitch', 'camera_yaw'),
 }
+
+# Keys of robot_geometry.yaml that are NOT sensor or body mounts on purpose (arm joint limits, gripper, payload model): tests/test_tuner_geometry.py
+# checks that every other sensor key (lidar_, imu_, camera_, ultrasonic_) has a GeoItem.
+UNEDITED_PREFIXES = ('arm_dof', 'arm_wrist_fixed', 'arm_waist_', 'arm_shoulder_min', 'arm_shoulder_max', 'arm_elbow_', 'arm_wrist_min', 'arm_wrist_max',
+                     'servo_effort_nm', 'arm_stow_deg', 'gripper_', 'holding_', 'payload_')
 
 # Hard-coded values that stay fixed on purpose (listed in the GUI help and the report).
 LEFT_FIXED = [
@@ -169,6 +202,7 @@ def update_yaml_text(text, changes):
 # =============================================================================================== help texts
 # Same three parts as tuner_catalog.HELP. Sources: REAL_ROVER_TUNING_GUIDE step 1 (TG 1), 9, 10; frames.md (REP 103); calibration.md.
 AXES = 'REP 103 axes: x forward, y left, z up, origin base_link = centre of the wheel axles on the ground.'
+LIM = 'Limit: the model is 4 corner sensors with ONE inset pair, one height, one field of view and the rear sensor on the centre line. It cannot place a sensor at the front centre, on a side, or give two corners different insets or heights. If the real mounts differ, pick the nearest corner values and note the error.'
 POSE_NOTE = 'No node reads this yet (the nodes assume 0); only the URDF (RViz, simulator) shows it.'
 HELP = {
     'wheel_radius': ('Wheel radius. It scales the motor-model speed, the simulator and (through the Mega header) the firmware. Too large: the model thinks the rover is faster.',
@@ -179,8 +213,8 @@ HELP = {
                     'Tape-measure from the centre of the left wheel to the centre of the right wheel (TG 1). Better: turn in place 5 full turns and compare the yaw (calibration.md, for a drive controller; the rover has none, so use the IMU yaw as the reference).',
                     'Set it AFTER wheel_radius. Then run gen_firmware_geometry.py, flash the Mega, and update footprint_width.'),
     'wheelbase': ('Front axle to rear axle. URDF only (the nodes do not read it).', 'Tape-measure from the front axle centre to the rear axle centre (TG 1). Note: rover_params.yaml has a stale wheel_base 0.720 that nothing reads.', 'Then update footprint_length = wheelbase + 2 x wheel_radius.'),
-    'chassis_length': ('Length of the body box (without wheels). URDF and simulator only.', 'Tape-measure the body (TG 1).', ''),
-    'chassis_width': ('Width of the body box. URDF and simulator only.', 'Tape-measure the body (TG 1).', ''),
+    'chassis_length': ('Length of the body box (without wheels). The URDF and simulator use it, and the planner uses it to place the ultrasonic sensors (their insets are measured from this box).', 'Tape-measure the body (TG 1).', ''),
+    'chassis_width': ('Width of the body box. The URDF and simulator use it, and the planner uses it to place the ultrasonic sensors.', 'Tape-measure the body (TG 1).', ''),
     'chassis_height': ('Height of the body box above the wheel-radius line. URDF and simulator only.', 'Tape-measure the body (TG 1).', ''),
     'footprint_length': ('Overall length of the rover with anything that sticks out. The planner uses it for every collision check and the LiDAR self mask uses it. Too small: contacts. Too large: the rover refuses gaps it fits.',
                          'Measure the overall outer length with the arm in stow pose, bumpers and cables (TG 1). Check: wheelbase + 2 x wheel_radius.',
@@ -229,6 +263,25 @@ HELP = {
     'camera_down_width_px': ('Image width the down camera driver delivers.', 'Read it from /camera_down/image_raw (ros2 topic echo --once, field width).', 'Set before camera_down_hfov.'),
     'camera_down_height_px': ('Image height the down camera driver delivers.', 'Read it from /camera_down/image_raw (field height).', 'Set before camera_down_hfov.'),
     'camera_down_rate_hz': ('Frame rate of the simulated down camera.', 'Choose the rate the real webcam is run at (v4l2_camera time_per_frame).', 'Simulator only.'),
+    'ultrasonic_z': ('Height of the sensors above the ground. The planner uses it to shorten the usable range when the rover is pitched (on a ramp the beam would hit the floor: pitch_range_gate); the URDF places the simulated sensors with it.',
+                     'Tape-measure from the floor to the middle of the sensor face (' + AXES + ').', 'Planner reads it at start: restart local_planner_node.'),
+    'ultrasonic_corner_inset_x': ('How far in from the front / rear edge of the chassis box the four corner sensors sit. The planner places each echo point from this pose, so a wrong value shifts every ultrasonic obstacle point along x. ' + ' ' + LIM,
+                                  'Tape-measure from the front (or rear) edge of the chassis box to the sensor face, along x. Use the same chassis_length as in the Chassis group.', 'Set chassis_length first.'),
+    'ultrasonic_corner_inset_y': ('How far in from the left / right edge of the chassis box the four corner sensors sit. Wrong value: echo points shift sideways. ' + ' ' + LIM,
+                                  'Tape-measure from the left (or right) edge of the chassis box to the sensor face, along y.', 'Set chassis_width first.'),
+    'ultrasonic_rear_inset_x': ('How far in from the rear edge the rear sensor sits (on the centre line). ' + ' ' + LIM,
+                                'Tape-measure from the rear edge of the chassis box to the rear sensor face.', 'Set chassis_length first.'),
+    'ultrasonic_fl_yaw': ('Direction the front-left sensor looks, from the rover x axis, + = left (REP 103). Wrong value: its echo point is placed on the wrong ray.',
+                          'Lay a protractor or phone angle app along the sensor axis against the rover centre line. Check: put a post 0.5 m in front of the sensor; the point must appear in the LiDAR tab ultrasonic cone.', 'After the insets.'),
+    'ultrasonic_fr_yaw': ('Direction the front-right sensor looks (+ = left, so a right-looking sensor is negative).', 'Protractor against the centre line; same post check.', 'After the insets.'),
+    'ultrasonic_rl_yaw': ('Direction the rear-left sensor looks (+ = left; 135 deg is back and to the left).', 'Protractor against the centre line; same post check.', 'After the insets.'),
+    'ultrasonic_rr_yaw': ('Direction the rear-right sensor looks (-135 deg is back and to the right).', 'Protractor against the centre line; same post check.', 'After the insets.'),
+    'ultrasonic_rear_yaw': ('Direction the rear sensor looks (180 deg = straight back). The back-off of the narrow guard and the reverse use this sensor.', 'Protractor against the centre line.', 'After rear_inset_x.'),
+    'ultrasonic_fov': ('Total cone angle of the sensors. The planner uses it to clear old echo points inside the cone when a newer reading shows free space, and the serial bridge writes it in the Range message.',
+                       'Data sheet of the sensor (the repo names no part). Or measure: move a thin post sideways at 1 m until the reading is lost; fov = 2 x atan(offset / 1 m).', 'Planner reads it live; the serial bridge at start.'),
+    'ultrasonic_min_range': ('Nearest echo accepted. Closer echoes are ignored.', 'Data sheet blind zone, or move a flat board toward the sensor and note where the reading becomes wrong.', 'Planner live; serial bridge at start.'),
+    'ultrasonic_max_range': ('Farthest echo reported in the Range message (the Mega also cuts at 2.5 m, ULTRASONIC_MAX_MM). The planner uses ultrasonic_range_max_use_m, not this value.',
+                             'Data sheet; check with a flat board at 2 m and 3 m.', 'Serial bridge at start.'),
     'arm_base_x': ('Arm base ahead of base_link. The arm view and the grasp use it.', 'Tape-measure from the mid-axle point on the ground to the arm base (TG 1).', 'Arm off for the PoC. Edit before the arm tests (TG 10).'),
     'arm_base_z': ('Arm base height = the deck top.', 'Tape-measure from the floor to the deck top (TG 1).', 'Arm off for the PoC.'),
     'arm_waist_z': ('Waist joint above the arm base.', 'Tape-measure on the arm.', 'Arm off for the PoC.'),

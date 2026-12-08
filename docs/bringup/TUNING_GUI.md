@@ -67,10 +67,10 @@ or text), the unit, **Set**, **Default**, a marker, the result of the last set, 
 | Planner | 91 | 16 |
 | Lane | 53 | 26 |
 | Obstacles / movers | 41 | 13 |
-| Signs & state machine | 76 | 27 |
+| Signs & state machine | 77 | 28 |
 | Serial bridge | 12 | 12 |
 
-Total 323 parameters, 139 need a restart (counted from `tuner_catalog.py` on 2026-12-08). Not in the catalogue on purpose: array and file-path parameters (`narrow_zones`, `boundary_polygon`, `traversable_zones`, `tape_view_x`, `route_file` ...), arm / payload grasp parameters (the PoC has no arm), topic names, frame names and geometry copies read from `robot_geometry.yaml` (use the Geometry tab). `tests/test_tuner_profiles.py` checks name, default and restart flag of every catalogue row against the node sources. Most planner limits (`max_v`, `max_w`, `safety_margin`, `goal_tolerance`,
+Total 324 parameters, 140 need a restart (counted from `tuner_catalog.py` on 2026-12-08). Not in the catalogue on purpose: array and file-path parameters (`narrow_zones`, `boundary_polygon`, `traversable_zones`, `tape_view_x`, `route_file` ...), arm / payload grasp parameters (the PoC has no arm), topic names, frame names and geometry copies read from `robot_geometry.yaml` (use the Geometry tab). `tests/test_tuner_profiles.py` checks name, default and restart flag of every catalogue row against the node sources. Most planner limits (`max_v`, `max_w`, `safety_margin`, `goal_tolerance`,
 `horizon_s`, `max_decel`), the whole motor model (`motor_gain`, `motor_tau`, `motor_turn_k`, `nominal_voltage`, `icr_x`, flow settings),
 the lane camera values and everything of the serial bridge are read only at start.
 
@@ -97,6 +97,8 @@ pitch about y (+ = nose down), yaw about z (+ = turn left). The top view and the
 * **Regenerate Mega header** (after `wheel_radius` or `track_width`) runs `tools/geometry/gen_firmware_geometry.py` in a terminal. Then flash the Mega.
 * **TF check** runs `check_tf_tree.py` of the `ros2-troubleshooting` skill in a terminal (needs `robot_state_publisher`; restart it after a save).
 * y, roll, pitch and yaw of the LiDAR, IMU and camera are in the URDF only. The nodes still assume 0 for them, and the tab says so.
+* Group **Ultrasonic mounts** (12 keys): height, the corner insets, the 5 sensor directions (yaw), field of view and range limits of the 5 ultrasonic sensors. The planner (`local_planner_node`) places every echo point with them (`chassis_length` / `chassis_width` and the insets give the position). Limit of the model: 4 corner sensors with ONE inset pair, one height and one field of view, and the rear sensor on the centre line. A sensor at the front centre, on a side, or two corners with different insets cannot be expressed: pick the nearest corner values and accept the error, or extend the model (code change in `ultrasonic_avoidance.compute_sensor_poses` and the URDF). Measure with a tape from the chassis edge and a protractor for the yaw. The LiDAR tab draws the 5 cones and the range read on `/ultrasonic/<name>` (violet).
+* The MTF-02P flow sensor has no entry in `robot_geometry.yaml`. Its position is the two parameters `flow_pos_x` and `flow_pos_y` of `serial_bridge_node` (Serial bridge tab, metres from `base_link`); the URDF has no flow link.
 * `rover_params.yaml` has a stale `wheel_base: 0.720` (the real file value is `wheelbase: 0.754`). No node reads it.
 
 ### Help panel: what it does, how to find it, how to set it
@@ -121,7 +123,7 @@ reliable publishers); for a latched topic (`/speed_limit`) it uses reliable and 
 All views subscribe to existing topics only (CLAUDE.md section 3). The QoS follows the publishers (best-effort normally, reliable + latched for latched topics),
 and `check_qos_compat.py` reports no mismatch for any of them (see Test results below). The camera is the only heavy one.
 
-**LiDAR.** `/scan` in base_link (front = up) with range rings every metre, the sector the sensor really reports, the footprint and `lidar_x` from `robot_geometry.yaml`,
+**LiDAR.** `/scan` in base_link (front = up) with range rings every metre, the sector the sensor really reports, the footprint and `lidar_x` from `robot_geometry.yaml`, the 5 ultrasonic sensors as violet cones (field of view, from the Ultrasonic mounts group of `robot_geometry.yaml`) with the range read on `/ultrasonic/<name>` as a filled cone (`inf` = no echo, `-` = no message in 2 s),
 `/obstacle_list` (orange circles) and `/dynamic_obstacles` (red). The messages carry no velocity, so the arrow of a mover is estimated from two successive messages
 (nearest neighbour, ego motion removed with `/pose`). Wheel = zoom, drag = pan.
 ![LiDAR](img/sim_10_lidar.png)

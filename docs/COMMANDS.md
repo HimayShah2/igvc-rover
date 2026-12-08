@@ -181,7 +181,7 @@ ros2 launch igvc_bringup sensors.launch.py
 ros2 launch igvc_bringup teleop.launch.py joy_dev_id:=0
 ```
 
-Parameters: edit a copy of `src/igvc_bringup/config/rover_params.yaml` and pass `params_file:=<copy>`, or use the tuning GUI (`tools/tuning/igvc_tuner`, [docs/bringup/TUNING_GUI.md](bringup/TUNING_GUI.md): 323 parameters with help, geometry and mounts, live views, calibration scripts, start / stop, E-stop). Values set live are not kept; "Export to config" in the GUI writes them to the YAML. Not run on the real rover.
+Parameters: edit a copy of `src/igvc_bringup/config/rover_params.yaml` and pass `params_file:=<copy>`, or use the tuning GUI (`tools/tuning/igvc_tuner`, [docs/bringup/TUNING_GUI.md](bringup/TUNING_GUI.md): 324 parameters with help, geometry and mounts, live views, calibration scripts, start / stop, E-stop). Values set live are not kept; "Export to config" in the GUI writes them to the YAML. Not run on the real rover.
 
 ---
 

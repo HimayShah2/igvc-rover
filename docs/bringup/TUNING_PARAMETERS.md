@@ -1920,6 +1920,14 @@ Longest wait at a waypoint for the heading to be reached. Default `8` s. Live.
 
 ### task_state_machine_node
 
+#### `require_route`
+
+True (real rover): no route_file / waypoints_json = ERROR and IDLE, the rover stays still. False: with no route the node drives the built-in SIMULATOR course. Default `False`. Restart needed.
+
+1. **What it does.** Safety switch for the route. True: with no route_file and no waypoints_json the node logs an ERROR, goes to IDLE and publishes zero /cmd_vel. False (default): it then drives the built-in table, which is the Gazebo course, so the real rover must set True.
+2. **How to find it.** Test: start the stack with True and no route_file; the log says "IDLE: no route given" and /cmd_vel stays zero (BRINGUP_GUIDE step l0).
+3. **How to set it.** Restart needed. task_state_machine_node reads this value once, at start. Set it, then restart task_state_machine_node (a live Set is stored but not used). True or False. Order: Set True in the params copy of the real rover before any floor run. Needs a node restart.
+
 #### `max_stop_dist_m`
 
 Camera range of a STOP sign at which the rover halts. Default `0.75` m. Restart needed.
@@ -2668,19 +2676,19 @@ Front axle to rear axle. (rover_params.yaml has a stale wheel_base 0.720: no nod
 
 #### `chassis_length`
 
-Body length (the box, without wheels). Unit: m.
+Body length (the box, without wheels). Also places the ultrasonic sensors (corner insets are measured from its edge). Unit: m.
 
-1. **What it does.** Length of the body box (without wheels). URDF and simulator only.
+1. **What it does.** Length of the body box (without wheels). The URDF and simulator use it, and the planner uses it to place the ultrasonic sensors (their insets are measured from this box).
 2. **How to find it.** Tape-measure the body (TG 1).
-3. **How to set it.** Restart needed: URDF (restart robot_state_publisher). No node parameter: Save to YAML, then restart the readers above. Editor range 0.2 to 1.5 m (not a hard limit). Change by steps of 0.005 m. Save to YAML writes robot_geometry.yaml (diff and .bak).
+3. **How to set it.** Live on: local_planner_node (press Apply to running nodes). Restart needed: URDF (restart robot_state_publisher). Editor range 0.2 to 1.5 m (not a hard limit). Change by steps of 0.005 m. Save to YAML writes robot_geometry.yaml (diff and .bak).
 
 #### `chassis_width`
 
-Body width. Unit: m.
+Body width. Also places the ultrasonic sensors. Unit: m.
 
-1. **What it does.** Width of the body box. URDF and simulator only.
+1. **What it does.** Width of the body box. The URDF and simulator use it, and the planner uses it to place the ultrasonic sensors.
 2. **How to find it.** Tape-measure the body (TG 1).
-3. **How to set it.** Restart needed: URDF (restart robot_state_publisher). No node parameter: Save to YAML, then restart the readers above. Editor range 0.2 to 1.2 m (not a hard limit). Change by steps of 0.005 m. Save to YAML writes robot_geometry.yaml (diff and .bak).
+3. **How to set it.** Live on: local_planner_node (press Apply to running nodes). Restart needed: URDF (restart robot_state_publisher). Editor range 0.2 to 1.2 m (not a hard limit). Change by steps of 0.005 m. Save to YAML writes robot_geometry.yaml (diff and .bak).
 
 #### `chassis_height`
 
@@ -2959,6 +2967,104 @@ Down camera frame rate in the simulator (the real webcam is run at the same rate
 1. **What it does.** Frame rate of the simulated down camera.
 2. **How to find it.** Choose the rate the real webcam is run at (v4l2_camera time_per_frame).
 3. **How to set it.** Restart needed: URDF (restart robot_state_publisher). No node parameter: Save to YAML, then restart the readers above. Editor range 1 to 60 Hz (not a hard limit). Change by steps of 1 Hz. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: Simulator only.
+
+### Ultrasonic mounts
+
+#### `ultrasonic_z`
+
+Height of the 5 ultrasonic sensors above the ground (one value for all). Unit: m.
+
+1. **What it does.** Height of the sensors above the ground. The planner uses it to shorten the usable range when the rover is pitched (on a ramp the beam would hit the floor: pitch_range_gate); the URDF places the simulated sensors with it.
+2. **How to find it.** Tape-measure from the floor to the middle of the sensor face (REP 103 axes: x forward, y left, z up, origin base_link = centre of the wheel axles on the ground.).
+3. **How to set it.** Restart needed: local_planner_node; URDF (restart robot_state_publisher). Editor range 0 to 1 m (not a hard limit). Change by steps of 0.001 m. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: Planner reads it at start: restart local_planner_node.
+
+#### `ultrasonic_corner_inset_x`
+
+Front and rear corner sensors sit this far in from the front / rear edge of the chassis box (one value for all four corners). Unit: m.
+
+1. **What it does.** How far in from the front / rear edge of the chassis box the four corner sensors sit. The planner places each echo point from this pose, so a wrong value shifts every ultrasonic obstacle point along x.  Limit: the model is 4 corner sensors with ONE inset pair, one height, one field of view and the rear sensor on the centre line. It cannot place a sensor at the front centre, on a side, or give two corners different insets or heights. If the real mounts differ, pick the nearest corner values and note the error.
+2. **How to find it.** Tape-measure from the front (or rear) edge of the chassis box to the sensor face, along x. Use the same chassis_length as in the Chassis group.
+3. **How to set it.** Live on: local_planner_node (press Apply to running nodes). Restart needed: URDF (restart robot_state_publisher). Editor range 0 to 0.3 m (not a hard limit). Change by steps of 0.001 m. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: Set chassis_length first.
+
+#### `ultrasonic_corner_inset_y`
+
+Corner sensors sit this far in from the left / right edge of the chassis box (one value for all four corners). Unit: m.
+
+1. **What it does.** How far in from the left / right edge of the chassis box the four corner sensors sit. Wrong value: echo points shift sideways.  Limit: the model is 4 corner sensors with ONE inset pair, one height, one field of view and the rear sensor on the centre line. It cannot place a sensor at the front centre, on a side, or give two corners different insets or heights. If the real mounts differ, pick the nearest corner values and note the error.
+2. **How to find it.** Tape-measure from the left (or right) edge of the chassis box to the sensor face, along y.
+3. **How to set it.** Live on: local_planner_node (press Apply to running nodes). Restart needed: URDF (restart robot_state_publisher). Editor range 0 to 0.3 m (not a hard limit). Change by steps of 0.001 m. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: Set chassis_width first.
+
+#### `ultrasonic_rear_inset_x`
+
+The rear sensor sits this far in from the rear edge, on the centre line (y = 0). Unit: m.
+
+1. **What it does.** How far in from the rear edge the rear sensor sits (on the centre line).  Limit: the model is 4 corner sensors with ONE inset pair, one height, one field of view and the rear sensor on the centre line. It cannot place a sensor at the front centre, on a side, or give two corners different insets or heights. If the real mounts differ, pick the nearest corner values and note the error.
+2. **How to find it.** Tape-measure from the rear edge of the chassis box to the rear sensor face.
+3. **How to set it.** Live on: local_planner_node (press Apply to running nodes). Restart needed: URDF (restart robot_state_publisher). Editor range 0 to 0.3 m (not a hard limit). Change by steps of 0.001 m. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: Set chassis_length first.
+
+#### `ultrasonic_fl_yaw`
+
+Axis direction of the front-left sensor from the rover x axis (+ = left). Default +45 deg. Unit: rad.
+
+1. **What it does.** Direction the front-left sensor looks, from the rover x axis, + = left (REP 103). Wrong value: its echo point is placed on the wrong ray.
+2. **How to find it.** Lay a protractor or phone angle app along the sensor axis against the rover centre line. Check: put a post 0.5 m in front of the sensor; the point must appear in the LiDAR tab ultrasonic cone.
+3. **How to set it.** Live on: local_planner_node (press Apply to running nodes). Restart needed: URDF (restart robot_state_publisher). Editor range -3.1416 to 3.1416 rad (not a hard limit). Change by steps of 0.005 rad. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: After the insets.
+
+#### `ultrasonic_fr_yaw`
+
+Axis direction of the front-right sensor. Default -45 deg. Unit: rad.
+
+1. **What it does.** Direction the front-right sensor looks (+ = left, so a right-looking sensor is negative).
+2. **How to find it.** Protractor against the centre line; same post check.
+3. **How to set it.** Live on: local_planner_node (press Apply to running nodes). Restart needed: URDF (restart robot_state_publisher). Editor range -3.1416 to 3.1416 rad (not a hard limit). Change by steps of 0.005 rad. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: After the insets.
+
+#### `ultrasonic_rl_yaw`
+
+Axis direction of the rear-left sensor. Default +135 deg. Unit: rad.
+
+1. **What it does.** Direction the rear-left sensor looks (+ = left; 135 deg is back and to the left).
+2. **How to find it.** Protractor against the centre line; same post check.
+3. **How to set it.** Live on: local_planner_node (press Apply to running nodes). Restart needed: URDF (restart robot_state_publisher). Editor range -3.1416 to 3.1416 rad (not a hard limit). Change by steps of 0.005 rad. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: After the insets.
+
+#### `ultrasonic_rr_yaw`
+
+Axis direction of the rear-right sensor. Default -135 deg. Unit: rad.
+
+1. **What it does.** Direction the rear-right sensor looks (-135 deg is back and to the right).
+2. **How to find it.** Protractor against the centre line; same post check.
+3. **How to set it.** Live on: local_planner_node (press Apply to running nodes). Restart needed: URDF (restart robot_state_publisher). Editor range -3.1416 to 3.1416 rad (not a hard limit). Change by steps of 0.005 rad. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: After the insets.
+
+#### `ultrasonic_rear_yaw`
+
+Axis direction of the rear sensor. Default 180 deg (straight back). Unit: rad.
+
+1. **What it does.** Direction the rear sensor looks (180 deg = straight back). The back-off of the narrow guard and the reverse use this sensor.
+2. **How to find it.** Protractor against the centre line.
+3. **How to set it.** Live on: local_planner_node (press Apply to running nodes). Restart needed: URDF (restart robot_state_publisher). Editor range -3.1416 to 3.1416 rad (not a hard limit). Change by steps of 0.005 rad. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: After rear_inset_x.
+
+#### `ultrasonic_fov`
+
+Total cone angle of the sensors (one value for all). Default 30 deg. Unit: rad.
+
+1. **What it does.** Total cone angle of the sensors. The planner uses it to clear old echo points inside the cone when a newer reading shows free space, and the serial bridge writes it in the Range message.
+2. **How to find it.** Data sheet of the sensor (the repo names no part). Or measure: move a thin post sideways at 1 m until the reading is lost; fov = 2 x atan(offset / 1 m).
+3. **How to set it.** Live on: local_planner_node (press Apply to running nodes). Restart needed: serial_bridge_node; URDF (restart robot_state_publisher). Editor range 0.05 to 1.5 rad (not a hard limit). Change by steps of 0.005 rad. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: Planner reads it live; the serial bridge at start.
+
+#### `ultrasonic_min_range`
+
+Nearest range the sensor reports; closer echoes are not used. Unit: m.
+
+1. **What it does.** Nearest echo accepted. Closer echoes are ignored.
+2. **How to find it.** Data sheet blind zone, or move a flat board toward the sensor and note where the reading becomes wrong.
+3. **How to set it.** Live on: local_planner_node (press Apply to running nodes). Restart needed: serial_bridge_node; URDF (restart robot_state_publisher). Editor range 0 to 1 m (not a hard limit). Change by steps of 0.005 m. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: Planner live; serial bridge at start.
+
+#### `ultrasonic_max_range`
+
+Farthest range the sensor reports (the Mega firmware also cuts at 2500 mm). The planner declares this value but does not read it; the planner use limit is ultrasonic_range_max_use_m. Unit: m.
+
+1. **What it does.** Farthest echo reported in the Range message (the Mega also cuts at 2.5 m, ULTRASONIC_MAX_MM). The planner uses ultrasonic_range_max_use_m, not this value.
+2. **How to find it.** Data sheet; check with a flat board at 2 m and 3 m.
+3. **How to set it.** Restart needed: serial_bridge_node; URDF (restart robot_state_publisher). Editor range 0.5 to 6 m (not a hard limit). Change by steps of 0.05 m. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: Serial bridge at start.
 
 ### Arm base and links (arm is off for the PoC)
 

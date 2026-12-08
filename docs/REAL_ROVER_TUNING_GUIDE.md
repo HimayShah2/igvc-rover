@@ -311,7 +311,7 @@ Tape points are recorded only while the rover is level: `tape_tilt_gate` (true),
 
 ### 11f. Ultrasonic ranges (`/ultrasonic/{fl,fr,rl,rr,rear}`)
 
-Five ultrasonic sensors on the top plate are read by the Mega (frame `0x05`, 10 Hz sweep, `docs/mega_protocol.md`) and published by `serial_bridge_node` as `sensor_msgs/Range` (`enable_ultrasonic`, field of view 0.5236 rad, range 0.05 to 2.5 m from `robot_geometry.yaml`). `local_planner_node` turns them into obstacle points (`ultrasonic_enabled`, kept `ultrasonic_mem_s` 2 s, used up to `ultrasonic_range_max_use_m` 1.8 m, dropped when a newer reading of a sensor that covers it measures free space more than `ultrasonic_clear_margin_m` beyond it). They see low curbs and close objects the LiDAR plane misses, and the rear sensor guards the back-off of the narrow guard. The mount positions and angles are ASSUMED (`ultrasonic_*` in `robot_geometry.yaml`: measure them). Bench check: `ros2 topic echo /ultrasonic/fl --once` with a hand 0.3 m in front. No real sensor has been connected; no sensor part is named in the repo.
+Five ultrasonic sensors on the top plate are read by the Mega (frame `0x05`, 10 Hz sweep, `docs/mega_protocol.md`) and published by `serial_bridge_node` as `sensor_msgs/Range` (`enable_ultrasonic`, field of view 0.5236 rad, range 0.05 to 2.5 m from `robot_geometry.yaml`). `local_planner_node` turns them into obstacle points (`ultrasonic_enabled`, kept `ultrasonic_mem_s` 2 s, used up to `ultrasonic_range_max_use_m` 1.8 m, dropped when a newer reading of a sensor that covers it measures free space more than `ultrasonic_clear_margin_m` beyond it). They see low curbs and close objects the LiDAR plane misses, and the rear sensor guards the back-off of the narrow guard. The mount positions and angles are ASSUMED (`ultrasonic_*` in `robot_geometry.yaml`: measure them with a tape from the chassis edge and a protractor, and enter them in the Geometry tab, group Ultrasonic mounts; the model supports only 4 corner sensors with one inset pair plus the rear centre sensor). Bench check: `ros2 topic echo /ultrasonic/fl --once` with a hand 0.3 m in front. No real sensor has been connected; no sensor part is named in the repo.
 
 ### 11g. Movers
 
@@ -333,12 +333,20 @@ Five ultrasonic sensors on the top plate are read by the Mega (frame `0x05`, 10 
 
 ## 13. Final checks on the real rover (same as the sim stages)
 
+Run after steps 1 to 12, with `require_route: true` and a route of your own, a person at the E-stop and `/speed_limit` 0.3 m/s for the first runs. Never ran on hardware: every line below is a target, not a result. The step-by-step commands are in [BRINGUP_GUIDE.md](bringup/BRINGUP_GUIDE.md) section 10.1 and step (l).
+
 1. Straight 10 m and stop: stop error < 0.15 m.
 2. Ramp up and down: no stall, no slip-out.
 3. Cone in the lane: passes without touching the tape or the cone; then back to the lane centre.
-4. Traffic sign: the correct action within 1 m of the sign.
-5. Parking: position < 0.15 m, heading < 5°.
-6. E-stop and watchdog: the button stops everything at once; pulling the USB cable stops the motors within 0.5 s.
+4. Blocked nose (barrel in the lane, nose gap about 0.1 m): `reverse-commit:` in the log, straight reverse at most 1.0 m, passes on one side, no touch (section 11c).
+5. Traffic sign: the correct action within 1 m of the sign; each real sign gets a box in the Camera tab with a true distance within 0.3 m (section 9b).
+6. Parking: position < 0.15 m, heading < 5°.
+7. Bridge: `narrow staging: begins` in the log, stops within 0.2 m of the staging point, enters with a measured offset < 0.06 m, no wheel on a curb, at most 2 guard retries (section 11b).
+8. Bend: the body stays inside the tape at the speed that `max_lat_accel` allows (section 11a).
+9. Cameras: RMS reprojection error < 0.5 px, ground error < 2 cm (BRINGUP_GUIDE step (k2)).
+10. Ultrasonics: all five `/ultrasonic/*` ranges read 0.30 m within 0.03 m at 0.30 m (section 11f).
+11. E-stop and watchdog: the button stops everything at once, `/estop` is `true` and the planner holds; a software `false` does not lift a hardware latch; pulling the USB cable stops the motors within 0.5 s.
+12. No route: with `require_route: true` and no `route_file`, the rover stays IDLE and `/cmd_vel` is zero.
 
 ---
 

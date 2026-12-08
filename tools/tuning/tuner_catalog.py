@@ -50,7 +50,10 @@ STARTUP_ONLY_EVEN_IF_READ_LATER = {
 } | {('task_state_machine_node', 'arm_enabled')}      # arm_enabled: __init__ decides the stow / grasp set-up, later reads only gate it
 # Parameters read only in __init__ but kept live by an add_on_set_parameters_callback.
 LIVE_VIA_CALLBACK = {('local_planner_node', n) for n in ('boundary_margin_m', 'ultrasonic_enabled', 'ultrasonic_mem_s', 'ultrasonic_range_max_use_m',
-                                                           'ultrasonic_point_radius_m', 'ultrasonic_clear_margin_m')}
+                                                           'ultrasonic_point_radius_m', 'ultrasonic_clear_margin_m',
+                                                           'ultrasonic_min_range', 'ultrasonic_fov', 'chassis_length', 'chassis_width', 'ultrasonic_corner_inset_x',
+                                                           'ultrasonic_corner_inset_y', 'ultrasonic_rear_inset_x', 'ultrasonic_fl_yaw', 'ultrasonic_fr_yaw',
+                                                           'ultrasonic_rl_yaw', 'ultrasonic_rr_yaw', 'ultrasonic_rear_yaw')}
 
 
 class Param:
@@ -349,6 +352,7 @@ _f(T, N, 'cross_speed_w', 1.0, 0.0, 5.0, 0.1, '', 'Score weight of speed while c
 _b(T, N, 'yield_fsm', False, 'Old stop-wait-resume mover logic (replaced by the band model).', False)
 N = 'task_state_machine_node'
 _b(T, N, 'movers_enabled', False, 'Use /dynamic_obstacles at all. Off (PoC): ignored.', False)
+_b(TAB_SIGNS, N, 'require_route', False, 'True (real rover): no route_file / waypoints_json = ERROR and IDLE, the rover stays still. False: with no route the node drives the built-in SIMULATOR course.')
 _b(T, N, 'enable_dynamic_stop', False, 'Stop for any /dynamic_obstacles entry.')
 _f(T, N, 'head_on_timeout_s', 8.0, 1.0, 60.0, 0.5, 's', 'Longest wait at a waypoint for the heading to be reached.', False)
 
@@ -793,6 +797,7 @@ _h(TS, 'head_on_timeout_s', 'Longest wait at a waypoint for the final heading to
 _h(TS, 'max_stop_dist_m', 'Camera range of a STOP sign at which the rover halts. The camera is ahead of base_link, so the stop distance from the sign is larger.', 'Try a STOP sign: the rover must halt within 1 m of the sign (TG 13.4). The sim value 0.75 gave 1.3 to 1.4 m from the sign.', '')
 _h(TS, 'max_signal_dist_m', 'Range at which a traffic signal is acted on.', NODOC + 'Keep 3.0 m.', '')
 _h(TS, 'signal_hold_max_s', 'Longest RED/AMBER hold when GREEN is never read. 0 = wait for GREEN only.', NODOC + 'Keep 60 s.', '')
+_h(TS, 'require_route', 'Safety switch for the route. True: with no route_file and no waypoints_json the node logs an ERROR, goes to IDLE and publishes zero /cmd_vel. False (default): it then drives the built-in table, which is the Gazebo course, so the real rover must set True.', 'Test: start the stack with True and no route_file; the log says "IDLE: no route given" and /cmd_vel stays zero (BRINGUP_GUIDE step l0).', 'Set True in the params copy of the real rover before any floor run. Needs a node restart.')
 _h(TS, 'red_reread_block_s', 'When a RED hold ends because signal_hold_max_s ran out (no GREEN read), new RED / AMBER reads are ignored for this long, so one false or far lamp read cannot latch the hold again for ever.', 'Set it to the time the rover needs to drive past the place of the false read: about 20 s at 0.3 m/s covers 6 m. 0 turns it off. Default 20 s.', 'With signal_hold_max_s.')
 _h(TS, 'max_arrow_dist_m', 'Range at which an arrow sign is acted on.', NODOC + 'Keep 2.0 m.', '')
 _h(TS, 'max_speed_dist_m', 'Range at which a speed-limit sign is acted on.', NODOC + 'Keep 2.5 m.', '')
