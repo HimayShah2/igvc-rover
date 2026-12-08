@@ -133,6 +133,7 @@ class NarrowStaging:
                 return self._to_retreat(now, 'inside the zone before staging')
             if math.hypot(rx - self.geo[4], ry - self.geo[5]) < self.goto_tol_m or now - self.t_state > self.goto_timeout_s:
                 self._set('turn', now, 'at the staging point' if now - self.t_state <= self.goto_timeout_s else 'goto timed out: turning here')
+                return Out(0.0, 0.0)
             elif along > 0.3 and abs(yerr) < math.radians(40.0):
                 self._set('retreat', now, 'past the staging point, facing the bridge: reverse straight')
                 return Out(0.0, 0.0)
