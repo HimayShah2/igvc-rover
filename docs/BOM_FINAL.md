@@ -1,12 +1,12 @@
 # BOM_FINAL: GUJCOST Robofest 6.0 IGVC rover (sizing maths first, then purchase list)
 
-> **Updated 2026-12-06 for the real parts.** Sections 2 to 6 were first written for the RMCS-5030 (datasheet never found, encoder motor) and MG996R servos. They are now redone for the motors and servos in `docs/INVENTORY_FINAL.md` (2026-12-01 quotation): Rhino IG32 WITHOUT encoder (60 RPM no-load, 40 kg.cm rated, 0.8 A no-load, 7.5 A max load, **stall current not stated**), 4 BTS7960 modules on 2 PWM pairs, RKI-1248 servos (stall current not stated). Every current below is a model [E] built from those three listing numbers (see section 4), not a measurement. Where the two files disagree, `INVENTORY_FINAL.md` wins. Section 0 and the price tables (section 7 to 9) still carry the old ownership assumption: prices of the quotation are not in this repository.
+> **Updated 2026-12-06 for the real parts.** Sections 2 to 6 were first written for the RMCS-5030 (datasheet never found, encoder motor) and MG996R servos. They are now redone for the motors and servos in `docs/INVENTORY_FINAL.md` (2026-12-01 quotation): Rhino IG32 WITHOUT encoder (60 RPM no-load, 40 kg.cm rated, 0.8 A no-load, 7.5 A max load, **stall current not stated**), 6 BTS7960 modules (one per motor, owner decision 2026-12-08) on 2 PWM pairs, RKI-1248 servos (stall current not stated). Every current below is a model [E] built from those three listing numbers (see section 4), not a measurement. Where the two files disagree, `INVENTORY_FINAL.md` wins. Section 0 and the price tables (section 7 to 9) still carry the old ownership assumption: prices of the quotation are not in this repository.
 
-Date 2026-11-27. Budget Rs 40,000 for items still to buy. Tags: **[A]** = assumption, **[U]** = unverified number, **[E]** = price estimate (no live price fetched unless a source is named).
+Date 2026-11-27 (drive and Pi power lines updated 2026-12-08: 6 modules, Pi on its own battery shield; the Pi buck, its leads and its fuse are removed from the buy list, so the totals in section 9 fall by Rs 550). Budget Rs 40,000 for items still to buy. Tags: **[A]** = assumption, **[U]** = unverified number, **[E]** = price estimate (no live price fetched unless a source is named).
 Searches done (for the first, RMCS-5030 version of this file): RMCS-5030 datasheet NOT found (analogues only); robu.in 4S 20 A BMS listed (price cut off), other Indian stores BMS Rs 130-495 (Quartz Components Rs 309 ex-GST).
 
 ## 0. Ownership assumption (read first) [A]
-This section was written when CLAUDE.md listed 6x RMCS-5030 and 3x BTS7960 as owned. CLAUDE.md now lists 6x Rhino IG32 and 4x BTS7960, bought in the 2026-12-01 quotation (`docs/INVENTORY_FINAL.md`; the quotation prices are not in this repository). The old estimate for buying them (motors about Rs 3,500 each, 6 = Rs 21,000 [E], drivers about Rs 1,500 [E], Rs 22,500 in all) was a guess for a different motor and is kept only to show how the totals in section 9 were built: do not read it as the Rhino price.
+This section was written when CLAUDE.md listed 6x RMCS-5030 and 3x BTS7960 as owned. CLAUDE.md lists 6x Rhino IG32 and 4x BTS7960 (quotation of 2026-12-01; the owner decided on 2026-12-08 to use 6 modules, one per motor, and says he has 6) (`docs/INVENTORY_FINAL.md`; the quotation prices are not in this repository). The old estimate for buying them (motors about Rs 3,500 each, 6 = Rs 21,000 [E], drivers about Rs 1,500 [E], Rs 22,500 in all) was a guess for a different motor and is kept only to show how the totals in section 9 were built: do not read it as the Rhino price.
 Owned (excluded): Pi 5 16 GB, RPLiDAR, BNO085, Arduino Mega 2560, 1 camera. Frame, wheels, bogie links, shafts, couplers are mech-team items, NOT in this BOM [A].
 
 ## 1. Mass budget
@@ -50,14 +50,14 @@ Source numbers (`docs/INVENTORY_FINAL.md`, Robokits listing of the 60 RPM encode
 | 50 deg | 3.13 N.m | 6.2 A | 36.9 A |
 | Rated 40 kgf.cm (listing "max load") | 3.92 N.m | 7.5 A | 45 A |
 | Stall | - | **not stated; do not size from a guess** | measure on the bench |
-BTS7960 driver: chip peak limit about 43 A; continuous without forced cooling about 15 A per module [E, U]. config.h drives only 2 PWM channels (left pins 5/2, right 6/7), so every motor on a side gets the same duty. With 4 modules (INVENTORY section 3: per side one module for 2 motors, one for 1 motor): the 2-motor module carries 12.3 A at 50 deg and 15 A at rated load = at the uncooled limit, MARGINAL; the 1-motor module 6.2 A / 7.5 A. Cool the modules. Stall current per module is unknown.
-System at 50 deg: 36.9 + Pi 2.4 + misc 0.5 = **about 40 A** (everything at rated load: 45 + 2.9 = about 48 A).
+BTS7960 driver: chip peak limit about 43 A; continuous without forced cooling about 15 A per module [E, U]. config.h drives only 2 PWM channels (left pins 5/2, right 6/7), so every motor on a side gets the same duty. With 6 modules (one per motor, 3 per PWM pair): each module carries one motor, 6.2 A at 50 deg and 7.5 A at rated load, half of the uncooled limit. Stall current per module is unknown. Wiring: `docs/bringup/WIRING_HARNESS.md`.
+System at 50 deg: 36.9 + misc 0.5 = **about 37 A** on the motor bus (the Pi is on its own battery shield since 2026-12-08; the earlier 2.4 A Pi share is gone). Everything at rated load: 6 x 7.5 = 45 A (+ misc about 0.5 A). The pack is 3C = 36 A: all six motors at max load exceed it, normal driving does not.
 **This is above the 36 A (3C) battery rating and at the 40 A BMS limit, and above the 30 A main fuse of the old table.** A 30 A fuse and a 40 A BMS would trip on a long 50 deg climb (INVENTORY section 3 makes the same point for 45 A). Open decision: a larger fuse (for example 40 A) with a BMS of at least 50 A, or a lower ramp expectation, after the real motor current is measured.
 | Protection | Spec | Check |
 |---|---|---|
 | Main fuse | **30 A** blade (this BOM's first choice; no fuse is in the quotation); OPEN: 40 A if the 50 deg climb is required | 40 A at 50 deg trips a 30 A fuse; 30 deg (28.6 A) is just under it |
 | BMS | 40 A continuous (as listed) | 50 deg (about 40 A) is at the limit |
-| Branch fuses | 15 A per driver; 10 A servo buck input; 7.5 A Pi buck input | 2-motor module 12.3 A at 50 deg OK, 15 A rated at the fuse; Pi buck in 2.4 A; servo see section 6 |
+| Branch fuses | 10 A per BTS7960 module (owner has 6 with inline holders; motor 7.5 A max load, stall not stated); 10 A servo buck input; 2 A logic buck input (ASSUMED). The 7.5 A Pi buck fuse is gone: the Pi has its own battery shield | one motor per module: 7.5 A max load under the 10 A fuse. If it blows in normal driving, measure the motor current before you fit 15 A |
 | Wire | 12 AWG battery-to-bus; 14 AWG to drivers and to motors (15 A); 16 AWG servo-buck input; 18 AWG Pi side; 14 AWG servo output | |
 
 ## 5. Battery
@@ -73,8 +73,9 @@ C-rate: continuous 40-48 A / 12 Ah = 3.3-4.0 C at 50 deg and at rated load. The 
 ## 6. Power rails
 | Rail | Load | Maths | Buck spec |
 |---|---|---|---|
-| Traction | 6 motors via 4 BTS7960 modules on 2 PWM pairs | section 4 | direct from battery; fuse size OPEN (section 4) |
-| Pi 5 | 27 W (5.1 V x 5 A) | input = 25.5 W / 0.9 / 12.8 V = 2.2 A (2.4 A at 12 V) | **5.1 V 10 A buck** (a 5 A XL4015 is at its limit, no margin). Two "12 A 300 W" bucks were bought (about 8 A real, INVENTORY section 2). Feed via 5 V GPIO/pogo; the Pi 5 will then limit USB to 600 mA unless `usb_max_current_enable=1` is set in config.txt [U, confirm against Raspberry Pi docs]. LiDAR + Mega + camera run from the Pi USB |
+| Traction | 6 motors via 6 BTS7960 modules (one per motor) on 2 PWM pairs | section 4 | direct from battery; fuse size OPEN (section 4) |
+| Pi 5 | 27 W (5.1 V x 5 A) | **Owner decision 2026-12-08: not on the motor bus.** The Pi has its own 4-cell battery shield (model and cell type: owner fills in). The old maths (25.5 W / 0.9 / 12.8 V = 2.2 A at the bus) no longer loads the motor battery | No Pi buck. The shield must give 5.1 V at 5 A with the LiDAR, camera and Mega on USB (check the Raspberry Pi 5 power specification). From the 5 V pins the Pi 5 limits USB to 600 mA unless `usb_max_current_enable=1` is set in config.txt [U, confirm against Raspberry Pi docs]. The free 12 A buck can be reused as the 5 V logic buck (next row) |
+| Module logic 5 V | 6 modules VCC + R_EN + L_EN; current per module UNKNOWN (not in the repo) | measure with all 6 connected | Recommended (not a repo decision): small separate 5 V buck from the motor battery (reuse the freed buck, set 5.0 V ASSUMED), 2 A input fuse ASSUMED, not the Mega 5 V pin. See `WIRING_HARNESS.md` section 3.3 |
 | Servo (RKI-1248, arm off in the PoC) | **stall current not stated [U]**; similar 20 kg.cm servos draw about 2.5-3 A at stall [E], 5 stalled about 15 A; realistic peak 7-8 A [E] (shoulder + elbow holding, gripper stall, waist moving) | INVENTORY section 2 | **6.0 V buck + 2200 uF**; one cheap "12 A" buck (about 8 A real) has no margin: INVENTORY recommends a third buck so the servos split over two; start at 6.0 V, up to 7.4 V only if torque is short; 10 A input fuse |
 | Mega | about 100 mA | from Pi USB | none |
 
@@ -86,7 +87,7 @@ Unit price Rs, [E] unless a source is named.
 | Battery pack | 1 | 4S LiFePO4 12.8 V 12 Ah, BMS 40 A cont, XT60/XT90 lead | sec 5 | 6,500 | Buy |
 | Charger | 1 | 14.6 V 5 A LiFePO4 CC/CV | 0.4 C | 1,100 | Buy |
 | Main fuse + inline holder | 1 | 30 A blade, 12 AWG | sec 4 | 150 | Buy |
-| 6-way fuse block | 1 | blade, LED | branch fuses | 400 | Buy |
+| 6-way fuse block | 1 | blade, LED | optional: the owner has 6 inline 10 A holders for the modules, so the block is only needed for the servo buck and logic buck fuses | 400 | Optional |
 | Blade fuse kit | 1 | 7.5/10/15/30 A | sec 4 | 150 | Buy |
 | Master switch | 1 | 40 A+ rocker/key, 12 V | isolation | 350 | Buy |
 | E-stop mushroom | 1 | 22 mm twist-release NC + box | Mega pin 30 + relay coil | 300 | Buy |
@@ -98,15 +99,16 @@ Unit price Rs, [E] unless a source is named.
 | XT90-S anti-spark | 1 | | battery in | 150 | Buy |
 | Ring terminals / ferrules kit | 1 | | | 250 | Buy |
 | Bus bar / star-ground stud | 2 | 60 A | single ground point | 300 | Buy |
-| Buck 5.1 V 10 A (Pi) | 1 | XL4016 or better | sec 6 | 450 | Buy |
+| Buck 5.1 V 10 A (Pi) | 0 | not needed: the Pi has its own battery shield (2026-12-08) | sec 6 | 0 | Not needed |
 | Rail caps + TVS | 3+3 | 2200 uF 25 V, SMBJ15A | motor transients | 180 | Buy |
-| **Power subtotal** | | | | **12,250** | |
+| **Power subtotal** | | | | **11,800** | |
 ### 7.2 Drive electronics
 | Item | Qty | Spec | Why | Rs | Own/Buy |
 |---|---|---|---|---|---|
 | Rhino IG32 motors (no encoder) | 6 | 12 V 60 rpm 40 kg.cm | in the 2026-12-01 quotation (price not in this repo) | not counted | Bought |
-| BTS7960 modules | 4 | | 2 PWM pairs, 2 modules per side (ASSUMED split) | not counted | Bought (quotation) |
-| BTS7960 spare | 1 | | field failure (old 3-module plan; 4 are already bought: re-check) | 400 | Buy? |
+| BTS7960 modules | 6 | | 2 PWM pairs, one module per motor, 3 per side (owner decision 2026-12-08; the quotation lists 4, the owner says he has 6: confirm. If 2 are missing, buy 2) | not counted | Owned (confirm) |
+| BTS7960 spare | 1 | | field failure | 400 | Optional |
+| Inline fuse 10 A + holder | 6 | one per module | owner has them | not counted | Owned |
 | Mega screw-terminal shield | 1 | | wiring reliability | 450 | Buy |
 | Divider 30 k + 10 k 1 %, 100 nF | 2 sets | | sec 5 | 30 | Buy |
 | I2C level shifter 4-ch BSS138 | 2 | | BNO085 breakout 5 V tolerance UNVERIFIED | 120 | Buy |
@@ -118,9 +120,9 @@ Unit price Rs, [E] unless a source is named.
 | Dupont kit | 1 | | 150 |
 | WAGO 221 lever connectors | 10 | | 350 |
 | Heat shrink, spiral wrap, ties | 1 set | | 350 |
-| Pi 5V power leads | 1 | | 100 |
+| Pi 5V power leads | 0 | not needed (own battery shield) | 0 |
 | M2.5 standoffs | 1 set | | 80 |
-| **Sensors/wiring subtotal** | | | **1,180** |
+| **Sensors/wiring subtotal** | | | **1,080** |
 (Own: RPLiDAR, BNO085, camera, Pi. If the Pi has no SD card: 64 GB A2 about Rs 600 [E], not counted.)
 ### 7.4 Chassis consumables
 | Item | Qty | Why | Rs |
@@ -155,27 +157,27 @@ Unit price Rs, [E] unless a source is named.
 ## 9. Totals
 | Group | Rs |
 |---|---|
-| Power | 12,250 |
+| Power | 11,800 |
 | Drive electronics | 1,000 |
-| Sensors/wiring | 1,180 |
+| Sensors/wiring | 1,080 |
 | Chassis consumables | 3,350 |
 | Safety | 2,000 |
-| **Total to buy** | **19,780** |
+| **Total to buy** | **19,230** |
 | Budget | 40,000 |
-| **Remaining** | **20,220** |
-| Remaining after deferred 7,800 | 12,420 (before payload; 15 % price risk on 19,780 = 2,967 [A]) |
-If motors/drivers are not owned: +22,500 -> total 42,280 exceeds 40,000 by 2,280 before deferred items.
+| **Remaining** | **20,770** |
+| Remaining after deferred 7,800 | 12,970 (before payload; 15 % price risk on 19,230 = 2,885 [A]) |
+If motors/drivers are not owned: +22,500 -> total 41,730 exceeds 40,000 by 1,730 before deferred items.
 
 ## 10. Top 5 risks
 1. **50 deg ramp**: needs mu >= 1.19 (slip at 42 deg with mu 0.9); tread unverified; 40 deg is feasible. Test the real tread on the real ramp surface.
 2. **Rhino IG32 currents are a model [E, U]**: only no-load 0.8 A and max load 7.5 A are listed, stall is not stated. Measure no-load, loaded and stall current on the bench before the final fuse/BMS purchase; the stall current is unknown, so firmware needs a current limit/soft start (the Mega has a duty slew limit only, no current sensing on the motors).
 3. **Mass 25 kg is assumed**: weigh the fabricated rover; torque margin drops to 1.0 at 31 kg (50 deg) and the URDF mass (14.7 kg) must be updated.
-4. **Driver split**: 4 BTS7960 modules on only 2 PWM pairs in config.h; how the modules split over the two sides is ASSUMED (2 per side), and the 15 A continuous per uncooled module is not verified (the 2-motor module reaches 15 A at rated load).
-5. **Power integrity**: Pi 5 5 V 5 A path (PD vs GPIO, `usb_max_current_enable` [U]), brownouts when motors start, 0.6 m/s only about 3 % below the flat top speed (section 3), I2C level on the BNO085 breakout [U], Mega firmware not bench-verified, rulebook E-stop/beacon rules [U].
+4. **Driver fan-out**: 6 BTS7960 modules (one per motor) on only 2 PWM pairs in config.h: 3 module inputs per Mega pin (input load not in the repo: bench check, `WIRING_HARNESS.md` section 3.2). The 15 A continuous per uncooled module is not verified; one motor (7.5 A) per module leaves margin.
+5. **Power integrity**: Pi 5 5 V 5 A path from its battery shield (`usb_max_current_enable` [U], shield model open), module logic 5 V from a separate buck, brownouts when motors start, 0.6 m/s only about 3 % below the flat top speed (section 3), I2C level on the BNO085 breakout [U], Mega firmware not bench-verified, rulebook E-stop/beacon rules [U].
 
 ## 11. Buy first (this week, mech team unblocked)
 1. Rubber/silicone wheel tread samples + fastener kit + thread locker + enclosure (Rs about 2,400).
 2. Battery pack + charger + XT90-S + main fuse/holder (30 A was the first choice; size OPEN, section 4) + master switch (Rs about 8,250, old estimate); the pack is the long lead and sets the mass and mounting.
 3. 12/14/16-18 AWG wire, XT60s, ring terminals, bus bar (Rs about 2,400).
 4. E-stop button + relay + wireless E-stop + beacon (Rs about 1,500).
-5. Bench: motor no-load/stall current measurement, then 5.1 V Pi buck, level shifters, shield (Rs about 1,050).
+5. Bench: motor no-load/stall current measurement, then level shifters, shield (Rs about 1,050).

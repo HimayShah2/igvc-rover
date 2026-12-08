@@ -9,7 +9,7 @@ Owned and not in the quotation: Raspberry Pi 5, Arduino Mega 2560, BNO085, RPLiD
 | Part | Qty | Specs used | Sim / code |
 |---|---|---|---|
 | Rhino 12 V 60 RPM 40 kg.cm IG32 heavy-duty planetary motor | 6 | 12 V, 60 RPM no-load, 40 kg.cm rated, 0.8 A no-load, 7.5 A max load (Robokits listing of the 60 RPM encoder version; stall current not stated). **No encoder** | Firmware already open loop, V_FULL_DUTY 0.628 m/s. `encoder_cpr` unused. Real rover speed source = motor model + flow (`speed_source:=fused`/`flow`) |
-| BTS7960 43 A module | 4 | One module = one full H-bridge = one motor channel. ~15 A continuous without forced cooling [E] | 2 PWM pairs (left 5/2, right 6/7). See section 3 |
+| BTS7960 43 A module | 4 in the quotation; owner uses 6 (2026-12-08: he says he has 6, confirm) | One module = one full H-bridge = one motor channel. ~15 A continuous without forced cooling [E] | 6 modules, one per motor, 3 per PWM pair (left 5/2, right 6/7). See section 3 and `docs/bringup/WIRING_HARNESS.md` |
 | RKI-1248 servo | 5 | 6-8.4 V, stall 15.5 kg.cm (1.52 N.m) at 6 V, 19.5 kg.cm (1.91 N.m) at 8.4 V, 0.17 s/60 deg at 6 V, 180 deg, 60 g, 40x20x40.5 mm. Stall current not stated | `servo_effort_nm` 1.1 -> 1.52 (URDF effort, grasp torque check). Lift pose 0.88 N.m = 58 % of 1.52 |
 | Pro-Range IFR32650 4S2P LiFePO4 | 1 | 12.8 V nominal, 12 Ah, 3C = 36 A continuous, 14.6 V full, 10 V cutoff | Sim battery stays 12.0 V = motor rating (the motor model and the plant relay scale by V/12; a different sim value would bias the flow scale learning) |
 | MicoAir MTF-02P flow + ToF | 1 | 5 V, 40 mA, UART 115200 LVTTL, MicoLink/MAVLink/MSP, 50 Hz, ToF 2 cm-6 m (2 cm accuracy < 2 m), flow FOV 42 deg, works > 8 cm, max 7 m/s at 1 m, needs > 60 lux | Sim: 50 Hz, 0.08-6 m: matches. At the 0.12 m mount the max speed is about 7 x 0.12 = 0.84 m/s [E, linear in height]: above the 0.6 m/s cap, but thin. Mount higher if possible |
@@ -27,7 +27,7 @@ Owned and not in the quotation: Raspberry Pi 5, Arduino Mega 2560, BNO085, RPLiD
 | Rail | Load | Buck |
 |---|---|---|
 | Drive | 6 motors through the BTS7960s | none, battery direct |
-| Pi 5 (+ LiDAR, Mega, webcam on Pi USB) | 5.1 V x 5 A = 25.5 W | buck 1 at 5.1 V. Set `usb_max_current_enable=1` in config.txt when fed from the 5 V pins [U] |
+| Pi 5 (+ LiDAR, Mega, webcam on Pi USB) | 5.1 V x 5 A = 25.5 W | **Own 4-cell battery shield on the Pi (owner, 2026-12-08; model not stated).** Not on the motor bus, no buck. Set `usb_max_current_enable=1` in config.txt when fed from the 5 V pins [U]. Buck 1 is therefore free: reuse as the 5 V logic buck for the module VCC / EN lines (recommended, 5.0 V ASSUMED) |
 | Servos | RKI-1248 stall current not stated; similar 20 kg.cm servos draw about 2.5-3 A at stall [E]. All 5 stalled: about 15 A. Realistic peak: shoulder + elbow holding, gripper squeezing (a stall), waist/wrist moving: about 7-8 A [E] | buck 2 at 6.0 V |
 
 Two bucks cover the two rails, so no rail is without a buck. But one cheap "12 A" buck (about 8 A real) for all 5 servos has
@@ -45,11 +45,11 @@ driver problem. To keep the gripper stall current low, command the gripper only 
 Drive motors: 6 x 7.5 A max load = 45 A. That is above the battery 3C rating (36 A) and above one 20 A relay.
 - Use one 20 A relay per side (3 x 7.5 = 22.5 A max load per side, normal running far less): marginal at max load. A 40 A
   automotive relay per side (or one 80 A) is the safe choice.
-- Per side, use 2 BTS7960 modules on the same PWM pair (2 motors + 1 motor), not 1 module for 3 motors (22.5 A > ~15 A uncooled).
+- Per side, 3 BTS7960 modules on the same PWM pair, one per motor (7.5 A max load each, well under ~15 A uncooled). The old 2 + 1 split is dropped.
 
 ## 4. Not in the quotation (from docs/BOM_FINAL.md)
 
-- Main fuse 30-40 A + holder, branch fuses (15 A per driver, 10 A per servo buck input, 7.5 A Pi buck input). **No fuse at all is in the quotation.**
+- Main fuse 30-40 A + holder, branch fuses (10 A per driver: the owner has 6 with inline holders; 10 A per servo buck input; 2 A logic buck input ASSUMED; no Pi buck fuse: the Pi has its own battery shield). **No fuse at all is in the quotation.**
 - Current sensor for the gripper (firmware reads A0 as an ACS712-style sensor, 2 A/V): ACS712-5A or INA219. Without it the grip check fails every pick.
 - XT90-S / XT60 connectors, 2200 uF caps + TVS on the rails, 30 k / 10 k divider for A1 (battery), Pi 5 active cooler.
 
@@ -58,4 +58,4 @@ Drive motors: 6 x 7.5 A max load = 45 A. That is above the battery 3C rating (36
 - Webcam FOV: measure it (a ruler at a known distance), then set `camera_hfov`, `camera_width_px`, `camera_height_px`,
   `camera_focal_px` in robot_geometry.yaml. A narrower FOV changes the lane, sign and payload tuning and the arm-in-view mask.
 - On a full LiFePO4 pack (14.6 V) 100 % duty runs the motors 22 % above their 12 V rating; a firmware duty cap of 12 / V_batt is a follow-up.
-- (Fixed 2026-12-06: CLAUDE.md and AGENTS.md now list Rhino IG32 without encoders, 4 BTS7960 modules and RKI-1248.)
+- (Fixed 2026-12-06: CLAUDE.md and AGENTS.md now list Rhino IG32 without encoders, 4 BTS7960 modules and RKI-1248. Changed 2026-12-08: 6 modules, one per motor.)

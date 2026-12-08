@@ -113,8 +113,8 @@ Go through the pre-run checklist (bring-up guide section 12.2). Short form:
 ## B.2 Power-on order (ASSUMED order, derived from the wiring)
 
 1. E-stop pressed.
-2. Fit the main fuse. Close the master switch. The bus, the Pi buck and (if fitted) the servo buck come up. The Mega is powered over the USB cable from the Pi, so it starts when the Pi starts.
-3. Check the rails with a multimeter the first times: bus 12.2 to 13.2 V, Pi buck 5.1 V (bring-up guide section 10 step b).
+2. Fit the main fuse. Close the master switch. The bus, the logic buck and (if fitted) the servo buck come up. The Pi has its own battery shield: switch it on separately. The Mega is powered over the USB cable from the Pi, so it starts when the Pi starts.
+3. Check the rails with a multimeter the first times: bus 12.2 to 13.2 V, logic buck 5.0 V (ASSUMED), Pi 5.1 V from its shield (bring-up guide section 10 step b).
 4. Wait for the Pi to boot (boot time not documented). Log in with SSH.
 5. Check the serial devices: `ls -l /dev/ttyMEGA /dev/ttyRPLIDAR`.
 6. Drive rail: it is fed through the E-stop relay (**ASSUMED** wiring). With the relay design the motors have no power while the E-stop is pressed. Without the relay the Mega holds the motors at zero while pin 30 is open.

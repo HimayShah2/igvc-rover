@@ -11,7 +11,7 @@ GUJCOST Robofest 6.0 rover: Raspberry Pi 5 + one Arduino Mega 2560, Ubuntu 24.04
 | Set up your PC for the simulator and the tests | [SETUP_DEV_PC.md](SETUP_DEV_PC.md) | once per PC |
 | Prepare the Raspberry Pi 5 and build the workspace on it | [SETUP_RASPBERRY_PI.md](SETUP_RASPBERRY_PI.md) | once per Pi |
 | Build and flash the Mega firmware, confirm the serial link | [SETUP_FIRMWARE.md](SETUP_FIRMWARE.md) | after every firmware or `config.h` change |
-| Wire the rover, check a pin, make the harness, plan the ground and USB | [WIRING_HARNESS.md](WIRING_HARNESS.md) | before first power |
+| Wire the rover, check a pin, make the harness, plan the ground and USB | [WIRING_HARNESS.md](WIRING_HARNESS.md), one-page [WIRING_CARD.md](WIRING_CARD.md) | before first power |
 | Power on the real rover for the first time, test every part, calibrate | [BRINGUP_GUIDE.md](BRINGUP_GUIDE.md) | once, then after changes |
 | Start and stop the simulator or the rover on a normal day | [STARTUP_SHUTDOWN.md](STARTUP_SHUTDOWN.md) | every day |
 | See why a part works as it does (power, PWM, E-stop, protocol, math) | [BRINGUP_GUIDE.md](BRINGUP_GUIDE.md) sections 2 to 8 | |
