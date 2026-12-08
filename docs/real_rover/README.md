@@ -53,6 +53,14 @@ Facts checked in the repo:
 * [Mega firmware README](../../firmware/mega_controller/README.md): build and flash.
 * [Bring-up kit](../../tools/bringup/README.md) and [calibration steps](../../tools/bringup/CALIBRATION.md).
 
+## Quick start on the Pi (2 commands)
+
+```bash
+git clone -b real-rover https://github.com/HimayShah2/igvc-rover.git ~/igvc-rover && cd ~/igvc-rover
+bash tools/real/install_rover.sh      # packages, v4l2_camera, udev, groups, build, ~/.bashrc
+```
+Log out and in once. Then every shell has the rover environment (`tools/real/rover_env.sh`: ROS_DOMAIN_ID, route, cameras). Type `rover_help`: `rover_dry` (start, no route, no motion), `rover_start` (start with the route in `IGVC_ROUTE`), `rover_estop` / `rover_clear`, `rover_check`, `rover_build`, `rover_gui` (laptop). Set the values at the top of `tools/real/rover_env.sh` once. Not yet run on the Pi.
+
 ## Documents of this branch
 
 * [DEPLOY.md](DEPLOY.md): set up a Pi 5.

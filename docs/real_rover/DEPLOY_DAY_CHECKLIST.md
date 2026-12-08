@@ -8,6 +8,7 @@ Status of this branch: all code was tested in the simulator and in unit tests on
 - [ ] Pi 5: Ubuntu Server 24.04 (64-bit), ROS 2 Jazzy base, workspace packages: [DEPLOY.md sections 1-2](DEPLOY.md).
 - [ ] Laptop: Ubuntu 24.04 + ROS 2 Jazzy + this repo built (the tuning GUI runs here, Mode A): [DEPLOY.md 6b](DEPLOY.md).
 - [ ] `git clone -b real-rover ...`, `colcon build --symlink-install` on the Pi and on the laptop: [DEPLOY.md section 4](DEPLOY.md). Expect 0 errors (`igvc_simulation` is skipped).
+- [ ] Shortcut for the two items above and below: `bash tools/real/install_rover.sh` (packages incl. v4l2_camera, udev, groups, build, `~/.bashrc`). Then `rover_help`.
 - [ ] Same `ROS_DOMAIN_ID` (for example 10) in `~/.bashrc` on both. Your own router or phone hotspot (multicast must work).
 - [ ] Mega firmware flashed: [DEPLOY.md section 5](DEPLOY.md).
 - [ ] Print `docs/bringup/checkerboard_9x6_25mm.pdf` at 100 %. Measure one square: 25 mm. Stick it on a flat board. For the top camera a larger board (50 mm squares) works better beyond 1.5 m.
