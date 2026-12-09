@@ -36,9 +36,6 @@
 <rect x="40" y="592" width="290" height="36" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
 <text x="185.0" y="613.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">Servo buck minus (14 AWG)</text>
 <polyline points="330,610 420,610 420,400 630,400" fill="none" stroke="#000" stroke-width="3"/>
-<rect x="40" y="654" width="290" height="36" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
-<text x="185.0" y="675.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">E-stop relay coil return</text>
-<polyline points="330,672 420,672 420,400 630,400" fill="none" stroke="#000" stroke-width="3"/>
 <circle cx="420" cy="400" r="3.5" fill="#000"/>
 <text x="1000" y="80" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" font-weight="bold" fill="#000">LOGIC returns (thin, away from motor leads)</text>
 <rect x="1180" y="102" width="290" height="36" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
@@ -57,7 +54,7 @@
 <text x="1325.0" y="443.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">Battery divider 10 k bottom (Fig. 3: star)</text>
 <polyline points="1180,440 1100,440 1100,400 870,400" fill="none" stroke="#000" stroke-width="1.5"/>
 <rect x="1180" y="502" width="290" height="36" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
-<text x="1325.0" y="523.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">E-stop switch other contact</text>
+<text x="1325.0" y="523.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">E-stop NPN Q1 emitter, R_PD (ASSUMED)</text>
 <polyline points="1180,520 1100,520 1100,400 870,400" fill="none" stroke="#000" stroke-width="1.5"/>
 <rect x="1180" y="582" width="290" height="36" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
 <text x="1325.0" y="603.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">Grip current sensor GND (arm)</text>

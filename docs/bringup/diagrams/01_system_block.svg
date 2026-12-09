@@ -9,9 +9,9 @@
 <text x="115.0" y="86.33333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">4S LiFePO4 12.8 V</text>
 <text x="115.0" y="102.33333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">12 Ah, BMS 40 A</text>
 <rect x="240" y="50" width="200" height="64" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
-<text x="340.0" y="70.33333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" font-weight="bold" fill="#000">Fuse, switch, E-stop relay</text>
+<text x="340.0" y="70.33333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" font-weight="bold" fill="#000">Fuse, master switch</text>
 <text x="340.0" y="86.33333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">30 A main fuse</text>
-<text x="340.0" y="102.33333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">relay cuts drive rail only</text>
+<text x="340.0" y="102.33333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">E-stop: module EN (hardware)</text>
 <rect x="490" y="50" width="190" height="64" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
 <text x="585.0" y="70.33333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" font-weight="bold" fill="#000">BTS7960 modules</text>
 <text x="585.0" y="86.33333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">6 modules, 3 per side</text>
@@ -69,8 +69,8 @@
 <text x="1010.0" y="415.3333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">through a level shifter</text>
 <polyline points="920,395 850,395" fill="none" stroke="#000" stroke-width="1.5" marker-end="url(#ah)"/>
 <rect x="920" y="440" width="180" height="50" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
-<text x="1010.0" y="461.3333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" font-weight="bold" fill="#000">E-stop switch (NC)</text>
-<text x="1010.0" y="477.3333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">pin 30 to GND</text>
+<text x="1010.0" y="461.3333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" font-weight="bold" fill="#000">E-stop (NC) + NPN Q1</text>
+<text x="1010.0" y="477.3333333333333" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" fill="#000">Q1 collector to pin 30</text>
 <polyline points="920,465 850,465" fill="none" stroke="#000" stroke-width="1.5" marker-end="url(#ah)"/>
 <rect x="920" y="505" width="180" height="50" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
 <text x="1010.0" y="526.3333333333334" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" font-weight="bold" fill="#000">Battery divider</text>

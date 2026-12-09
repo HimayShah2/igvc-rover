@@ -90,18 +90,19 @@ Unit price Rs, [E] unless a source is named.
 | 6-way fuse block | 1 | blade, LED | optional: the owner has 6 inline 10 A holders for the modules, so the block is only needed for the servo buck and logic buck fuses | 400 | Optional |
 | Blade fuse kit | 1 | 7.5/10/15/30 A | sec 4 | 150 | Buy |
 | Master switch | 1 | 40 A+ rocker/key, 12 V | isolation | 350 | Buy |
-| E-stop mushroom | 1 | 22 mm twist-release NC + box | Mega pin 30 + relay coil | 300 | Buy |
-| E-stop relay + socket | 1 | 12 V automotive 40-80 A SPST | cuts drive rail only | 250 | Buy |
+| E-stop mushroom | 1 | single-pole latching, COM + NC used (16 mm in INVENTORY; 22 mm + box priced here) | hardware drive disable: switch between 5V-LOG and EN-ESTOP (all 6 modules); the Mega reads it through the NPN on pin 30 | 300 | Buy |
+| E-stop power-cut relay + socket | 0 | OPTIONAL, 12 V automotive 40 A or more, in the BUS+ feed of the 6 branch fuses | only if the rulebook needs a real power cut (rulebook text UNVERIFIED); not in the default build, not drawn, not counted (was Rs 250) | 0 | Optional |
 | Wire 12 AWG silicone | 4 m | red/black | battery bus 30 A | 500 | Buy |
 | Wire 14 AWG silicone | 8 m | red/black | drivers, motors, servo out | 560 | Buy |
 | Wire 16-18 AWG silicone | 6 m | | Pi, servo buck in | 300 | Buy |
-| XT60 pairs | 6 | | branches | 360 | Buy |
+| XT60 pairs | 14 | 12 for the drive (6 power leads bus to module B+/B-, 6 motor leads module M+/M- to motor) + 2 spare | Rs 60 per pair (360 / 6); source side female, load side male (ASSUMED) | 840 | Buy |
+| E-stop NPN + 2 x 10 k resistors | 1 set | 2N2222 or BC547 class (ASSUMED part), R_PD + R_B | pin-30 inverter and pull-down; price ASSUMED | 20 | Buy |
 | XT90-S anti-spark | 1 | | battery in | 150 | Buy |
 | Ring terminals / ferrules kit | 1 | | | 250 | Buy |
 | Bus bar / star-ground stud | 2 | 60 A | single ground point | 300 | Buy |
 | Buck 5.1 V 10 A (Pi) | 0 | not needed: the Pi has its own battery shield (2026-12-08) | sec 6 | 0 | Not needed |
 | Rail caps + TVS | 3+3 | 2200 uF 25 V, SMBJ15A | motor transients | 180 | Buy |
-| **Power subtotal** | | | | **11,800** | |
+| **Power subtotal** | | | | **12,050** | |
 ### 7.2 Drive electronics
 | Item | Qty | Spec | Why | Rs | Own/Buy |
 |---|---|---|---|---|---|
@@ -142,7 +143,7 @@ Unit price Rs, [E] unless a source is named.
 | LiFePO4 fire bag | storage/charge | 600 |
 | Panel V/A meter 100 A shunt | live current | 450 |
 | **Safety subtotal** | | **2,000** |
-(E-stop button, relay, fuses, XT90-S, master switch are counted in Power.)
+(E-stop button, NPN + resistors, fuses, XT90-S, master switch are counted in Power.)
 
 ## 8. Deferred (priced separately, NOT in the 40,000)
 | Item | Qty | Rs [E] |
@@ -157,16 +158,16 @@ Unit price Rs, [E] unless a source is named.
 ## 9. Totals
 | Group | Rs |
 |---|---|
-| Power | 11,800 |
+| Power | 12,050 |
 | Drive electronics | 1,000 |
 | Sensors/wiring | 1,080 |
 | Chassis consumables | 3,350 |
 | Safety | 2,000 |
-| **Total to buy** | **19,230** |
+| **Total to buy** | **19,480** |
 | Budget | 40,000 |
-| **Remaining** | **20,770** |
-| Remaining after deferred 7,800 | 12,970 (before payload; 15 % price risk on 19,230 = 2,885 [A]) |
-If motors/drivers are not owned: +22,500 -> total 41,730 exceeds 40,000 by 1,730 before deferred items.
+| **Remaining** | **20,520** |
+| Remaining after deferred 7,800 | 12,720 (before payload; 15 % price risk on 19,480 = 2,922 [A]) |
+If motors/drivers are not owned: +22,500 -> total 41,980 exceeds 40,000 by 1,980 before deferred items.
 
 ## 10. Top 5 risks
 1. **50 deg ramp**: needs mu >= 1.19 (slip at 42 deg with mu 0.9); tread unverified; 40 deg is feasible. Test the real tread on the real ramp surface.
@@ -178,6 +179,6 @@ If motors/drivers are not owned: +22,500 -> total 41,730 exceeds 40,000 by 1,730
 ## 11. Buy first (this week, mech team unblocked)
 1. Rubber/silicone wheel tread samples + fastener kit + thread locker + enclosure (Rs about 2,400).
 2. Battery pack + charger + XT90-S + main fuse/holder (30 A was the first choice; size OPEN, section 4) + master switch (Rs about 8,250, old estimate); the pack is the long lead and sets the mass and mounting.
-3. 12/14/16-18 AWG wire, XT60s, ring terminals, bus bar (Rs about 2,400).
-4. E-stop button + relay + wireless E-stop + beacon (Rs about 1,500).
+3. 12/14/16-18 AWG wire, XT60s, ring terminals, bus bar (Rs about 2,750: wire 1,360 + XT60 840 + ring 250 + bus bar 300).
+4. E-stop button + NPN/resistors + wireless E-stop + beacon (Rs about 1,270: 300 + 20 + 600 + 350).
 5. Bench: motor no-load/stall current measurement, then level shifters, shield (Rs about 1,050).

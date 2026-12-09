@@ -11,7 +11,7 @@ GUJCOST Robofest 6.0 rover: Raspberry Pi 5 + one Arduino Mega 2560, Ubuntu 24.04
 | Set up your PC for the simulator and the tests | [SETUP_DEV_PC.md](SETUP_DEV_PC.md) | once per PC |
 | Prepare the Raspberry Pi 5 and build the workspace on it | [SETUP_RASPBERRY_PI.md](SETUP_RASPBERRY_PI.md) | once per Pi |
 | Build and flash the Mega firmware, confirm the serial link | [SETUP_FIRMWARE.md](SETUP_FIRMWARE.md) | after every firmware or `config.h` change |
-| Wire the rover, check a pin, make the harness, plan the ground and USB | [WIRING_HARNESS.md](WIRING_HARNESS.md), one-page [WIRING_CARD.md](WIRING_CARD.md) | before first power |
+| Wire the rover, check a pin, make the harness, plan the ground and USB | [WIRING_HARNESS.md](WIRING_HARNESS.md), one-page [WIRING_CARD.md](WIRING_CARD.md), generated [WIRING_NETLIST.md](WIRING_NETLIST.md) | before first power |
 | Power on the real rover for the first time, test every part, calibrate | [BRINGUP_GUIDE.md](BRINGUP_GUIDE.md) | once, then after changes |
 | Start and stop the simulator or the rover on a normal day | [STARTUP_SHUTDOWN.md](STARTUP_SHUTDOWN.md) | every day |
 | See why a part works as it does (power, PWM, E-stop, protocol, math) | [BRINGUP_GUIDE.md](BRINGUP_GUIDE.md) sections 2 to 8 | |
@@ -33,13 +33,14 @@ Suggested order for a new teammate: SETUP_DEV_PC, then WIRING_HARNESS and SETUP_
 | 4 | [04_bts7960_channel.svg](diagrams/04_bts7960_channel.svg) | one BTS7960 side |
 | 5 | [05_bno085_i2c.svg](diagrams/05_bno085_i2c.svg) | BNO085 on I2C |
 | 6 | [06_mtf02p_level_shifter.svg](diagrams/06_mtf02p_level_shifter.svg) | MTF-02P through a level shifter |
-| 7 | [07_estop_loop.svg](diagrams/07_estop_loop.svg) | E-stop loop and relay |
+| 7 | [07_estop_loop.svg](diagrams/07_estop_loop.svg) | E-stop hardware path and truth table |
 | 8 | [08_frame_layout.svg](diagrams/08_frame_layout.svg) | serial frame layout |
 | 9 | [09_frames_mounting.svg](diagrams/09_frames_mounting.svg) | frames and sensor mounts |
-| 10 | [10_full_wiring_schematic.svg](diagrams/10_full_wiring_schematic.svg) | full wiring schematic |
+| 10 | [10_full_wiring_schematic.svg](diagrams/10_full_wiring_schematic.svg) | Figure 10: full wiring schematic (sheet 1: power, drive, E-stop) |
 | 11 | [11_mega_pinout.svg](diagrams/11_mega_pinout.svg) | Mega pin-out |
 | 12 | [12_ground_star.svg](diagrams/12_ground_star.svg) | star ground and return paths |
 | 13 | [13_usb_topology.svg](diagrams/13_usb_topology.svg) | USB topology of the Pi |
+| 14 | [14_mega_sensors_schematic.svg](diagrams/14_mega_sensors_schematic.svg) | Figure 14: Mega, sensors, sense inputs (sheet 2) |
 
 The SVG files are hand-written. They were checked as valid XML and for text that overflows its box. They were not looked at in a full-size renderer.
 

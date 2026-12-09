@@ -123,7 +123,7 @@ Full wiring schematic, Mega pin-out, cable table, ground plan: [WIRING_HARNESS.m
 Rules:
 * The Pi must never share the servo rail (servo current steps reset the Pi). Source: INVENTORY section 2.
 * Pi 5 fed from the 5 V pins: set `usb_max_current_enable=1` in `config.txt` or USB is limited to 600 mA (BOM section 6; marked unverified there). **ASSUMED**: confirm against the Raspberry Pi documentation.
-* The E-stop relay cuts the drive rail only. The Pi (own battery shield) and the Mega stay on. Wiring is **ASSUMED** (Figure 7).
+* The E-stop is a hardware drive disable: it opens the enable path (EN-ESTOP) of all 6 BTS7960 modules. The battery power stays live. The Pi (own battery shield), the Mega, the sensors and the logic buck stay on. Wiring is **ASSUMED** (Figure 7).
 * Add TVS and 2200 uF at the motor bus (BOM section 7.1).
 
 ### 2.2 Current budget
@@ -337,13 +337,14 @@ UNVERIFIED bench items: sensor baud (`MICOLINK_BAUD`), the 3.3 V TX level and th
 
 ![Figure 7: E-stop loops](diagrams/07_estop_loop.svg)
 
-*Figure 7. Signal loop on pin 30 and the drive-rail relay.*
+*Figure 7. E-stop hardware path (switch, EN-ESTOP, NPN inverter to pin 30) and truth table.*
 
 ### 5.1 Hardware loop (firmware)
 
-* A normally-closed (NC) mushroom switch between Mega pin 30 and GND. The firmware sets `INPUT_PULLUP`.
-* Healthy = switch closed = pin LOW. Pressed, cut wire or unplugged = open = pin HIGH = E-stop.
-* With no switch fitted, the Mega stays in E-stop. On the bench, jumper pin 30 to GND.
+* Default design (2026-12-09, **ASSUMED** wiring): no relay. One single-pole mushroom switch (COM + NC used, healthy = closed) sits between net 5V-LOG (logic buck, 5.0 V ASSUMED) and net EN-ESTOP. EN-ESTOP feeds R_EN and L_EN of all 6 BTS7960 modules (12 pins). VCC of the modules stays on 5V-LOG. A 10 k pull-down (R_PD) holds EN-ESTOP low when the switch opens. Pressed, cut wire or dead logic buck: all 12 enable pins go low, the outputs switch off, the motors coast (no braking), and the Mega cannot override it.
+* The Mega still reads the E-stop on pin 30 (firmware unchanged: `INPUT_PULLUP`, LOW = healthy, HIGH = E-stop). Level from an NPN inverter Q1 (2N2222 or BC547 class, ASSUMED part): base from EN-ESTOP through R_B 10 k, emitter GND, collector to pin 30. Healthy: EN-ESTOP 5 V, Q1 on, pin 30 LOW. Pressed, cut or dead buck: Q1 off, pin 30 HIGH.
+* With no switch fitted, EN-ESTOP stays low (no drive) and the Mega stays in E-stop. On the bench without the E-stop fitted, jumper pin 30 to GND (`config.h`); the modules then still need their enable pins high.
+* Limit: the battery power stays live on B+ / M+ / M-. If a BTS7960 output stage fails shorted, that motor can still run. If the rulebook needs a real power cut (UNVERIFIED), the option is one 12 V automotive relay of 40 A or more in the BUS+ feed of the 6 branch fuses, coil driven from EN-ESTOP through a transistor with a 1N4007 across the coil. It is not in the default build, not in the quotation, not drawn.
 * On E-stop the Mega zeroes the motor PWM at once, freezes the arm, and sets `estop_active = 1` in frame `0x01`.
 
 ### 5.2 Software latch
@@ -593,7 +594,7 @@ Stop at the first FAIL. The detailed text of each step follows in (a) to (l).
 | 1 | Power and fuses, no motors (a), (b) | Fuses of the 6 modules OUT. Main fuse in. Multimeter on the bus, the logic buck, the Pi shield. | Bus 12.2 to 13.2 V; logic buck 5.0 V (**ASSUMED**); Pi 5.1 V; each rail within 0.1 V; nothing warm in 60 s; no short bus to star ground | Never ran on hardware |
 | 2 | Logic 5 V and PWM fan-out (b2) | [WIRING_HARNESS.md](WIRING_HARNESS.md) section 3.2 bench check: H-L to the 3 left modules, B+ OFF, `/cmd_vel` 0.1 at 10 Hz, scope or meter at the module header | 20 kHz, clean edges, same amplitude at the module end as at the Mega pin; `5V-LOG` 5.0 V at every header; logic current written on the wiring card | Never ran on hardware |
 | 3 | Mega link (c), (e) | `ros2 launch tools/bringup/bench.launch.py`, then `ros2 topic hz /encoder_state`, `ros2 topic hz /imu/data`, `ros2 topic hz /battery_voltage` | `/encoder_state` about 50 Hz (ticks 0, `seq` increases); `/imu/data` about 100 Hz (at least 80); `/battery_voltage` about 5 Hz and within 0.1 V of the multimeter | Never ran on hardware |
-| 4 | Hardware E-stop (d) | `ros2 topic echo /encoder_state --field estop` while a slow `/cmd_vel` runs; press the button | Wheels stop at once; `estop` shows `true` (1); stays latched after release | Never ran on hardware (firmware compiles; protocol tested with a pseudo-terminal) |
+| 4 | Hardware E-stop (d) | `ros2 topic echo /encoder_state --field estop` while a slow `/cmd_vel` runs; press the button | All wheels coast to a stop at once; `estop` shows `true` (1); EN-ESTOP below 0.8 V (UNVERIFIED); pin 30 HIGH; Pi and Mega stay on; stays latched after release | Never ran on hardware (firmware compiles; protocol tested with a pseudo-terminal) |
 | 5 | `/estop` True and clear (d2) | `ros2 topic echo /estop`; press the button; release; `ros2 topic pub -t 1 -w 1 /estop std_msgs/msg/Bool "{data: false}"` | `/estop` True within 0.5 s of the press and again every 0.5 s while latched; after the release plus `false`, `/estop` goes `false` and `estop` field 0; a `false` while the button is pressed does NOT clear it | Never ran on hardware |
 | 6 | Motors per side, wheels up (i), (j) | `ros2 topic pub -r 10 /cmd_vel geometry_msgs/msg/Twist "{linear: {x: 0.1}}"` and the other 4 rows of the table in (i); then teleop (j) | Each of the 6 wheels turns the right way in all 5 tests; side-only tests move only that side; Ctrl-C or LB released stops the wheels within 0.5 s | Never ran on hardware |
 | 7 | LiDAR (f) | `ros2 topic hz /scan` | About 10 Hz; a box 1 m ahead appears ahead, 1 m left appears left | Never ran on hardware |
@@ -610,10 +611,10 @@ Stop at the first FAIL. The detailed text of each step follows in (a) to (l).
 * Do:
   1. Battery fuse removed. Compare the wiring with Figures 1, 2, 4, 5, 6, 7.
   2. Multimeter, continuity: battery + to bus is NOT connected to ground (no short between bus and star ground). Each BTS7960 `B+` has its 10 A fuse. The harness is built with the [team procedure](WIRING_HARNESS.md#8-team-build-procedure-power-off-until-step-5) and the [wiring card](WIRING_CARD.md). No Mega pin touches the 12.8 V bus.
-  3. Mega pin 30 to GND: closed (low ohms) with the E-stop released, open when pressed.
+  3. E-stop path: with the switch released, EN-ESTOP is at 5V-LOG and Q1 pulls pin 30 LOW; with the switch pressed, EN-ESTOP falls and pin 30 is HIGH. Check with the multimeter, logic buck on, battery fuse removed.
   4. Divider: R1 + R2 about 40 k between bus and GND; A1 node about 1/4 of the bus voltage.
   5. Motor leads twisted, 0.1 uF across each motor, signal wires 5 cm from motor leads.
-* Pass: no short; the E-stop loop opens when pressed.
+* Pass: no short; the E-stop path opens when pressed.
 * If it fails: fix the wiring. Do not power on.
 
 ### (b) Power on, motors disconnected
@@ -667,7 +668,7 @@ python3 tools/real/check_estop.py               # real-rover branch
 * Expected: `PASS start state`, `PASS latch`, `PASS clear`, exit 0.
 * Manual test:
   1. Publish a slow command in a second terminal: `ros2 topic pub -r 10 /cmd_vel geometry_msgs/msg/Twist "{linear: {x: 0.1}}"`. The wheels turn.
-  2. Press the E-stop: wheels stop at once, `estop` shows `true`.
+  2. Press the E-stop: all wheels coast to a stop at once (no braking), `estop` shows `true`. EN-ESTOP reads below 0.8 V (UNVERIFIED limit; some modules may have on-board enable pull-ups), pin 30 reads HIGH. The Pi and the Mega stay on.
   3. STOP the publisher (Ctrl-C). Release the switch. `estop` stays `true` (latched).
   4. Clear: `ros2 topic pub -t 1 -w 1 /estop std_msgs/msg/Bool "{data: true}"`, then `ros2 topic pub -t 1 -w 1 /estop std_msgs/msg/Bool "{data: false}"`. (`-w 1` waits for one subscriber; `--once` alone can be lost before discovery.) `estop` goes `false`.
   5. Restart the command publisher: the wheels start again.
@@ -904,7 +905,7 @@ Exit 0 = pass, 1 = fail, 2 = inconclusive. A pass applies only to the property c
 | Permission denied on the port | user not in `dialout` | `groups` | `sudo usermod -aG dialout $USER`; log in again |
 | `Could not open Arduino Mega port` loops | cable, port in use, wrong port | `ls -l /dev/ttyMEGA` | fix cable; close the serial monitor |
 | `/encoder_state` silent | Mega not flashed or in boot loop | serial monitor | flash again; keep `USE_HW_WDT` 0 |
-| No motion, `estop` true | pin 30 open (no switch) | multimeter pin 30 to GND | fit switch or jumper (bench only) |
+| No motion, `estop` true | pin 30 HIGH (no switch, or EN-ESTOP low) | multimeter on EN-ESTOP and pin 30 | fit switch; jumper pin 30 to GND (bench only) |
 | E-stop does not clear | no True to False edge | `ros2 topic echo /estop` | publish `true`, then `false` (5.2) |
 | Rover runs away after E-stop release | the Mega resumes on the next `0x10`, planner resumes with the clear | `ros2 topic echo /cmd_vel` | keep a hand on the button after a clear (5.4) |
 | Pose drifts while the button is pressed | `/estop` True not seen by `pose_estimator_node` (bridge not running or link down) | `ros2 topic echo /estop` | check the Mega link; the bridge publishes `/estop` from frame `0x01` (5.4) |
@@ -950,8 +951,8 @@ Exit 0 = pass, 1 = fail, 2 = inconclusive. A pass applies only to the property c
 | # | Check | Done |
 |---|---|---|
 | 1 | Battery charged (12.8 V or more at rest), fuse fitted, no loose wire | [ ] |
-| 2 | E-stop switch fitted, NC, tested (pin 30 loop opens when pressed) | [ ] |
-| 3 | Relay (if fitted) cuts the drive rail, tested with wheels up | [ ] |
+| 2 | E-stop switch fitted (COM + NC), tested (EN-ESTOP drops low and pin 30 goes HIGH when pressed) | [ ] |
+| 3 | Pressing the E-stop makes all wheels coast to a stop (tested with wheels up); EN-ESTOP reads below 0.8 V (UNVERIFIED limit) | [ ] |
 | 4 | Mega flashed, `/dev/ttyMEGA` present, `/encoder_state` 50 Hz | [ ] |
 | 5 | `/imu/data` live, gravity check passed, yaw sign checked | [ ] |
 | 6 | `/scan` 10 Hz, scan orientation checked | [ ] |
@@ -1027,7 +1028,7 @@ Exit 0 = pass, 1 = fail, 2 = inconclusive. A pass applies only to the property c
 ### Appendix C. List of **ASSUMED** values to confirm
 
 1. Six BTS7960 modules, one per motor (owner: has 6; the quotation lists 4). Logic 5 V from a separate buck (5.0 V, 2 A fuse: ASSUMED). Fan-out of 3 inputs per Mega pin: bench check.
-2. E-stop relay wiring and a second switch contact for the pin-30 loop (Figure 7).
+2. E-stop hardware wiring: switch in the 5V-LOG to EN-ESTOP path, 10 k pull-down, NPN inverter to pin 30 (Figure 7); optional power-cut relay only if the rulebook needs it.
 3. MTF-02P: baud 115200, 3.3 V TX and the level shifter, 5 V supply source, level-shifter reference, sensor pin order, axis signs, mount height and position.
 4. Camera: which camera, its driver node, the 78 degree diagonal FOV, mount pitch 0.0 rad (0.08 with one camera), 640 x 360.
 5. `ROS_DOMAIN_ID=10` and a free Pi network.

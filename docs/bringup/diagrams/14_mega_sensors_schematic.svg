@@ -1,0 +1,382 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="1250" viewBox="0 0 1800 1250">
+<title>Sheet 2. Mega, sensors and sense inputs (generated from tools/wiring/netlist.py)</title>
+<defs><marker id="ah" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto"><path d="M0,0 L10,4 L0,8 z" fill="#000"/></marker></defs>
+<rect x="0" y="0" width="1800" height="1250" fill="#ffffff"/>
+<text x="900.0" y="26.0" font-family="Helvetica, Arial, sans-serif" font-size="17" text-anchor="middle" font-weight="bold" fill="#000">Sheet 2 of 2. Mega, sensors and sense inputs (Figure 14)</text>
+<rect x="640.0" y="210.0" width="260.0" height="800.0" rx="3" fill="#f4f4f4" stroke="#000" stroke-width="1.5"/>
+<text x="770.0" y="228.0" font-family="Helvetica, Arial, sans-serif" font-size="14" text-anchor="middle" font-weight="bold" fill="#000">MEGA</text>
+<text x="770.0" y="243.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">Arduino Mega 2560, 5 V logic</text>
+<circle cx="680.0" cy="210.0" r="2.6" fill="#000"/>
+<text x="680.0" y="225.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">D5</text>
+<polyline points="680.0,210.0 680.0,185.0" fill="none" stroke="#1f8a3b" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<g transform="translate(680.0,185.0)"><polygon points="0.0,0.0 -8.0,-9.0 -237.0,-9.0 -237.0,9.0 -8.0,9.0" fill="#fff" stroke="#1f8a3b" stroke-width="1.2"/><text x="-12" y="4" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">D5 PIN_LEFT_PWM_R OC3A = L_RPWM</text></g>
+<text x="672.0" y="205.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">to sheet 1, modules L1 L2 L3</text>
+<circle cx="720.0" cy="210.0" r="2.6" fill="#000"/>
+<text x="720.0" y="225.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">D2</text>
+<polyline points="720.0,210.0 720.0,140.0" fill="none" stroke="#1f5fbf" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<g transform="translate(720.0,140.0)"><polygon points="0.0,0.0 -8.0,-9.0 -237.0,-9.0 -237.0,9.0 -8.0,9.0" fill="#fff" stroke="#1f5fbf" stroke-width="1.2"/><text x="-12" y="4" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">D2 PIN_LEFT_PWM_L OC3B = L_LPWM</text></g>
+<text x="712.0" y="160.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">to sheet 1, modules L1 L2 L3</text>
+<circle cx="820.0" cy="210.0" r="2.6" fill="#000"/>
+<text x="820.0" y="225.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">D7</text>
+<polyline points="820.0,210.0 820.0,140.0" fill="none" stroke="#1f5fbf" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<g transform="translate(820.0,140.0)"><polygon points="0.0,0.0 8.0,-9.0 244.0,-9.0 244.0,9.0 8.0,9.0" fill="#fff" stroke="#1f5fbf" stroke-width="1.2"/><text x="12" y="4" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">D7 PIN_RIGHT_PWM_L OC4B = R_LPWM</text></g>
+<text x="828.0" y="160.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">to sheet 1, modules R1 R2 R3</text>
+<circle cx="860.0" cy="210.0" r="2.6" fill="#000"/>
+<text x="860.0" y="225.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">D6</text>
+<polyline points="860.0,210.0 860.0,185.0" fill="none" stroke="#1f8a3b" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<g transform="translate(860.0,185.0)"><polygon points="0.0,0.0 8.0,-9.0 244.0,-9.0 244.0,9.0 8.0,9.0" fill="#fff" stroke="#1f8a3b" stroke-width="1.2"/><text x="12" y="4" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">D6 PIN_RIGHT_PWM_R OC4A = R_RPWM</text></g>
+<text x="868.0" y="205.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">to sheet 1, modules R1 R2 R3</text>
+<circle cx="640.0" cy="270.0" r="2.6" fill="#000"/>
+<text x="646.0" y="274.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">D30 PIN_ESTOP</text>
+<polyline points="640.0,270.0 610.0,270.0" fill="none" stroke="#c9a400" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<g transform="translate(610.0,270.0)"><polygon points="0.0,0.0 -8.0,-9.0 -97.0,-9.0 -97.0,9.0 -8.0,9.0" fill="#fff" stroke="#c9a400" stroke-width="1.2"/><text x="-12" y="4" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">ESTOP-SENSE</text></g>
+<text x="505.0" y="274.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">from Q1, sheet 1</text>
+<text x="636.0" y="298.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">INPUT_PULLUP, LOW = healthy, HIGH = E-stop</text>
+<circle cx="640.0" cy="330.0" r="2.6" fill="#000"/>
+<text x="646.0" y="334.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">A1 PIN_BATTERY_ADC</text>
+<polyline points="640.0,330.0 610.0,330.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<g transform="translate(610.0,330.0)"><polygon points="0.0,0.0 -8.0,-9.0 -90.0,-9.0 -90.0,9.0 -8.0,9.0" fill="#fff" stroke="#111" stroke-width="1.2"/><text x="-12" y="4" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">VBAT-SENSE</text></g>
+<text x="512.0" y="334.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">from divider, sheet 1</text>
+<circle cx="640.0" cy="360.0" r="2.6" fill="#000"/>
+<text x="646.0" y="364.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">D20 SDA</text>
+<circle cx="640.0" cy="390.0" r="2.6" fill="#000"/>
+<text x="646.0" y="394.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">D21 SCL</text>
+<circle cx="640.0" cy="530.0" r="2.6" fill="#000"/>
+<text x="646.0" y="534.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">D19 RX1 (Serial1)</text>
+<circle cx="640.0" cy="560.0" r="2.6" fill="#000"/>
+<text x="646.0" y="564.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">D18 TX1</text>
+<polyline points="640.0,560.0 610.0,560.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="604.0" y="564.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">open</text>
+<circle cx="640.0" cy="610.0" r="2.6" fill="#000"/>
+<text x="646.0" y="614.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">A0 PIN_GRIP_ADC</text>
+<polyline points="640.0,610.0 610.0,610.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="604.0" y="614.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">open</text>
+<circle cx="640.0" cy="650.0" r="2.6" fill="#000"/>
+<text x="646.0" y="654.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">D22 SERVO_WAIST</text>
+<polyline points="640.0,650.0 610.0,650.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="6 4"/>
+<g transform="translate(610.0,650.0)"><polygon points="0.0,0.0 -8.0,-9.0 -97.0,-9.0 -97.0,9.0 -8.0,9.0" fill="#fff" stroke="#111" stroke-width="1.2"/><text x="-12" y="4" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">SERVO-WAIST</text></g>
+<text x="505.0" y="654.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">OFF in the PoC</text>
+<circle cx="640.0" cy="675.0" r="2.6" fill="#000"/>
+<text x="646.0" y="679.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">D23 SERVO_SHOULDER</text>
+<polyline points="640.0,675.0 610.0,675.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="6 4"/>
+<g transform="translate(610.0,675.0)"><polygon points="0.0,0.0 -8.0,-9.0 -118.0,-9.0 -118.0,9.0 -8.0,9.0" fill="#fff" stroke="#111" stroke-width="1.2"/><text x="-12" y="4" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">SERVO-SHOULDER</text></g>
+<text x="484.0" y="679.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">OFF in the PoC</text>
+<circle cx="640.0" cy="700.0" r="2.6" fill="#000"/>
+<text x="646.0" y="704.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">D24 SERVO_ELBOW</text>
+<polyline points="640.0,700.0 610.0,700.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="6 4"/>
+<g transform="translate(610.0,700.0)"><polygon points="0.0,0.0 -8.0,-9.0 -97.0,-9.0 -97.0,9.0 -8.0,9.0" fill="#fff" stroke="#111" stroke-width="1.2"/><text x="-12" y="4" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">SERVO-ELBOW</text></g>
+<text x="505.0" y="704.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">OFF in the PoC</text>
+<circle cx="640.0" cy="750.0" r="2.6" fill="#000"/>
+<text x="646.0" y="754.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">D26 SERVO_GRIPPER</text>
+<polyline points="640.0,750.0 610.0,750.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="6 4"/>
+<g transform="translate(610.0,750.0)"><polygon points="0.0,0.0 -8.0,-9.0 -111.0,-9.0 -111.0,9.0 -8.0,9.0" fill="#fff" stroke="#111" stroke-width="1.2"/><text x="-12" y="4" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">SERVO-GRIPPER</text></g>
+<text x="491.0" y="754.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">OFF in the PoC</text>
+<circle cx="640.0" cy="725.0" r="2.6" fill="#000"/>
+<text x="646.0" y="729.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">D25 wrist, no wrist</text>
+<polyline points="640.0,725.0 610.0,725.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="604.0" y="729.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">open</text>
+<circle cx="900.0" cy="275.0" r="2.6" fill="#000"/>
+<text x="894.0" y="279.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">PIN_US_FL_TRIG D32</text>
+<polyline points="900.0,275.0 1150.0,275.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="900.0" cy="299.0" r="2.6" fill="#000"/>
+<text x="894.0" y="303.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">PIN_US_FL_ECHO D33</text>
+<polyline points="900.0,299.0 1150.0,299.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="1150.0" y="261.0" width="140.0" height="56.0" rx="3" fill="#f4f4f4" stroke="#000" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="1220.0" y="275.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" font-weight="bold" fill="#000">US_FL</text>
+<text x="1220.0" y="289.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">front-left</text>
+<text x="1220.0" y="303.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">ASSUMED</text>
+<circle cx="1150.0" cy="275.0" r="2.6" fill="#000"/>
+<text x="1155.0" y="279.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">TRIG</text>
+<circle cx="1150.0" cy="299.0" r="2.6" fill="#000"/>
+<text x="1155.0" y="303.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">ECHO</text>
+<circle cx="1290.0" cy="275.0" r="2.6" fill="#000"/>
+<text x="1285.0" y="279.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">VCC</text>
+<circle cx="1290.0" cy="299.0" r="2.6" fill="#000"/>
+<text x="1285.0" y="303.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">GND</text>
+<polyline points="1290.0,275.0 1330.0,275.0" fill="none" stroke="#b00000" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="1330.0" cy="275.0" r="3.5" fill="#000"/>
+<path d="M1290.0,299.0 H1324.0 A6,6 0 0 1 1336.0,299.0 H1400.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linecap="round"/>
+<circle cx="1400.0" cy="299.0" r="3.5" fill="#000"/>
+<circle cx="900.0" cy="380.0" r="2.6" fill="#000"/>
+<text x="894.0" y="384.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">PIN_US_FR_TRIG D34</text>
+<polyline points="900.0,380.0 1150.0,380.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="900.0" cy="404.0" r="2.6" fill="#000"/>
+<text x="894.0" y="408.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">PIN_US_FR_ECHO D35</text>
+<polyline points="900.0,404.0 1150.0,404.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="1150.0" y="366.0" width="140.0" height="56.0" rx="3" fill="#f4f4f4" stroke="#000" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="1220.0" y="380.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" font-weight="bold" fill="#000">US_FR</text>
+<text x="1220.0" y="394.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">front-right</text>
+<text x="1220.0" y="408.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">ASSUMED</text>
+<circle cx="1150.0" cy="380.0" r="2.6" fill="#000"/>
+<text x="1155.0" y="384.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">TRIG</text>
+<circle cx="1150.0" cy="404.0" r="2.6" fill="#000"/>
+<text x="1155.0" y="408.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">ECHO</text>
+<circle cx="1290.0" cy="380.0" r="2.6" fill="#000"/>
+<text x="1285.0" y="384.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">VCC</text>
+<circle cx="1290.0" cy="404.0" r="2.6" fill="#000"/>
+<text x="1285.0" y="408.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">GND</text>
+<polyline points="1290.0,380.0 1330.0,380.0" fill="none" stroke="#b00000" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="1330.0" cy="380.0" r="3.5" fill="#000"/>
+<path d="M1290.0,404.0 H1324.0 A6,6 0 0 1 1336.0,404.0 H1400.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linecap="round"/>
+<circle cx="1400.0" cy="404.0" r="3.5" fill="#000"/>
+<circle cx="900.0" cy="485.0" r="2.6" fill="#000"/>
+<text x="894.0" y="489.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">PIN_US_RL_TRIG D36</text>
+<polyline points="900.0,485.0 1150.0,485.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="900.0" cy="509.0" r="2.6" fill="#000"/>
+<text x="894.0" y="513.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">PIN_US_RL_ECHO D37</text>
+<polyline points="900.0,509.0 1150.0,509.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="1150.0" y="471.0" width="140.0" height="56.0" rx="3" fill="#f4f4f4" stroke="#000" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="1220.0" y="485.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" font-weight="bold" fill="#000">US_RL</text>
+<text x="1220.0" y="499.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">rear-left</text>
+<text x="1220.0" y="513.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">ASSUMED</text>
+<circle cx="1150.0" cy="485.0" r="2.6" fill="#000"/>
+<text x="1155.0" y="489.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">TRIG</text>
+<circle cx="1150.0" cy="509.0" r="2.6" fill="#000"/>
+<text x="1155.0" y="513.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">ECHO</text>
+<circle cx="1290.0" cy="485.0" r="2.6" fill="#000"/>
+<text x="1285.0" y="489.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">VCC</text>
+<circle cx="1290.0" cy="509.0" r="2.6" fill="#000"/>
+<text x="1285.0" y="513.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">GND</text>
+<polyline points="1290.0,485.0 1330.0,485.0" fill="none" stroke="#b00000" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="1330.0" cy="485.0" r="3.5" fill="#000"/>
+<path d="M1290.0,509.0 H1324.0 A6,6 0 0 1 1336.0,509.0 H1400.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linecap="round"/>
+<circle cx="1400.0" cy="509.0" r="3.5" fill="#000"/>
+<circle cx="900.0" cy="590.0" r="2.6" fill="#000"/>
+<text x="894.0" y="594.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">PIN_US_RR_TRIG D38</text>
+<polyline points="900.0,590.0 1150.0,590.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="900.0" cy="614.0" r="2.6" fill="#000"/>
+<text x="894.0" y="618.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">PIN_US_RR_ECHO D39</text>
+<polyline points="900.0,614.0 1150.0,614.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="1150.0" y="576.0" width="140.0" height="56.0" rx="3" fill="#f4f4f4" stroke="#000" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="1220.0" y="590.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" font-weight="bold" fill="#000">US_RR</text>
+<text x="1220.0" y="604.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">rear-right</text>
+<text x="1220.0" y="618.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">ASSUMED</text>
+<circle cx="1150.0" cy="590.0" r="2.6" fill="#000"/>
+<text x="1155.0" y="594.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">TRIG</text>
+<circle cx="1150.0" cy="614.0" r="2.6" fill="#000"/>
+<text x="1155.0" y="618.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">ECHO</text>
+<circle cx="1290.0" cy="590.0" r="2.6" fill="#000"/>
+<text x="1285.0" y="594.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">VCC</text>
+<circle cx="1290.0" cy="614.0" r="2.6" fill="#000"/>
+<text x="1285.0" y="618.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">GND</text>
+<polyline points="1290.0,590.0 1330.0,590.0" fill="none" stroke="#b00000" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="1330.0" cy="590.0" r="3.5" fill="#000"/>
+<path d="M1290.0,614.0 H1324.0 A6,6 0 0 1 1336.0,614.0 H1400.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linecap="round"/>
+<circle cx="1400.0" cy="614.0" r="3.5" fill="#000"/>
+<circle cx="900.0" cy="695.0" r="2.6" fill="#000"/>
+<text x="894.0" y="699.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">PIN_US_REAR_TRIG D40</text>
+<polyline points="900.0,695.0 1150.0,695.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="900.0" cy="719.0" r="2.6" fill="#000"/>
+<text x="894.0" y="723.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">PIN_US_REAR_ECHO D41</text>
+<polyline points="900.0,719.0 1150.0,719.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="1150.0" y="681.0" width="140.0" height="56.0" rx="3" fill="#f4f4f4" stroke="#000" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="1220.0" y="695.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" font-weight="bold" fill="#000">US_REAR</text>
+<text x="1220.0" y="709.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">rear centre</text>
+<text x="1220.0" y="723.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">ASSUMED</text>
+<circle cx="1150.0" cy="695.0" r="2.6" fill="#000"/>
+<text x="1155.0" y="699.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">TRIG</text>
+<circle cx="1150.0" cy="719.0" r="2.6" fill="#000"/>
+<text x="1155.0" y="723.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">ECHO</text>
+<circle cx="1290.0" cy="695.0" r="2.6" fill="#000"/>
+<text x="1285.0" y="699.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">VCC</text>
+<circle cx="1290.0" cy="719.0" r="2.6" fill="#000"/>
+<text x="1285.0" y="723.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">GND</text>
+<polyline points="1290.0,695.0 1330.0,695.0" fill="none" stroke="#b00000" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="1330.0" cy="695.0" r="3.5" fill="#000"/>
+<path d="M1290.0,719.0 H1324.0 A6,6 0 0 1 1336.0,719.0 H1400.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linecap="round"/>
+<circle cx="1400.0" cy="719.0" r="3.5" fill="#000"/>
+<polyline points="1330.0,80.0 1330.0,1180.0" fill="none" stroke="#b00000" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="1400.0,80.0 1400.0,1160.0" fill="none" stroke="#111" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1330.0" y="46.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" font-weight="bold" fill="#000">5V-SENS</text>
+<text x="1400.0" y="46.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" font-weight="bold" fill="#000">GND</text>
+<text x="1365.0" y="66.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">C_SENS 100 uF</text>
+<rect x="1342.0" y="76.0" width="46.0" height="24.0" rx="3" fill="#f4f4f4" stroke="#000" stroke-width="1.5" stroke-dasharray="6 4"/>
+<polyline points="1330.0,88.0 1342.0,88.0" fill="none" stroke="#b00000" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="1388.0,88.0 1400.0,88.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="1330.0" cy="88.0" r="3.5" fill="#000"/>
+<circle cx="1400.0" cy="88.0" r="3.5" fill="#000"/>
+<text x="1415.0" y="110.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" font-weight="bold" fill="#000">5V-SENS and GND:</text>
+<text x="1415.0" y="124.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">WAGO-style distribution blocks</text>
+<text x="1415.0" y="138.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">(C_SENS ASSUMED, dashed)</text>
+<circle cx="680.0" cy="1010.0" r="2.6" fill="#000"/>
+<text x="680.0" y="1004.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">3V3</text>
+<circle cx="730.0" cy="1010.0" r="2.6" fill="#000"/>
+<text x="730.0" y="1004.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">5V</text>
+<circle cx="780.0" cy="1010.0" r="2.6" fill="#000"/>
+<text x="780.0" y="1004.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">GND</text>
+<circle cx="850.0" cy="1010.0" r="2.6" fill="#000"/>
+<text x="850.0" y="1004.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">USB</text>
+<polyline points="680.0,1010.0 680.0,1030.0 300.0,1030.0 300.0,420.0" fill="none" stroke="#7a3fa0" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="300.0" cy="580.0" r="3.5" fill="#000"/>
+<polyline points="730.0,1010.0 730.0,1180.0 1330.0,1180.0" fill="none" stroke="#b00000" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="780.0,1010.0 780.0,1160.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M780.0,1160.0 H1324.0 A6,6 0 0 1 1336.0,1160.0 H1400.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linecap="round"/>
+<text x="740.0" y="1175.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000"></text>
+<text x="1000.0" y="1174.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">Mega 5V pin to 5V-SENS</text>
+<text x="1000.0" y="1154.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">Mega GND to GND block</text>
+<polyline points="850.0,1010.0 850.0,1080.0 880.0,1080.0" fill="none" stroke="#777" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="880.0" y="1060.0" width="180.0" height="70.0" rx="3" fill="#f4f4f4" stroke="#000" stroke-width="1.5"/>
+<text x="970.0" y="1078.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" font-weight="bold" fill="#000">Raspberry Pi 5</text>
+<text x="970.0" y="1092.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">own 4-cell shield</text>
+<circle cx="880.0" cy="1080.0" r="2.6" fill="#000"/>
+<text x="885.0" y="1084.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">USB1</text>
+<circle cx="1060.0" cy="1110.0" r="2.6" fill="#000"/>
+<text x="1055.0" y="1114.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">USB2</text>
+<text x="865.0" y="1074.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" font-weight="bold" fill="#000">U1</text>
+<text x="900.0" y="1052.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" font-weight="bold" fill="#000">U1: ONLY ground link to the Pi</text>
+<polyline points="1060.0,1110.0 1110.0,1110.0" fill="none" stroke="#777" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="1110.0" y="1090.0" width="130.0" height="40.0" rx="3" fill="#f4f4f4" stroke="#000" stroke-width="1.5"/>
+<text x="1175.0" y="1106.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" font-weight="bold" fill="#000">LIDAR</text>
+<text x="1175.0" y="1120.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">RPLiDAR</text>
+<text x="1085.0" y="1104.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" font-weight="bold" fill="#000">U2</text>
+<circle cx="1110.0" cy="1110.0" r="2.6" fill="#000"/>
+<text x="60.0" y="320.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" font-weight="bold" fill="#000">BNO085 I2C block</text>
+<rect x="60.0" y="340.0" width="140.0" height="110.0" rx="3" fill="#f4f4f4" stroke="#000" stroke-width="1.5"/>
+<text x="130.0" y="400.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" font-weight="bold" fill="#000">BNO085</text>
+<text x="130.0" y="414.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">I2C 0x4A</text>
+<text x="130.0" y="428.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">(0x4B alt)</text>
+<circle cx="200.0" cy="360.0" r="2.6" fill="#000"/>
+<text x="195.0" y="364.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">SDA</text>
+<circle cx="200.0" cy="390.0" r="2.6" fill="#000"/>
+<text x="195.0" y="394.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">SCL</text>
+<circle cx="200.0" cy="420.0" r="2.6" fill="#000"/>
+<text x="195.0" y="424.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">VIN</text>
+<circle cx="130.0" cy="450.0" r="2.6" fill="#000"/>
+<text x="130.0" y="444.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">GND</text>
+<rect x="360.0" y="340.0" width="120.0" height="110.0" rx="3" fill="#f4f4f4" stroke="#000" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="420.0" y="390.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" font-weight="bold" fill="#000">SHIFT_I2C</text>
+<text x="420.0" y="404.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">3.3 / 5 V</text>
+<text x="420.0" y="418.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">ASSUMED</text>
+<circle cx="520.0" cy="360.0" r="2.6" fill="#000"/>
+<text x="515.0" y="364.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">HV1</text>
+<circle cx="360.0" cy="360.0" r="2.6" fill="#000"/>
+<text x="365.0" y="364.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">LV1</text>
+<circle cx="520.0" cy="390.0" r="2.6" fill="#000"/>
+<text x="515.0" y="394.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">HV2</text>
+<circle cx="360.0" cy="390.0" r="2.6" fill="#000"/>
+<text x="365.0" y="394.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">LV2</text>
+<circle cx="520.0" cy="420.0" r="2.6" fill="#000"/>
+<text x="515.0" y="424.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">HV</text>
+<circle cx="360.0" cy="420.0" r="2.6" fill="#000"/>
+<text x="365.0" y="424.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">LV</text>
+<circle cx="420.0" cy="450.0" r="2.6" fill="#000"/>
+<text x="420.0" y="444.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">GND</text>
+<polyline points="640.0,360.0 520.0,360.0" fill="none" stroke="#666" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="640.0,390.0 520.0,390.0" fill="none" stroke="#777" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="360.0,360.0 200.0,360.0" fill="none" stroke="#666" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="360.0,390.0 200.0,390.0" fill="none" stroke="#777" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="360.0,420.0 200.0,420.0" fill="none" stroke="#7a3fa0" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="300.0" cy="420.0" r="3.5" fill="#000"/>
+<text x="300.0" y="355.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">SDA 3.3 V</text>
+<text x="300.0" y="384.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">SCL 3.3 V</text>
+<text x="580.0" y="354.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">SDA 5 V</text>
+<text x="580.0" y="384.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">SCL 5 V</text>
+<polyline points="520.0,420.0 560.0,420.0" fill="none" stroke="#b00000" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<g transform="translate(560.0,420.0)"><polygon points="0.0,0.0 8.0,-9.0 69.0,-9.0 69.0,9.0 8.0,9.0" fill="#fff" stroke="#b00000" stroke-width="1.2"/><text x="12" y="4" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">5V-SENS</text></g>
+<polyline points="130.0,450.0 130.0,465.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<g transform="translate(130.0,465.0)"><polygon points="0.0,0.0 8.0,-9.0 41.0,-9.0 41.0,9.0 8.0,9.0" fill="#fff" stroke="#000" stroke-width="1.2"/><text x="12" y="4" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">GND</text></g>
+<polyline points="420.0,450.0 420.0,465.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<g transform="translate(420.0,465.0)"><polygon points="0.0,0.0 8.0,-9.0 41.0,-9.0 41.0,9.0 8.0,9.0" fill="#fff" stroke="#000" stroke-width="1.2"/><text x="12" y="4" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">GND</text></g>
+<rect x="60.0" y="510.0" width="140.0" height="100.0" rx="3" fill="#f4f4f4" stroke="#000" stroke-width="1.5"/>
+<text x="130.0" y="560.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" font-weight="bold" fill="#000">MTF-02P</text>
+<text x="130.0" y="574.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">flow + ToF</text>
+<text x="130.0" y="588.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">3.3 V logic</text>
+<circle cx="200.0" cy="530.0" r="2.6" fill="#000"/>
+<text x="195.0" y="534.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">TX</text>
+<circle cx="200.0" cy="555.0" r="2.6" fill="#000"/>
+<text x="195.0" y="559.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">5V</text>
+<circle cx="200.0" cy="580.0" r="2.6" fill="#000"/>
+<text x="195.0" y="584.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">RX</text>
+<circle cx="130.0" cy="610.0" r="2.6" fill="#000"/>
+<text x="130.0" y="604.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">GND</text>
+<polyline points="200.0,580.0 215.0,580.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="222.0" y="584.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">open</text>
+<polyline points="200.0,555.0 215.0,555.0" fill="none" stroke="#b00000" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<g transform="translate(215.0,555.0)"><polygon points="0.0,0.0 8.0,-9.0 69.0,-9.0 69.0,9.0 8.0,9.0" fill="#fff" stroke="#b00000" stroke-width="1.2"/><text x="12" y="4" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">5V-SENS</text></g>
+<rect x="400.0" y="510.0" width="120.0" height="100.0" rx="3" fill="#f4f4f4" stroke="#000" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="460.0" y="570.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" font-weight="bold" fill="#000">SHIFT_UART</text>
+<text x="460.0" y="584.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">ASSUMED</text>
+<circle cx="520.0" cy="530.0" r="2.6" fill="#000"/>
+<text x="515.0" y="534.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">HV1</text>
+<circle cx="520.0" cy="550.0" r="2.6" fill="#000"/>
+<text x="515.0" y="554.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">HV2</text>
+<circle cx="520.0" cy="580.0" r="2.6" fill="#000"/>
+<text x="515.0" y="584.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">HV</text>
+<circle cx="400.0" cy="530.0" r="2.6" fill="#000"/>
+<text x="405.0" y="534.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">LV1</text>
+<circle cx="400.0" cy="550.0" r="2.6" fill="#000"/>
+<text x="405.0" y="554.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">LV2</text>
+<circle cx="400.0" cy="580.0" r="2.6" fill="#000"/>
+<text x="405.0" y="584.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">LV</text>
+<circle cx="460.0" cy="610.0" r="2.6" fill="#000"/>
+<text x="460.0" y="604.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">GND</text>
+<text x="525.0" y="554.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">open</text>
+<text x="395.0" y="554.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">open</text>
+<path d="M200.0,530.0 H294.0 A6,6 0 0 1 306.0,530.0 H400.0" fill="none" stroke="#666" stroke-width="1.5" stroke-linecap="round"/>
+<polyline points="520.0,530.0 640.0,530.0" fill="none" stroke="#666" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="400.0,580.0 300.0,580.0" fill="none" stroke="#7a3fa0" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="520.0,580.0 560.0,580.0" fill="none" stroke="#b00000" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<g transform="translate(560.0,580.0)"><polygon points="0.0,0.0 8.0,-9.0 69.0,-9.0 69.0,9.0 8.0,9.0" fill="#fff" stroke="#b00000" stroke-width="1.2"/><text x="12" y="4" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">5V-SENS</text></g>
+<polyline points="130.0,610.0 130.0,625.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<g transform="translate(130.0,625.0)"><polygon points="0.0,0.0 8.0,-9.0 41.0,-9.0 41.0,9.0 8.0,9.0" fill="#fff" stroke="#000" stroke-width="1.2"/><text x="12" y="4" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">GND</text></g>
+<polyline points="460.0,610.0 460.0,625.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<g transform="translate(460.0,625.0)"><polygon points="0.0,0.0 8.0,-9.0 41.0,-9.0 41.0,9.0 8.0,9.0" fill="#fff" stroke="#000" stroke-width="1.2"/><text x="12" y="4" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">GND</text></g>
+<text x="300.0" y="524.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000"></text>
+<rect x="1440.0" y="170.0" width="350.0" height="285.0" rx="3" fill="#fff" stroke="#000" stroke-width="1"/>
+<text x="1450.0" y="188.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" font-weight="bold" fill="#000">POWER BUDGET (mA) - ESTIMATES, not measured</text>
+<text x="1450.0" y="208.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" font-weight="bold" fill="#000">Mega 5 V pin (from the Pi USB)</text>
+<text x="1454.0" y="224.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">Mega 2560 board</text>
+<text x="1775.0" y="224.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">100</text>
+<text x="1454.0" y="239.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">MTF-02P</text>
+<text x="1775.0" y="239.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">40</text>
+<text x="1454.0" y="254.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">1 ultrasonic ranging</text>
+<text x="1775.0" y="254.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">15</text>
+<text x="1454.0" y="269.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">4 ultrasonic idle</text>
+<text x="1775.0" y="269.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">8</text>
+<text x="1454.0" y="284.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">BNO085 (through the 3V3 regulator)</text>
+<text x="1775.0" y="284.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">15</text>
+<text x="1454.0" y="299.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">2 level shifters</text>
+<text x="1775.0" y="299.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">2</text>
+<polyline points="1450.0,304.0 1780.0,304.0" fill="none" stroke="#000" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1454.0" y="318.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" font-weight="bold" fill="#000">sum 180 mA, USB limit 500 mA</text>
+<text x="1450.0" y="342.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" font-weight="bold" fill="#000">Mega 3V3 pin (BNO085 side)</text>
+<text x="1454.0" y="358.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">BNO085</text>
+<text x="1775.0" y="358.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">15</text>
+<text x="1454.0" y="373.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">2 level shifter low sides</text>
+<text x="1775.0" y="373.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">1</text>
+<polyline points="1450.0,378.0 1780.0,378.0" fill="none" stroke="#000" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1454.0" y="392.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" font-weight="bold" fill="#000">sum 16 mA, 3V3 pin limit 50 mA (ASSUMED)</text>
+<text x="1450.0" y="416.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">Basis per line: see WIRING_NETLIST.md section 6.</text>
+<text x="1450.0" y="430.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">The BNO085 5 V line is its 3V3 regulator input.</text>
+<text x="930.0" y="770.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">Ultrasonic sensors: ASSUMED HC-SR04 class 5 V parts;</text>
+<text x="930.0" y="784.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">model not in the repo, not bought.</text>
+<text x="930.0" y="798.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">TRIG on the even pin, ECHO on the odd pin. 5 V echo goes</text>
+<text x="930.0" y="812.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">straight into the Mega pin.</text>
+<text x="930.0" y="850.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" font-weight="bold" fill="#000">5V-SENS is NOT 5V-LOG.</text>
+<text x="930.0" y="866.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" font-weight="bold" fill="#000">Never join the Mega 5V pin to the module logic buck.</text>
+<text x="930.0" y="890.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">The Mega is powered from the Pi USB (U1). The 5V-SENS and 3V3</text>
+<text x="930.0" y="904.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">rails are not switched by the E-stop.</text>
+<text x="30.0" y="1080.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" font-weight="bold" fill="#000">5V-SENS is NOT 5V-LOG. Never join the Mega 5V pin</text>
+<text x="30.0" y="1094.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" font-weight="bold" fill="#000">to the module logic buck.</text>
+<text x="30.0" y="1124.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">Servo pins D22 D23 D24 D26 and the arm: OFF in the PoC</text>
+<text x="30.0" y="1138.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">(dashed). D25 (wrist), D18 (TX1) and A0 are open.</text>
+<rect x="1460.0" y="600.0" width="300.0" height="175.0" rx="3" fill="#fff" stroke="#000" stroke-width="1"/>
+<text x="1470.0" y="618.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" font-weight="bold" fill="#000">Legend</text>
+<polyline points="1472.0,636.0 1522.0,636.0" fill="none" stroke="#b00000" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="1472.0,644.0 1522.0,644.0" fill="none" stroke="#111" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1532.0" y="644.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">power (3 px): red +, black -</text>
+<polyline points="1472.0,662.0 1522.0,662.0" fill="none" stroke="#1f8a3b" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1532.0" y="666.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">signal (1.5 px), colour = wire colour</text>
+<polyline points="1472.0,684.0 1522.0,684.0" fill="none" stroke="#777" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1532.0" y="688.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">USB cable</text>
+<polyline points="1472.0,706.0 1522.0,706.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="6 4"/>
+<text x="1532.0" y="710.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">dashed = ASSUMED or OFF in the PoC</text>
+<g transform="translate(1480.0,730.0)"><polygon points="0.0,0.0 8.0,-9.0 48.0,-9.0 48.0,9.0 8.0,9.0" fill="#fff" stroke="#000" stroke-width="1.2"/><text x="12" y="4" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">NAME</text></g>
+<text x="1532.0" y="734.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">net flag: same name = same wire</text>
+<circle cx="1480.0" cy="754.0" r="3.5" fill="#000"/>
+<text x="1532.0" y="758.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">dot = wires joined</text>
+<text x="1460.0" y="800.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">Pin numbers follow firmware/mega_controller/include/config.h.</text>
+<text x="1460.0" y="814.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">Sheet 1 has the power, drive and E-stop wiring.</text>
+<text x="20.0" y="1236.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" font-weight="bold" fill="#000">Design 2026-12-09. NOT wired, NOT measured. ASSUMED items are dashed.</text>
+</svg>

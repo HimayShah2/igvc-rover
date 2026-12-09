@@ -1,44 +1,142 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="980" height="560" viewBox="0 0 980 560">
-<title>E-stop loops</title>
-<defs><marker id="ah" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto"><path d="M0,0 L10,4 L0,8 z" fill="#000"/></marker><marker id="ahs" markerWidth="10" markerHeight="8" refX="1" refY="4" orient="auto-start-reverse"><path d="M0,0 L10,4 L0,8 z" fill="#000"/></marker></defs>
-<rect x="0" y="0" width="980" height="560" fill="#ffffff"/>
-<text x="490" y="26" font-family="Helvetica, Arial, sans-serif" font-size="16" text-anchor="middle" font-weight="bold" fill="#000">Figure 7. E-stop: signal loop (firmware) and drive-rail relay (ASSUMED)</text>
-<text x="30" y="60" font-family="Helvetica, Arial, sans-serif" font-size="14" text-anchor="start" font-weight="bold" fill="#000">A. Signal loop on Mega pin 30 (config.h, normally closed)</text>
-<rect x="40" y="90" width="200" height="110" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
-<text x="140.0" y="126.5" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" font-weight="bold" fill="#000">Arduino Mega 2560</text>
-<text x="140.0" y="141.5" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">pin 30 = INPUT_PULLUP</text>
-<text x="140.0" y="156.5" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">HIGH = E-STOP</text>
-<text x="140.0" y="171.5" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">LOW = healthy</text>
-<text x="300" y="100" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">internal pull-up to 5 V</text>
-<polyline points="240,140 380,140" fill="none" stroke="#000" stroke-width="1.5"/>
-<circle cx="380" cy="140" r="5" fill="#fff" stroke="#000" stroke-width="1.5"/>
-<polyline points="385,138 440,118" fill="none" stroke="#000" stroke-width="1.5"/>
-<circle cx="450" cy="140" r="5" fill="#fff" stroke="#000" stroke-width="1.5"/>
-<text x="415" y="108" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">NC contact</text>
-<text x="415" y="170" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">mushroom switch</text>
-<polyline points="455,140 560,140 560,190" fill="none" stroke="#000" stroke-width="1.5"/>
-<text x="572" y="175" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" fill="#000">GND</text>
-<text x="40" y="235" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" fill="#000">Switch closed (healthy): pin 30 = LOW.   Pressed, cable cut or unplugged: open = HIGH = latched E-stop.</text>
-<text x="40" y="255" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" fill="#000">A normally-open switch would read a cut wire as healthy, so it is not used.</text>
-<text x="30" y="300" font-family="Helvetica, Arial, sans-serif" font-size="14" text-anchor="start" font-weight="bold" fill="#000">B. Drive-rail relay (BOM_FINAL: relay cuts the drive rail only). Wiring is ASSUMED, not decided.</text>
-<rect x="40" y="330" width="150" height="60" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
-<text x="115.0" y="356.5" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" font-weight="bold" fill="#000">12.8 V bus</text>
-<text x="115.0" y="371.5" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">after master switch</text>
-<rect x="260" y="330" width="170" height="60" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
-<text x="345.0" y="356.5" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" font-weight="bold" fill="#000">E-stop NC contact</text>
-<text x="345.0" y="371.5" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">(second contact block)</text>
-<rect x="500" y="330" width="150" height="60" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
-<text x="575.0" y="356.5" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" font-weight="bold" fill="#000">Relay coil</text>
-<text x="575.0" y="371.5" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">12 V, 40 A class</text>
-<rect x="710" y="330" width="160" height="60" rx="4" fill="#ffffff" stroke="#000" stroke-width="1.5"/>
-<text x="790.0" y="356.5" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" font-weight="bold" fill="#000">Star ground</text>
-<text x="790.0" y="371.5" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle" fill="#000">coil return</text>
-<polyline points="190,360 260,360" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#ah)"/>
-<polyline points="430,360 500,360" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#ah)"/>
-<polyline points="650,360 710,360" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#ah)"/>
-<text x="40" y="420" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" fill="#000">Relay contacts open the +12.8 V feed of the BTS7960 modules (Figure 2). The Pi, Mega and sensors stay powered.</text>
-<text x="40" y="440" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" fill="#000">Open item: one SPDT switch cannot open the pin-30 loop and a 12 V coil circuit. Use a 2-pole switch block or a</text>
-<text x="40" y="458" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" fill="#000">relay with a 5 V signal side. INVENTORY lists a 16 mm 3-pin latching switch rated as a SIGNAL switch only.</text>
-<text x="40" y="490" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" fill="#000">Test with the wheels off the ground: Section 10, step (d).</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="1300" height="700" viewBox="0 0 1300 700">
+<title>Figure 7. E-stop hardware path (generated from tools/wiring/netlist.py)</title>
+<defs><marker id="ah" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto"><path d="M0,0 L10,4 L0,8 z" fill="#000"/></marker></defs>
+<rect x="0" y="0" width="1300" height="700" fill="#ffffff"/>
+<text x="650.0" y="26.0" font-family="Helvetica, Arial, sans-serif" font-size="16" text-anchor="middle" font-weight="bold" fill="#000">Figure 7. E-stop loop: hardware drive disable and the Mega pin 30 sense</text>
+<rect x="30.0" y="100.0" width="140.0" height="80.0" rx="3" fill="#f4f4f4" stroke="#000" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="100.0" y="130.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" font-weight="bold" fill="#000">BUCK_LOG</text>
+<text x="100.0" y="144.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">5.0 V</text>
+<text x="100.0" y="158.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">ASSUMED</text>
+<circle cx="170.0" cy="140.0" r="2.6" fill="#000"/>
+<text x="165.0" y="144.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">OUT+</text>
+<polyline points="170.0,140.0 250.0,140.0" fill="none" stroke="#e07000" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="210.0" y="128.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">5V-LOG</text>
+<rect x="250.0" y="100.0" width="170.0" height="90.0" rx="3" fill="#f4f4f4" stroke="#000" stroke-width="1.5"/>
+<text x="335.0" y="144.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" font-weight="bold" fill="#000">SW_ESTOP</text>
+<text x="335.0" y="158.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">E-stop mushroom,</text>
+<text x="335.0" y="172.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">NC closed when healthy</text>
+<circle cx="250.0" cy="140.0" r="2.6" fill="#000"/>
+<text x="255.0" y="144.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">COM</text>
+<circle cx="420.0" cy="140.0" r="2.6" fill="#000"/>
+<text x="415.0" y="144.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">NC</text>
+<polyline points="420.0,140.0 520.0,140.0" fill="none" stroke="#c9a400" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="520.0" cy="140.0" r="3.5" fill="#000"/>
+<polyline points="520.0,140.0 780.0,140.0" fill="none" stroke="#c9a400" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#ah)"/>
+<text x="530.0" y="126.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" font-weight="bold" fill="#000">EN-ESTOP node</text>
+<text x="600.0" y="162.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">to R_EN and L_EN of all 6 modules (12 pins)</text>
+<polyline points="520.0,140.0 520.0,205.0" fill="none" stroke="#c9a400" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="520.0" cy="205.0" r="3.5" fill="#000"/>
+<rect x="490.0" y="220.0" width="60.0" height="36.0" rx="3" fill="#f4f4f4" stroke="#000" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="520.0" y="234.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" font-weight="bold" fill="#000">R_PD</text>
+<text x="520.0" y="248.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">10 k</text>
+<polyline points="520.0,205.0 520.0,220.0" fill="none" stroke="#c9a400" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="520.0,256.0 520.0,280.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<g transform="translate(520.0,280.0)"><polygon points="0.0,0.0 8.0,-9.0 41.0,-9.0 41.0,9.0 8.0,9.0" fill="#fff" stroke="#000" stroke-width="1.2"/><text x="12" y="4" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">GND</text></g>
+<polyline points="520.0,205.0 590.0,205.0" fill="none" stroke="#c9a400" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="590.0" y="190.0" width="60.0" height="36.0" rx="3" fill="#f4f4f4" stroke="#000" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="620.0" y="204.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" font-weight="bold" fill="#000">R_B</text>
+<text x="620.0" y="218.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">10 k</text>
+<polyline points="650.0,208.0 700.0,208.0" fill="none" stroke="#c9a400" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="700.0" y="185.0" width="56.0" height="70.0" rx="3" fill="#f4f4f4" stroke="#000" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="728.0" y="217.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" font-weight="bold" fill="#000">Q1</text>
+<circle cx="700.0" cy="208.0" r="2.6" fill="#000"/>
+<text x="705.0" y="212.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">B</text>
+<circle cx="756.0" cy="200.0" r="2.6" fill="#000"/>
+<text x="751.0" y="204.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">C</text>
+<circle cx="728.0" cy="255.0" r="2.6" fill="#000"/>
+<text x="728.0" y="249.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">E</text>
+<polyline points="728.0,255.0 728.0,280.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<g transform="translate(728.0,280.0)"><polygon points="0.0,0.0 8.0,-9.0 41.0,-9.0 41.0,9.0 8.0,9.0" fill="#fff" stroke="#000" stroke-width="1.2"/><text x="12" y="4" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">GND</text></g>
+<polyline points="756.0,200.0 870.0,200.0" fill="none" stroke="#c9a400" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="790.0" y="192.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" font-weight="bold" fill="#000">ESTOP-SENSE</text>
+<rect x="870.0" y="110.0" width="230.0" height="190.0" rx="3" fill="#f4f4f4" stroke="#000" stroke-width="1.5"/>
+<text x="985.0" y="128.0" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle" font-weight="bold" fill="#000">MEGA</text>
+<circle cx="870.0" cy="200.0" r="2.6" fill="#000"/>
+<text x="878.0" y="204.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">D30 = pin 30</text>
+<polyline points="940.0,200.0 1030.0,200.0" fill="none" stroke="#c9a400" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="1030.0" cy="200.0" r="3.5" fill="#000"/>
+<polyline points="1030.0,200.0 1030.0,168.0" fill="none" stroke="#c9a400" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="6 4"/>
+<rect x="1000.0" y="140.0" width="60.0" height="28.0" rx="3" fill="#f4f4f4" stroke="#000" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="1030.0" y="158.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" font-weight="bold" fill="#000">pull-up</text>
+<text x="1030.0" y="134.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">+5 V</text>
+<text x="985.0" y="232.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">inside the Mega, INPUT_PULLUP</text>
+<text x="985.0" y="248.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">(dashed: internal pull-up)</text>
+<text x="985.0" y="276.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">firmware: LOW = healthy, HIGH = E-stop</text>
+<text x="30.0" y="320.0" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="start" font-weight="bold" fill="#000">TRUTH TABLE</text>
+<rect x="30.0" y="330.0" width="260.0" height="28.0" rx="0" fill="#ddd" stroke="#000" stroke-width="1"/>
+<text x="36.0" y="349.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" font-weight="bold" fill="#000">Case</text>
+<rect x="290.0" y="330.0" width="110.0" height="28.0" rx="0" fill="#ddd" stroke="#000" stroke-width="1"/>
+<text x="296.0" y="349.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" font-weight="bold" fill="#000">EN-ESTOP</text>
+<rect x="400.0" y="330.0" width="80.0" height="28.0" rx="0" fill="#ddd" stroke="#000" stroke-width="1"/>
+<text x="406.0" y="349.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" font-weight="bold" fill="#000">Q1</text>
+<rect x="480.0" y="330.0" width="140.0" height="28.0" rx="0" fill="#ddd" stroke="#000" stroke-width="1"/>
+<text x="486.0" y="349.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" font-weight="bold" fill="#000">Pin 30</text>
+<rect x="620.0" y="330.0" width="650.0" height="28.0" rx="0" fill="#ddd" stroke="#000" stroke-width="1"/>
+<text x="626.0" y="349.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" font-weight="bold" fill="#000">Result</text>
+<rect x="30.0" y="358.0" width="260.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
+<text x="36.0" y="377.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">Healthy, switch closed</text>
+<rect x="290.0" y="358.0" width="110.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
+<text x="296.0" y="377.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">5 V</text>
+<rect x="400.0" y="358.0" width="80.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
+<text x="406.0" y="377.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">on</text>
+<rect x="480.0" y="358.0" width="140.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
+<text x="486.0" y="377.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">LOW</text>
+<rect x="620.0" y="358.0" width="650.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
+<text x="626.0" y="377.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">drive enabled, firmware runs.</text>
+<rect x="30.0" y="386.0" width="260.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
+<text x="36.0" y="405.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">E-stop pressed</text>
+<rect x="290.0" y="386.0" width="110.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
+<text x="296.0" y="405.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">0 V (R_PD)</text>
+<rect x="400.0" y="386.0" width="80.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
+<text x="406.0" y="405.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">off</text>
+<rect x="480.0" y="386.0" width="140.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
+<text x="486.0" y="405.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">HIGH (pull-up)</text>
+<rect x="620.0" y="386.0" width="650.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
+<text x="626.0" y="405.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">drive disabled in hardware, firmware sees E-stop, zeroes PWM.</text>
+<rect x="30.0" y="414.0" width="260.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
+<text x="36.0" y="433.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">Wire to switch cut</text>
+<rect x="290.0" y="414.0" width="110.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
+<text x="296.0" y="433.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">0 V</text>
+<rect x="400.0" y="414.0" width="80.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
+<text x="406.0" y="433.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">off</text>
+<rect x="480.0" y="414.0" width="140.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
+<text x="486.0" y="433.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">HIGH</text>
+<rect x="620.0" y="414.0" width="650.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
+<text x="626.0" y="433.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">same as pressed (fails safe).</text>
+<rect x="30.0" y="442.0" width="260.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
+<text x="36.0" y="461.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">Logic buck dead or F_LOG blown</text>
+<rect x="290.0" y="442.0" width="110.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
+<text x="296.0" y="461.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">0 V</text>
+<rect x="400.0" y="442.0" width="80.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
+<text x="406.0" y="461.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">off</text>
+<rect x="480.0" y="442.0" width="140.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
+<text x="486.0" y="461.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">HIGH</text>
+<rect x="620.0" y="442.0" width="650.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
+<text x="626.0" y="461.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">same as pressed; sensors stay on.</text>
+<rect x="30.0" y="470.0" width="260.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
+<text x="36.0" y="489.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">Wire to pin 30 cut</text>
+<rect x="290.0" y="470.0" width="110.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
+<text x="296.0" y="489.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">5 V</text>
+<rect x="400.0" y="470.0" width="80.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
+<text x="406.0" y="489.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">on</text>
+<rect x="480.0" y="470.0" width="140.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
+<text x="486.0" y="489.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">HIGH (pull-up)</text>
+<rect x="620.0" y="470.0" width="650.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
+<text x="626.0" y="489.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">firmware E-stop; hardware path still enabled.</text>
+<rect x="30.0" y="498.0" width="260.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
+<text x="36.0" y="517.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">Q1 shorted C-E</text>
+<rect x="290.0" y="498.0" width="110.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
+<text x="296.0" y="517.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">n/a</text>
+<rect x="400.0" y="498.0" width="80.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
+<text x="406.0" y="517.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">-</text>
+<rect x="480.0" y="498.0" width="140.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
+<text x="486.0" y="517.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">LOW</text>
+<rect x="620.0" y="498.0" width="650.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
+<text x="626.0" y="517.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">hardware path still works; firmware does not see the press.</text>
+<text x="30.0" y="556.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">Bench with no E-stop fitted: jumper pin 30 to GND (config.h).</text>
+<text x="30.0" y="570.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">Open items: some modules may have on-board pull-ups on the enable pins: measure EN-ESTOP with the switch open,</text>
+<text x="30.0" y="584.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">it must read below 0.8 V.</text>
+<text x="30.0" y="598.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">R_PD, R_B, Q1 and BUCK_LOG are ASSUMED parts (dashed). The mushroom switch is wired COM + NC; NO is unused.</text>
+<text x="20.0" y="686.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" font-weight="bold" fill="#000">Design 2026-12-09. NOT wired, NOT measured. ASSUMED items are dashed.</text>
 </svg>

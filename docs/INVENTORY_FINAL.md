@@ -15,8 +15,8 @@ Owned and not in the quotation: Raspberry Pi 5, Arduino Mega 2560, BNO085, RPLiD
 | MicoAir MTF-02P flow + ToF | 1 | 5 V, 40 mA, UART 115200 LVTTL, MicoLink/MAVLink/MSP, 50 Hz, ToF 2 cm-6 m (2 cm accuracy < 2 m), flow FOV 42 deg, works > 8 cm, max 7 m/s at 1 m, needs > 60 lux | Sim: 50 Hz, 0.08-6 m: matches. At the 0.12 m mount the max speed is about 7 x 0.12 = 0.84 m/s [E, linear in height]: above the 0.6 m/s cap, but thin. Mount higher if possible |
 | FINGERS 722 webcam | 1 | 720p (one retailer says FHD). **FOV not published** | Sim camera is 640x360 px, HFOV 1.229 rad (`robot_geometry.yaml`, an ASSUMED 78 deg diagonal). Measure the FOV before changing it |
 | 12 A 300 W buck, 7-32 V in, 0.8-28 V out | 2 | Cheap "12 A" modules run about 8 A continuous without a fan [E] | Rails, section 2 |
-| 16 mm mushroom E-stop, latching, 3-pin | 1 | Signal switch | Mega pin 30, NC to GND (config.h) |
-| SRA-12VDC-CL 20 A relay | 2 | 20 A contact | Section 3 |
+| 16 mm mushroom E-stop, latching, 3-pin | 1 | Single-pole; contacts COM + NC used (healthy = closed) | Hardware drive disable (from 2026-12-09): between net 5V-LOG and net EN-ESTOP, which feeds R_EN and L_EN of all 6 BTS7960 modules. Pressed, cut wire or dead logic buck: enables go low, motors coast, no software in the path. The Mega reads it on pin 30 (LOW = healthy) through an NPN inverter (2N2222 or BC547 class, ASSUMED) |
+| SRA-12VDC-CL 20 A relay | 2 | 20 A contact | Not used by default (see section 3) |
 | 2-ch 3.3/5 V level shifter | 2 | | MTF-02P TX -> Mega RX1; BNO085 I2C if not 5 V tolerant |
 | JST-SH 1 mm 4-pin leads | 4 | | MTF-02P (SH1.0-4P), BNO085 Qwiic |
 | 5 A CC/CV lithium charging module | 1 | | **Set CV to 14.4-14.6 V (4S LiFePO4), not 16.8 V (4S Li-ion).** It needs an input supply above the CV voltage |
@@ -43,8 +43,9 @@ The BTS7960 modules are for the DC drive motors only. The servo stall current is
 driver problem. To keep the gripper stall current low, command the gripper only to the angle that just closes on the payload.
 
 Drive motors: 6 x 7.5 A max load = 45 A. That is above the battery 3C rating (36 A) and above one 20 A relay.
-- Use one 20 A relay per side (3 x 7.5 = 22.5 A max load per side, normal running far less): marginal at max load. A 40 A
-  automotive relay per side (or one 80 A) is the safe choice.
+- **E-stop design (2026-12-09): no relay by default.** The E-stop is a hardware drive disable: one switch in the 5V-LOG path to EN-ESTOP (R_EN and L_EN of all 6 modules, 12 pins), a 10 k pull-down holds EN-ESTOP low, VCC of the modules stays on 5V-LOG. The motors coast. The battery power stays live on B+ / M+ / M-, and if a BTS7960 output stage fails shorted, that motor can still run.
+- The two SRA-12VDC-CL 20 A relays are therefore not used by default: 20 A is too small for the 45 A worst-case trunk (one relay per side, 3 x 7.5 = 22.5 A max load per side, is marginal).
+- OPTION only if the Robofest/IGVC rulebook needs a real power cut (rulebook text NOT checked, UNVERIFIED): one 12 V automotive relay of 40 A or more in the BUS+ feed of the 6 branch fuses (not the logic buck input), coil driven from EN-ESTOP through a transistor, 1N4007 across the coil. Not in the default build, not in the quotation, not drawn.
 - Per side, 3 BTS7960 modules on the same PWM pair, one per motor (7.5 A max load each, well under ~15 A uncooled). The old 2 + 1 split is dropped.
 
 ## 4. Not in the quotation (from docs/BOM_FINAL.md)

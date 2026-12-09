@@ -52,7 +52,7 @@
 <polyline points="500,570 560,570" fill="none" stroke="#000" stroke-width="1.8"/>
 <rect x="440" y="559" width="60" height="22" rx="3" fill="#eeeeee" stroke="#000" stroke-width="1.5"/>
 <text x="470.0" y="573.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">30</text>
-<text x="430" y="574" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="end" fill="#000">E-stop input, INPUT_PULLUP, NC switch to GND. HIGH = E-stop</text>
+<text x="430" y="574" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="end" fill="#000">E-stop sense (NPN Q1, Fig 7), INPUT_PULLUP. LOW = healthy, HIGH = E-stop</text>
 <polyline points="500,640 560,640" fill="none" stroke="#888888" stroke-width="0.9"/>
 <rect x="440" y="629" width="60" height="22" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4"/>
 <text x="470.0" y="643.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">44 to 46</text>
@@ -88,7 +88,7 @@
 <polyline points="940,500 1000,500" fill="none" stroke="#000" stroke-width="1.8"/>
 <rect x="1000" y="489" width="60" height="22" rx="3" fill="#eeeeee" stroke="#000" stroke-width="1.5"/>
 <text x="1030.0" y="503.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">5V</text>
-<text x="1070" y="504" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">Logic 5 V for BTS7960 VCC, R_EN, L_EN (ASSUMED source)</text>
+<text x="1070" y="504" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">Sensor 5 V only (net 5V-SENS). NOT the module logic</text>
 <polyline points="940,530 1000,530" fill="none" stroke="#000" stroke-width="1.8"/>
 <rect x="1000" y="519" width="60" height="22" rx="3" fill="#eeeeee" stroke="#000" stroke-width="1.5"/>
 <text x="1030.0" y="533.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">GND</text>
@@ -104,8 +104,8 @@
 <text x="750.0" y="855.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">IMU frame 0x20 stops after 100 ms of silence</text>
 <text x="750.0" y="868.0" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">duty slew 4.0 per s, MOTOR_MIN_DUTY 0</text>
 <text x="580" y="345" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">Unused digital and analog pins are not drawn.</text>
-<text x="580" y="360" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">A2 to A15, 3, 8 to 17, 27 to 29, 31 to 43, 47 to 53: free.</text>
-<text x="580" y="375" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">Pins 14 to 17 (USART3 / USART2) are free.</text>
+<text x="580" y="360" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">A2 to A15, 3, 8 to 17, 27 to 29, 31, 42, 43, 47 to 53: free.</text>
+<text x="580" y="375" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">Pins 14-17 free. Pins 32 to 41: ultrasonic (Fig 14).</text>
 <polyline points="60,960 110,960" fill="none" stroke="#000" stroke-width="1.8"/>
 <text x="120" y="964" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">used by the firmware</text>
 <polyline points="300,960 350,960" fill="none" stroke="#888888" stroke-width="0.9"/>
