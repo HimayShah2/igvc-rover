@@ -716,7 +716,7 @@ ros2 topic echo /scan --once
 
 ### (f2) Ultrasonic ranges
 
-Five sensors on the top plate (Mega pins 32 to 41, `config.h`; frame `0x05`). `serial_bridge_node` publishes `sensor_msgs/Range` on `/ultrasonic/fl`, `/ultrasonic/fr`, `/ultrasonic/rl`, `/ultrasonic/rr` and `/ultrasonic/rear` (`enable_ultrasonic`, default true). The distance is the `range` field in metres; `inf` means no echo within the maximum range (a raw value of 0 mm).
+Five sensors on the top plate (Mega odd pins 27 to 45, `config.h`; frame `0x05`). `serial_bridge_node` publishes `sensor_msgs/Range` on `/ultrasonic/fl`, `/ultrasonic/fr`, `/ultrasonic/rl`, `/ultrasonic/rr` and `/ultrasonic/rear` (`enable_ultrasonic`, default true). The distance is the `range` field in metres; `inf` means no echo within the maximum range (a raw value of 0 mm).
 
 ```bash
 for n in fl fr rl rr rear; do ros2 topic echo /ultrasonic/$n --field range --once; done
@@ -725,7 +725,7 @@ ros2 topic hz /ultrasonic/fl
 
 * Pass: all 5 topics publish at about 10 Hz (the Mega sweeps the 5 sensors at 10 Hz). Hold a flat object 0.30 m in front of one sensor at a time: that sensor reads 0.30 m within 0.03 m (proposed limit, not from the repo) and the other four do not. Nothing within 2.5 m: `inf`. Minimum range 0.05 m, maximum 2.5 m, field of view 0.5236 rad (from `robot_geometry.yaml`).
 * If a topic is missing: `enable_ultrasonic`, wiring of that TRIG / ECHO pair, `ULTRASONIC_ENABLE` in `config.h`. If a range is always `inf`: ECHO level, the 15 ms echo timeout.
-* Mount: set the real positions and directions in the tuning GUI, Geometry tab, group `Ultrasonic mounts` (`ultrasonic_*` keys of `robot_geometry.yaml`; the LiDAR tab draws the 5 cones and the ranges). The model has 4 corner sensors with one inset pair and the rear sensor on the centre line; other positions cannot be expressed (see `TUNING_GUI.md`). The pins 32 to 41 are in `config.h`; `WIRING_HARNESS.md` does not list them yet and the sensor part is not named in the repo. Never ran on hardware.
+* Mount: set the real positions and directions in the tuning GUI, Geometry tab, group `Ultrasonic mounts` (`ultrasonic_*` keys of `robot_geometry.yaml`; the LiDAR tab draws the 5 cones and the ranges). The model has 4 corner sensors with one inset pair and the rear sensor on the centre line; other positions cannot be expressed (see `TUNING_GUI.md`). The pins 27 to 45 (odd only) are in `config.h`; `WIRING_HARNESS.md` does not list them yet and the sensor part is not named in the repo. Never ran on hardware.
 
 ### (g) Flow sensor
 

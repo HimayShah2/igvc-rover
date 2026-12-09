@@ -69,20 +69,21 @@
 #define MICOLINK_STALE_MS   500  // informational: the Pi sees the loss as missing 0x04 frames
 
 // --- 5x Ultrasonic sensors (4 top-plate corners + 1 rear center; Mega -> Pi frame 0x05) ---
+// Odd pins 27..45 only, the odd column of the Mega double header (TRIG, ECHO, TRIG, ... alternate). 23 and 25 stay with the servos.
 #ifndef ULTRASONIC_ENABLE
 #define ULTRASONIC_ENABLE 1
 #endif
 #define ULTRASONIC_COUNT           5
-#define PIN_US_FL_TRIG             32
-#define PIN_US_FL_ECHO             33
-#define PIN_US_FR_TRIG             34
-#define PIN_US_FR_ECHO             35
-#define PIN_US_RL_TRIG             36
+#define PIN_US_FL_TRIG             27
+#define PIN_US_FL_ECHO             29
+#define PIN_US_FR_TRIG             31
+#define PIN_US_FR_ECHO             33
+#define PIN_US_RL_TRIG             35
 #define PIN_US_RL_ECHO             37
-#define PIN_US_RR_TRIG             38
-#define PIN_US_RR_ECHO             39
-#define PIN_US_REAR_TRIG           40
-#define PIN_US_REAR_ECHO           41
+#define PIN_US_RR_TRIG             39
+#define PIN_US_RR_ECHO             41
+#define PIN_US_REAR_TRIG           43
+#define PIN_US_REAR_ECHO           45
 #define ULTRASONIC_PERIOD_MS       20     // ping 1 sensor every 20 ms round-robin -> 10 Hz full 5-sensor sweep
 #define ULTRASONIC_ECHO_TIMEOUT_US 15000UL
 #define ULTRASONIC_MIN_MM          50

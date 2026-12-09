@@ -37,11 +37,11 @@ Full text and the reasons: [WIRING_HARNESS.md](WIRING_HARNESS.md). Every net wit
 
 | Sensor | Mega pins | Power | Note |
 |---|---|---|---|
-| Ultrasonic front-left (TRIG / ECHO) | 32 / 33 | `5V-SENS` (Mega 5V pin) | **ASSUMED** 5 V HC-SR04 class |
-| Ultrasonic front-right | 34 / 35 | same | |
-| Ultrasonic rear-left | 36 / 37 | same | |
-| Ultrasonic rear-right | 38 / 39 | same | |
-| Ultrasonic rear-centre | 40 / 41 | same | |
+| Ultrasonic front-left (TRIG / ECHO) | 27 / 29 | `5V-SENS` (Mega 5V pin) | **ASSUMED** 5 V HC-SR04 class |
+| Ultrasonic front-right | 31 / 33 | same | |
+| Ultrasonic rear-left | 35 / 37 | same | |
+| Ultrasonic rear-right | 39 / 41 | same | |
+| Ultrasonic rear-centre | 43 / 45 | same | |
 | BNO085 (I2C 0x4A) | 20 (SDA), 21 (SCL) through the 3.3/5 V shifter | `VIN` from Mega 3V3 pin | breakout type UNKNOWN |
 | MTF-02P (UART 115200) | TX -> shifter -> 19 (RX1). Pin 18 and sensor RX open | 5 V from `5V-SENS` | pin order: read the label |
 | Battery divider 30 k / 10 k + 100 nF | A1 | from BUS+ bar | bottom resistor to Mega GND (**ASSUMED**) |

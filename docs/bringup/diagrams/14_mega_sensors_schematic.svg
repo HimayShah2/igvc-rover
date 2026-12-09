@@ -77,10 +77,10 @@
 <polyline points="640.0,725.0 610.0,725.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="604.0" y="729.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">open</text>
 <circle cx="900.0" cy="275.0" r="2.6" fill="#000"/>
-<text x="894.0" y="279.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">PIN_US_FL_TRIG D32</text>
+<text x="894.0" y="279.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">PIN_US_FL_TRIG D27</text>
 <polyline points="900.0,275.0 1150.0,275.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
 <circle cx="900.0" cy="299.0" r="2.6" fill="#000"/>
-<text x="894.0" y="303.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">PIN_US_FL_ECHO D33</text>
+<text x="894.0" y="303.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">PIN_US_FL_ECHO D29</text>
 <polyline points="900.0,299.0 1150.0,299.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
 <rect x="1150.0" y="261.0" width="140.0" height="56.0" rx="3" fill="#f4f4f4" stroke="#000" stroke-width="1.5" stroke-dasharray="6 4"/>
 <text x="1220.0" y="275.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" font-weight="bold" fill="#000">US_FL</text>
@@ -99,10 +99,10 @@
 <path d="M1290.0,299.0 H1324.0 A6,6 0 0 1 1336.0,299.0 H1400.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linecap="round"/>
 <circle cx="1400.0" cy="299.0" r="3.5" fill="#000"/>
 <circle cx="900.0" cy="380.0" r="2.6" fill="#000"/>
-<text x="894.0" y="384.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">PIN_US_FR_TRIG D34</text>
+<text x="894.0" y="384.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">PIN_US_FR_TRIG D31</text>
 <polyline points="900.0,380.0 1150.0,380.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
 <circle cx="900.0" cy="404.0" r="2.6" fill="#000"/>
-<text x="894.0" y="408.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">PIN_US_FR_ECHO D35</text>
+<text x="894.0" y="408.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">PIN_US_FR_ECHO D33</text>
 <polyline points="900.0,404.0 1150.0,404.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
 <rect x="1150.0" y="366.0" width="140.0" height="56.0" rx="3" fill="#f4f4f4" stroke="#000" stroke-width="1.5" stroke-dasharray="6 4"/>
 <text x="1220.0" y="380.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" font-weight="bold" fill="#000">US_FR</text>
@@ -121,7 +121,7 @@
 <path d="M1290.0,404.0 H1324.0 A6,6 0 0 1 1336.0,404.0 H1400.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linecap="round"/>
 <circle cx="1400.0" cy="404.0" r="3.5" fill="#000"/>
 <circle cx="900.0" cy="485.0" r="2.6" fill="#000"/>
-<text x="894.0" y="489.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">PIN_US_RL_TRIG D36</text>
+<text x="894.0" y="489.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">PIN_US_RL_TRIG D35</text>
 <polyline points="900.0,485.0 1150.0,485.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
 <circle cx="900.0" cy="509.0" r="2.6" fill="#000"/>
 <text x="894.0" y="513.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">PIN_US_RL_ECHO D37</text>
@@ -143,10 +143,10 @@
 <path d="M1290.0,509.0 H1324.0 A6,6 0 0 1 1336.0,509.0 H1400.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linecap="round"/>
 <circle cx="1400.0" cy="509.0" r="3.5" fill="#000"/>
 <circle cx="900.0" cy="590.0" r="2.6" fill="#000"/>
-<text x="894.0" y="594.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">PIN_US_RR_TRIG D38</text>
+<text x="894.0" y="594.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">PIN_US_RR_TRIG D39</text>
 <polyline points="900.0,590.0 1150.0,590.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
 <circle cx="900.0" cy="614.0" r="2.6" fill="#000"/>
-<text x="894.0" y="618.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">PIN_US_RR_ECHO D39</text>
+<text x="894.0" y="618.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">PIN_US_RR_ECHO D41</text>
 <polyline points="900.0,614.0 1150.0,614.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
 <rect x="1150.0" y="576.0" width="140.0" height="56.0" rx="3" fill="#f4f4f4" stroke="#000" stroke-width="1.5" stroke-dasharray="6 4"/>
 <text x="1220.0" y="590.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" font-weight="bold" fill="#000">US_RR</text>
@@ -165,10 +165,10 @@
 <path d="M1290.0,614.0 H1324.0 A6,6 0 0 1 1336.0,614.0 H1400.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linecap="round"/>
 <circle cx="1400.0" cy="614.0" r="3.5" fill="#000"/>
 <circle cx="900.0" cy="695.0" r="2.6" fill="#000"/>
-<text x="894.0" y="699.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">PIN_US_REAR_TRIG D40</text>
+<text x="894.0" y="699.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">PIN_US_REAR_TRIG D43</text>
 <polyline points="900.0,695.0 1150.0,695.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
 <circle cx="900.0" cy="719.0" r="2.6" fill="#000"/>
-<text x="894.0" y="723.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">PIN_US_REAR_ECHO D41</text>
+<text x="894.0" y="723.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">PIN_US_REAR_ECHO D45</text>
 <polyline points="900.0,719.0 1150.0,719.0" fill="none" stroke="#111" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
 <rect x="1150.0" y="681.0" width="140.0" height="56.0" rx="3" fill="#f4f4f4" stroke="#000" stroke-width="1.5" stroke-dasharray="6 4"/>
 <text x="1220.0" y="695.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" font-weight="bold" fill="#000">US_REAR</text>

@@ -63,7 +63,7 @@ Design 2026-12-09. NOT wired, NOT measured. ASSUMED = not confirmed by a repo fi
 | R_PD | 10 k pull-down on EN-ESTOP | 1 2 | yes | ASSUMED |
 | R_B | 10 k base resistor of Q1 | 1 2 | yes | ASSUMED |
 | Q1 | NPN small signal (2N2222 or BC547 class, ASSUMED part): inverter for pin 30 | B C E | yes | ASSUMED |
-| MEGA | Arduino Mega 2560 (5 V logic, powered from the Pi USB) | D2 D5 D6 D7 D18 D19 D20 D21 D22 D23 D24 D25 D26 D30 D32 D33 D34 D35 D36 D37 D38 D39 D40 D41 A0 A1 5V 3V3 GND USB | yes |  |
+| MEGA | Arduino Mega 2560 (5 V logic, powered from the Pi USB) | D2 D5 D6 D7 D18 D19 D20 D21 D22 D23 D24 D25 D26 D30 D27 D29 D31 D33 D35 D37 D39 D41 D43 D45 A0 A1 5V 3V3 GND USB | yes |  |
 | PI | Raspberry Pi 5 (own 4-cell battery shield) | USB1 USB2 GND | yes |  |
 | LIDAR | RPLiDAR C1/M1/R2 | USB | yes |  |
 | SHIFT_I2C | 2-ch level shifter 3.3/5 V for the BNO085 I2C (INVENTORY: 2 pieces) | HV LV GND HV1 HV2 LV1 LV2 | yes | ASSUMED |
@@ -161,16 +161,16 @@ Design 2026-12-09. NOT wired, NOT measured. ASSUMED = not confirmed by a repo fi
 | SCL-LV | grey | ND | SHIFT_I2C.LV2, BNO.SCL | 3.3 V side |
 | MTF-TX | white | ND | MTF.TX, SHIFT_UART.LV1 | 3.3 V push-pull, 115200 8N1 (ASSUMED) |
 | MTF-RX1 | white | ND | SHIFT_UART.HV1, MEGA.D19 | Mega RX1 (Serial1) |
-| US_FL-TRIG | ND | ND | MEGA.D32, US_FL.TRIG |  |
-| US_FL-ECHO | ND | ND | MEGA.D33, US_FL.ECHO | 5 V echo straight into the Mega |
-| US_FR-TRIG | ND | ND | MEGA.D34, US_FR.TRIG |  |
-| US_FR-ECHO | ND | ND | MEGA.D35, US_FR.ECHO | 5 V echo straight into the Mega |
-| US_RL-TRIG | ND | ND | MEGA.D36, US_RL.TRIG |  |
+| US_FL-TRIG | ND | ND | MEGA.D27, US_FL.TRIG |  |
+| US_FL-ECHO | ND | ND | MEGA.D29, US_FL.ECHO | 5 V echo straight into the Mega |
+| US_FR-TRIG | ND | ND | MEGA.D31, US_FR.TRIG |  |
+| US_FR-ECHO | ND | ND | MEGA.D33, US_FR.ECHO | 5 V echo straight into the Mega |
+| US_RL-TRIG | ND | ND | MEGA.D35, US_RL.TRIG |  |
 | US_RL-ECHO | ND | ND | MEGA.D37, US_RL.ECHO | 5 V echo straight into the Mega |
-| US_RR-TRIG | ND | ND | MEGA.D38, US_RR.TRIG |  |
-| US_RR-ECHO | ND | ND | MEGA.D39, US_RR.ECHO | 5 V echo straight into the Mega |
-| US_REAR-TRIG | ND | ND | MEGA.D40, US_REAR.TRIG |  |
-| US_REAR-ECHO | ND | ND | MEGA.D41, US_REAR.ECHO | 5 V echo straight into the Mega |
+| US_RR-TRIG | ND | ND | MEGA.D39, US_RR.TRIG |  |
+| US_RR-ECHO | ND | ND | MEGA.D41, US_RR.ECHO | 5 V echo straight into the Mega |
+| US_REAR-TRIG | ND | ND | MEGA.D43, US_REAR.TRIG |  |
+| US_REAR-ECHO | ND | ND | MEGA.D45, US_REAR.ECHO | 5 V echo straight into the Mega |
 | VBAT-SENSE | ND | ND | R_DIV1.2, R_DIV2.1, C_DIV.1, MEGA.A1 | 0 to 3.65 V at 14.6 V. Ratio 4.0 is a placeholder |
 | SERVO-WAIST | ND | ND | MEGA.D22, ARM.SIG_WAIST | OFF in the PoC |
 | SERVO-SHOULDER | ND | ND | MEGA.D23, ARM.SIG_SHOULDER | OFF in the PoC |

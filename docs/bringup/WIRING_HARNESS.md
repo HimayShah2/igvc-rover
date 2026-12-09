@@ -50,7 +50,7 @@ Power tree and one-side wiring:
 
 ![Figure 11: Mega pin-out](diagrams/11_mega_pinout.svg)
 
-*Figure 11. The Mega pin-out of the first design (2026-12-06). The ultrasonic pins 32 to 41 are not drawn there: Figure 14 (sheet 2) and the table below are the complete list.*
+*Figure 11. The Mega pin-out of the first design (2026-12-06). The ultrasonic pins 27 to 45 (odd only) are not drawn there: Figure 14 (sheet 2) and the table below are the complete list.*
 
 | Pin | Direction | Function | Firmware name | Notes |
 |---|---|---|---|---|
@@ -69,11 +69,11 @@ Power tree and one-side wiring:
 | 25 | out | Servo wrist | `PIN_SERVO_WRIST` | Only with `ARM_HAS_WRIST 1`. The real arm has no wrist: leave open |
 | 26 | out | Servo gripper | `PIN_SERVO_GRIPPER` | |
 | 30 | in | E-stop sense | `PIN_ESTOP` | `INPUT_PULLUP`. LOW = healthy, HIGH = E-stop (firmware unchanged). Driven by the collector of the NPN Q1 (section 7); the same levels as a normally-closed switch to GND. With no E-stop fitted, jumper pin 30 to GND |
-| 32, 33 | out, in | Ultrasonic front-left TRIG, ECHO | `PIN_US_FL_TRIG`, `PIN_US_FL_ECHO` | **ASSUMED** 5 V sensors (model not in the repo). The echo goes straight to the Mega. Section 5.5 |
-| 34, 35 | out, in | Ultrasonic front-right TRIG, ECHO | `PIN_US_FR_*` | same |
-| 36, 37 | out, in | Ultrasonic rear-left TRIG, ECHO | `PIN_US_RL_*` | same |
-| 38, 39 | out, in | Ultrasonic rear-right TRIG, ECHO | `PIN_US_RR_*` | same |
-| 40, 41 | out, in | Ultrasonic rear-centre TRIG, ECHO | `PIN_US_REAR_*` | same. One sensor pings every 20 ms, round robin |
+| 27, 29 | out, in | Ultrasonic front-left TRIG, ECHO | `PIN_US_FL_TRIG`, `PIN_US_FL_ECHO` | **ASSUMED** 5 V sensors (model not in the repo). The echo goes straight to the Mega. Section 5.5 |
+| 31, 33 | out, in | Ultrasonic front-right TRIG, ECHO | `PIN_US_FR_*` | same |
+| 35, 37 | out, in | Ultrasonic rear-left TRIG, ECHO | `PIN_US_RL_*` | same |
+| 39, 41 | out, in | Ultrasonic rear-right TRIG, ECHO | `PIN_US_RR_*` | same |
+| 43, 45 | out, in | Ultrasonic rear-centre TRIG, ECHO | `PIN_US_REAR_*` | same. One sensor pings every 20 ms, round robin |
 | A0 | in | Grip current | `PIN_GRIP_CURRENT_ADC` | ACS712-class sensor, 2 A per V (UNVERIFIED). Not bought. Open |
 | A1 | in | Battery voltage | `PIN_BATTERY_ADC` | Divider ratio 4.0 (placeholder), 100 nF at the pin. The bottom resistor returns to the Mega GND (**ASSUMED** decision, section 6) |
 | 5V | | Mega 5 V pin | | Net `5V-SENS`: 5 ultrasonic sensors, MTF-02P, level-shifter high sides, 100 uF. It does NOT feed the 6 BTS7960 modules (section 3.3) and it is NOT the net `5V-LOG` |
@@ -284,11 +284,11 @@ Ultrasonic sensors (5 leads, 4 wires each). The sensor model is not in the repo 
 
 | ID | From | To (sensor `VCC`, `TRIG`, `ECHO`, `GND`) | Wires | Connector | Note |
 |---|---|---|---|---|---|
-| S15 | Mega 32 (TRIG), 33 (ECHO), node `5V-SENS`, GND | front-left sensor | 4, twisted in pairs | JST-XH 4-pin (ND) | `PIN_US_FL_*` |
-| S16 | Mega 34, 35, `5V-SENS`, GND | front-right sensor | 4 | same | `PIN_US_FR_*` |
-| S17 | Mega 36, 37, `5V-SENS`, GND | rear-left sensor | 4 | same | `PIN_US_RL_*` |
-| S18 | Mega 38, 39, `5V-SENS`, GND | rear-right sensor | 4 | same | `PIN_US_RR_*` |
-| S19 | Mega 40, 41, `5V-SENS`, GND | rear-centre sensor | 4 | same | `PIN_US_REAR_*` |
+| S15 | Mega 27 (TRIG), 29 (ECHO), node `5V-SENS`, GND | front-left sensor | 4, twisted in pairs | JST-XH 4-pin (ND) | `PIN_US_FL_*` |
+| S16 | Mega 31, 33, `5V-SENS`, GND | front-right sensor | 4 | same | `PIN_US_FR_*` |
+| S17 | Mega 35, 37, `5V-SENS`, GND | rear-left sensor | 4 | same | `PIN_US_RL_*` |
+| S18 | Mega 39, 41, `5V-SENS`, GND | rear-right sensor | 4 | same | `PIN_US_RR_*` |
+| S19 | Mega 43, 45, `5V-SENS`, GND | rear-centre sensor | 4 | same | `PIN_US_REAR_*` |
 
 * The echo is a 5 V signal into a 5 V Mega pin: no shifter. The sensors sit at the top-plate corners, so each lead is up to about 1 m (**ASSUMED**): keep it away from the motor leads and put the 100 uF capacitor at the 5 V block.
 * The sensors are NOT on `EN-ESTOP`. The E-stop does not switch them.
@@ -361,7 +361,7 @@ Needs: the printed [wiring card](WIRING_CARD.md), a multimeter, the 6 modules, t
    * Orange: reaches `VCC` of all 6 modules, the logic buck output and the switch `COM`. Orange to Mega 5V pin: open. Orange to black: open.
    * Yellow: reaches `R_EN` and `L_EN` of all 6 modules (12 pins), the switch `NC`, R_PD and R_B. Yellow to Mega 5V pin: open. Yellow to black: open (R_PD is 10 k: read the resistor, not 0 ohm). Yellow to orange: closed with the switch released, open when pressed.
    * Module `GND` pin to `B-` of the same module: closed (the ASSUMED internal tie). Write the result on the card. If it is open, stop.
-   * Ultrasonic leads: each `VCC` reaches the `5V-SENS` block, each `GND` reaches Mega GND, `TRIG` and `ECHO` reach the right pins (32/33, 34/35, 36/37, 38/39, 40/41). `5V-SENS` to `5V-LOG`: open. `5V-SENS` to Mega 3V3: open.
+   * Ultrasonic leads: each `VCC` reaches the `5V-SENS` block, each `GND` reaches Mega GND, `TRIG` and `ECHO` reach the right pins (27/29, 31/33, 35/37, 39/41, 43/45). `5V-SENS` to `5V-LOG`: open. `5V-SENS` to Mega 3V3: open.
    * BNO085: SDA and SCL reach pins 20, 21 only through the shifter; `VIN` reaches the Mega 3V3 pin, not 5V.
    * Left lead to right lead: green-left to green-right open (different pins).
    * M leads: `M+` and `M-` of each module reach the right motor and are not shorted to each other or to `B-`.
@@ -409,7 +409,7 @@ Rule used: the firmware config wins. The old guide is archived (`archive/2026-12
 | Servo buck fuse | 5 A | 10 A (BOM) |
 | E-stop position | inline on the main feed, cuts everything | cuts the enable pins of the 6 modules only (hardware, no relay, no software; motors coast) |
 | XT60 pairs | not used for the drive | 12 pairs (6 power leads, 6 motor leads) |
-| Ultrasonic sensors | not in the old design | 5 sensors, pins 32 to 41, 5 V from the Mega 5V pin (**ASSUMED** model) |
+| Ultrasonic sensors | not in the old design | 5 sensors, odd pins 27 to 45, 5 V from the Mega 5V pin (**ASSUMED** model) |
 | BNO085 power | 3.3 V board | Mega 3V3 pin, I2C through a level shifter |
 | Pi supply | USB-PD port | own 4-cell battery shield on the Pi (owner, 2026-12-08) |
 | Module logic 5 V | ESP32 board | separate logic buck (recommended), not the Mega pin. `VCC` always on; `R_EN` and `L_EN` on the switched net `EN-ESTOP` |
@@ -466,7 +466,7 @@ Options for the owner. NONE of them is decided or tested. Each one changes `netl
 | O-4 | One 4-ch BSS138 level shifter (the BOM lists 2) instead of two 2-ch shifters | One board instead of two: SDA, SCL, MTF TX and one spare channel | A 4-ch board shares one `HV` and one `LV` reference: fine here (5 V and 3.3 V). The INVENTORY already owns two 2-ch boards, so it saves wiring, not money | None |
 | O-5 | Skip the MTF-02P shifter: 3.3 V TX straight into Mega RX1 | One channel fewer | The ATmega2560 high level threshold is about 0.6 x Vcc = 3.0 V (from memory, **UNVERIFIED**): 0.3 V margin. Scope the signal first | Data sheet value, scope |
 | O-6 | Feed the ultrasonic block and the MTF-02P from the logic buck (`5V-LOG`, through a small fuse or ferrite) instead of the Mega 5V pin | Takes about 0.1 A off the Pi USB | Sensor noise shares the module logic supply; the Mega 5V pin must stay unconnected to that net. The E-stop still does not switch it | Measure the logic buck current |
-| O-7 | Ultrasonic leads: one 4-core cable per sensor with a JST-XH plug, or one shielded ribbon per side. Pins 32 to 41 are consecutive: TRIG on the even pin, ECHO on the odd pin of the Mega header | Plug-and-play sensors | Cable length (about 1 m) and motor noise: keep away from motor leads. Do NOT share one TRIG for several sensors without a firmware change (the sweep pings one sensor at a time) | Echo waveform on the scope |
+| O-7 | Ultrasonic leads: one 4-core cable per sensor with a JST-XH plug, or one shielded ribbon per side. Pins 27 to 45 are the odd pins only, all in the odd column of the Mega double header: TRIG, ECHO, TRIG, ECHO ... alternate (27 TRIG, 29 ECHO, 31 TRIG, ...) | Plug-and-play sensors | Cable length (about 1 m) and motor noise: keep away from motor leads. Do NOT share one TRIG for several sensors without a firmware change (the sweep pings one sensor at a time) | Echo waveform on the scope |
 | O-8 | Optional power-cut relay (section 7) | A real power cut | Parts cost, one more failure point | Rulebook wording |
 | O-9 | A buffer (74HC244 class) per side on the PWM lines | Clean edges for 3 inputs per pin | One more part per side | Fan-out bench check |
 | O-10 | Fuse block (BOM optional) in place of 6 inline fuses | One place for all fuses | Money; the owner already has the inline fuses | None |

@@ -42,9 +42,9 @@ SIDE_PINS = {"left": ("D5", "D2", "L_RPWM", "L_LPWM"), "right": ("D6", "D7", "R_
 
 # Mega pins used by the firmware (config.h). Sensors: ultrasonic TRIG / ECHO pairs.
 ULTRASONICS = [  # (id, name, TRIG pin, ECHO pin)
-    ("US_FL", "front-left", "D32", "D33"), ("US_FR", "front-right", "D34", "D35"),
-    ("US_RL", "rear-left", "D36", "D37"), ("US_RR", "rear-right", "D38", "D39"),
-    ("US_REAR", "rear centre", "D40", "D41"),
+    ("US_FL", "front-left", "D27", "D29"), ("US_FR", "front-right", "D31", "D33"),
+    ("US_RL", "rear-left", "D35", "D37"), ("US_RR", "rear-right", "D39", "D41"),
+    ("US_REAR", "rear centre", "D43", "D45"),
 ]
 
 # ---------------------------------------------------------------------------------------------
@@ -92,7 +92,7 @@ part("Q1", "NPN small signal (2N2222 or BC547 class, ASSUMED part): inverter for
 
 # PARTS: controller and sensors
 MEGA_PINS = (["D2", "D5", "D6", "D7", "D18", "D19", "D20", "D21", "D22", "D23", "D24", "D25", "D26", "D30"]
-             + [f"D{n}" for n in range(32, 42)] + ["A0", "A1", "5V", "3V3", "GND", "USB"])
+             + [f"D{n}" for n in range(27, 46, 2)] + ["A0", "A1", "5V", "3V3", "GND", "USB"])
 part("MEGA", "Arduino Mega 2560 (5 V logic, powered from the Pi USB)", MEGA_PINS, "controller")
 part("PI", "Raspberry Pi 5 (own 4-cell battery shield)", ["USB1", "USB2", "GND"], "controller")
 part("LIDAR", "RPLiDAR C1/M1/R2", ["USB"], "sensor")
