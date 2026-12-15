@@ -438,6 +438,7 @@ class TaskStateMachineNode(Node):
         self.route_mem = ObstacleMemory(hold_s=20.0, merge_m=0.15)
         self._wp_clear_tick = 0
         self._wp_hold_logged = -1
+        self._wp_orig = {}                                    # waypoint index -> route position before any slide (the slide limit counts from there)
         self.obs_sub = self.create_subscription(ObstacleList, '/obstacle_list', self.obs_cb, 10)
         self.slip_sub = self.create_subscription(SlipRatio, '/slip_ratio', self.slip_cb, 10)
         self.arm_sub = self.create_subscription(ArmFeedback, '/arm_feedback', self.arm_cb, 10)
@@ -984,6 +985,10 @@ class TaskStateMachineNode(Node):
                 idx = self.current_waypoint_idx
                 act, new, obs = resolve_waypoint(self.waypoints, idx, self.route_mem.circles(now_s), float(gp('wp_clear_m').value), 0.1,
                                                  float(gp('wp_slide_max_m').value), prev_xy=(rx, ry))
+                if act == 'slide':
+                    ox, oy = self._wp_orig.setdefault(idx, (tx, ty))
+                    if math.hypot(new[0] - ox, new[1] - oy) > float(gp('wp_slide_max_m').value) and idx + 1 < len(self.waypoints):
+                        act = 'skip'                      # repeated slides must not walk the waypoint farther than wp_slide_max_m from its route position
                 if act == 'slide':
                     self.get_logger().warn(f'Waypoint [{idx}] "{desc}" ({tx:.2f}, {ty:.2f}) is inside the clearance of an obstacle at ({obs[0]:.2f}, {obs[1]:.2f}) r {obs[2]:.2f}: '
                                            f'slid along the route to ({new[0]:.2f}, {new[1]:.2f}).')
