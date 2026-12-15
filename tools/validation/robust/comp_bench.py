@@ -31,7 +31,7 @@ NAV_C, PARK_C = (4.0, 0.0), (8.8, 5.4)
 CASES = {'centre': (0, 0, 0, 0, 0, 0), 'p44': (0.4, 0.4, 0, 0.4, 0.4, 0), 'm44': (-0.4, -0.4, 0, -0.4, -0.4, 0),
          'r5': (0.3, -0.3, 5, 0.3, -0.3, 5), 'l5': (-0.3, 0.3, -5, -0.3, 0.3, -5), 'unknown': (0.3, 0.3, 3, 0, 0, 0),
          # owner 2026-12-15: heading correct, only the position in the START box unknown (spawned off-centre, the estimator is told 0, 0, 0)
-         'box_vs_softwall': (0, 0, 0, 0, 0, 0), 'box_dy04': (0, 0, 0, 0, 0, 0), 'o_pp': (0.5, 0.5, 0, 0, 0, 0), 'o_mm': (-0.5, -0.5, 0, 0, 0, 0), 'o_pm': (0.5, -0.5, 0, 0, 0, 0), 'o_mp': (-0.5, 0.5, 0, 0, 0, 0)}
+         'box_vs_softwall': (0, 0, 0, 0, 0, 0), 'box_dy08': (0, 0, 0, 0, 0, 0), 'box_dy04': (0, 0, 0, 0, 0, 0), 'o_pp': (0.5, 0.5, 0, 0, 0, 0), 'o_mm': (-0.5, -0.5, 0, 0, 0, 0), 'o_pm': (0.5, -0.5, 0, 0, 0, 0), 'o_mp': (-0.5, 0.5, 0, 0, 0, 0)}
 
 
 def stop_group(p, grace=8):
@@ -252,7 +252,7 @@ def run_case(cid, out, setup, period):
     d = os.path.join(out, f'{cid}_{setup}')
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(os.path.join(d, 'logs'), exist_ok=True)
-    env = dict(os.environ, COMP_BOX_DY={'box_vs_softwall': '0.8', 'box_dy04': '0.4'}.get(cid, '0'), COMP_SPAWN=f'{sx},{sy},{syaw}', COMP_START=f'{tx},{ty},{tyaw}', COMP_SETUP=setup, COMP_CASE=f'{cid}_{setup}',
+    env = dict(os.environ, COMP_BOX_DY={'box_vs_softwall': '0.8', 'box_dy08': '0.8', 'box_dy04': '0.4'}.get(cid, '0'), COMP_SPAWN=f'{sx},{sy},{syaw}', COMP_START=f'{tx},{ty},{tyaw}', COMP_SETUP=setup, COMP_CASE=f'{cid}_{setup}',
                S9_LOGS=os.path.join(d, 'logs'), ROBUST_RESULTS=d, IGVC_SIM_GUI='1', IGVC_SIM_GUI_CONFIG=GUI_CONFIG)
     os.makedirs(os.path.dirname(LOCK), exist_ok=True)
     t0 = time.time(); watcher = run = None

@@ -1,7 +1,7 @@
 | run | verdict | NAV STOP err (m) | PARK err (m) | min clearance (m) | time (s) | max pose err (m) | axis fixes | LiDAR fixes | failed rows |
 |---|---|---|---|---|---|---|---|---|---|
 | box_dy04_zry | PASS | 0.273 | 0.125 | 0.096 | 163.4 | 0.238 | 14 | 0 |  |
-| box_dy08_zry | FAIL | 0.292 | 5.363 | 0.126 | 95.1 | 0.137 | 6 | 0 | stalled, mission completed, STOP sign, PARK (box 05) |
+| box_dy08_zry | PASS | 0.271 | 0.181 | 0.054 | 163.9 | 0.312 | 10 | 0 |  |
 | centre_zr | PASS | 0.358 | 0.086 | 0.149 | 162.3 | 0.23 | 10 | 0 |  |
 | l5_zr | PASS | 0.37 | 0.11 | 0.117 | 162.3 | 0.167 | 10 | 0 |  |
 | m44_zr | PASS | 0.472 | 0.097 | 0.3 | 166.4 | 0.214 | 10 | 0 |  |
