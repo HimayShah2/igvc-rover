@@ -6,7 +6,7 @@ One command starts the rover. Everything below it comes from `src/igvc_bringup/l
 
 Run on the Pi (over ssh), after the checks in [DEPLOY_DAY_CHECKLIST.md](DEPLOY_DAY_CHECKLIST.md):
 ```bash
-ros2 launch igvc_bringup rover_bringup.launch.py route_file:=/home/pi/routes/venue.yaml top_camera_usb:=true down_camera:=true
+ros2 launch igvc_bringup rover_bringup.launch.py route_file:=/home/pi/routes/venue.yaml top_camera_usb:=true down_camera:=true lane_enabled:=true
 ```
 * `route_file` is required: without it the state machine stays IDLE and the rover does not move (`require_route: true` on this branch).
 * `top_camera_usb:=true` starts the USB driver of the TOP camera (signs, lights, QR). `down_camera:=true` starts the BOTTOM camera (lane). Both need `ros-jazzy-v4l2-camera` on the Pi: **if that package is missing, the WHOLE launch stops with "package 'v4l2_camera' not found" and nothing starts** (seen on the development PC, where it is not installed). Install it first ([DEPLOY.md section 3b](DEPLOY.md)).
@@ -39,7 +39,8 @@ rover_bringup.launch.py
 ├── checkpoint_correction_node (igvc_localization)    LiDAR landmark fix; idle unless scan_match_enabled:=true (default false)
 ├── slip_detector_node        (igvc_localization)     /slip_ratio
 ├── local_planner_node        (igvc_planning)         /cmd_vel; tape_view_down and movers_enabled follow the launch arguments
-├── lane_estimator_node       (igvc_perception)       /lane_offset_v2, /lane_tape_points; reads /camera_down/image_raw when down_camera:=true
+├── lane_estimator_node       (igvc_perception)       ONLY if lane_enabled:=true (default FALSE since 2026-12-15) -> /lane_offset_v2, /lane_tape_points; reads /camera_down/image_raw when down_camera:=true
+├── zone_edge_node            (igvc_perception)       ONLY if zone_detect:=true (default false; also starts the bottom camera) -> /zone_edge (NEEDS OWNER OK), armed by /zone_edge_arm
 ├── visual_odometry_node      (igvc_perception)       ONLY if use_camera_speed:=true (default false)
 ├── task_state_machine_node   (igvc_planning)         route, signs, parking; needs route_file
 └── occupancy_grid_mapping_node (igvc_localization)
@@ -47,7 +48,7 @@ rover_bringup.launch.py
 
 ## 3. Processes seen in the probe start (defaults + a route file)
 
-`robot_state_publisher`, `joint_state_publisher`, `serial_bridge_node`, `sllidar_node`, `camera_node`, `republish` (camera_annotated_compress), `lidar_obstacle_node`, `pose_estimator_node`, `checkpoint_correction_node`, `slip_detector_node`, `occupancy_grid_mapping_node`, `lane_estimator_node`, `local_planner_node`, `task_state_machine_node` = 14.
+`robot_state_publisher`, `joint_state_publisher`, `serial_bridge_node`, `sllidar_node`, `camera_node`, `republish` (camera_annotated_compress), `lidar_obstacle_node`, `pose_estimator_node`, `checkpoint_correction_node`, `slip_detector_node`, `occupancy_grid_mapping_node`, `local_planner_node`, `task_state_machine_node` = 13 (with `lane_enabled:=true` add `lane_estimator_node` = 14; with `zone_detect:=true` add `zone_edge_node`, the bottom camera driver and its compressor).
 On the development PC `sllidar_node` exited with code 255 (`code: 80008004`) and was restarted: there is no LiDAR attached. On the rover expect it to stay up.
 With `top_camera_usb:=true down_camera:=true` (v4l2_camera installed) add 3: the two `v4l2_camera_node` drivers and `camera_down_compress` = 17.
 
@@ -63,3 +64,9 @@ ros2 topic hz /pose                  # 50 Hz
 ros2 topic echo /estop --once        # false when the E-stop switch is released and cleared
 ```
 Full verification steps: [BRINGUP_AND_TEST.md](BRINGUP_AND_TEST.md) and `docs/bringup/BRINGUP_GUIDE.md` section 10.1.
+
+## Switches added 2026-12-15 (competition map, no guide line)
+
+* `lane_enabled` (default `false`): `true` = `lane_estimator_node` runs, `camera_node` runs its lane code (only without `down_camera`), the planner uses the lane cue, the tape map and the tape wall. `false` = none of that; `lane_score_w` and `lane_score_hw` are 0 and nothing waits on a lane topic. The first (old) launch line above needs `lane_enabled:=true`.
+* `map_file` (default empty = off): venue map YAML for `local_planner_node` (hard boundary + soft walls), see [ROUTE_AND_MAP.md section 6](ROUTE_AND_MAP.md).
+* `zone_detect` (default `false`): optional bottom-camera zone-edge stop (`zone_edge_node`), NEEDS OWNER OK (new topics).

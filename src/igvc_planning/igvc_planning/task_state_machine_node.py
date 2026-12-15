@@ -85,6 +85,7 @@ class CompetitionState(Enum):
     PARKING = 6
     RETURN_HOME = 7
     COMPLETED = 8
+    WP_HOLD = 9                    # route waypoint with dwell=<s>: stand still that long, then go on (NAV STOP box)
     EMERGENCY_STOP = 99
 
 
@@ -406,6 +407,20 @@ class TaskStateMachineNode(Node):
         limit_qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.speed_limit_pub = self.create_publisher(Float32, '/speed_limit', limit_qos)
         self.pause_pub = self.create_publisher(Bool, '/planner_pause', limit_qos)
+        # Zone-edge stop (optional, launch arg zone_detect, default off). NEEDS OWNER OK: new topics /zone_edge_arm (this node -> zone_edge_node) and
+        # /zone_edge (zone_edge_node -> this node). Off = neither exists and the waypoint stop is the only stop.
+        self.declare_parameter('zone_detect', False)
+        self.declare_parameter('zone_arm_range_m', 3.0)          # edge detection is armed only this close to a NAV STOP / PARK waypoint
+        self.declare_parameter('zone_max_shift_m', 1.5)          # an edge that would move the stop point farther than this from the route waypoint is ignored
+        self.declare_parameter('zone_default_depth_nav_m', 2.0)  # box depth along the heading when the description has no depth=<m>
+        self.declare_parameter('zone_default_depth_park_m', 2.5)
+        self.zone_detect = bool(self.get_parameter('zone_detect').value)
+        self._zone_edge = None            # (t, x, y) of the newest /zone_edge point in base_link
+        self._zone_done_idx = -1          # waypoint index whose stop point was already moved by an edge
+        self._hold_until = 0.0
+        if self.zone_detect:
+            self.zone_arm_pub = self.create_publisher(Bool, '/zone_edge_arm', 10)
+            self.create_subscription(PointStamped, '/zone_edge', self._zone_edge_cb, 10)
         self._set_planner_pause(False)           # a fresh run starts with the planner driving
         self._publish_speed_limit(0.0)           # a fresh run starts uncapped (clears a cap latched by an earlier run)
 
@@ -861,7 +876,7 @@ class TaskStateMachineNode(Node):
 
     def _shift_timers(self, dt):
         """Move the wall-clock stamps the FSM compares against forward by dt (the E-stop pause), so no timeout runs out during it."""
-        for name in ('_near_t0', '_stow_t', 'vg_enter_t', '_last_sign_time', '_terrain_last_t', '_dyn_last_t'):
+        for name in ('_near_t0', '_hold_until', '_stow_t', 'vg_enter_t', '_last_sign_time', '_terrain_last_t', '_dyn_last_t'):
             v = getattr(self, name, None)
             if isinstance(v, (int, float)) and v > 0.0:
                 setattr(self, name, v + dt)
@@ -986,7 +1001,11 @@ class TaskStateMachineNode(Node):
                 else:
                     self._near_t0 = None
             passed_through = False
-            if (not needs_heading and ('Branch' not in desc or 'Entry' in desc) and 'Payload Station' not in desc and 'Parking Bay' not in desc
+            if self.zone_detect:
+                self._zone_tick(desc, dist, rx, ry)
+                tx, ty, desc = self.waypoints[self.current_waypoint_idx]      # an edge may have moved the stop point
+                dist = math.hypot(tx - rx, ty - ry)
+            if (not needs_heading and 'dwell=' not in desc and ('Branch' not in desc or 'Entry' in desc) and 'Payload Station' not in desc and 'Parking Bay' not in desc
                     and 'Home' not in desc and self.current_waypoint_idx > 0
                     and self.current_waypoint_idx < len(self.waypoints) - 1 and dist >= tolerance):
                 # pass-through corner (e.g. a tight U-turn apex): the pose estimate can be ahead of the truth, so the goal is behind the rover
@@ -1025,6 +1044,15 @@ class TaskStateMachineNode(Node):
                         self._enter_payload_grasp()
                         return
                     self.get_logger().info('arm disabled: payload stage skipped')   # plain waypoint: fall through to _advance()
+
+                dwell = self._route_number(desc, 'dwell')
+                if dwell is not None and dwell > 0.0:
+                    self.state = CompetitionState.WP_HOLD
+                    self._hold_until = now_s + dwell
+                    self._set_planner_pause(True)
+                    self.cmd_pub.publish(Twist())
+                    self.get_logger().info(f'{desc}: holding {dwell:.1f} s.')
+                    return
 
                 if 'Parking Bay' in desc:
                     self.state = CompetitionState.PARKING
@@ -1079,6 +1107,51 @@ class TaskStateMachineNode(Node):
 
         elif self.state == CompetitionState.PARKING:
             self._parking_tick()
+
+        elif self.state == CompetitionState.WP_HOLD:
+            self.cmd_pub.publish(Twist())
+            if now_s >= self._hold_until:
+                self._set_planner_pause(False)
+                self.get_logger().info('Waypoint hold finished.')
+                self._advance()
+
+    @staticmethod
+    def _route_number(desc: str, key: str):
+        """Number after '<key>=' in a route description (dwell=4, depth=2.0), or None."""
+        m = re.search(r'\b%s=(-?[0-9.]+)' % re.escape(key), desc)
+        return float(m.group(1)) if m else None
+
+    def _zone_edge_cb(self, msg):
+        self._zone_edge = (self.get_clock().now().nanoseconds * 1e-9, float(msg.point.x), float(msg.point.y))
+
+    def _zone_tick(self, desc: str, dist: float, rx: float, ry: float):
+        """Zone-edge stop: near a NAV STOP / PARK waypoint arm the bottom-camera edge detector; when the entry edge is seen, move that waypoint to
+        edge + depth / 2 along the heading. Nothing seen = the route waypoint stays. Never blocks motion."""
+        nav, park = 'Nav Stop' in desc, 'Parking Bay' in desc
+        arm = (nav or park) and dist < float(self.get_parameter('zone_arm_range_m').value) and self._zone_done_idx != self.current_waypoint_idx
+        self.zone_arm_pub.publish(Bool(data=bool(arm)))
+        if not arm or self._zone_edge is None:
+            return
+        t, ex, ey = self._zone_edge
+        self._zone_edge = None
+        if self.get_clock().now().nanoseconds * 1e-9 - t > 0.5 or ex <= 0.0:
+            return
+        yaw = self._pose_yaw()
+        c, sn = math.cos(yaw), math.sin(yaw)
+        edge_x, edge_y = rx + c * ex - sn * ey, ry + sn * ex + c * ey
+        depth = self._route_number(desc, 'depth')
+        if depth is None:
+            depth = float(self.get_parameter('zone_default_depth_nav_m' if nav else 'zone_default_depth_park_m').value)
+        nx, ny = edge_x + 0.5 * depth * c, edge_y + 0.5 * depth * sn
+        tx, ty, d0 = self.waypoints[self.current_waypoint_idx]
+        shift = math.hypot(nx - tx, ny - ty)
+        if shift > float(self.get_parameter('zone_max_shift_m').value):
+            self.get_logger().warn(f'Zone edge ignored: it would move the stop point {shift:.2f} m from the route waypoint.')
+            return
+        self.waypoints[self.current_waypoint_idx] = (nx, ny, d0)
+        self._zone_done_idx = self.current_waypoint_idx
+        self.get_logger().info(f'Zone edge seen {ex:.2f} m ahead: stop point moved {shift:.2f} m to ({nx:.2f}, {ny:.2f}), box depth {depth:.1f} m.')
+        self.publish_waypoint()
 
     def _parking_tick(self):
         """Hold at the Parking Bay until the rover is within park_tol_m and aligned with the bay axis (yaw 0), then move on.

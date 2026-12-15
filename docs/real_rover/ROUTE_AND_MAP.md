@@ -35,6 +35,8 @@ The description is plain text, but the node looks for these words in it. Use the
 | `Parking Bay` | the parking routine runs at this waypoint |
 | `yaw=<degrees>` | wanted heading at this waypoint in the odom frame (for example `yaw=-90`) |
 | `Home` | last waypoint, no pass-through |
+| `dwell=<s>` | after reaching the waypoint, stand still `<s>` seconds (state `WP_HOLD`, planner paused, zero `/cmd_vel`, E-stop aware), then go on. Example: `Nav Stop dwell=4`. Added 2026-12-15 |
+| `depth=<m>` | box depth along the heading for the optional zone-edge stop (`zone_detect:=true`): the stop point is edge + depth / 2. Default 2.0 (NAV STOP) and 2.5 (Parking Bay) |
 | `Payload Station` | pick-up stop. Dropped when `arm_enabled` is false (default) |
 | `Branch` | internal, used by the decision branches: do not use it |
 
@@ -83,3 +85,22 @@ The tuning values fitted in Gazebo are marked `UNMEASURED` in `src/igvc_bringup/
 `planner_traversable_zones` is `[0, 0, 0, 0]` on this branch (off). The node default is the simulator bridge and ramp rectangle. Set a real rectangle in `rover_params.yaml` only after you measure the venue ramp. With all zeros the state machine sends nothing and the planner keeps its own zeros.
 
 The camera lane code, lane width (`lane_half_width` 0.88 m is the simulator tape spacing), `qr_code_side_m` and the camera mount are also simulator values: see the `UNMEASURED` marks in `rover_params.yaml`.
+
+## 6. Competition map 2026 (NO guide line): route, boundary and soft map
+
+ASSUMED: all numbers are taken from the owner's drawing (12 x 8 m active field), not surveyed. Files in `tools/real/routes/`:
+
+* `competition_2026_route.yaml`: the route in the format of section 2. Frame: odom = the START box centre (drawing 1.5 m, 1.5 m), +x = drawing +x. Put the rover at the START centre facing +x. Route frame = drawing metres minus (1.5, 1.5). The NAV STOP waypoint has `dwell=4` (ASSUMED 3-5 s). The STOP sign (drawing 7.0, 7.7) is handled by the camera (`camera_node` sign read, one hold, then the existing re-read block / 15 s cooldown); the route only passes beside it.
+* `competition_2026_map.yaml`: the venue map for `local_planner_node` (launch argument `map_file`). It holds the arena `boundary` (the HARD cut, `boundary_margin_m` 0.10 m) and SOFT walls: arena edge, zone outlines (START, 01 NAV STOP, ramp sides, uneven patch sides, 05 PARK) and corridor edges of the S route, with openings at the zone entries. Soft walls only subtract `soft_map_w` (0.25) x 0..1 from an arc score: the LiDAR clearance term is worth 0.7 and more, and LiDAR and ultrasonics keep the hard veto. The static box 02 is NOT in the map on purpose (LiDAR and ultrasonics find it live), and the detour lane around it has no soft wall. Edit the segments on site; `tests/test_soft_map.py` checks that every waypoint is still reachable with all soft walls treated as impassable.
+* Lane / tape logic is OFF (`lane_enabled` default false): no `lane_estimator_node`, no lane cue, no tape map, no tape wall, `lane_score_w` = `lane_score_hw` = 0. Navigation = waypoints + LiDAR + ultrasonics + IMU. `scan_match_enabled` stays false (only the static box is tall; there are no walls to match).
+* `scan_tilt_gate_deg` (rover_params.yaml, 3.0): while |pitch| or |roll| is above it the LiDAR scan is ignored, so ramp ends and the 30 mm uneven blocks make no phantom obstacles. The ramp is only about 2.7 deg: do not set the gate below that.
+
+Launch (the `rover_start` helper does this when `IGVC_MAP_FILE` is set):
+
+```bash
+ros2 launch igvc_bringup rover_bringup.launch.py \
+  route_file:=tools/real/routes/competition_2026_route.yaml map_file:=tools/real/routes/competition_2026_map.yaml \
+  top_camera_usb:=true down_camera:=false lane_enabled:=false
+```
+
+Optional zone-edge stop (default OFF, NEEDS OWNER OK because of the new topics `/zone_edge` and `/zone_edge_arm`): `zone_detect:=true` starts the bottom camera for zone detection only (never a lane or a wall) and `zone_edge_node`. Within 3 m of a `Nav Stop` or `Parking Bay` waypoint the node looks for a tape / mat edge across the floor (colour range `zone_hsv_low` / `zone_hsv_high`, or contrast against the floor when none is set). When the entry edge is seen, the state machine moves that waypoint to edge + depth / 2 along the heading (only if that is less than `zone_max_shift_m` 1.5 m from the route point). Nothing seen = the normal waypoint stop. Learn the colour: put the marker in view and call `ros2 service call /zone_edge_node/learn_colour std_srvs/srv/Trigger`; the log prints the range to copy into the params file. NOT run on a real camera; the stop before the FAR edge is not implemented.

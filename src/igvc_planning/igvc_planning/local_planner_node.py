@@ -33,6 +33,7 @@ from igvc_planning.approach_limits import turn_speed_cap, parking_speed_cap
 from igvc_planning.detour_recovery import SideLock, choose_side, nose_gap_ahead, rev_commit_tick, reverse_needed, side_commit_extend
 from igvc_planning.sensor_use import SensorUse, arc_cut_source
 from igvc_planning.tilt_gate import TiltGate, quat_roll_pitch
+from igvc_planning.soft_map import load_soft_map, soft_map_penalty, lidar_tilt_blocked
 from igvc_planning.narrow_staging import NarrowStaging, Out
 from igvc_planning.narrow_centre import BackoffGuard, LineShift, guard_hit, measure_offset, shift_from_measure, shift_line
 from igvc_planning.mover_definition import MoverLimits, judge, place_ok
@@ -513,6 +514,14 @@ class LocalPlannerNode(Node):
         self.declare_parameter('evade_hold_s', 2.5)        # s the evade stays latched (mover predicted from its last measured state) after the measured track is lost
         self.declare_parameter('lane_score_w', 1.0)        # rollout score weight of the arc END offset from the lane centre (0 = off); needs the lane cue
         self.declare_parameter('lane_score_hw', 0.5)       # same for the arc end heading versus the lane direction
+        # Competition map (2026-12-15, no painted guide line): venue YAML with the arena boundary (hard cut) and SOFT prior walls (soft_map.py).
+        # A soft wall only subtracts soft_map_w * penalty (0..1) from an arc's score; the LiDAR clearance term alone is worth up to 0.7 + far_clear_w.
+        self.declare_parameter('soft_map_file', '')             # '' = off
+        self.declare_parameter('soft_map_w', 0.25)              # moderate: well below the LiDAR clearance term; LiDAR / ultrasonics keep the hard veto
+        self.declare_parameter('soft_map_range_m', 0.30)        # m between the body edge and a soft wall where the cost starts
+        # LiDAR scan tilt gate: while |pitch| or |roll| from /imu/data is above this the scan is ignored (no insert, no clearing): ramp ends and the
+        # 30 mm uneven blocks tilt the scan plane. 0 = off. (The older nose-down range gate pitch_gate_deg stays; this one is symmetric and has roll.)
+        self.declare_parameter('scan_tilt_gate_deg', 0.0)
         self.declare_parameter('lane_max_abs_lat', 0.9)    # m: a reported offset beyond this would put the rover outside the lane: ignore
         # Lane edge = HARD path constraint (2026-12-03: the rover must stay on the path while it avoids). From the camera lane cue a lane
         # centre line is kept in the world frame (held lane_edge_hold_s after the cue drops: an obstacle being passed hides the tape).
@@ -592,6 +601,8 @@ class LocalPlannerNode(Node):
         self.goal_tol = self.get_parameter('goal_tolerance').value
         self.lane_w = self.get_parameter('lane_score_w').value
         self.lane_hw = self.get_parameter('lane_score_hw').value
+        if not self.get_parameter('lane_enabled').value:
+            self.lane_w = self.lane_hw = 0.0               # lane switch off (launch arg lane_enabled:=false): no lane term at all
         self.T = self.get_parameter('horizon_s').value
         self.margin = self.get_parameter('safety_margin').value
         self.a_dec = self.get_parameter('max_decel').value
@@ -605,6 +616,20 @@ class LocalPlannerNode(Node):
         if err:
             self.get_logger().error(err)
         self.boundary_margin = float(self.get_parameter('boundary_margin_m').value)
+        self.soft_segs = None
+        self.soft_w = float(self.get_parameter('soft_map_w').value)
+        self.soft_range = float(self.get_parameter('soft_map_range_m').value)
+        self.scan_tilt_lim = math.radians(float(self.get_parameter('scan_tilt_gate_deg').value))
+        self.scan_tilted = False
+        smf = str(self.get_parameter('soft_map_file').value).strip()
+        if smf:
+            sm = load_soft_map(smf)                        # a bad file stops the node at start on purpose
+            self.soft_segs = sm['segments']
+            if self.boundary is None and sm['boundary']:
+                self.boundary, err = parse_boundary(sm['boundary'])
+                if err:
+                    self.get_logger().error(err)
+            self.get_logger().info(f'Soft map ON: {len(self.soft_segs)} soft wall segments, weight {self.soft_w}, boundary {"set" if self.boundary is not None else "off"} from {smf}')
         self.narrow = parse_rects(self.get_parameter_or('narrow_zones', Parameter('narrow_zones', Parameter.Type.DOUBLE_ARRAY, [])).value)
         self.narrow_on = False             # narrow-surface mode active (logged on change)
         self.narrow_line = None            # ((ax, ay), (bx, by)) line being tracked
@@ -809,6 +834,10 @@ class LocalPlannerNode(Node):
                 self.boundary = poly
             elif p.name == 'boundary_margin_m':
                 self.boundary_margin = float(p.value)
+            elif p.name == 'soft_map_w':
+                self.soft_w = float(p.value)
+            elif p.name == 'scan_tilt_gate_deg':
+                self.scan_tilt_lim = math.radians(float(p.value))
             elif p.name == 'narrow_zones':
                 self.narrow = parse_rects(p.value)
             elif p.name == 'ultrasonic_enabled':
@@ -1753,6 +1782,8 @@ class LocalPlannerNode(Node):
             self.gate_r = pitch_range_gate(pitch, self.lidar_h, self.pitch_gate_deg)
             self.pitch_hist = (self.pitch_hist + [pitch])[-100:]
             self.tilted = abs(pitch) > 0.05 or max(self.pitch_hist) - min(self.pitch_hist) > 0.03
+            roll_ = quat_roll_pitch(q.x, q.y, q.z, q.w)[0]
+            self.scan_tilted = lidar_tilt_blocked(pitch, roll_, self.scan_tilt_lim)
             gp_ = self.get_parameter
             self.tilt_gate.configure(float(gp_('tape_tilt_angle_rad').value), float(gp_('tape_tilt_rate_rad_s').value), float(gp_('tape_tilt_settle_s').value))
             ts_ = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
@@ -1761,6 +1792,8 @@ class LocalPlannerNode(Node):
             self.tilt_gate.update(ts_, quat_roll_pitch(q.x, q.y, q.z, q.w)[0], pitch, self.tilted)
 
     def scan_cb(self, msg):
+        if self.scan_tilted:
+            return                  # scan plane not level (ramp end, uneven blocks): this scan neither adds nor clears anything
         r = np.asarray(msg.ranges, dtype=float)
         self.scan_raw = (float(msg.angle_min), float(msg.angle_increment), r)
         ang = msg.angle_min + msg.angle_increment * np.arange(r.size)
@@ -2158,6 +2191,9 @@ class LocalPlannerNode(Node):
             if lane_cue is not None:
                 cl_, ch_ = lane_end_cost(lane_cue[0], lane_cue[1], xe, ye, te)
                 score -= self.lane_w * cl_ + self.lane_hw * ch_
+            if self.soft_segs is not None and pose is not None and self.soft_w > 0.0:
+                wx_s, wy_s, _ = self._arc_world(x[:n_ok], y[:n_ok], th[:n_ok], pose)
+                score -= self.soft_w * soft_map_penalty(wx_s, wy_s, self.soft_segs, self.HALF_W, self.soft_range)   # soft only: never cuts an arc
             score -= evade_pen
             score += cross_bonus
             if evading and getattr(self, 'evade_side', 0.0) and ye * self.evade_side < -0.05:

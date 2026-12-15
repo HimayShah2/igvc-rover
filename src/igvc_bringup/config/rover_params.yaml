@@ -114,6 +114,11 @@
     # local_planner_node
     lane_half_width: 0.88            # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 9; value is the SIM arena tape spacing, set the real lane)
     lane_soft_cap_m: 0.25            # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 11)
+    scan_tilt_gate_deg: 3.0          # ASSUMED (2026-12-15): scan ignored while |pitch| or |roll| from /imu/data is above this (ramp ends, 30 mm uneven blocks). The ramp itself is only about 2.7 deg (150 mm over 3.2 m): do not set it below that or the rover is blind on the ramp. 0 = off
+    soft_map_w: 0.25                 # ASSUMED: weight of the soft venue map in the rollout score (only with launch arg map_file); the LiDAR clearance term is 0.7+
+    # Optical-flow sensor wired to the Pi UART (hardware-tested on the Pi 2026-12-15): set BOTH to use it. Off by default: /vo_speed publisher change = owner OK
+    # flow_port: "/dev/ttyAMA0"      # direct Pi 5 UART; '' = the Mega frame 0x04
+    # enable_flow_vo: true
     # camera_node
     qr_code_side_m: 0.221            # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 9; value is the sim board texture, measure the printed code)
     # NOT set here, still Gazebo values (UNMEASURED: fitted in Gazebo, calibrate on the rover, REAL_ROVER_TUNING_GUIDE step 9):

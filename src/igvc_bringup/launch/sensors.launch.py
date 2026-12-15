@@ -70,6 +70,11 @@ def generate_launch_description():
         'camera_jpeg_quality', default_value='80', description='JPEG quality 1..100 of /camera/image_annotated/compressed (lower = smaller, blurrier)'
     )
 
+    lane_enabled_arg = DeclareLaunchArgument(
+        'lane_enabled', default_value='true',
+        description='false = camera_node runs no lane code (no /lane_offset). rover_bringup.launch.py passes its own value (default false there)'
+    )
+
     down_camera_arg = DeclareLaunchArgument(
         'down_camera', default_value='false',
         description='true = a second USB webcam looks DOWN at the ground ahead of the nose (tape / lane only): start its v4l2_camera driver on '
@@ -200,7 +205,7 @@ def generate_launch_description():
         name='camera_node',
         output='screen',
         parameters=[LaunchConfiguration('params_file'), {'arm_enabled': PythonExpression(["'", LaunchConfiguration('arm_enabled'), "' == 'true'"]),
-                                                                   'lane_enabled': PythonExpression(["'", LaunchConfiguration('down_camera'), "' != 'true'"])}],
+                                                                   'lane_enabled': PythonExpression(["'", LaunchConfiguration('lane_enabled'), "' == 'true' and '", LaunchConfiguration('down_camera'), "' != 'true'"])}],
         respawn=True,
         respawn_delay=2.0
     )
@@ -246,6 +251,7 @@ def generate_launch_description():
         enable_camera_driver_arg,
         top_camera_usb_arg,
         top_camera_device_arg,
+        lane_enabled_arg,
         compress_camera_arg,
         jpeg_quality_arg,
         down_camera_arg,

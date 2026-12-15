@@ -26,6 +26,24 @@ def generate_launch_description():
         description='true = treat moving obstacles as movers (wait-and-dash, bands). Default false (PoC round): nothing is a mover, every obstacle is an ordinary LiDAR-memory obstacle'
     )
 
+    lane_enabled_arg = DeclareLaunchArgument(
+        'lane_enabled', default_value='false',
+        description='true = all lane / tape logic runs (lane_estimator_node, the planner lane cue, the tape map and tape wall, camera_node lane code). '
+                    'Default false (2026-12-15, competition map: NO guide line is painted): navigation = waypoints + LiDAR + ultrasonics + IMU only'
+    )
+
+    map_file_arg = DeclareLaunchArgument(
+        'map_file', default_value='',
+        description='Venue map YAML for local_planner_node: arena boundary_polygon (hard cut) + SOFT prior walls (moderate score cost, never a veto). '
+                    'Empty = off. Example: tools/real/routes/competition_2026_map.yaml. See docs/real_rover/ROUTE_AND_MAP.md section 6'
+    )
+
+    zone_detect_arg = DeclareLaunchArgument(
+        'zone_detect', default_value='false',
+        description='true = bottom camera runs for ZONE EDGE detection only (zone_edge_node, /zone_edge): NAV STOP and PARK stop planning. '
+                    'Never a lane or a wall. Needs down_camera true. Default false'
+    )
+
     params_arg = DeclareLaunchArgument(
         'params_file',
         default_value=default_params,
@@ -93,14 +111,17 @@ def generate_launch_description():
         description='true = a second USB webcam looks down at the ground ahead of the nose (tape / lane): its driver starts (sensors.launch.py) and '
                     'lane_estimator_node + local_planner_node use it. Default false until fitted (2026-12-07, user OK)'
     )
-    down_on = ParameterValue(LaunchConfiguration('down_camera'), **{'value_type': bool})
+    # zone_detect:=true also starts the bottom camera (zone edges only; with lane_enabled false it never feeds a lane or a wall)
+    down_eff = PythonExpression(["'true' if '", LaunchConfiguration('down_camera'), "' == 'true' or '", LaunchConfiguration('zone_detect'), "' == 'true' else 'false'"])
+    down_on = ParameterValue(down_eff, **{'value_type': bool})
+    lane_on = ParameterValue(LaunchConfiguration('lane_enabled'), **{'value_type': bool})
 
     # 1. Robot Model & URDF State Publisher
     robot_description_launch = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             os.path.join(pkg_description, 'launch', 'display.launch.py')
         ),
-        launch_arguments={'rviz': 'false', 'with_arm': LaunchConfiguration('arm_enabled'), 'with_down_camera': LaunchConfiguration('down_camera')}.items()
+        launch_arguments={'rviz': 'false', 'with_arm': LaunchConfiguration('arm_enabled'), 'with_down_camera': down_eff}.items()
     )
 
     # 2. Hardware Bridge Node (Arduino Mega, one USB-Serial link)
@@ -141,7 +162,8 @@ def generate_launch_description():
             'imu_source': LaunchConfiguration('imu_source'),
             'arm_enabled': LaunchConfiguration('arm_enabled'),
             'movers_enabled': LaunchConfiguration('movers_enabled'),
-            'down_camera': LaunchConfiguration('down_camera'),
+            'down_camera': down_eff,
+            'lane_enabled': LaunchConfiguration('lane_enabled'),
         }.items()
     )
 
@@ -182,7 +204,10 @@ def generate_launch_description():
         executable='local_planner_node',
         name='local_planner_node',
         output='screen',
-        parameters=[LaunchConfiguration('params_file'), {'tape_view_down': down_on, 'movers_enabled': PythonExpression(["'", LaunchConfiguration('movers_enabled'), "' == 'true'"])}]
+        parameters=[LaunchConfiguration('params_file'), {'tape_view_down': down_on, 'movers_enabled': PythonExpression(["'", LaunchConfiguration('movers_enabled'), "' == 'true'"]),
+                                                     # lane switch: false = no lane cue, no tape map, no tape wall, lane_score_w = lane_score_hw = 0 (node code)
+                                                     'lane_enabled': lane_on, 'tape_map_enabled': lane_on,
+                                                     'soft_map_file': LaunchConfiguration('map_file')}]
     )
 
     # Camera lane cue (needs /camera/image_raw; harmless and idle until a camera driver runs)
@@ -191,7 +216,18 @@ def generate_launch_description():
         executable='lane_estimator_node',
         name='lane_estimator_node',
         output='screen',
-        parameters=[LaunchConfiguration('params_file'), {'down_camera': down_on}]
+        parameters=[LaunchConfiguration('params_file'), {'down_camera': down_on}],
+        condition=IfCondition(LaunchConfiguration('lane_enabled')),
+    )
+
+    # Zone-edge stop (optional, default off): the bottom camera looks for the painted edge of the NAV STOP / PARK box. NEEDS OWNER OK: new topic /zone_edge
+    zone_edge_node = Node(
+        package='igvc_perception',
+        executable='zone_edge_node',
+        name='zone_edge_node',
+        output='screen',
+        parameters=[LaunchConfiguration('params_file')],
+        condition=IfCondition(LaunchConfiguration('zone_detect')),
     )
 
     # Encoder-less speed: camera ground speed (/vo_speed) corrects the motor model inside pose_estimator_node (speed_source=fused)
@@ -212,7 +248,8 @@ def generate_launch_description():
             LaunchConfiguration('params_file'),
             {'checkpoint_file': LaunchConfiguration('checkpoint_file'), 'route_file': LaunchConfiguration('route_file'), 'require_route': True,
              'movers_enabled': PythonExpression(["'", LaunchConfiguration('movers_enabled'), "' == 'true'"]),
-             'arm_enabled': PythonExpression(["'", LaunchConfiguration('arm_enabled'), "' == 'true'"])}
+             'arm_enabled': PythonExpression(["'", LaunchConfiguration('arm_enabled'), "' == 'true'"]),
+             'zone_detect': ParameterValue(LaunchConfiguration('zone_detect'), **{'value_type': bool})}
         ]
     )
 
@@ -228,6 +265,9 @@ def generate_launch_description():
         arm_enabled_arg,
         movers_enabled_arg,
         down_camera_arg,
+        lane_enabled_arg,
+        map_file_arg,
+        zone_detect_arg,
         params_arg,
         speed_source_arg,
         battery_arg,
@@ -246,6 +286,7 @@ def generate_launch_description():
         slip_detector_node,
         occupancy_mapping_node,
         lane_estimator_node,
+        zone_edge_node,
         visual_odometry_node,
         local_planner_node,
         task_state_machine_node

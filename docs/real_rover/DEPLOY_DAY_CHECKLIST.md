@@ -28,6 +28,9 @@ Follow [BRINGUP_AND_TEST.md](BRINGUP_AND_TEST.md) sections 0-7 in order:
 - [ ] Bridge, IMU, battery (section 2): `ros2 topic hz /imu/data` about 100 Hz.
 - [ ] E-stop round trip (section 3): `/estop` goes `true` when the switch is pressed.
 - [ ] LiDAR (section 4): `ros2 topic hz /scan` about 10 Hz.
+- [ ] LOOK AT THE FIELD FIRST. No guide line is painted on the 2026 map: keep `lane_enabled:=false` (the default) and `down_camera:=false`. If the boxes (NAV STOP, PARK) have a clear painted border, set `zone_detect:=true` and tune the colour in the GUI (or `learn_colour` service, [ROUTE_AND_MAP.md section 6](ROUTE_AND_MAP.md)); the bottom camera then runs for zone edges only.
+- [ ] Route and map: `route_file:=tools/real/routes/competition_2026_route.yaml map_file:=tools/real/routes/competition_2026_map.yaml` (ASSUMED from the drawing: walk the field with a tape measure and fix the numbers). Rover on the START centre facing +x.
+- [ ] Top camera device: use `/dev/video_top` only after the udev alias exists (`ls -l /dev/video_top`; the rules from the Pi have NO video alias, see `tools/99-igvc-rover.rules`), else `top_camera_device:=/dev/v4l/by-id/usb-...-video-index0`.
 - [ ] Cameras (section 5): `top_camera_usb:=true down_camera:=true`; `ros2 topic hz /camera/image_raw` and `/camera_down/image_raw`. In the GUI: the camera views (compressed topics only over Wi-Fi).
 - [ ] Camera calibration, both cameras (section 5c, GUI Calibration tab): intrinsics RMS under 0.5 px, mount ground error under 2 cm. Paste the printed values into `robot_geometry.yaml`, set `down_intrinsics_file`, rebuild/restart.
 - [ ] Sign and light colours on the real signs in the real light (section 5d): watch the annotated camera view in the GUI; tune `sign_red_min_val`, `light_*`. Real-photo tests show weak digit reading (20/30/50): check the speed signs here.
