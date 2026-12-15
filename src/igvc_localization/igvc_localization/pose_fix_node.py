@@ -15,7 +15,9 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Imu
 
-from igvc_localization.axis_fix import (ID_EDGE_X, ID_EDGE_Y, ID_RAMP_X, ID_RAMP_Y, PitchRise, edge_fix, load_fix_map, ramp_fix)
+from igvc_localization.axis_fix import (ID_EDGE_X, ID_EDGE_Y, ID_RAMP_X, ID_RAMP_Y, ID_SIDE_Y, PitchRise, edge_fix, fit_side_line, load_fix_map, pixel_ground, ramp_fix,
+                                         side_line_fix)
+from sensor_msgs.msg import Image
 from igvc_localization.checkpoint_correction_node import slip_blocks_correction, slip_is_bad
 
 
@@ -29,6 +31,12 @@ class PoseFixNode(Node):
         self.declare_parameter('fix_map_file', '')            # the venue map YAML (competition_2026_map.yaml): keys fix_edges and ramp_feet
         self.declare_parameter('edge_fix_enabled', True)
         self.declare_parameter('ramp_fix_enabled', True)
+        self.declare_parameter('side_fix_enabled', False)     # y fix from the long side tape of the zone mats (bottom camera, needs fix_lines in the map)
+        self.declare_parameter('side_image_topic', '/camera_down/image_raw')
+        self.declare_parameter('side_hsv_low', [20, 100, 100])
+        self.declare_parameter('side_hsv_high', [40, 255, 255])
+        self.declare_parameter('side_stride', 4)
+        self.declare_parameter('side_min_gap_s', 1.0)
         self.declare_parameter('fix_gate_m', 0.8)
         self.declare_parameter('tape_width_m', 0.05)
         self.declare_parameter('ramp_lead_m', 0.05)           # base_link distance behind the ramp foot (along the travel direction) when the pitch passes pitch_on_deg. 0.05 m = MEASURED in Gazebo (GT at the 3.5 deg crossing); the real rover needs its own floor measurement
@@ -53,6 +61,11 @@ class PoseFixNode(Node):
         self.create_subscription(PointStamped, '/zone_edge', self._edge_cb, 10)
         self.create_subscription(Imu, '/imu/data', self._imu_cb, qos_profile_sensor_data)
         self.create_subscription(SlipRatio, '/slip_ratio', self._slip_cb, 10)
+        self.side_i, self.last_side_fix_t = 0, -1e9
+        if self.get_parameter('side_fix_enabled').value:
+            from igvc_description.geometry import geo
+            self.cam = dict(hfov=geo('camera_down_hfov', 1.4), cam_x=geo('camera_down_x', 0.40), cam_z=geo('camera_down_z', 0.30), pitch=geo('camera_down_pitch', 0.611))
+            self.create_subscription(Image, self.get_parameter('side_image_topic').value, self._side_cb, qos_profile_sensor_data)
         self.get_logger().info(f'pose_fix_node: {len(self.map["edges"])} zone edges, {len(self.map["ramps"])} ramp feet from "{path}"; gate {gp("fix_gate_m").value} m')
 
     def _now(self):
@@ -119,6 +132,42 @@ class PoseFixNode(Node):
         self.last_edge_fix_t = self._now()
         self._send(ID_EDGE_X if r['axis'] == 'x' else ID_EDGE_Y, r['axis'], now_val, cur[2] if r['axis'] == 'x' else cur[1],
                    f'zone edge {r["name"]}: {r["axis"]} {r["delta"]:+.3f} m (edge seen {r["d_meas"]:.2f} m ahead, predicted {r["d_pred"]:.2f} m)')
+
+    def _side_cb(self, m):
+        self.side_i += 1
+        if self.pose is None or self.side_i % int(self.get_parameter('side_stride').value) or not self.map['lines']:
+            return
+        if self._now() - self.last_side_fix_t < float(self.get_parameter('side_min_gap_s').value):
+            return
+        import cv2
+        import numpy as np
+        t = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
+        p = self._pose_at(t)
+        if p is None:
+            return
+        a = np.frombuffer(m.data, np.uint8).reshape(m.height, m.width, -1)
+        bgr = cv2.cvtColor(a, cv2.COLOR_RGB2BGR) if m.encoding == 'rgb8' else a[:, :, :3]
+        gp = self.get_parameter
+        mask = cv2.inRange(cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV), np.array(gp('side_hsv_low').value, np.uint8), np.array(gp('side_hsv_high').value, np.uint8)) > 0
+        mask[: int(0.12 * m.height)] = False                         # far rows: the ground resolution is too coarse
+        vs, us = np.nonzero(mask)
+        if len(us) < 80:
+            return
+        gx, gy, ok = pixel_ground(us, vs, m.width, m.height, self.cam['hfov'], self.cam['cam_x'], self.cam['cam_z'], self.cam['pitch'])
+        gx, gy = gx[ok], gy[ok]
+        c, s = math.cos(p[2]), math.sin(p[2])
+        wx, wy = p[0] + c * gx - s * gy, p[1] + s * gx + c * gy
+        line = fit_side_line(wx, wy)
+        r = side_line_fix(p, line, self.map['lines'], float(gp('fix_gate_m').value))
+        if r is None:
+            if line is not None:
+                self.get_logger().info(f'side tape line y {line["y"]:.2f} ({line["n"]} px, {line["length"]:.1f} m long) matches no known mat side: ignored', throttle_duration_sec=3.0)
+            return
+        if self._blocked('side-line'):
+            return
+        cur = self.pose
+        self.last_side_fix_t = self._now()
+        self._send(ID_SIDE_Y, 'y', cur[2] + r['delta'], cur[1], f'side tape line {r["name"]}: y {r["delta"]:+.3f} m ({r["n"]} px over {r["length"]:.1f} m)')
 
     def _imu_cb(self, m):
         if not self.get_parameter('ramp_fix_enabled').value or self.pose is None:

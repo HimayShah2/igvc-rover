@@ -66,3 +66,11 @@ fix_edges:
 ramp_feet:
   - {name: ramp_foot_east, axis: x, pos: 8.5, span: [3.3, 5.3], travel: -1}
   - {name: ramp_foot_west, axis: x, pos: 5.3, span: [3.3, 5.3], travel: 1}
+# fix_lines: tape lines ALONG x (the long sides of the zone mats). The bottom camera sees the nearest one parallel to the heading; y = pos is known (y fix only).
+fix_lines:
+  - {name: start_bottom, pos: 0.5, span: [0.5, 2.5]}
+  - {name: start_top,    pos: 2.5, span: [0.5, 2.5]}
+  - {name: nav_bottom,   pos: 0.5, span: [4.5, 6.5]}
+  - {name: nav_top_side, pos: 2.5, span: [4.5, 6.5]}
+  - {name: park_bottom,  pos: 5.9, span: [9.05, 11.55]}
+  - {name: park_top,     pos: 7.9, span: [9.05, 11.55]}

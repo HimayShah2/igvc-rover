@@ -12,7 +12,7 @@ Everything below is in DRAWING metres in DRAWING and converted once by d2w().
   02 STATIC BOX 0.6 x 0.6 x 0.8 at (8.0, 1.5).
   03 RAMP x 5.3-8.5 (3.2 m), y 3.3-5.3, +150 mm: 1.2 m up, 0.8 m flat top, 1.2 m down (ASSUMED split; 7.1 deg slopes).
   UNEVEN x 3.1-4.6, y 3.4-5.2: 4 blocks of 30 mm, staggered across the patch (ASSUMED layout).
-  STOP sign: 0.60 m red octagon (0.675 m textured face) on a pole at (7.0, 7.7), face centre 1.0 m, turned toward the approaching rover (see SIGN_YAW).
+  STOP sign: 0.60 m red octagon (0.675 m textured face) on a pole at (7.0, 7.7), face centre 0.8 m, turned toward the approaching rover (see SIGN_YAW).
 """
 import math
 import os
@@ -26,10 +26,11 @@ FIELD = (0.0, 0.0, 12.0, 8.0)                 # drawing
 START_BOX = (0.5, 0.5, 2.5, 2.5)
 NAV_BOX = (4.5, 0.5, 6.5, 2.5)
 PARK_BOX = (9.05, 5.9, 11.55, 7.9)
-STATIC_BOX = dict(cx=8.0, cy=1.5, sx=0.6, sy=0.6, h=0.8)
+BOX_DY = float(os.environ.get('COMP_BOX_DY', '0'))     # test variant box_vs_softwall: the static box moved this many m in +y (toward the detour side)
+STATIC_BOX = dict(cx=8.0, cy=1.5 + BOX_DY, sx=0.6, sy=0.6, h=0.8)
 RAMP = dict(x0=5.3, x1=8.5, y0=3.3, y1=5.3, h=0.15, up=1.2, flat=0.8)    # down = 3.2 - 1.2 - 0.8
 UNEVEN = dict(x0=3.1, x1=4.6, y0=3.4, y1=5.2, h=0.03)
-SIGN = dict(x=7.0, y=7.7, size=0.675, face_z=1.0, pole_h=1.4)     # face box 0.675 m: the texture octagon fills 89 % of it = a 0.60 m octagon
+SIGN = dict(x=7.0, y=7.7, size=0.675, face_z=0.8, pole_h=1.15)     # face box 0.675 m: the texture octagon fills 89 % of it = a 0.60 m octagon
 SIGN_YAW = math.atan2(0.8, 4.0)               # face normal points at the rover track 4 m before the sign (track y 6.9, sign y 7.7): yaw 0 = face toward -x
 TAPE_W, TAPE_H = 0.05, 0.006
 TAPE_RGB = '1 0.9 0 1'

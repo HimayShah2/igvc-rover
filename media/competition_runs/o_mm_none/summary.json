@@ -1,0 +1,24 @@
+{
+ "case": "o_mm_none",
+ "completed": true,
+ "time_s": 163.6,
+ "min_clr": -0.037,
+ "bnd": -0.0,
+ "nav_err": 0.597,
+ "nav_inside": true,
+ "nav_est_err": 0.722,
+ "sign_first_m": 6.46,
+ "sign_halt_dx": -1.45,
+ "park_err": 0.623,
+ "park_inside": true,
+ "park_est_err": 0.921,
+ "park_yaw_deg": 0.3,
+ "fixes": [],
+ "pose_err_max": 0.921,
+ "lidar_fixes": [],
+ "verdict": "FAIL",
+ "failed": [
+  "ramp sides",
+  "hard boundary"
+ ]
+}

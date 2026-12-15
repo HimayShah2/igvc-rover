@@ -6,14 +6,14 @@ The start pose is not known exactly, so the rover corrects ONE coordinate at a t
 The heading is never touched (the IMU is the only heading source). A fix is accepted only inside a gate around the current estimate.
 
 checkpoint_id values on /checkpoint_correction (NEW, needs owner OK, CLAUDE.md section 3): 210 = zone edge, x only; 211 = zone edge, y only;
-212 = ramp foot, x only; 213 = ramp foot, y only. For these ids `x` (or `y`) carries the corrected value of that axis; the other field is ignored.
+212 = ramp foot, x only; 213 = ramp foot, y only; 214 = side tape line along x seen by the bottom camera, y only. For these ids `x` (or `y`) carries the corrected value of that axis; the other field is ignored.
 """
 import math
 
 import yaml
 
-ID_EDGE_X, ID_EDGE_Y, ID_RAMP_X, ID_RAMP_Y = 210, 211, 212, 213
-AXIS_OF_ID = {ID_EDGE_X: 'x', ID_EDGE_Y: 'y', ID_RAMP_X: 'x', ID_RAMP_Y: 'y'}
+ID_EDGE_X, ID_EDGE_Y, ID_RAMP_X, ID_RAMP_Y, ID_SIDE_Y = 210, 211, 212, 213, 214
+AXIS_OF_ID = {ID_EDGE_X: 'x', ID_EDGE_Y: 'y', ID_RAMP_X: 'x', ID_RAMP_Y: 'y', ID_SIDE_Y: 'y'}
 
 
 def load_fix_map(path):
@@ -33,7 +33,10 @@ def load_fix_map(path):
         a = str(r['axis'])
         ramps.append(dict(name=str(r['name']), axis=a, pos=float(r['pos']) - off[a], lo=float(r['span'][0]) - other[a],
                           hi=float(r['span'][1]) - other[a], travel=float(r['travel'])))
-    return dict(edges=edges, ramps=ramps)
+    lines = []
+    for ln in d.get('fix_lines', []) or []:                       # tape lines ALONG x (zone mat sides): y = pos, x extent = span
+        lines.append(dict(name=str(ln['name']), pos=float(ln['pos']) - oy, lo=float(ln['span'][0]) - ox, hi=float(ln['span'][1]) - ox))
+    return dict(edges=edges, ramps=ramps, lines=lines)
 
 
 def edge_fix(pose, d_meas, edges, tape_w=0.05, gate_m=0.8, span_margin=0.4, ambiguity_m=0.3):
@@ -134,3 +137,81 @@ def apply_axis_fix(x, y, checkpoint_id, msg_x, msg_y, gate_m=0.8):
     if abs(delta) > gate_m:
         raise ValueError(f'axis fix {checkpoint_id} of {delta:+.2f} m is outside the {gate_m} m gate')
     return new[0], new[1], delta
+
+
+# ---------------------------------------------------------------- side tape lines (y fix) from the bottom camera
+def pixel_ground(u, v, width, height, hfov, cam_x, cam_z, pitch):
+    """Pixel arrays (u, v) -> ground points (x ahead, y left) in base_link for a camera at (cam_x, cam_z) looking down by `pitch` rad. Pinhole from the horizontal fov.
+    Pixels whose ray does not reach the ground are dropped (mask returned)."""
+    import numpy as np
+    f = (width / 2.0) / math.tan(hfov / 2.0)
+    xc, yc = (np.asarray(u, float) - (width - 1) / 2.0) / f, (np.asarray(v, float) - (height - 1) / 2.0) / f
+    dz = math.sin(pitch) + yc * math.cos(pitch)                   # downward component of the ray
+    ok = dz > 1e-3
+    sc = np.where(ok, cam_z / np.where(ok, dz, 1.0), 0.0)
+    return cam_x + sc * (math.cos(pitch) - yc * math.sin(pitch)), -sc * xc, ok
+
+
+def ground_pixel(x, y, width, height, hfov, cam_x, cam_z, pitch):
+    """Inverse of pixel_ground for one ground point (test helper): returns (u, v) or None when behind the camera."""
+    f = (width / 2.0) / math.tan(hfov / 2.0)
+    dx = x - cam_x
+    fwd = dx * math.cos(pitch) + cam_z * math.sin(pitch)
+    down = -dx * math.sin(pitch) + cam_z * math.cos(pitch)
+    if fwd <= 1e-3:
+        return None
+    return (width - 1) / 2.0 - f * y / fwd, (height - 1) / 2.0 + f * down / fwd
+
+
+def fit_side_line(wx, wy, max_angle_deg=4.0, bin_m=0.03, min_points=80, min_len_m=0.45):
+    """World-frame ground points (arrays) -> the strongest line along the world x axis (within +-max_angle_deg): returns None or dict(y, angle, n, length).
+    y = lateral position of the line at the centroid of its points (the line is parallel to x, so its offset is a single number)."""
+    import numpy as np
+    wx, wy = np.asarray(wx, float), np.asarray(wy, float)
+    if len(wx) < min_points:
+        return None
+    best = None
+    for a in np.radians(np.arange(-max_angle_deg, max_angle_deg + 1e-9, 1.0)):
+        off = wy * math.cos(a) - wx * math.sin(a)
+        lo = off.min()
+        h, edges = np.histogram(off, bins=max(1, int(math.ceil((off.max() - lo) / bin_m)) + 1), range=(lo, lo + bin_m * (max(1, int(math.ceil((off.max() - lo) / bin_m)) + 1))))
+        if len(h) > 1:
+            h2 = h[:-1] + h[1:]                                    # two neighbouring bins: the line may straddle a bin edge
+            k = int(h2.argmax())
+            n = int(h2[k]); c0, c1 = edges[k], edges[k + 2]
+        else:
+            n, c0, c1 = int(h[0]), edges[0], edges[1]
+        if best is None or n > best[0]:
+            best = (n, a, c0, c1, off)
+    n, a, c0, c1, off = best
+    m = (off >= c0) & (off <= c1)
+    if n < min_points:
+        return None
+    along = wx[m] * math.cos(a) + wy[m] * math.sin(a)
+    length = float(along.max() - along.min())
+    if length < min_len_m:
+        return None
+    return dict(y=float(np.mean(wy[m] - (wx[m] - wx[m].mean()) * math.tan(a))), angle=float(a), n=int(n), length=length, x0=float(wx[m].min()), x1=float(wx[m].max()))
+
+
+def side_line_fix(pose, line, lines, gate_m=0.8, span_margin=0.6, max_yaw_deg=8.0, ambiguity_m=0.5):
+    """pose = (x, y, yaw) of the estimate at the image time; line = fit_side_line() result in the estimate's frame; lines = map `fix_lines`.
+    The line along x has a known y: the correction is y_map - y_measured (y only). Needs |yaw| small (the lines run along x), the x extent of the seen part
+    inside the map line's span, the nearest map line within gate_m and no second candidate within ambiguity_m of the best."""
+    x, y, yaw = pose
+    if line is None or abs(math.degrees(math.atan2(math.sin(yaw), math.cos(yaw)))) > max_yaw_deg:
+        return None
+    cand = []
+    for m in lines:
+        if line['x1'] < m['lo'] - span_margin or line['x0'] > m['hi'] + span_margin:
+            continue
+        cand.append((abs(m['pos'] - line['y']), m))
+    cand.sort(key=lambda t: t[0])
+    if not cand or cand[0][0] > gate_m:
+        return None
+    others = [c for c in cand[1:] if abs(c[1]['pos'] - cand[0][1]['pos']) > 0.05]       # the same y on another mat is the same answer
+    if others and others[0][0] <= gate_m and others[0][0] - cand[0][0] < ambiguity_m:
+        return None
+    m = cand[0][1]
+    delta = m['pos'] - line['y']
+    return dict(name=m['name'], axis='y', value=y + delta, delta=delta, n=line['n'], length=line['length'])

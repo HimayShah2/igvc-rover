@@ -53,8 +53,8 @@ def main():
     os.makedirs(out, exist_ok=True); os.makedirs(logs, exist_ok=True)
     sp = [float(v) for v in os.environ.get('COMP_SPAWN', '0,0,0').split(',')]
     st = [float(v) for v in os.environ.get('COMP_START', '0,0,0').split(',')]
-    setup = os.environ.get('COMP_SETUP', 'zr')                 # none = no axis fixes, zr = zone-edge + ramp fixes, zrl = zr + LiDAR landmark fixes
-    fixes = setup in ('zr', 'zrl')
+    setup = os.environ.get('COMP_SETUP', 'zr')                 # none = no axis fixes, zr = zone-edge + ramp fixes, zrl = zr + LiDAR landmark fixes, zry = zr + side-tape-line y fix
+    fixes = setup in ('zr', 'zrl', 'zry')
     os.environ['IGVC_SIM_SPAWN'] = f'{sp[0]},{sp[1]},{math.radians(sp[2])}'
     wps = [(float(w[0]), float(w[1])) for w in yaml.safe_load(open(ROUTE))['waypoints']]
     length = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip([(0.0, 0.0)] + wps, wps))
@@ -68,12 +68,18 @@ def main():
            'camera_node': ['stop_size_m:=0.675', 'sign_range_basis_m:=0.525'],      # sign face box 0.675 m = 1.5 x the 0.45 m default: size and published-range basis scale with it
            'task_state_machine_node': [f'route_file:={ROUTE}', 'require_route:=true', 'zone_detect:=true', 'planner_traversable_zones:=[0.0,0.0,0.0,0.0]'],
            'zone_edge_node': ['always_armed:=true', f'zone_hsv_low:={zl}', f'zone_hsv_high:={zh}', 'zone_row_fraction:=0.3', 'zone_min_rows:=2'],
-           'pose_fix_node': [f'fix_map_file:={MAP}']}
+           'pose_fix_node': [f'fix_map_file:={MAP}', f'side_fix_enabled:={"true" if setup == "zry" else "false"}']}
     extra = [('igvc_planning', 'task_state_machine_node'), ('igvc_perception', 'zone_edge_node'), ('igvc_localization', 'slip_detector_node')]
     if fixes:
         extra.append(('igvc_localization', 'pose_fix_node'))
-    sim = Sim(stack=True, log_dir=logs, extra_nodes=extra, skip=('lane_estimator_node',), world_file=WORLD, node_params=np_)
-    res = dict(case=os.environ.get('COMP_CASE', ''), spawn=sp, start=st, setup=setup, fixes=fixes, route_len_m=length, timeout_s=timeout, completed=False)
+    world = WORLD
+    if float(os.environ.get('COMP_BOX_DY', '0')) != 0.0:          # box_vs_softwall: a world variant with the static box moved (written next to the worlds so textures resolve)
+        sys.path.insert(0, os.path.join(ROOT, 'tools', 'sim'))
+        import competition_world as CW
+        world = os.path.join(os.path.dirname(WORLD), f'_variant_comp_box_{os.getpid()}.sdf')
+        open(world, 'w').write(CW.build())
+    sim = Sim(stack=True, log_dir=logs, extra_nodes=extra, skip=('lane_estimator_node',), world_file=world, node_params=np_)
+    res = dict(box_dy=float(os.environ.get('COMP_BOX_DY', '0')), case=os.environ.get('COMP_CASE', ''), spawn=sp, start=st, setup=setup, fixes=fixes, route_len_m=length, timeout_s=timeout, completed=False)
     rows, evs, fixlog = [], [], []
     try:
         rclpy.init()
@@ -148,6 +154,9 @@ def main():
         try: rclpy.shutdown()
         except Exception: pass
         sim.stop()
+        if world != WORLD:
+            try: os.remove(world)
+            except OSError: pass
     print('COMP:', res.get('case'), 'completed', res['completed'], 't', round(res.get('duration_sim_s', 0), 1), flush=True)
 
 

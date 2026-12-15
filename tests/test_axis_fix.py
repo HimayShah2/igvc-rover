@@ -107,3 +107,77 @@ def test_estimator_gate():
     assert af.apply_axis_fix(0.4, 0.2, 99, 0.0, 0.0) is None                                    # not an axis fix
     with pytest.raises(ValueError):
         af.apply_axis_fix(0.4, 0.2, 212, 1.5, 0.0, gate_m=0.8)
+
+
+# ---------------------------------------------------------------- side tape line (y fix)
+import numpy as np  # noqa: E402
+
+CAM = dict(width=640, height=360, hfov=1.4, cam_x=0.40, cam_z=0.30, pitch=0.611)
+
+
+def _line_points(y_world_true, true_pose, x_from=0.2, x_to=3.5, w=0.05):
+    """Mask pixels of a tape line y = y_world_true (width w) seen from the true pose, returned as the ground points the estimator pose would give."""
+    pts = []
+    for X in np.arange(x_from, x_to, 0.01):
+        for dy in (-w / 2, 0.0, w / 2):
+            # ground point in the TRUE base frame
+            c, s = math.cos(true_pose[2]), math.sin(true_pose[2])
+            bx = c * (X - true_pose[0]) + s * (y_world_true + dy - true_pose[1])
+            by = -s * (X - true_pose[0]) + c * (y_world_true + dy - true_pose[1])
+            uv = af.ground_pixel(bx, by, **CAM)
+            if uv and 0 <= uv[0] < CAM['width'] and 0.12 * CAM['height'] <= uv[1] < CAM['height']:
+                pts.append(uv)
+    return np.array(pts)
+
+
+def _measure(true_pose, est_pose, y_line=1.0):
+    uv = _line_points(y_line, true_pose)
+    if len(uv) < 20:
+        return None                                   # the tape is outside the camera view (the bottom camera sees about +-0.7 m of lateral range)
+    gx, gy, ok = af.pixel_ground(uv[:, 0], uv[:, 1], CAM['width'], CAM['height'], CAM['hfov'], CAM['cam_x'], CAM['cam_z'], CAM['pitch'])
+    gx, gy = gx[ok], gy[ok]
+    c, s = math.cos(est_pose[2]), math.sin(est_pose[2])
+    return af.fit_side_line(est_pose[0] + c * gx - s * gy, est_pose[1] + s * gx + c * gy)
+
+
+def test_pixel_ground_roundtrip():
+    for X, Y in ((1.0, 0.0), (1.5, 0.5), (2.2, -0.8)):
+        u, v = af.ground_pixel(X, Y, **CAM)
+        gx, gy, ok = af.pixel_ground(np.array([u]), np.array([v]), CAM['width'], CAM['height'], CAM['hfov'], CAM['cam_x'], CAM['cam_z'], CAM['pitch'])
+        assert ok[0] and gx[0] == pytest.approx(X, abs=1e-6) and gy[0] == pytest.approx(Y, abs=1e-6)
+
+
+@pytest.mark.parametrize('dx,dy', [(0.5, 0.5), (-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5)])
+def test_side_line_fix_recovers_y_offset(fm, dx, dy):
+    # true pose (dx, dy) inside the START box, the estimate says (0, 0): the line y = +1.0 (START top) or -1.0 is seen
+    lines = fm['lines']
+    best = None
+    for yl in (1.0, -1.0):
+        ln = _measure((dx, dy, 0.0), (0.0, 0.0, 0.0), yl)
+        r = af.side_line_fix((0.0, 0.0, 0.0), ln, lines) if ln else None
+        if r:
+            best = r
+            assert r['delta'] == pytest.approx(dy, abs=0.03), (yl, r)
+    assert best is not None
+
+
+def test_side_line_gate_and_yaw(fm):
+    ln = _measure((0.0, 0.5, 0.0), (0.0, 0.0, 0.0), 1.0)          # true y 0.5: the line y = 1.0 is 0.5 m to the left
+    assert ln is not None
+    assert af.side_line_fix((0.0, 0.0, math.radians(20)), ln, fm['lines']) is None          # heading not along the line: refused
+    off = dict(ln, y=ln['y'] + 0.9)                                                          # measured line 0.9 m from any known line
+    assert af.side_line_fix((0.0, 0.0, 0.0), dict(off, y=1.0 + 0.9 + 3.0), fm['lines']) is None
+    assert af.side_line_fix((0.0, 0.0, 0.0), None, fm['lines']) is None
+
+
+def test_side_line_ignores_across_line_and_noise():
+    rng = np.random.default_rng(1)
+    wx, wy = rng.uniform(0.5, 3.0, 300), rng.uniform(-1.0, 1.0, 300)
+    assert af.fit_side_line(wx, wy) is None                                                  # scattered pixels: no line
+    wy2 = np.full(300, 1.2) + rng.normal(0, 0.003, 300)
+    wx2 = np.full(300, 2.0)
+    assert af.fit_side_line(wx2, wy2) is None                                                # a line ACROSS x (a point cloud of zero length along x)
+
+
+def test_estimator_accepts_side_id():
+    assert af.apply_axis_fix(0.0, 0.0, 214, 9.0, 0.4)[:2] == pytest.approx((0.0, 0.4))

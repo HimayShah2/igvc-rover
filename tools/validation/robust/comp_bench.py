@@ -29,7 +29,9 @@ CONTACT = 0.02
 NAV_C, PARK_C = (4.0, 0.0), (8.8, 5.4)
 # id: (spawn x, y, yaw deg, start x, y, yaw deg)
 CASES = {'centre': (0, 0, 0, 0, 0, 0), 'p44': (0.4, 0.4, 0, 0.4, 0.4, 0), 'm44': (-0.4, -0.4, 0, -0.4, -0.4, 0),
-         'r5': (0.3, -0.3, 5, 0.3, -0.3, 5), 'l5': (-0.3, 0.3, -5, -0.3, 0.3, -5), 'unknown': (0.3, 0.3, 3, 0, 0, 0)}
+         'r5': (0.3, -0.3, 5, 0.3, -0.3, 5), 'l5': (-0.3, 0.3, -5, -0.3, 0.3, -5), 'unknown': (0.3, 0.3, 3, 0, 0, 0),
+         # owner 2026-12-15: heading correct, only the position in the START box unknown (spawned off-centre, the estimator is told 0, 0, 0)
+         'box_vs_softwall': (0, 0, 0, 0, 0, 0), 'box_dy04': (0, 0, 0, 0, 0, 0), 'o_pp': (0.5, 0.5, 0, 0, 0, 0), 'o_mm': (-0.5, -0.5, 0, 0, 0, 0), 'o_pm': (0.5, -0.5, 0, 0, 0, 0), 'o_mp': (-0.5, 0.5, 0, 0, 0, 0)}
 
 
 def stop_group(p, grace=8):
@@ -101,8 +103,9 @@ def at(tr, t):
 
 
 def judge(d):
-    G = W.geometry()
     res = json.load(open(os.path.join(d, 'comp_mission.json')))[0]
+    W.STATIC_BOX['cy'] = 1.5 + float(res.get('box_dy', 0.0))       # a box_vs_softwall run: the box was moved
+    G = W.geometry()
     tr = load_trace(os.path.join(d, 'trace.csv'))
     ev = load_events(os.path.join(d, 'events.csv'))
     rows, S = [], dict(case=res.get('case'))
@@ -147,6 +150,25 @@ def judge(d):
     add('static box 02', f'min footprint gap {worst["box"]:.3f} m at {wat.get("box")}', f'>= {CONTACT} m', worst['box'] >= CONTACT)
     add('ramp sides', f'min margin {worst["ramp"]:.3f} m at {wat.get("ramp")}; {len(ramp_off)} sample(s) with a corner off the ramp width', f'>= {CONTACT} m (corners stay on the strip, or gap to the side), measured where the ramp is higher than 0.05 m', worst['ramp'] >= CONTACT and not ramp_off)
     add('STOP sign pole', f'min footprint gap {worst["pole"]:.3f} m at {wat.get("pole")}', f'>= {CONTACT} m', worst['pole'] >= CONTACT)
+    if res.get('box_dy'):
+        import yaml
+        mp = yaml.safe_load(open(os.path.join(ROOT, 'tools', 'real', 'routes', 'competition_2026_map.yaml')))
+        ox, oy = mp['origin']
+        sg = [(a - ox, b - oy, c - ox, e - oy) for a, b, c, e in mp['segments']][4:]       # zone / corridor soft walls (not the arena edge)
+        crossed = {}
+        for i in range(n):
+            if not ok_[i]:
+                continue
+            cc = corners(tr['x'][i], tr['y'][i], tr['yaw'][i])
+            ring = [(cc[k], cc[(k + 1) % 4]) for k in range(4)]
+            for j, (a, b, c, e) in enumerate(sg):
+                for p0, p1 in ring:
+                    d1 = (p1[0] - p0[0]) * (b - p0[1]) - (p1[1] - p0[1]) * (a - p0[0]); d2 = (p1[0] - p0[0]) * (e - p0[1]) - (p1[1] - p0[1]) * (c - p0[0])
+                    d3 = (e - b) * (p0[0] - a) - (c - a) * (p0[1] - b); d4 = (e - b) * (p1[0] - a) - (c - a) * (p1[1] - b)
+                    if d1 * d2 < 0 and d3 * d4 < 0:
+                        crossed.setdefault(j, round(tr['t'][i], 1))
+        S['softwalls_crossed'] = len(crossed)
+        add('soft walls crossed (box moved +%.1f m)' % res['box_dy'], f'footprint crossed {len(crossed)} soft wall segment(s): {sorted(crossed.items())[:6]}', 'INFO: priority = obstacle veto, then boundary, then soft walls; contact rows above must PASS', None)
     # --- boundary
     fld = G['field']; mm = 9.9; mat = None
     for i in range(n):
@@ -230,7 +252,7 @@ def run_case(cid, out, setup, period):
     d = os.path.join(out, f'{cid}_{setup}')
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(os.path.join(d, 'logs'), exist_ok=True)
-    env = dict(os.environ, COMP_SPAWN=f'{sx},{sy},{syaw}', COMP_START=f'{tx},{ty},{tyaw}', COMP_SETUP=setup, COMP_CASE=f'{cid}_{setup}',
+    env = dict(os.environ, COMP_BOX_DY={'box_vs_softwall': '0.8', 'box_dy04': '0.4'}.get(cid, '0'), COMP_SPAWN=f'{sx},{sy},{syaw}', COMP_START=f'{tx},{ty},{tyaw}', COMP_SETUP=setup, COMP_CASE=f'{cid}_{setup}',
                S9_LOGS=os.path.join(d, 'logs'), ROBUST_RESULTS=d, IGVC_SIM_GUI='1', IGVC_SIM_GUI_CONFIG=GUI_CONFIG)
     os.makedirs(os.path.dirname(LOCK), exist_ok=True)
     t0 = time.time(); watcher = run = None
@@ -265,7 +287,7 @@ def main():
     if not ids:
         sys.exit(__doc__)
     setup = opt('--setup', 'zr')
-    assert setup in ('none', 'zr', 'zrl'), 'setup: none | zr | zrl'
+    assert setup in ('none', 'zr', 'zrl', 'zry'), 'setup: none | zr | zrl | zry'
     os.makedirs(out, exist_ok=True)
     for cid in ids:
         d, wall = run_case(cid, out, setup, float(opt('--period', 15)))
