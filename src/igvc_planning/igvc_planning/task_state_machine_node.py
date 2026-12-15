@@ -19,7 +19,7 @@ from igvc_planning.grasp_plan import (PayloadTrack, PoseHistory, range_sigma_m, 
                                       choose_approach, PEDESTAL_R, lidar_to_world, ObstacleMemory)
 from igvc_perception.arm_view import payload_visibility
 from igvc_planning.qr_route import parse_route, route_applies
-from igvc_planning.waypoint_clear import resolve_waypoint
+from igvc_planning.waypoint_clear import StuckTracker, resolve_waypoint
 from igvc_planning.grasp_plan import geo, ARM_BASE_X, ARM_DOF, WRIST_FIXED   # robot_geometry.yaml loader (falls back to the default without igvc_description)
 
 
@@ -436,6 +436,9 @@ class TaskStateMachineNode(Node):
         self.declare_parameter('wp_clear_range_m', 4.0)       # only a waypoint this close to the rover is judged (the LiDAR cluster is reliable only near)
         self.declare_parameter('wp_slide_max_m', 1.0)         # farthest a waypoint may slide along the route
         self.route_mem = ObstacleMemory(hold_s=20.0, merge_m=0.15)
+        self.declare_parameter('wp_stuck_s', 5.0)             # act ONLY when the distance to the current waypoint shrank by less than wp_stuck_m for this long (owner 2026-12-15)
+        self.declare_parameter('wp_stuck_m', 0.15)
+        self._wp_stuck = StuckTracker(5.0, 0.15)
         self._wp_clear_tick = 0
         self._wp_hold_logged = -1
         self._wp_orig = {}                                    # waypoint index -> route position before any slide (the slide limit counts from there)
@@ -980,7 +983,10 @@ class TaskStateMachineNode(Node):
             ry = self.current_pose.pose.position.y
 
             self._wp_clear_tick += 1
-            if self.get_parameter('wp_clear_enabled').value and self._wp_clear_tick % 5 == 0 and math.hypot(tx - rx, ty - ry) < float(self.get_parameter('wp_clear_range_m').value):
+            self._wp_stuck.stuck_s, self._wp_stuck.min_progress_m = float(self.get_parameter('wp_stuck_s').value), float(self.get_parameter('wp_stuck_m').value)
+            wp_stuck = self._wp_stuck.update(now_s, self.current_waypoint_idx, math.hypot(tx - rx, ty - ry))      # the current waypoint only: nothing ahead is ever touched
+            if (self.get_parameter('wp_clear_enabled').value and wp_stuck and self._wp_clear_tick % 5 == 0
+                    and math.hypot(tx - rx, ty - ry) < float(self.get_parameter('wp_clear_range_m').value)):
                 gp = self.get_parameter
                 idx = self.current_waypoint_idx
                 act, new, obs = resolve_waypoint(self.waypoints, idx, self.route_mem.circles(now_s), float(gp('wp_clear_m').value), 0.1,
@@ -993,10 +999,12 @@ class TaskStateMachineNode(Node):
                     self.get_logger().warn(f'Waypoint [{idx}] "{desc}" ({tx:.2f}, {ty:.2f}) is inside the clearance of an obstacle at ({obs[0]:.2f}, {obs[1]:.2f}) r {obs[2]:.2f}: '
                                            f'slid along the route to ({new[0]:.2f}, {new[1]:.2f}).')
                     self.waypoints[idx] = (new[0], new[1], desc)
+                    self._wp_stuck.reset()
                     self.publish_waypoint()
                     return
                 if act == 'skip':
                     self.get_logger().warn(f'Waypoint [{idx}] "{desc}" ({tx:.2f}, {ty:.2f}) is blocked by an obstacle at ({obs[0]:.2f}, {obs[1]:.2f}) and no free route point is in reach: skipped (via point).')
+                    self._wp_stuck.reset()
                     self._advance()
                     return
                 if act == 'hold' and self._wp_hold_logged != idx:

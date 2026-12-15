@@ -64,3 +64,23 @@ def resolve_waypoint(waypoints, idx, circles, clearance_m=0.45, step_m=0.1, max_
     if idx + 1 < len(waypoints):
         return 'skip', (x, y), obs
     return 'hold', (x, y), obs
+
+
+class StuckTracker:
+    """True once the distance to the current waypoint has not shrunk by `min_progress_m` for `stuck_s` seconds (owner 2026-12-15: act only when stuck).
+    Reset by a new waypoint index, by a gap of more than `gap_s` between updates (a hold or pause), and by `reset()` after a slide or skip."""
+
+    def __init__(self, stuck_s=5.0, min_progress_m=0.15, gap_s=1.0):
+        self.stuck_s, self.min_progress_m, self.gap_s = float(stuck_s), float(min_progress_m), float(gap_s)
+        self.reset()
+
+    def reset(self):
+        self.idx, self.ref_d, self.ref_t, self.last_t = None, None, None, None
+
+    def update(self, now, idx, dist):
+        if idx != self.idx or self.last_t is None or now - self.last_t > self.gap_s:
+            self.idx, self.ref_d, self.ref_t = idx, float(dist), float(now)
+        elif dist < self.ref_d - self.min_progress_m:
+            self.ref_d, self.ref_t = float(dist), float(now)
+        self.last_t = float(now)
+        return now - self.ref_t >= self.stuck_s
