@@ -132,3 +132,12 @@ def test_start_offset_args_reach_the_pose_estimator():
     for n in ('start_x', 'start_y', 'start_yaw'):
         assert f"'{n}'" in launch
     assert "declare_parameter('start_x', 0.0)" in est and "self.x = float(self.get_parameter('start_x').value)" in est
+
+
+def test_scan_alive_counts_tilt_gated_scans():
+    from igvc_planning.soft_map import scan_alive
+    assert not scan_alive(10.0, None, None, 0.6)                    # never a scan
+    assert scan_alive(10.0, 9.8, None, 0.6)
+    assert not scan_alive(10.0, 9.0, None, 0.6)                     # last used scan too old
+    assert scan_alive(10.0, 9.0, 9.9, 0.6)                          # but a tilt-gated scan arrived 0.1 s ago: LiDAR alive, keep driving (blind on the slope)
+    assert not scan_alive(10.0, 9.0, 9.2, 0.6)                      # the LiDAR itself is silent

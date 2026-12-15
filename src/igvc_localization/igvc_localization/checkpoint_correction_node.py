@@ -77,6 +77,8 @@ class CheckpointCorrectionNode(Node):
         self.declare_parameter('scan_match_ambig_ratio', 0.8)     # another offset with this fraction of the best score = ambiguous
         self.declare_parameter('scan_match_one_axis_max_m', 0.6)  # one constrained direction only: offsets above this need strong evidence
         self.declare_parameter('scan_match_one_axis_min_eig', 40.0)  # ... an eigenvalue of at least this (a long wall)
+        self.declare_parameter('scan_match_use_optional', False)  # landmark map keys optional_segments / optional_circles (low trust, e.g. the random static box): OFF by default
+        self.declare_parameter('scan_match_slip_block', False)    # True = no landmark fix while /slip_ratio is bad (CLAUDE.md section 3 says so; the code had it off since 2026-12-03)
         gp = lambda n: self.get_parameter(n).value  # noqa: E731
         self.sm_on = bool(gp('scan_match_enabled'))
         self.sm_period, self.sm_gain = float(gp('scan_match_period_s')), float(gp('scan_match_gain'))
@@ -111,7 +113,7 @@ class CheckpointCorrectionNode(Node):
                 except Exception:
                     lm = ''
             if lm and os.path.exists(lm):
-                self.segs, self.circ = scan_match.load_map(lm)
+                self.segs, self.circ = scan_match.load_map(lm, bool(gp('scan_match_use_optional')))
                 self.get_logger().info(f'LiDAR landmark fix ON: {len(self.segs)} faces, {len(self.circ)} poles from {lm}')
                 self.create_subscription(LaserScan, '/scan', self.scan_cb, qos_profile_sensor_data)
                 self.create_subscription(Imu, '/imu/data', self.imu_cb, qos_profile_sensor_data)
@@ -141,6 +143,8 @@ class CheckpointCorrectionNode(Node):
         # No slip guard here: the LiDAR measures position directly, independent of the wheels. Slip is when the speed-based
         # estimate drifts most, so blocking the fix while slipping kept the error in exactly when it grew (2026-12-03).
         if self.tilt > self.sm_max_tilt:
+            return
+        if bool(self.get_parameter('scan_match_slip_block').value) and slip_blocks_correction(self.last_slip_bad_t, now, self.slip_hold):
             return
         if abs(self.gz) > float(self.get_parameter('scan_match_max_gyro').value):
             return
@@ -185,7 +189,7 @@ class CheckpointCorrectionNode(Node):
         self.corr_pub.publish(corr)
         self.pose_hist.clear()                   # the estimate jumps: older poses no longer match
         self.get_logger().info(f'LiDAR landmark fix: offset ({r["delta"][0]:+.2f}, {r["delta"][1]:+.2f}) m, applied ({dx:+.2f}, {dy:+.2f}); '
-                               f'[{why}] {r["n_in"]} pts rms {r["rms"]:.3f} eig ({r["eig"][0]:.0f}, {r["eig"][1]:.0f}) at ({xn:.2f}, {yn:.2f})')
+                               f'[{why}] landmarks {[("face %d" % i) if i < len(self.segs) else ("post %d" % (i - len(self.segs))) for i in r.get("feat_idx", [])]} {r["n_in"]} pts rms {r["rms"]:.3f} eig ({r["eig"][0]:.0f}, {r["eig"][1]:.0f}) at ({xn:.2f}, {yn:.2f})')
 
     def slip_cb(self, msg: SlipRatio):
         if slip_is_bad(msg.ratio, msg.traction_loss, self.slip_limit):

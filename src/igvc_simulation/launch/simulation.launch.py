@@ -104,7 +104,8 @@ def generate_launch_description():
         parameters=[robot_description],
     )
 
-    # 3. Spawn Robot Model in Gazebo
+    # 3. Spawn Robot Model in Gazebo. IGVC_SIM_SPAWN="x,y,yaw_rad" (world frame) places the rover somewhere else than (0, 0, 0): the competition start sweep
+    spawn_xyyaw = (os.environ.get('IGVC_SIM_SPAWN', '0.0,0.0,0.0').split(',') + ['0.0', '0.0', '0.0'])[:3]
     spawn_rover = Node(
         package='ros_gz_sim',
         executable='create',
@@ -113,10 +114,10 @@ def generate_launch_description():
         arguments=[
             '-name', 'igvc_rover',
             '-topic', 'robot_description',
-            '-x', '0.0',
-            '-y', '0.0',
+            '-x', spawn_xyyaw[0],
+            '-y', spawn_xyyaw[1],
             '-z', '0.15',
-            '-Y', '0.0'
+            '-Y', spawn_xyyaw[2]
         ],
     )
 
