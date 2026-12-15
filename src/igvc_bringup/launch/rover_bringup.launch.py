@@ -50,6 +50,14 @@ def generate_launch_description():
                     'Never a lane or a wall. Needs down_camera true. Default false'
     )
 
+    axis_fixes_arg = DeclareLaunchArgument(
+        'axis_fixes', default_value='true',
+        description='true = single-axis pose fixes at known floor features (pose_fix_node: zone-mat edge x, ramp foot x, ids 210-214 on /checkpoint_correction, gate 0.8 m, '
+                    'heading never touched) and zone_edge_node armed for the whole mission (always_armed). Default true for the competition map. '
+                    'NEEDS the bottom camera FITTED (it starts the bottom camera driver) and the venue map in map_file (fix_edges, ramp_feet). '
+                    'Use axis_fixes:=false without the bottom camera. Added 2026-12-15 (owner OK)'
+    )
+
     params_arg = DeclareLaunchArgument(
         'params_file',
         default_value=default_params,
@@ -117,8 +125,9 @@ def generate_launch_description():
         description='true = a second USB webcam looks down at the ground ahead of the nose (tape / lane): its driver starts (sensors.launch.py) and '
                     'lane_estimator_node + local_planner_node use it. Default false until fitted (2026-12-07, user OK)'
     )
-    # zone_detect:=true also starts the bottom camera (zone edges only; with lane_enabled false it never feeds a lane or a wall)
-    down_eff = PythonExpression(["'true' if '", LaunchConfiguration('down_camera'), "' == 'true' or '", LaunchConfiguration('zone_detect'), "' == 'true' else 'false'"])
+    # zone_detect:=true or axis_fixes:=true also starts the bottom camera (zone edges only; with lane_enabled false it never feeds a lane or a wall)
+    down_eff = PythonExpression(["'true' if '", LaunchConfiguration('down_camera'), "' == 'true' or '", LaunchConfiguration('zone_detect'), "' == 'true' or '", LaunchConfiguration('axis_fixes'), "' == 'true' else 'false'"])
+    zone_eff = PythonExpression(["'true' if '", LaunchConfiguration('zone_detect'), "' == 'true' or '", LaunchConfiguration('axis_fixes'), "' == 'true' else 'false'"])
     down_on = ParameterValue(down_eff, **{'value_type': bool})
     lane_on = ParameterValue(LaunchConfiguration('lane_enabled'), **{'value_type': bool})
 
@@ -235,8 +244,19 @@ def generate_launch_description():
         executable='zone_edge_node',
         name='zone_edge_node',
         output='screen',
-        parameters=[LaunchConfiguration('params_file')],
-        condition=IfCondition(LaunchConfiguration('zone_detect')),
+        parameters=[LaunchConfiguration('params_file'),
+                    {'always_armed': ParameterValue(LaunchConfiguration('axis_fixes'), **{'value_type': bool})}],
+        condition=IfCondition(zone_eff),
+    )
+
+    # Single-axis pose fixes (ids 210-214 on /checkpoint_correction). Reads /zone_edge, /pose, /imu/data, /slip_ratio. NEEDS OWNER OK: second publisher on the topic (granted 2026-12-15)
+    pose_fix_node = Node(
+        package='igvc_localization',
+        executable='pose_fix_node',
+        name='pose_fix_node',
+        output='screen',
+        parameters=[LaunchConfiguration('params_file'), {'fix_map_file': LaunchConfiguration('map_file')}],
+        condition=IfCondition(LaunchConfiguration('axis_fixes')),
     )
 
     # Encoder-less speed: camera ground speed (/vo_speed) corrects the motor model inside pose_estimator_node (speed_source=fused)
@@ -277,6 +297,7 @@ def generate_launch_description():
         lane_enabled_arg,
         map_file_arg,
         zone_detect_arg,
+        axis_fixes_arg,
         *start_args,
         params_arg,
         speed_source_arg,
@@ -297,6 +318,7 @@ def generate_launch_description():
         occupancy_mapping_node,
         lane_estimator_node,
         zone_edge_node,
+        pose_fix_node,
         visual_odometry_node,
         local_planner_node,
         task_state_machine_node

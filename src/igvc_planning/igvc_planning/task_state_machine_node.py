@@ -19,6 +19,7 @@ from igvc_planning.grasp_plan import (PayloadTrack, PoseHistory, range_sigma_m, 
                                       choose_approach, PEDESTAL_R, lidar_to_world, ObstacleMemory)
 from igvc_perception.arm_view import payload_visibility
 from igvc_planning.qr_route import parse_route, route_applies
+from igvc_planning.waypoint_clear import resolve_waypoint
 from igvc_planning.grasp_plan import geo, ARM_BASE_X, ARM_DOF, WRIST_FIXED   # robot_geometry.yaml loader (falls back to the default without igvc_description)
 
 
@@ -428,6 +429,15 @@ class TaskStateMachineNode(Node):
         self.pose_sub = self.create_subscription(PoseStamped, '/pose', self.pose_cb, 10)
         self.dyn_sub = self.create_subscription(ObstacleList, '/dynamic_obstacles', self.dyn_cb, 10)
         self.obs_mem = ObstacleMemory()
+        # Route waypoint inside the clearance zone of a live LiDAR obstacle (sim box_dy08: box on waypoint 2, planner dithered 60 s): slide it along the
+        # route, skip a plain via point, hold NAV STOP / PARK targets (waypoint_clear.py). Ultrasonic hits have no topic: only /obstacle_list clusters count here.
+        self.declare_parameter('wp_clear_enabled', True)
+        self.declare_parameter('wp_clear_m', 0.45)            # clearance: rover half width 0.37 m + 0.07 m safety margin, on top of the cluster radius
+        self.declare_parameter('wp_clear_range_m', 4.0)       # only a waypoint this close to the rover is judged (the LiDAR cluster is reliable only near)
+        self.declare_parameter('wp_slide_max_m', 1.0)         # farthest a waypoint may slide along the route
+        self.route_mem = ObstacleMemory(hold_s=20.0, merge_m=0.15)
+        self._wp_clear_tick = 0
+        self._wp_hold_logged = -1
         self.obs_sub = self.create_subscription(ObstacleList, '/obstacle_list', self.obs_cb, 10)
         self.slip_sub = self.create_subscription(SlipRatio, '/slip_ratio', self.slip_cb, 10)
         self.arm_sub = self.create_subscription(ArmFeedback, '/arm_feedback', self.arm_cb, 10)
@@ -461,7 +471,13 @@ class TaskStateMachineNode(Node):
 
     def obs_cb(self, msg: ObstacleList):
         """Keep-out circles for the approach side (pick-all): the LiDAR clusters of the station, in odom, while the grasp runs."""
-        if self.state != CompetitionState.PAYLOAD_GRASP or self.current_pose is None:
+        if self.current_pose is None:
+            return
+        if self.get_parameter('wp_clear_enabled').value and self.state == CompetitionState.NAVIGATE:
+            self.route_mem.add(self.get_clock().now().nanoseconds * 1e-9,
+                               lidar_to_world(self._rover_xyyaw(), [(float(o.x), float(o.y), float(o.radius)) for o in msg.obstacles],
+                                              float(self.get_parameter('lidar_x').value), 0.05, 0.05, 1.0))
+        if self.state != CompetitionState.PAYLOAD_GRASP:
             return
         circles = lidar_to_world(self._rover_xyyaw(), [(float(o.x), float(o.y), float(o.radius)) for o in msg.obstacles],
                                  float(self.get_parameter('lidar_x').value), float(self.get_parameter('pedestal_radius_m').value))
@@ -961,6 +977,27 @@ class TaskStateMachineNode(Node):
             tx, ty, desc = self.waypoints[self.current_waypoint_idx]
             rx = self.current_pose.pose.position.x
             ry = self.current_pose.pose.position.y
+
+            self._wp_clear_tick += 1
+            if self.get_parameter('wp_clear_enabled').value and self._wp_clear_tick % 5 == 0 and math.hypot(tx - rx, ty - ry) < float(self.get_parameter('wp_clear_range_m').value):
+                gp = self.get_parameter
+                idx = self.current_waypoint_idx
+                act, new, obs = resolve_waypoint(self.waypoints, idx, self.route_mem.circles(now_s), float(gp('wp_clear_m').value), 0.1,
+                                                 float(gp('wp_slide_max_m').value), prev_xy=(rx, ry))
+                if act == 'slide':
+                    self.get_logger().warn(f'Waypoint [{idx}] "{desc}" ({tx:.2f}, {ty:.2f}) is inside the clearance of an obstacle at ({obs[0]:.2f}, {obs[1]:.2f}) r {obs[2]:.2f}: '
+                                           f'slid along the route to ({new[0]:.2f}, {new[1]:.2f}).')
+                    self.waypoints[idx] = (new[0], new[1], desc)
+                    self.publish_waypoint()
+                    return
+                if act == 'skip':
+                    self.get_logger().warn(f'Waypoint [{idx}] "{desc}" ({tx:.2f}, {ty:.2f}) is blocked by an obstacle at ({obs[0]:.2f}, {obs[1]:.2f}) and no free route point is in reach: skipped (via point).')
+                    self._advance()
+                    return
+                if act == 'hold' and self._wp_hold_logged != idx:
+                    self._wp_hold_logged = idx
+                    self.get_logger().warn(f'Waypoint [{idx}] "{desc}" ({tx:.2f}, {ty:.2f}) is blocked by an obstacle at ({obs[0]:.2f}, {obs[1]:.2f}) r {obs[2]:.2f}: '
+                                           f'NAV STOP / PARK / last target is never moved, holding the original target.')
 
             # Early payload trigger: driving to the station, camera has seen the payload for long enough -> halt at the standoff
             if 'Payload Station' in desc and self.payload_target is not None and self.get_parameter('arm_enabled').value:

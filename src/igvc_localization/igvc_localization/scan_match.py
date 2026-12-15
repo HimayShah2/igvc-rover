@@ -14,11 +14,17 @@ import numpy as np
 import yaml
 
 
-def load_map(path):
+def load_map(path, use_optional=False):
+    """segments / circles always; `optional_segments` / `optional_circles` (low-trust features, e.g. an obstacle that the rules place at random)
+    only with use_optional=True (OFF by default). Optional key `origin: [ox, oy]`: every number in the file is then in DRAWING metres and the
+    loader subtracts the origin (same rule as the venue map YAML); without it the numbers are in the odom frame as before."""
     with open(path, 'r') as f:
         data = yaml.safe_load(f) or {}
-    segs = np.array(data.get('segments') or [], dtype=float).reshape(-1, 4)
-    circ = np.array(data.get('circles') or [], dtype=float).reshape(-1, 3)
+    ox, oy = (float(v) for v in data.get('origin', [0.0, 0.0]))
+    segs = list(data.get('segments') or []) + (list(data.get('optional_segments') or []) if use_optional else [])
+    circ = list(data.get('circles') or []) + (list(data.get('optional_circles') or []) if use_optional else [])
+    segs = np.array(segs, dtype=float).reshape(-1, 4) - np.array([ox, oy, ox, oy])
+    circ = np.array(circ, dtype=float).reshape(-1, 3) - np.array([ox, oy, 0.0])
     return segs, circ
 
 
@@ -147,7 +153,7 @@ def match(pts, segs, circ, sensor=None, search_m=2.0, step_m=0.2, gate_m=0.15, m
     w = np.linalg.eigvalsh(H) if n_in >= 3 else np.zeros(2)
     dist, _, fidx = nearest_feature(pts + d, segs, circ, None if sensor is None else sensor + d, return_idx=True)
     n_feat = len(np.unique(fidx[dist < gate_m]))
-    res.update(n_in=n_in, rms=rms, eig=(float(w[0]), float(w[1])), n_feat=n_feat)
+    res.update(n_in=n_in, rms=rms, eig=(float(w[0]), float(w[1])), n_feat=n_feat, feat_idx=[int(i) for i in np.unique(fidx[dist < gate_m]) if i >= 0])
     # Any fix on fewer than min_inliers points (posts, or a few wall points) is low-evidence: the strict limits below apply to all
     # of them, not only to post-dominated ones. S9 e00 2026-12-03 17:15: 6 points mostly on wall faces, rms 0.058, offset +1.71 m.
     pole_mode = n_in < min_inliers

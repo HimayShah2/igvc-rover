@@ -33,7 +33,7 @@ from igvc_planning.approach_limits import turn_speed_cap, parking_speed_cap
 from igvc_planning.detour_recovery import SideLock, choose_side, nose_gap_ahead, rev_commit_tick, reverse_needed, side_commit_extend
 from igvc_planning.sensor_use import SensorUse, arc_cut_source
 from igvc_planning.tilt_gate import TiltGate, quat_roll_pitch
-from igvc_planning.soft_map import load_optional_map, soft_map_penalty, lidar_tilt_blocked
+from igvc_planning.soft_map import load_optional_map, soft_map_penalty, lidar_tilt_blocked, scan_alive
 from igvc_planning.narrow_staging import NarrowStaging, Out
 from igvc_planning.narrow_centre import BackoffGuard, LineShift, guard_hit, measure_offset, shift_from_measure, shift_line
 from igvc_planning.mover_definition import MoverLimits, judge, place_ok
@@ -713,6 +713,7 @@ class LocalPlannerNode(Node):
         self.scan_pts = np.zeros((0, 2))   # latest scan in base_link
         self.scan_raw = None               # (angle_min, angle_increment, ranges) of the latest scan, lidar frame
         self.scan_t = None                 # node-clock time of the latest scan
+        self.scan_gated_t = None           # node-clock time of the latest scan that the tilt gate ignored (feeds the scan watchdog only)
         self.scan_pose = None              # /pose (x, y, yaw) when the latest scan arrived
         self.scan_new = False              # the latest scan has not been put into the world memory yet
         self.CELL = 0.06
@@ -1794,7 +1795,10 @@ class LocalPlannerNode(Node):
 
     def scan_cb(self, msg):
         if self.scan_tilted:
-            return                  # scan plane not level (ramp end, uneven blocks): this scan neither adds nor clears anything
+            # scan plane not level (ramp end, uneven blocks): this scan neither adds nor clears anything. The LiDAR is alive, so the scan watchdog
+            # is fed: without it the planner held still on the ramp slope (no scan for scan_timeout_s) and the tilt never ended (competition sim 2026-12-15).
+            self.scan_gated_t = self.get_clock().now().nanoseconds * 1e-9
+            return
         r = np.asarray(msg.ranges, dtype=float)
         self.scan_raw = (float(msg.angle_min), float(msg.angle_increment), r)
         ang = msg.angle_min + msg.angle_increment * np.arange(r.size)
@@ -3129,9 +3133,9 @@ class LocalPlannerNode(Node):
             self.last_cmd = (0.0, 0.0)
             return
 
-        if self.scan_t is None or now - self.scan_t > self.get_parameter('scan_timeout_s').value:
+        if not scan_alive(now, self.scan_t, self.scan_gated_t, self.get_parameter('scan_timeout_s').value):     # a tilt-gated scan still proves the LiDAR is alive
             # no LiDAR: the memory cannot show anything new in front of the rover (audit B1, 2026-12-03)
-            self.get_logger().warn('No /scan for %.1f s: holding still.' % (now - self.scan_t if self.scan_t is not None else -1.0),
+            self.get_logger().warn('No /scan for %.1f s: holding still.' % (now - max([t for t in (self.scan_t, self.scan_gated_t) if t is not None], default=now + 1.0)),
                                    throttle_duration_sec=2.0)
             self._note_mode(now, 'SAFETY_STOP', 'no /scan')
             self.cmd_pub.publish(Twist())

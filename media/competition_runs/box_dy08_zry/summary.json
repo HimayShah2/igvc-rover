@@ -1,0 +1,32 @@
+{
+ "case": "box_vs_softwall_zry",
+ "completed": false,
+ "time_s": 95.1,
+ "min_clr": 0.126,
+ "softwalls_crossed": 0,
+ "bnd": 1.04,
+ "nav_err": 0.292,
+ "nav_inside": true,
+ "nav_est_err": 0.006,
+ "park_err": 5.363,
+ "park_inside": false,
+ "park_est_err": 0.043,
+ "park_yaw_deg": -5.2,
+ "fixes": [
+  "zone edge start_exit: x -0.003 m (edge seen 0.97 m ahead, predicted 0.97 m)",
+  "zone edge nav_entry: x +0.033 m (edge seen 1.37 m ahead, predicted 1.41 m)",
+  "zone edge nav_entry: x -0.037 m (edge seen 1.36 m ahead, predicted 1.32 m)",
+  "zone edge nav_top: y +0.132 m (edge seen 0.58 m ahead, predicted 0.74 m)",
+  "zone edge nav_top: y -0.076 m (edge seen 0.60 m ahead, predicted 0.51 m)",
+  "zone edge nav_top: y -0.085 m (edge seen 0.59 m ahead, predicted 0.49 m)"
+ ],
+ "pose_err_max": 0.137,
+ "lidar_fixes": [],
+ "verdict": "FAIL",
+ "failed": [
+  "stalled",
+  "mission completed",
+  "STOP sign",
+  "PARK (box 05)"
+ ]
+}

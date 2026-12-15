@@ -1,0 +1,33 @@
+{
+ "case": "p44_zr",
+ "completed": true,
+ "time_s": 162.0,
+ "min_clr": 0.186,
+ "bnd": 0.33,
+ "nav_err": 0.474,
+ "nav_inside": true,
+ "nav_est_err": 0.031,
+ "sign_first_m": 5.85,
+ "sign_halt_dx": -0.97,
+ "park_err": 0.144,
+ "park_inside": true,
+ "park_est_err": 0.096,
+ "park_yaw_deg": 4.8,
+ "fixes": [
+  "zone edge start_exit: x +0.035 m (edge seen 0.56 m ahead, predicted 0.60 m)",
+  "zone edge nav_top: y +0.056 m (edge seen 0.73 m ahead, predicted 0.79 m)",
+  "ramp foot ramp_foot_east: x +0.099 m (held back by slip, applied late, rover moved 0.39 m since)",
+  "zone edge park_entry: x -0.245 m (edge seen 1.37 m ahead, predicted 1.13 m)",
+  "zone edge park_entry: x -0.062 m (edge seen 1.32 m ahead, predicted 1.25 m)",
+  "zone edge park_entry: x +0.004 m (edge seen 1.13 m ahead, predicted 1.14 m)",
+  "zone edge park_entry: x +0.002 m (edge seen 0.99 m ahead, predicted 0.99 m)",
+  "zone edge park_entry: x -0.003 m (edge seen 0.86 m ahead, predicted 0.86 m)",
+  "zone edge park_entry: x -0.001 m (edge seen 0.78 m ahead, predicted 0.78 m)",
+  "zone edge park_entry: x +0.002 m (edge seen 0.68 m ahead, predicted 0.68 m)",
+  "zone edge park_entry: x +0.001 m (edge seen 0.60 m ahead, predicted 0.60 m)"
+ ],
+ "pose_err_max": 0.319,
+ "lidar_fixes": [],
+ "verdict": "PASS",
+ "failed": []
+}

@@ -106,7 +106,7 @@
     motor_tau: 0.25                  # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 3c)
     motor_turn_k: 0.0                # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 3c)
     nominal_voltage: 12.0            # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 3c)
-    flow_scale_init: 1.0             # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 5)
+    flow_scale_init: 1.0             # MEASURE ON SITE (REAL_ROVER_TUNING_GUIDE step 5). The Gazebo run used 1.03: NOT a real-rover value, do not copy it
     flow_q_min: 0.3                  # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 5)
     flow_sigma: 0.03                 # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 5)
     flow_model_sigma: 0.12           # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 5)
@@ -155,3 +155,15 @@
     ultrasonic_rr_yaw: -2.3562
     ultrasonic_rear_yaw: 3.1416
     ultrasonic_fov: 0.5236
+
+    # ----------------------------------------------------
+    # Axis fixes (launch arg axis_fixes, default true): zone_edge_node + pose_fix_node
+    # ----------------------------------------------------
+    # zone_edge_node: yellow tape HSV (OpenCV H 0-179). SIM-TUNED, RETUNE ON SITE with the real tape and the bottom camera
+    # (service in zone_edge_node logs the learned range: copy it here). Values below are what the Gazebo competition world needed.
+    zone_hsv_low: [20, 100, 100]     # sim-tuned, retune on site
+    zone_hsv_high: [40, 255, 255]    # sim-tuned, retune on site
+    zone_row_fraction: 0.3           # sim-tuned, retune on site (node default 0.55)
+    zone_min_rows: 2                 # sim-tuned, retune on site (node default 3)
+    # pose_fix_node
+    ramp_lead_m: 0.0                 # MEASURE ON SITE: base_link distance behind the ramp foot when the pitch passes pitch_on_deg. Gazebo gave 0.05: NOT a real-rover value

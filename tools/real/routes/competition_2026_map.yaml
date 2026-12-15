@@ -53,3 +53,24 @@ segments:
   - [9.05, 5.9, 11.55, 5.9]
   - [9.05, 7.9, 11.55, 7.9]
   - [11.55, 5.9, 11.55, 7.9]
+
+# ---- Known floor features for the single-axis pose fixes (pose_fix_node, axis_fix.py). DRAWING metres, ASSUMED from the drawing, NOT surveyed.
+# fix_edges: tape / mat lines ACROSS the floor. axis x = the line is perpendicular to x (corrects x); span = extent along the other axis.
+# max_off_deg: largest angle between the rover heading and the line normal for which the edge is used.
+fix_edges:
+  - {name: start_exit, axis: x, pos: 2.5,  span: [0.5, 2.5],  max_off_deg: 25}   # START box east line
+  - {name: nav_entry,  axis: x, pos: 4.5,  span: [0.5, 2.5],  max_off_deg: 25}   # NAV STOP west line
+  - {name: nav_top,    axis: y, pos: 2.5,  span: [4.5, 6.5],  max_off_deg: 40}   # NAV STOP north line (the route leaves the box here, heading about 57 deg)
+  - {name: park_entry, axis: x, pos: 9.05, span: [5.9, 7.9],  max_off_deg: 25}   # PARK west line
+# ramp_feet: where the IMU pitch rises. travel = +1 / -1 direction of travel along the axis when the rover climbs from that foot.
+ramp_feet:
+  - {name: ramp_foot_east, axis: x, pos: 8.5, span: [3.3, 5.3], travel: -1}
+  - {name: ramp_foot_west, axis: x, pos: 5.3, span: [3.3, 5.3], travel: 1}
+# fix_lines: tape lines ALONG x (the long sides of the zone mats). The bottom camera sees the nearest one parallel to the heading; y = pos is known (y fix only).
+fix_lines:
+  - {name: start_bottom, pos: 0.5, span: [0.5, 2.5]}
+  - {name: start_top,    pos: 2.5, span: [0.5, 2.5]}
+  - {name: nav_bottom,   pos: 0.5, span: [4.5, 6.5]}
+  - {name: nav_top_side, pos: 2.5, span: [4.5, 6.5]}
+  - {name: park_bottom,  pos: 5.9, span: [9.05, 11.55]}
+  - {name: park_top,     pos: 7.9, span: [9.05, 11.55]}

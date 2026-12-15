@@ -11,6 +11,7 @@ from std_msgs.msg import Bool, Float32
 from igvc_localization.speed_fusion import SpeedFusion
 from igvc_localization.flow_imu_fusion import FlowImuFusion
 from igvc_msgs.msg import CheckpointCorrection
+from igvc_localization.axis_fix import AXIS_OF_ID, apply_axis_fix
 import tf2_ros
 try:
     from igvc_description.geometry import geo
@@ -72,6 +73,7 @@ class PoseEstimatorNode(Node):
         self.declare_parameter('motor_tau', 0.25)           # s, drive + inertia lag
         self.declare_parameter('nominal_voltage', 12.0)
         self.declare_parameter('motor_turn_k', 0.0)         # forward speed lost in a turn: v / (1 + turn_k * |w_cmd|) (floor calibration)
+        self.declare_parameter('axis_fix_gate_m', 0.8)      # single-axis fixes (ids 210-213, pose_fix_node): larger offsets are rejected
         self.declare_parameter('pitch_correction', True)    # horizontal distance = ground distance * cos(IMU pitch)
         # Skid-steer side-slip: in a turn the body rotates about a point icr_x metres ahead of base_link (centre of mass ahead
         # of the axle centre: arm), so base_link also moves sideways at -icr_x * yaw_rate. That point has no sideways speed,
@@ -256,6 +258,16 @@ class PoseEstimatorNode(Node):
         self.last_step_ns = now_ns
 
     def checkpoint_callback(self, msg: CheckpointCorrection):
+        if int(msg.checkpoint_id) in AXIS_OF_ID:      # single-axis fix (zone edge / ramp foot): one coordinate, never the heading
+            try:
+                nx, ny, delta = apply_axis_fix(self.x, self.y, msg.checkpoint_id, msg.x, msg.y, float(self.get_parameter('axis_fix_gate_m').value))
+            except ValueError as ex:
+                self.get_logger().warn(f'Correction {msg.checkpoint_id} rejected: {ex}', throttle_duration_sec=2.0)
+                return
+            self.get_logger().info(f'>>> Axis fix {msg.checkpoint_id} ({AXIS_OF_ID[int(msg.checkpoint_id)]} only): {delta:+.3f} m, ({self.x:.3f}, {self.y:.3f}) -> ({nx:.3f}, {ny:.3f})')
+            self.x, self.y = nx, ny
+            self.int_yaw = None
+            return
         allow_teleport_bypass = self.test_mode and msg.checkpoint_id == 99
         if not allow_teleport_bypass and math.hypot(msg.x - self.x, msg.y - self.y) > 3.5:
             self.get_logger().warn(f'Correction {msg.checkpoint_id} rejected: ({msg.x:.2f}, {msg.y:.2f}) is '

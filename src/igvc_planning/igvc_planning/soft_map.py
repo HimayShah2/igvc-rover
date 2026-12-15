@@ -72,6 +72,13 @@ def lidar_tilt_blocked(pitch, roll, limit_rad):
     return abs(pitch) > limit_rad or abs(roll) > limit_rad
 
 
+def scan_alive(now, scan_t, gated_t, timeout_s):
+    """Scan watchdog: True while a scan (used OR ignored by the tilt gate) arrived within timeout_s. A gated scan proves the LiDAR is alive; without this the
+    planner held still on the ramp slope for good (pitch stays above the gate while it stands)."""
+    ts = [t for t in (scan_t, gated_t) if t is not None]
+    return bool(ts) and (now - max(ts)) <= timeout_s
+
+
 def load_optional_map(path):
     """Planner entry: '' / blanks / none / off = map OFF: no soft walls and no boundary, the planner runs on waypoints + LiDAR + ultrasonics only.
     Returns (segments (N,4) array or None, boundary flat list [] when none)."""

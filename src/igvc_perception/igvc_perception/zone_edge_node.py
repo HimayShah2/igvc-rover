@@ -32,6 +32,7 @@ class ZoneEdgeNode(Node):
         self.declare_parameter('zone_min_rows', 3)
         self.declare_parameter('zone_contrast_lab', 28.0)
         self.declare_parameter('zone_frame_stride', 2)
+        self.declare_parameter('always_armed', False)   # true = detect the whole mission (pose_fix_node edge fixes); /zone_edge_arm is then ignored
         lo = list(self.get_parameter('zone_hsv_low').value)
         hi = list(self.get_parameter('zone_hsv_high').value)
         use_hsv = len(lo) == 3 and len(hi) == 3
@@ -40,7 +41,7 @@ class ZoneEdgeNode(Node):
             float(self.get_parameter('zone_row_fraction').value), int(self.get_parameter('zone_min_rows').value),
             float(self.get_parameter('zone_contrast_lab').value),
             hfov_rad=geo('camera_down_hfov', 1.4), cam_x=geo('camera_down_x', 0.40), cam_z=geo('camera_down_z', 0.30), pitch_rad=geo('camera_down_pitch', 0.611))
-        self.armed = False
+        self.armed = bool(self.get_parameter('always_armed').value)
         self.frame_i = 0
         self.last = None
         self.pub = self.create_publisher(PointStamped, '/zone_edge', 10)
@@ -50,6 +51,8 @@ class ZoneEdgeNode(Node):
         self.get_logger().info(f'zone_edge_node: {"colour" if use_hsv else "contrast-only"} mode; idle until /zone_edge_arm is true')
 
     def _arm_cb(self, msg):
+        if self.get_parameter('always_armed').value:
+            return
         if bool(msg.data) != self.armed:
             self.get_logger().info('zone edge detection ' + ('ARMED' if msg.data else 'idle'))
         self.armed = bool(msg.data)

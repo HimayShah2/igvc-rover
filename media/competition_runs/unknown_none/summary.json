@@ -1,0 +1,23 @@
+{
+ "case": "unknown_none",
+ "completed": true,
+ "time_s": 170.0,
+ "min_clr": -0.001,
+ "bnd": 0.27,
+ "nav_err": 0.569,
+ "nav_inside": true,
+ "nav_est_err": 0.547,
+ "sign_first_m": 5.37,
+ "sign_halt_dx": -0.91,
+ "park_err": 0.404,
+ "park_inside": true,
+ "park_est_err": 0.419,
+ "park_yaw_deg": 7.3,
+ "fixes": [],
+ "pose_err_max": 0.647,
+ "lidar_fixes": [],
+ "verdict": "FAIL",
+ "failed": [
+  "ramp sides"
+ ]
+}
