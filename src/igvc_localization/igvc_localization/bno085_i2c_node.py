@@ -34,7 +34,7 @@ class BNO085I2CNode(Node):
 
         self.declare_parameter('i2c_address', 0x4A)
         self.declare_parameter('publish_rate', 100.0)
-        self.declare_parameter('game_rotation_vector', True)   # no magnetometer in the heading
+        self.declare_parameter('game_rotation_vector', False)  # owner 2026-12-15: magnetometer in the heading; True = no magnetometer
         self.game_rv = bool(self.get_parameter('game_rotation_vector').value)
         self.declare_parameter('frame_id', 'imu_link')
 

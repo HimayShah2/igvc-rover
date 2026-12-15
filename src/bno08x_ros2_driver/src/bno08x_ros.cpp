@@ -127,7 +127,7 @@ void BNO08xROS::init_parameters() {
     this->declare_parameter<int>("publish.magnetic_field.rate", 100);
     this->declare_parameter<bool>("publish.imu.enabled", true);
     this->declare_parameter<int>("publish.imu.rate", 100);
-    this->declare_parameter<bool>("game_rotation_vector", true);   // IGVC: no magnetometer in the heading (motors / steel disturb a compass)
+    this->declare_parameter<bool>("game_rotation_vector", false);  // IGVC owner 2026-12-15: false = Rotation Vector with magnetometer; true = no magnetometer
 
     this->declare_parameter<bool>("i2c.enabled", true);
     this->declare_parameter<std::string>("i2c.bus", "/dev/i2c-1");

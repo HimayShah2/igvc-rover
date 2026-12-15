@@ -24,7 +24,7 @@ rover_bringup.launch.py
 │                                                     ultrasonics, /estop (hardware latch), /vo_speed only with enable_flow_vo
 ├── arm_ik_solver_node        (igvc_control)          ONLY if arm_enabled:=true (default false)
 ├── sensors.launch.py  (igvc_bringup)
-│   ├── bno08x_driver         (bno08x_driver)         imu_source:=bno08x_driver is the DEFAULT since 2026-12-15 (BNO085 on the Pi I2C, game rotation vector) -> /imu/data, the ONLY /imu/data publisher (the Mega sends no 0x20: IMU_ENABLE 0)
+│   ├── bno08x_driver         (bno08x_driver)         imu_source:=bno08x_driver is the DEFAULT since 2026-12-15 (BNO085 on the Pi I2C, rotation vector with magnetometer) -> /imu/data, the ONLY /imu/data publisher (the Mega sends no 0x20: IMU_ENABLE 0)
 │   ├── bno085_i2c_node       (igvc_localization)     ONLY if imu_source:=i2c
 │   ├── sllidar_node          (sllidar_ros2)          /scan; if enable_lidar:=true (default true), /dev/ttyRPLIDAR
 │   ├── camera_driver_node    (camera_ros)            ONLY if enable_camera_driver:=true (CSI top camera)
