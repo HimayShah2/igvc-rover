@@ -19,15 +19,38 @@ MSG_RANGE_SENSOR = 0x51
 RANGE_PAYLOAD_LEN = 20
 MIN_VALID_DISTANCE_MM = 10          # the sensor reports 0 for "no range"; the page gives 10 mm as the minimum valid value
 
+MSP_HEAD = b'$X<'                   # INAV MSPv2 sensor frames (MTF-02P in MSP mode), merged from the Pi code 2026-12-15
+MSP_RANGEFINDER = 0x1F01
+MSP_OPTIC_FLOW = 0x1F02
+DEFAULT_MSP_RAD_PER_COUNT = 0.002
+
 MSG_FLOW = 0x04                     # Mega -> Pi on the 0xAA protocol
 FLOW_PAYLOAD_LEN = 12
 _FLOW_FMT = '<IhhBBBB'              # distance_mm, flow_vel_x, flow_vel_y, flow_quality, flow_status, dis_status, strength
 assert struct.calcsize(_FLOW_FMT) == FLOW_PAYLOAD_LEN
 
 
-# ---------------- MicoLink frames (sensor -> Mega) ----------------
+# ---------------- MicoLink / MSPv2 frames (sensor -> Mega or directly the Pi UART) ----------------
 def micolink_checksum(frame_without_checksum: bytes) -> int:
     return sum(frame_without_checksum) & 0xFF
+
+
+def crc8_dvb_s2(data: bytes) -> int:
+    """CRC-8/DVB-S2 (poly 0xD5) used by MSPv2 over flag + cmd + size + payload."""
+    crc = 0
+    for b in data:
+        crc ^= b
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0xD5) & 0xFF if (crc & 0x80) else (crc << 1) & 0xFF
+    return crc
+
+
+def build_mspv2_frame(cmd: int, payload: bytes, flag: int = 0) -> bytes:
+    """Encode an MSPv2 sensor frame ($X<)."""
+    if len(payload) > 64:
+        raise ValueError('MSPv2 sensor payload is at most 64 bytes')
+    body = struct.pack('<BHH', flag & 0xFF, cmd & 0xFFFF, len(payload)) + payload
+    return MSP_HEAD + body + bytes([crc8_dvb_s2(body)])
 
 
 def build_micolink_frame(msg_id: int, payload: bytes, dev_id: int = 0, sys_id: int = 0, seq: int = 0) -> bytes:
@@ -75,16 +98,25 @@ def parse_micolink_stream(data: bytes) -> List[Tuple[int, bytes]]:
 @dataclass(frozen=True)
 class FlowSample:
     distance_mm: int
-    flow_vel_x: int         # cm/s at 1 m height, sensor frame
-    flow_vel_y: int
+    flow_vel_x: float       # cm/s at 1 m height, sensor frame (int from MicoLink, float from MSP)
+    flow_vel_y: float
     flow_quality: int       # 0..255
     flow_status: int        # meaning UNKNOWN (TODO-bench)
     dis_status: int
     strength: int
 
 
+def decode_micolink_range(payload: bytes) -> Optional[FlowSample]:
+    """Decode a 20-byte MicoLink msg 0x51 payload into a FlowSample."""
+    if len(payload) != RANGE_PAYLOAD_LEN:
+        return None
+    _, dist_mm, strength, _, dis_status, _, vx, vy, qual, flow_status, _ = struct.unpack('<IIBBBBhhBBH', payload)
+    return FlowSample(dist_mm, vx, vy, qual, flow_status, dis_status, strength)
+
+
 def encode_flow_payload(s: FlowSample) -> bytes:
-    return struct.pack(_FLOW_FMT, s.distance_mm, s.flow_vel_x, s.flow_vel_y, s.flow_quality, s.flow_status, s.dis_status, s.strength)
+    return struct.pack(_FLOW_FMT, int(s.distance_mm), int(round(s.flow_vel_x)), int(round(s.flow_vel_y)), int(s.flow_quality), int(s.flow_status),
+                       int(s.dis_status), int(s.strength))
 
 
 def decode_flow_payload(payload: bytes) -> Optional[FlowSample]:
@@ -92,6 +124,141 @@ def decode_flow_payload(payload: bytes) -> Optional[FlowSample]:
     if len(payload) != FLOW_PAYLOAD_LEN:
         return None
     return FlowSample(*struct.unpack(_FLOW_FMT, payload))
+
+
+class MtfSerialParser:
+    """Incremental UART stream parser for MTF-02P (auto-detects MicoLink 0xEF and INAV MSPv2 $X<)."""
+
+    def __init__(self, msp_rad_per_count: float = DEFAULT_MSP_RAD_PER_COUNT,
+                 msp_range_timeout_s: float = 0.5, msp_max_dt_s: float = 0.5):
+        self.buf = bytearray()
+        self.msp_rad_per_count = float(msp_rad_per_count)
+        self.msp_range_timeout_s = float(msp_range_timeout_s)
+        self.msp_max_dt_s = float(msp_max_dt_s)
+        self._dist_mm = 0
+        self._dis_status = 0
+        self._strength = 0
+        self._dist_t: Optional[float] = None
+        self._last_msp_flow_t: Optional[float] = None
+
+    def clear(self):
+        self.buf.clear()
+        self._dist_t = None
+        self._last_msp_flow_t = None
+
+    def _discard_to_header(self):
+        b = self.buf
+        idxs = [pos for pos in (b.find(MICOLINK_HEAD), b.find(0x24)) if pos >= 0]
+        if not idxs:
+            b.clear()
+            return
+        pos = min(idxs)
+        if pos > 0:
+            del b[:pos]
+
+    def _pop_micolink(self) -> Tuple[str, Optional[Tuple[int, bytes]]]:
+        b = self.buf
+        if len(b) < 6:
+            return 'need', None
+        length = b[5]
+        end = 6 + length
+        if length > 64:
+            del b[:1]
+            return 'resync', None
+        if len(b) < end + 1:
+            return 'need', None
+        if micolink_checksum(b[:end]) != b[end]:
+            del b[:1]
+            return 'resync', None
+        frame = (b[3], bytes(b[6:end]))
+        del b[:end + 1]
+        return 'ok', frame
+
+    def _pop_mspv2(self) -> Tuple[str, Optional[Tuple[int, bytes]]]:
+        b = self.buf
+        if len(b) < 3:
+            return 'need', None
+        if b[:3] != MSP_HEAD:
+            del b[:1]
+            return 'resync', None
+        if len(b) < 8:
+            return 'need', None
+        size = int.from_bytes(b[6:8], 'little')
+        if size > 64:
+            del b[:1]
+            return 'resync', None
+        if len(b) < 9 + size:
+            return 'need', None
+        if crc8_dvb_s2(b[3 : 8 + size]) != b[8 + size]:
+            del b[:1]
+            return 'resync', None
+        cmd = int.from_bytes(b[4:6], 'little')
+        payload = bytes(b[8 : 8 + size])
+        del b[:9 + size]
+        return 'ok', (cmd, payload)
+
+    def feed(self, data: bytes, now_s: float) -> List[FlowSample]:
+        """Append serial bytes and return all decoded FlowSample updates ready at timestamp now_s."""
+        if data:
+            self.buf.extend(data)
+        samples: List[FlowSample] = []
+        msp_mx = msp_my = msp_fq = 0
+        msp_flow_seen = False
+
+        while self.buf:
+            head = self.buf[0]
+            if head == MICOLINK_HEAD:
+                status, frame = self._pop_micolink()
+                if status == 'need':
+                    break
+                if status == 'ok' and frame[0] == MSG_RANGE_SENSOR:
+                    sample = decode_micolink_range(frame[1])
+                    if sample is not None:
+                        samples.append(sample)
+            elif head == 0x24:
+                status, frame = self._pop_mspv2()
+                if status == 'need':
+                    break
+                if status == 'ok':
+                    cmd, payload = frame
+                    if cmd == MSP_RANGEFINDER and len(payload) == 5:
+                        q, dist = struct.unpack('<Bi', payload)
+                        self._dist_mm = int(dist) if (q > 0 and dist > 0) else 0
+                        self._dis_status = 1 if self._dist_mm > 0 else 0
+                        self._strength = int(q)
+                        self._dist_t = now_s
+                    elif cmd == MSP_OPTIC_FLOW and len(payload) == 9:
+                        fq, mx, my = struct.unpack('<Bii', payload)
+                        msp_mx += mx
+                        msp_my += my
+                        msp_fq = int(fq)
+                        msp_flow_seen = True
+            else:
+                self._discard_to_header()
+
+        if msp_flow_seen:
+            if (
+                self._last_msp_flow_t is None
+                or now_s <= self._last_msp_flow_t
+                or (now_s - self._last_msp_flow_t) > self.msp_max_dt_s
+            ):
+                self._last_msp_flow_t = now_s
+            else:
+                dt = max(now_s - self._last_msp_flow_t, 1e-3)
+                self._last_msp_flow_t = now_s
+                scale = 100.0 * self.msp_rad_per_count / dt
+                dist_fresh = self._dist_t is not None and (now_s - self._dist_t) <= self.msp_range_timeout_s
+                samples.append(FlowSample(
+                    distance_mm=self._dist_mm if dist_fresh else 0,
+                    flow_vel_x=msp_mx * scale,
+                    flow_vel_y=msp_my * scale,
+                    flow_quality=msp_fq,
+                    flow_status=1 if msp_fq > 0 else 0,
+                    dis_status=self._dis_status if dist_fresh else 0,
+                    strength=self._strength if dist_fresh else 0,
+                ))
+        return samples
+
 
 
 @dataclass

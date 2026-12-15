@@ -49,17 +49,16 @@
 #define BNO_ADDR_PRIMARY   0x4A
 #define BNO_ADDR_ALTERNATE 0x4B
 #ifndef IMU_USE_GAME_ROTATION_VECTOR
-#define IMU_USE_GAME_ROTATION_VECTOR 0  // 0 = standard rotation vector (with mag / fusion); override with -D in platformio.ini
+#define IMU_USE_GAME_ROTATION_VECTOR 1  // 1 = game rotation vector (gyro + accel, NO magnetometer: motors / steel disturb a compass; the yaw is zeroed at start anyway). 0 = rotation vector with mag. Re-flash needed; not bench-verified
 #endif
 #define IMU_REINIT_MS        500    // no BNO085 report for this long (or an I2C timeout): restart the bus and the sensor
 #define IMU_REINIT_PERIOD_MS 1000   // at most one restart per this period (imuStart() blocks for some 100 ms)
 
-// --- MicoAir MTF-02P optical flow + ToF on USART1 (Serial1: TX1 = pin 18, RX1 = pin 19) ---
-// Pins 14-19 (USART3/2/1) are unused by the rest of this firmware; Serial0 (pins 0/1) is the USB link to the Pi. Only RX1 (pin 19) is
-// needed. The sensor TX is 3.3 V logic (UNVERIFIED: check the MTF-02P datasheet): it must go through a level shifter (or at least a
-// divider) into the 5 V Mega RX1. Do not connect the Mega TX1 (5 V) to the sensor RX without a shifter either.
+// --- MicoAir MTF-02P optical flow + ToF: wired DIRECTLY to the Raspberry Pi 5 UART /dev/ttyAMA0 (3.3 V, no level shifter; hardware-tested on the Pi,
+// merged 2026-12-15). The Pi reads it (serial_bridge_node parameter flow_port), so the Mega parser is OFF. Set MICOLINK_ENABLE to 1 only to move the
+// sensor back to Mega USART1 (Serial1: RX1 = pin 19) through a 3.3 V <-> 5 V level shifter; then leave flow_port empty on the Pi.
 #ifndef MICOLINK_ENABLE
-#define MICOLINK_ENABLE 1
+#define MICOLINK_ENABLE 0
 #endif
 // Baud 115200, LVTTL (3.3 V) logic: from the vegadrones.in MTF-02P listing (reseller page, not the MicoAir datasheet). Scope TX to confirm.
 #ifndef MICOLINK_BAUD

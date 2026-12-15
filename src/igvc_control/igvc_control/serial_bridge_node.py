@@ -17,8 +17,8 @@ try:
 except ImportError:
     def geo(name, default, logger=None):
         return default
-from igvc_control.micolink_flow import (MSG_FLOW, FLOW_PAYLOAD_LEN, FlowConfig, FlowGeometry, FlowPipeline, decode_flow_payload,
-                                        roll_pitch_from_quat)
+from igvc_control.micolink_flow import (DEFAULT_MSP_RAD_PER_COUNT, MSG_FLOW, FLOW_PAYLOAD_LEN, FlowConfig, FlowGeometry, FlowPipeline, FlowSample,
+                                        MtfSerialParser, decode_flow_payload, roll_pitch_from_quat)
 
 START_BYTE = 0xAA
 MSG_ULTRASONIC = 0x05        # Mega -> Pi, LEN 10: 5x uint16 mm (FL, FR, RL, RR, REAR)
@@ -106,6 +106,11 @@ class SerialBridgeNode(Node):
 
         # MTF-02P flow -> /vo_speed. Off by default. Axis map, signs, height offset and good flow_status values are UNVERIFIED bench items.
         self.declare_parameter('enable_flow_vo', False)
+        # Direct Pi UART (merged 2026-12-15 from the code that ran on the Pi, MTF-02P on /dev/ttyAMA0, 3.3 V, no level shifter): a non-empty flow_port
+        # makes THIS node read the sensor itself (MicoLink 0xEF or MSPv2 $X<, auto-detected) and the Mega frame 0x04 is ignored. '' = Mega frame 0x04.
+        self.declare_parameter('flow_port', '')
+        self.declare_parameter('flow_baud', 115200)
+        self.declare_parameter('flow_msp_rad_per_count', DEFAULT_MSP_RAD_PER_COUNT)   # MSP mode only: rad per raw count (bench-calibrate)
         self.declare_parameter('flow_height_offset_m', 0.0)
         self.declare_parameter('flow_swap_axes', False)
         self.declare_parameter('flow_sign_x', 1.0)
@@ -128,6 +133,13 @@ class SerialBridgeNode(Node):
         self.flow_pipe = FlowPipeline(self.flow_cfg, FlowGeometry(pos_x=float(self.get_parameter('flow_pos_x').value),
                                                                   pos_y=float(self.get_parameter('flow_pos_y').value)))
         self.vo_pub = self.create_publisher(Vector3Stamped, '/vo_speed', 10) if self.flow_enabled else None
+        self.flow_port = str(self.get_parameter('flow_port').value).strip()
+        self.flow_baud = int(self.get_parameter('flow_baud').value)
+        self.mtf_parser = MtfSerialParser(msp_rad_per_count=float(self.get_parameter('flow_msp_rad_per_count').value))
+        self.ser_flow = self._open_serial('MTF-02P flow', self.flow_port, self.flow_baud) if (self.flow_enabled and self.flow_port) else None
+        if self.flow_enabled and self.imu_pub is None:
+            # the IMU does not come through this node (imu_source bno08x_driver / i2c): the flow compensation still needs gyro + tilt
+            self.create_subscription(Imu, '/imu/data', self._imu_flow_cb, qos_profile_sensor_data)
 
         # Subscribers
         self.cmd_sub = self.create_subscription(Twist, '/cmd_vel', self.cmd_vel_callback, 10)
@@ -170,6 +182,41 @@ class SerialBridgeNode(Node):
             self._link_failed('port closed')
         if self.ser_main is None:
             self.ser_main = self._open_serial(self.label, self.port, self.baud)
+        if self.flow_enabled and self.flow_port:
+            if self.ser_flow is not None and not self.ser_flow.is_open:
+                self._flow_link_failed('port closed')
+            if self.ser_flow is None:
+                self.ser_flow = self._open_serial('MTF-02P flow', self.flow_port, self.flow_baud)
+
+    def _flow_link_failed(self, exc):
+        self._warn_once(f'io:{self.flow_port}', f'MTF-02P flow port {self.flow_port} failed: {exc}; closing, will retry every {REOPEN_PERIOD_S:.0f} s')
+        ser, self.ser_flow = self.ser_flow, None
+        try:
+            if ser is not None:
+                ser.close()
+        except Exception:
+            pass
+        self.mtf_parser.clear()
+
+    def _read_flow_port(self):
+        ser = self.ser_flow
+        if ser is None:
+            return
+        try:
+            if not (ser.is_open and ser.in_waiting):
+                return
+            chunk = ser.read(ser.in_waiting)
+        except (SerialException, OSError) as e:
+            self._flow_link_failed(e)
+            return
+        now = self.get_clock().now()
+        for sample in self.mtf_parser.feed(chunk, now.nanoseconds * 1e-9):
+            self._publish_flow_sample(sample)
+
+    def _imu_flow_cb(self, msg: Imu):
+        q, g = msg.orientation, msg.angular_velocity
+        roll, pitch = roll_pitch_from_quat(q.w, q.x, q.y, q.z)
+        self.flow_pipe.set_imu(g.x, g.y, g.z, roll, pitch)
 
     def _link_failed(self, exc):
         """Close the broken link (once logged); _reopen_timer_cb retries it. Never raises."""
@@ -267,6 +314,8 @@ class SerialBridgeNode(Node):
 
     def read_serial(self):
         """Read pending bytes of the Mega link and dispatch every complete frame; never raises."""
+        if self.ser_flow is not None:
+            self._read_flow_port()
         ser = self.ser_main
         if ser is None:
             return
@@ -347,8 +396,10 @@ class SerialBridgeNode(Node):
 
     def _handle_flow(self, payload: bytes):
         sample = decode_flow_payload(payload)
-        if sample is None:
-            return
+        if sample is not None:
+            self._publish_flow_sample(sample)
+
+    def _publish_flow_sample(self, sample: FlowSample):
         cfg = self.flow_cfg
         ok = sample.distance_mm >= max(cfg.min_distance_mm, 1) and (not cfg.good_status or sample.flow_status in cfg.good_status)
         now = self.get_clock().now()
@@ -386,7 +437,7 @@ class SerialBridgeNode(Node):
         elif msg_id == 0x03 and length == 4:
             volts, = struct.unpack('<f', payload)
             self.battery_pub.publish(Float32(data=float(volts)))
-        elif msg_id == MSG_FLOW and length == FLOW_PAYLOAD_LEN and self.vo_pub is not None:
+        elif msg_id == MSG_FLOW and length == FLOW_PAYLOAD_LEN and self.vo_pub is not None and not self.flow_port:   # flow_port set = the Pi UART is the source
             self._handle_flow(payload)
         elif msg_id == 0x05 and length == 10:
             self._handle_ultrasonic(payload)
