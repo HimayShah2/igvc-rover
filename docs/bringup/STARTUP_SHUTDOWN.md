@@ -135,7 +135,7 @@ export ROS_DOMAIN_ID=10        # ASSUMED value. The same on every machine
 ros2 launch tools/bringup/bench.launch.py
 ```
 
-Arguments: `params_file`, `imu_source` (serial), `mega_port` (/dev/ttyMEGA), `lidar_port` (/dev/ttyRPLIDAR), `enable_lidar` (true), `enable_camera` (false). Use it for bring-up steps (c) to (j) of the guide.
+Arguments: `params_file`, `imu_source` (bno08x_driver since 2026-12-15; was serial), `mega_port` (/dev/ttyMEGA), `lidar_port` (/dev/ttyRPLIDAR), `enable_lidar` (true), `enable_camera` (false). Use it for bring-up steps (c) to (j) of the guide.
 
 ### B.3.2 Full stack
 
@@ -173,7 +173,7 @@ ros2 launch igvc_bringup rover_bringup.launch.py params_file:=$HOME/rover_params
 | `arm_enabled` | `false` | keep `false` (owner decision: PoC without the arm) |
 | `movers_enabled` | `false` | keep `false` for the PoC: nothing is a mover; `dynamic_obstacle_node` is not started, `local_planner_node` and `task_state_machine_node` ignore `/dynamic_obstacles`, every obstacle is an ordinary LiDAR-memory obstacle |
 | `speed_source` | `flow` | `flow` (default) or `fused`. `encoders` is NOT valid: the node raises an error |
-| `imu_source` | `serial` | `serial` (BNO085 through the Mega). Others: `bno08x_driver`, `i2c` |
+| `imu_source` | `bno08x_driver` | BNO085 on the Pi I2C (game rotation vector), the only `/imu/data` publisher. Others: `i2c`, `serial` (Mega firmware with `IMU_ENABLE 1`) |
 | `use_battery_voltage` | `false` | `true` only after you measured the divider ratio |
 | `use_camera_speed` | `false` | keep `false` when the flow sensor publishes `/vo_speed` (one publisher only) |
 | `params_file` | `rover_params.yaml` of the package | your copy |

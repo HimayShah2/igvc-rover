@@ -70,3 +70,12 @@ def lidar_tilt_blocked(pitch, roll, limit_rad):
     if limit_rad <= 0.0:
         return False
     return abs(pitch) > limit_rad or abs(roll) > limit_rad
+
+
+def load_optional_map(path):
+    """Planner entry: '' / blanks / none / off = map OFF: no soft walls and no boundary, the planner runs on waypoints + LiDAR + ultrasonics only.
+    Returns (segments (N,4) array or None, boundary flat list [] when none)."""
+    if str(path or '').strip().lower() in ('', 'none', 'off', 'false', '0'):     # ros2 launch rejects an empty value ('map_file:=' is malformed): use none
+        return None, []
+    m = load_soft_map(str(path).strip())
+    return m['segments'], m['boundary']

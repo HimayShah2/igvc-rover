@@ -127,6 +127,7 @@ void BNO08xROS::init_parameters() {
     this->declare_parameter<int>("publish.magnetic_field.rate", 100);
     this->declare_parameter<bool>("publish.imu.enabled", true);
     this->declare_parameter<int>("publish.imu.rate", 100);
+    this->declare_parameter<bool>("game_rotation_vector", true);   // IGVC: no magnetometer in the heading (motors / steel disturb a compass)
 
     this->declare_parameter<bool>("i2c.enabled", true);
     this->declare_parameter<std::string>("i2c.bus", "/dev/i2c-1");
@@ -143,6 +144,7 @@ void BNO08xROS::init_parameters() {
     this->get_parameter("publish.magnetic_field.rate", magnetic_field_rate_);
     this->get_parameter("publish.imu.enabled", publish_imu_);
     this->get_parameter("publish.imu.rate", imu_rate_);
+    this->get_parameter("game_rotation_vector", use_game_rv_);
 }
 
 /**
@@ -174,7 +176,7 @@ void BNO08xROS::init_sensor() {
         }
     }
     if (publish_imu_) {
-        if(!this->bno08x_->enable_report(SH2_ROTATION_VECTOR, 
+        if(!this->bno08x_->enable_report(use_game_rv_ ? SH2_GAME_ROTATION_VECTOR : SH2_ROTATION_VECTOR, 
                                          1000000/this->imu_rate_)){              // Hz to us
             RCLCPP_ERROR(this->get_logger(), "Failed to enable rotation vector sensor");
         }
@@ -219,12 +221,14 @@ void BNO08xROS::sensor_callback(void *cookie, sh2_SensorValue_t *sensor_value) {
 				this->mag_publisher_->publish(this->mag_msg_);
 			}
 			break;
+		case SH2_GAME_ROTATION_VECTOR:
 		case SH2_ROTATION_VECTOR: {
-			this->imu_msg_.orientation.x = sensor_value->un.rotationVector.i;
-			this->imu_msg_.orientation.y = sensor_value->un.rotationVector.j;
-			this->imu_msg_.orientation.z = sensor_value->un.rotationVector.k;
-			this->imu_msg_.orientation.w = sensor_value->un.rotationVector.real;
-			float rad_accuracy = sensor_value->un.rotationVector.accuracy;
+			const bool game = (sensor_value->sensorId == SH2_GAME_ROTATION_VECTOR);   // game RV: no magnetometer, no accuracy estimate
+			this->imu_msg_.orientation.x = game ? sensor_value->un.gameRotationVector.i : sensor_value->un.rotationVector.i;
+			this->imu_msg_.orientation.y = game ? sensor_value->un.gameRotationVector.j : sensor_value->un.rotationVector.j;
+			this->imu_msg_.orientation.z = game ? sensor_value->un.gameRotationVector.k : sensor_value->un.rotationVector.k;
+			this->imu_msg_.orientation.w = game ? sensor_value->un.gameRotationVector.real : sensor_value->un.rotationVector.real;
+			float rad_accuracy = game ? 0.0f : sensor_value->un.rotationVector.accuracy;
 			double orient_var = (rad_accuracy > 0.0f) ? static_cast<double>(rad_accuracy * rad_accuracy) : 0.0025;
 			this->imu_msg_.orientation_covariance[0] = orient_var;
 			this->imu_msg_.orientation_covariance[4] = orient_var;

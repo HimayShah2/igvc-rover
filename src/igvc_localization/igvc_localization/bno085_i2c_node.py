@@ -13,6 +13,7 @@ try:
         BNO_REPORT_ACCELEROMETER,
         BNO_REPORT_GYROSCOPE,
         BNO_REPORT_ROTATION_VECTOR,
+        BNO_REPORT_GAME_ROTATION_VECTOR,
     )
     BNO_HARDWARE_AVAILABLE = True
 except Exception:
@@ -22,8 +23,7 @@ except Exception:
 class BNO085I2CNode(Node):
     """
     Direct Hardware I2C ROS 2 Driver for BNO085 on Raspberry Pi 5.
-    Used only with imu_source:=i2c. The default (and the planned real-rover wiring) is the BNO085 on the Mega's I2C, read by the Mega
-    and sent as frame 0x20 (imu_source:=serial); this node has never been run on the real rover.
+    Used only with imu_source:=i2c (the default since 2026-12-15 is bno08x_driver, also on the Pi I2C; the Mega no longer reads the BNO085). Never run on the real rover.
     Connects to physical I2C pins (Pin 3: SDA, Pin 5: SCL).
     Default I2C Address: 0x4A (or 0x4B if DI/ALT pin pulled high).
     Publishes to /imu/data at 100 Hz.
@@ -34,6 +34,8 @@ class BNO085I2CNode(Node):
 
         self.declare_parameter('i2c_address', 0x4A)
         self.declare_parameter('publish_rate', 100.0)
+        self.declare_parameter('game_rotation_vector', True)   # no magnetometer in the heading
+        self.game_rv = bool(self.get_parameter('game_rotation_vector').value)
         self.declare_parameter('frame_id', 'imu_link')
 
         self.i2c_addr = self.get_parameter('i2c_address').value
@@ -59,7 +61,7 @@ class BNO085I2CNode(Node):
             self.bno = BNO08X_I2C(i2c, address=self.i2c_addr)
 
             # Enable reports at 10ms (100 Hz)
-            self.bno.enable_feature(BNO_REPORT_ROTATION_VECTOR, 10000)
+            self.bno.enable_feature(BNO_REPORT_GAME_ROTATION_VECTOR if self.game_rv else BNO_REPORT_ROTATION_VECTOR, 10000)
             self.bno.enable_feature(BNO_REPORT_GYROSCOPE, 10000)
             self.bno.enable_feature(BNO_REPORT_ACCELEROMETER, 10000)
             self.get_logger().info('BNO085 connected via hardware I2C and reports enabled.')
@@ -73,7 +75,7 @@ class BNO085I2CNode(Node):
 
         try:
             # Read quaternion (w, i, j, k)
-            i, j, k, real = self.bno.quaternion
+            i, j, k, real = self.bno.game_quaternion if self.game_rv else self.bno.quaternion
             # Read gyro (rad/s)
             gx, gy, gz = self.bno.gyro
             # Read accel (m/s^2)

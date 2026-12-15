@@ -45,7 +45,12 @@
 #define ESTOP_ACTIVE_LEVEL HIGH
 #define ESTOP_RELEASE_DEBOUNCE_MS 50   // pin must read healthy this long before it counts as released (engaging is immediate)
 
-// --- BNO085 on I2C (SDA 20, SCL 21). Address 0x4A, alternate 0x4B; both are tried at start. ---
+// BNO085: wired to the Raspberry Pi 5 I2C (owner 2026-12-15; Pi nodes bno08x_driver / bno085_i2c_node publish /imu/data). IMU_ENABLE 0 = the Mega does not
+// start the sensor and sends NO 0x20 frame, so there is exactly one /imu/data publisher. Set 1 only to put the BNO085 back on the Mega I2C.
+#ifndef IMU_ENABLE
+#define IMU_ENABLE 0
+#endif
+// --- BNO085 on I2C (SDA 20, SCL 21), used only with IMU_ENABLE 1. Address 0x4A, alternate 0x4B; both are tried at start. ---
 #define BNO_ADDR_PRIMARY   0x4A
 #define BNO_ADDR_ALTERNATE 0x4B
 #ifndef IMU_USE_GAME_ROTATION_VECTOR

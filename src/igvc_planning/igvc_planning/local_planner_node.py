@@ -33,7 +33,7 @@ from igvc_planning.approach_limits import turn_speed_cap, parking_speed_cap
 from igvc_planning.detour_recovery import SideLock, choose_side, nose_gap_ahead, rev_commit_tick, reverse_needed, side_commit_extend
 from igvc_planning.sensor_use import SensorUse, arc_cut_source
 from igvc_planning.tilt_gate import TiltGate, quat_roll_pitch
-from igvc_planning.soft_map import load_soft_map, soft_map_penalty, lidar_tilt_blocked
+from igvc_planning.soft_map import load_optional_map, soft_map_penalty, lidar_tilt_blocked
 from igvc_planning.narrow_staging import NarrowStaging, Out
 from igvc_planning.narrow_centre import BackoffGuard, LineShift, guard_hit, measure_offset, shift_from_measure, shift_line
 from igvc_planning.mover_definition import MoverLimits, judge, place_ok
@@ -621,15 +621,16 @@ class LocalPlannerNode(Node):
         self.soft_range = float(self.get_parameter('soft_map_range_m').value)
         self.scan_tilt_lim = math.radians(float(self.get_parameter('scan_tilt_gate_deg').value))
         self.scan_tilted = False
-        smf = str(self.get_parameter('soft_map_file').value).strip()
-        if smf:
-            sm = load_soft_map(smf)                        # a bad file stops the node at start on purpose
-            self.soft_segs = sm['segments']
-            if self.boundary is None and sm['boundary']:
-                self.boundary, err = parse_boundary(sm['boundary'])
+        segs, bnd = load_optional_map(self.get_parameter('soft_map_file').value)     # '' = off; a bad file stops the node at start on purpose
+        if segs is not None:
+            self.soft_segs = segs
+            if self.boundary is None and bnd:
+                self.boundary, err = parse_boundary(bnd)
                 if err:
                     self.get_logger().error(err)
-            self.get_logger().info(f'Soft map ON: {len(self.soft_segs)} soft wall segments, weight {self.soft_w}, boundary {"set" if self.boundary is not None else "off"} from {smf}')
+            self.get_logger().info(f'Soft map ON: {len(self.soft_segs)} soft wall segments, weight {self.soft_w}, boundary {"set" if self.boundary is not None else "off"} from {self.get_parameter("soft_map_file").value}')
+        else:
+            self.get_logger().info('Soft map OFF (map_file empty): waypoints + LiDAR + ultrasonics only, no soft walls, no boundary')
         self.narrow = parse_rects(self.get_parameter_or('narrow_zones', Parameter('narrow_zones', Parameter.Type.DOUBLE_ARRAY, [])).value)
         self.narrow_on = False             # narrow-surface mode active (logged on change)
         self.narrow_line = None            # ((ax, ay), (bx, by)) line being tracked

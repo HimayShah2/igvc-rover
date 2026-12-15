@@ -76,7 +76,8 @@ Dispatches target joint angles (radians) and gripper state to the manipulator se
   };
   ```
 
-### 2.5 `0x20`: IMUData (Mega $\to$ RPi 5 @ 100 Hz)
+### 2.5 `0x20`: IMUData (Mega $\to$ RPi 5 @ 100 Hz) - NOT SENT since 2026-12-15
+**The BNO085 is wired to the Raspberry Pi I2C (owner 2026-12-15).** The firmware has `IMU_ENABLE 0` (default): the Mega does not start the sensor and sends no `0x20` frame, so `/imu/data` has exactly one publisher (`bno08x_driver` on the Pi, game rotation vector). `serial_bridge_node` still decodes `0x20` when `imu_source:=serial`; that needs firmware built with `-DIMU_ENABLE=1`. The text below describes that optional mode.
 Streams fused orientation quaternions, gyroscope rates, and linear accelerations from the BNO085 sensor hub.
 The default in `firmware/mega_controller/include/config.h` is `IMU_USE_GAME_ROTATION_VECTOR=0`: the standard **Rotation Vector** (full fusion, uses the magnetometer). Set it to 1 (a `-D` flag in `platformio.ini` or edit `config.h`) for the **Game Rotation Vector** (gyro + accelerometer only, no magnetometer) if the 6 drive motors or the steel frame disturb the heading; then the heading drifts (about 0.5 deg/min is a datasheet-class figure, NOT measured on this rover). Neither mode has run on a wired board.
 
@@ -112,9 +113,9 @@ One Arduino Mega 2560 provides motor PWM, arm servos, the BNO085 IMU and the bat
 |---|---|---|---|---|---|
 | Mega -> Pi | `0x01` | EncoderState (no encoders: ticks 0; `seq` and the E-stop byte are the point) | 50 Hz | 29 | 33 |
 | Mega -> Pi | `0x02` | ArmFeedback | 10 Hz | 21 | 25 |
-| Mega -> Pi | `0x20` | IMUData (BNO085) | 100 Hz | 40 | 44 |
+| Mega -> Pi | `0x20` | IMUData (BNO085), NOT SENT with `IMU_ENABLE 0` (default) | 100 Hz | 40 | 44 |
 | Mega -> Pi | `0x03` | BatteryVoltage | 5 Hz | 4 | 8 |
-| Mega -> Pi | `0x04` | FlowSample (MTF-02P optical flow + ToF) | at most 25 Hz | 12 | 16 |
+| Mega -> Pi | `0x04` | FlowSample (MTF-02P), NOT SENT with `MICOLINK_ENABLE 0` (default; the sensor is on the Pi UART) | at most 25 Hz | 12 | 16 |
 | Mega -> Pi | `0x05` | Ultrasonic (5x top-plate: FL, FR, RL, RR, REAR) | 10 Hz | 10 | 14 |
 | Pi -> Mega | `0x10` | CmdVel | 10-20 Hz | 8 | 12 |
 | Pi -> Mega | `0x11` | ArmCommand | event | 17 | 21 |
@@ -123,7 +124,8 @@ One Arduino Mega 2560 provides motor PWM, arm servos, the BNO085 IMU and the bat
 ### 4.1 `0x03`: BatteryVoltage (Mega -> Pi @ 5 Hz)
 * **Payload Length**: 4 Bytes (`<f`): battery voltage in volts (IEEE-754 float32), measured by a resistor divider into one Mega analog pin (10-bit ADC, 5 V reference). The divider ratio and the pin are hardware constants, to be set when the board is wired. Published by the bridge on `/battery_voltage` (`std_msgs/Float32`); the encoder-less speed estimate uses it to scale the motor model.
 
-### 4.1a `0x04`: FlowSample (Mega -> Pi, at most 25 Hz, only while the MTF-02P streams)
+### 4.1a `0x04`: FlowSample (Mega -> Pi, at most 25 Hz, only while the MTF-02P streams) - NOT USED since 2026-12-15
+**The MTF-02P is wired to the Pi UART `/dev/ttyAMA0` (owner 2026-12-15).** `serial_bridge_node` reads it itself (`flow_port`, MicoLink or MSPv2 auto-detected, `enable_flow_vo` true in `rover_params.yaml`) and ignores `0x04` while `flow_port` is set. The firmware has `MICOLINK_ENABLE 0`. The text below describes the old Mega path (`MICOLINK_ENABLE 1`, `flow_port` empty).
 * **Source**: MicoAir MTF-02P on Mega USART1 (`Serial1`, RX1 = pin 19, TX1 = pin 18 unused; pins 14-19 are free in the rest of the firmware). The sensor speaks MicoLink (same as MTF-01): `[0xEF] [dev_id] [sys_id] [msg_id] [seq] [len <= 64] [payload] [checksum = uint8 sum of every byte from the head to the last payload byte]`. Only msg `0x51` RANGE_SENSOR (20 bytes) is used. Parser: `firmware/mega_controller/include/micolink.h` (byte state machine, one fixed buffer, no rescan: a frame right after a corrupt one is lost, the next one resynchronises). Sensor protocol: https://micoair.com/docs/decoding-micolink-messages-from-mtf-01/
 * **Payload** (12 bytes, little-endian, `<IhhBBBB`): `distance_mm` u32 (0 = invalid, minimum valid 10), `flow_vel_x` i16, `flow_vel_y` i16 (cm/s at 1 m height), `flow_quality` u8, `flow_status` u8, `dis_status` u8, `strength` u8. `time_ms`, `precision` and the reserved bytes are not forwarded.
 * **Pi side**: `serial_bridge_node` with `enable_flow_vo:=true` (default false) publishes `/vo_speed` (`geometry_msgs/Vector3Stamped`, frame `base_link`): `x = sign_x * flow_vel * 0.01 * height`, `height = distance_mm / 1000 - flow_height_offset_m`, `z = flow_quality / 255`. `z = 0` (ignore) when the distance is below 10 mm, the height is not positive, or `flow_status` is not in `flow_good_status` (not set = accept all). Parameters `flow_swap_axes`, `flow_sign_x`, `flow_sign_y`, `flow_height_offset_m`, `flow_good_status`. Pure code: `src/igvc_control/igvc_control/micolink_flow.py`. Use it with `speed_source:=flow`, and do NOT run the sim flow sensor or `visual_odometry_node` at the same time (one `/vo_speed` publisher).

@@ -38,6 +38,12 @@ def generate_launch_description():
                     'Empty = off. Example: tools/real/routes/competition_2026_map.yaml. See docs/real_rover/ROUTE_AND_MAP.md section 6'
     )
 
+    start_args = [DeclareLaunchArgument(n, default_value='0.0', description=d) for n, d in (
+        ('start_x', 'Measured start position of the rover in the ROUTE frame, x (m): offset from the route origin (the START box centre on the 2026 map). Initial pose of pose_estimator_node'),
+        ('start_y', 'Same, y (m, + = left)'),
+        ('start_yaw', 'Rover heading at the start in the route frame (rad, 0 = facing +x). The IMU yaw is zeroed to this at start'),
+    )]
+
     zone_detect_arg = DeclareLaunchArgument(
         'zone_detect', default_value='false',
         description='true = bottom camera runs for ZONE EDGE detection only (zone_edge_node, /zone_edge): NAV STOP and PARK stop planning. '
@@ -79,14 +85,14 @@ def generate_launch_description():
 
     imu_source_arg = DeclareLaunchArgument(
         'imu_source',
-        default_value='serial',
-        description='Single IMU source for /imu/data: serial, bno08x_driver, or i2c'
+        default_value='bno08x_driver',
+        description='Single IMU source for /imu/data. Default bno08x_driver: the BNO085 is wired to the Pi I2C (owner 2026-12-15, game rotation vector). serial = the Mega 0x20 frame (needs IMU_ENABLE 1 firmware), i2c = Python node'
     )
 
     # Forward-speed source of pose_estimator_node. The rover has NO wheel encoders: 'flow' = downward optical-flow + ToF sensor
     # (/vo_speed) + IMU in a Kalman filter, motor model at low weight; 'fused' = motor model + camera ground speed + IMU stand-still.
-    # The MTF-02P link is handled by serial_bridge_node (Mega frame 0x04 -> /vo_speed) only when its parameter enable_flow_vo is true (default false;
-    # this launch file does not set it). The axis map, signs and height offset are UNVERIFIED bench items. Until /vo_speed is published, 'flow' runs on the motor model + IMU only.
+    # The MTF-02P is wired to the Pi UART (2026-12-15): serial_bridge_node reads /dev/ttyAMA0 (flow_port) and publishes /vo_speed when enable_flow_vo is true;
+    # both are set in rover_params.yaml (this launch file does not set them). The axis map, signs and height offset are UNVERIFIED bench items. Until /vo_speed is published, 'flow' runs on the motor model + IMU only.
     speed_source_arg = DeclareLaunchArgument(
         'speed_source',
         default_value='flow',
@@ -173,7 +179,10 @@ def generate_launch_description():
         executable='pose_estimator_node',
         name='pose_estimator_node',
         output='screen',
-        parameters=[LaunchConfiguration('params_file'), {'speed_source': LaunchConfiguration('speed_source'),
+        parameters=[LaunchConfiguration('params_file'), {'start_x': ParameterValue(LaunchConfiguration('start_x'), **{'value_type': float}),
+                                                     'start_y': ParameterValue(LaunchConfiguration('start_y'), **{'value_type': float}),
+                                                     'start_yaw': ParameterValue(LaunchConfiguration('start_yaw'), **{'value_type': float}),
+                                                     'speed_source': LaunchConfiguration('speed_source'),
                                                      'use_battery_voltage': PythonExpression(["'", LaunchConfiguration('use_battery_voltage'), "' == 'true'"])}]
     )
 
@@ -268,6 +277,7 @@ def generate_launch_description():
         lane_enabled_arg,
         map_file_arg,
         zone_detect_arg,
+        *start_args,
         params_arg,
         speed_source_arg,
         battery_arg,

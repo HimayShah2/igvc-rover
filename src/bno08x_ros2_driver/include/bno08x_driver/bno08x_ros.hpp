@@ -50,6 +50,7 @@ private:
     bool publish_magnetic_field_;
     int magnetic_field_rate_;
     bool publish_imu_;
+    bool use_game_rv_ = true;   // true = SH2 game rotation vector (no magnetometer), false = rotation vector
     int imu_rate_;
 
     bool publish_orientation_;

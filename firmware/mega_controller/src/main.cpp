@@ -46,8 +46,10 @@ static micolink::RangeSample flow_sample;
 static uint32_t t_flow_fwd = 0;
 #endif
 
+#if IMU_ENABLE
 static BNO080 imu;
 static bool imu_ok = false;
+#endif
 
 // ================= FRAME TX =================
 // Sends one frame only if the whole frame fits in the 64-byte TX ring, so the main loop (and with it the
@@ -227,6 +229,7 @@ static float readGripAmps() {
     return (analogRead(PIN_GRIP_CURRENT_ADC) / 1023.0f) * 5.0f * GRIP_AMPS_PER_VOLT;
 }
 
+#if IMU_ENABLE
 static bool imuStart() {
     Wire.begin();
     Wire.setWireTimeout(25000, true);               // 25ms timeout: reset TWI hardware if bus hangs
@@ -251,6 +254,7 @@ static bool imuStart() {
     }
     return false;
 }
+#endif
 
 void setup() {
     motorsInit();
@@ -270,7 +274,9 @@ void setup() {
     servo_gripper.attach(PIN_SERVO_GRIPPER, SERVO_MIN_US, SERVO_MAX_US);
     armWriteServos();
 
+#if IMU_ENABLE
     imu_ok = imuStart();                             // if false: no 0x20 frames are sent, the Pi sees the IMU missing
+#endif
 
     uint32_t now = millis();
     last_cmd_ms = now;
@@ -345,6 +351,7 @@ void loop() {
     }
     if ((uint32_t)(now - t_arm) >= 20) { t_arm = now; armStep(); }
 
+#if IMU_ENABLE      // the BNO085 is on the Pi I2C (2026-12-15): the Mega does not touch it and sends no 0x20 frames
     // 4. IMU: drain sensor hub reports every pass, send the latest sample at 100 Hz.
     //    Samples older than IMU_STALE_MS (hub hung, I2C broken) are NOT resent: 0x20 frames stop and the Pi sees the loss.
     if (imu_ok) {
@@ -383,6 +390,9 @@ void loop() {
                         imu.getAccelX(), imu.getAccelY(), imu.getAccelZ() };
         if (sendFrame(MSG_IMU_DATA, &p, sizeof(p))) t_imu = now;
     }
+#else
+    (void)t_imu; (void)imu_last_ms; (void)imu_have_data;
+#endif
 
     // 5. EncoderState at 50 Hz. No encoders on the Mega: ticks are 0; sequence and E-stop are the content.
     if ((uint32_t)(now - t_enc) >= 20) {

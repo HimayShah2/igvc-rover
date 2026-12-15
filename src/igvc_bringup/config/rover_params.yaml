@@ -116,9 +116,11 @@
     lane_soft_cap_m: 0.25            # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 11)
     scan_tilt_gate_deg: 3.0          # ASSUMED (2026-12-15): scan ignored while |pitch| or |roll| from /imu/data is above this (ramp ends, 30 mm uneven blocks). The ramp itself is only about 2.7 deg (150 mm over 3.2 m): do not set it below that or the rover is blind on the ramp. 0 = off
     soft_map_w: 0.25                 # ASSUMED: weight of the soft venue map in the rollout score (only with launch arg map_file); the LiDAR clearance term is 0.7+
-    # Optical-flow sensor wired to the Pi UART (hardware-tested on the Pi 2026-12-15): set BOTH to use it. Off by default: /vo_speed publisher change = owner OK
-    # flow_port: "/dev/ttyAMA0"      # direct Pi 5 UART; '' = the Mega frame 0x04
-    # enable_flow_vo: true
+    # Optical-flow sensor MTF-02P wired to the Pi 5 UART (owner 2026-12-15; the device name /dev/ttyAMA0 is from the code that ran on the Pi). The Mega MICOLINK parser is off.
+    # axis map, signs, height offset and baud stay UNVERIFIED bench items (flow_swap_axes, flow_sign_x/y, flow_height_offset_m).
+    flow_port: "/dev/ttyAMA0"        # direct Pi UART; '' = the Mega frame 0x04 (only with MICOLINK_ENABLE 1)
+    flow_baud: 115200
+    enable_flow_vo: true             # publish /vo_speed from the MTF-02P
     # camera_node
     qr_code_side_m: 0.221            # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 9; value is the sim board texture, measure the printed code)
     # NOT set here, still Gazebo values (UNMEASURED: fitted in Gazebo, calibrate on the rover, REAL_ROVER_TUNING_GUIDE step 9):

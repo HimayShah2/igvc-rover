@@ -20,11 +20,11 @@ rover_bringup.launch.py
 ├── display.launch.py  (igvc_description)            rviz:=false, with_arm:=<arm_enabled>, with_down_camera:=<down_camera>
 │   ├── robot_state_publisher                         URDF from xacro -> /tf_static, /robot_description
 │   └── joint_state_publisher
-├── serial_bridge_node        (igvc_control)          Mega USB serial: /cmd_vel -> motors, /imu/data, /battery_voltage, /encoder_state,
+├── serial_bridge_node        (igvc_control)          Mega USB serial: /cmd_vel -> motors, /battery_voltage; also reads the MTF-02P on the Pi UART (flow_port /dev/ttyAMA0) -> /vo_speed, /encoder_state,
 │                                                     ultrasonics, /estop (hardware latch), /vo_speed only with enable_flow_vo
 ├── arm_ik_solver_node        (igvc_control)          ONLY if arm_enabled:=true (default false)
 ├── sensors.launch.py  (igvc_bringup)
-│   ├── bno08x_driver         (bno08x_driver)         ONLY if imu_source:=bno08x_driver (default serial: the IMU comes through the Mega)
+│   ├── bno08x_driver         (bno08x_driver)         imu_source:=bno08x_driver is the DEFAULT since 2026-12-15 (BNO085 on the Pi I2C, game rotation vector) -> /imu/data, the ONLY /imu/data publisher (the Mega sends no 0x20: IMU_ENABLE 0)
 │   ├── bno085_i2c_node       (igvc_localization)     ONLY if imu_source:=i2c
 │   ├── sllidar_node          (sllidar_ros2)          /scan; if enable_lidar:=true (default true), /dev/ttyRPLIDAR
 │   ├── camera_driver_node    (camera_ros)            ONLY if enable_camera_driver:=true (CSI top camera)
@@ -68,5 +68,6 @@ Full verification steps: [BRINGUP_AND_TEST.md](BRINGUP_AND_TEST.md) and `docs/br
 ## Switches added 2026-12-15 (competition map, no guide line)
 
 * `lane_enabled` (default `false`): `true` = `lane_estimator_node` runs, `camera_node` runs its lane code (only without `down_camera`), the planner uses the lane cue, the tape map and the tape wall. `false` = none of that; `lane_score_w` and `lane_score_hw` are 0 and nothing waits on a lane topic. The first (old) launch line above needs `lane_enabled:=true`.
-* `map_file` (default empty = off): venue map YAML for `local_planner_node` (hard boundary + soft walls), see [ROUTE_AND_MAP.md section 6](ROUTE_AND_MAP.md).
+* `map_file` (default empty / `none` = off): venue map YAML for `local_planner_node` (hard boundary + soft walls), see [ROUTE_AND_MAP.md section 6](ROUTE_AND_MAP.md).
+* `start_x`, `start_y`, `start_yaw` (default 0, 0, 0): measured start offset of the rover from the route origin (route frame, m / rad), the initial pose of `pose_estimator_node`.
 * `zone_detect` (default `false`): optional bottom-camera zone-edge stop (`zone_edge_node`), NEEDS OWNER OK (new topics).

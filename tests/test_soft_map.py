@@ -112,3 +112,23 @@ def test_every_waypoint_reachable_with_the_soft_map_on():
                     seen.add(n)
                     q.append(n)
         assert t in seen, f'{c} is not reachable from {a} with the soft map treated as walls'
+
+
+def test_empty_map_file_turns_soft_map_and_boundary_off():
+    from igvc_planning.soft_map import load_optional_map
+    for off in ('', '   ', None, 'none', 'OFF'):
+        segs, bnd = load_optional_map(off)
+        assert segs is None and bnd == []                  # no soft walls, no boundary: the planner runs on waypoints + LiDAR + ultrasonics
+    segs, bnd = load_optional_map(MAP)
+    assert segs is not None and len(segs) > 0 and len(bnd) == 8
+    # with no soft map the score term is skipped: the penalty of segs=None is 0 and the node only applies it when soft_segs is not None
+    src = open(os.path.join(ROOT, 'src', 'igvc_planning', 'igvc_planning', 'local_planner_node.py')).read()
+    assert 'if self.soft_segs is not None and pose is not None' in src and 'self.soft_segs = None' in src
+
+
+def test_start_offset_args_reach_the_pose_estimator():
+    launch = open(os.path.join(ROOT, 'src', 'igvc_bringup', 'launch', 'rover_bringup.launch.py')).read()
+    est = open(os.path.join(ROOT, 'src', 'igvc_localization', 'igvc_localization', 'pose_estimator_node.py')).read()
+    for n in ('start_x', 'start_y', 'start_yaw'):
+        assert f"'{n}'" in launch
+    assert "declare_parameter('start_x', 0.0)" in est and "self.x = float(self.get_parameter('start_x').value)" in est

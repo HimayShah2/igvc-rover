@@ -29,7 +29,7 @@ sudo apt install -y \
 Optional:
 * `ros-jazzy-rviz2`: only for a screen on the Pi or a remote viewer. `igvc_description/package.xml` lists it as a dependency. `colcon build` does not need it. `rosdep install` does. (ASSUMED: the build works without it.)
 * `ros-jazzy-camera-ros`: the CSI camera driver (`enable_camera_driver:=true` of `sensors.launch.py`, not forwarded by `rover_bringup.launch.py`). ASSUMED to exist as an apt package for Jazzy on arm64. If it does not, build `camera_ros` from source with `libcamera`. The camera is not bought yet (CLAUDE.md section 1): a USB camera needs another driver node that publishes `/camera/image_raw`.
-* `sllidar_ros2` and `bno08x_ros2_driver` are in `src/` (built with the workspace). `bno08x_driver` is only used with `imu_source:=bno08x_driver`. The default is `serial` (BNO085 on the Mega).
+* `sllidar_ros2` and `bno08x_ros2_driver` are in `src/` (built with the workspace). `bno08x_driver` is the default `imu_source` since 2026-12-15: the BNO085 is wired to the Pi I2C bus 1 (pins 3, 5; `sudo raspi-config` I2C on; check `i2cdetect -y 1` shows 4a), game rotation vector, magnetic field off. `serial` (BNO085 on the Mega) needs firmware built with `-DIMU_ENABLE=1`. The MTF-02P is on the Pi UART: add `dtparam=uart0=on` to /boot/firmware/config.txt, reboot, device `/dev/ttyAMA0` (`rover_params.yaml` `flow_port`, `enable_flow_vo` true).
 * `adafruit_bno08x` (pip) is only for `imu_source:=i2c` (not the default). Not needed.
 * `ultralytics` and `scipy` in `requirements.txt`: not imported by the real packages (checked by grep). Skip them on the Pi. No CUDA.
 
@@ -150,7 +150,7 @@ Arguments seen in `ros2 launch igvc_bringup rover_bringup.launch.py --show-args`
 | Argument | Default | Meaning |
 |---|---|---|
 | `arm_enabled` | `false` | `true` only when the arm is fitted |
-| `imu_source` | `serial` | `serial` (BNO085 through the Mega), `bno08x_driver`, `i2c` |
+| `imu_source` | `bno08x_driver` | `bno08x_driver` (BNO085 on the Pi I2C, default), `i2c` (Python node), `serial` (BNO085 through the Mega, needs `IMU_ENABLE 1` firmware) |
 | `speed_source` | `flow` | `flow` or `fused`. There are no wheel encoders. `flow` without a flow sensor runs on the motor model + IMU only |
 | `params_file` | `igvc_bringup/config/rover_params.yaml` | node parameters |
 | `checkpoint_file` | empty | unused (QR codes only select the route) |

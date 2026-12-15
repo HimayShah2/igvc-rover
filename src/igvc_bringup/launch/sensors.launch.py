@@ -35,8 +35,8 @@ def generate_launch_description():
 
     imu_source_arg = DeclareLaunchArgument(
         'imu_source',
-        default_value='serial',
-        description='Source of IMU data: serial (Arduino Mega via serial_bridge_node), bno08x_driver (C++ SH2 I2C driver), or i2c (Python direct I2C)'
+        default_value='bno08x_driver',
+        description='Source of IMU data: bno08x_driver (default: C++ SH2 I2C driver on the Pi I2C, game rotation vector), i2c (Python direct I2C), or serial (Arduino Mega 0x20 frame, only with IMU_ENABLE 1 firmware)'
     )
 
     enable_lidar_arg = DeclareLaunchArgument(
@@ -99,8 +99,9 @@ def generate_launch_description():
             'i2c.address': '0x4A',
             'publish.imu.enabled': True,
             'publish.imu.rate': 100,
-            'publish.magnetic_field.enabled': True,
-            'publish.magnetic_field.rate': 100
+            'publish.magnetic_field.enabled': False,    # the heading uses the game rotation vector: no magnetometer needed
+            'publish.magnetic_field.rate': 100,
+            'game_rotation_vector': True
         }],
         remappings=[('/imu', '/imu/data')],
         condition=LaunchConfigurationEquals('imu_source', 'bno08x_driver'),

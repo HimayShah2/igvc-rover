@@ -118,8 +118,10 @@ class PoseEstimatorNode(Node):
         self.int_yaw = None                 # IMU yaw at the previous integration step (side-slip term)
 
         # State variables (world/odom frame)
-        self.x = 0.0
-        self.y = 0.0
+        self.declare_parameter('start_x', 0.0)             # m: rover start position in the course (route) frame; 0, 0 = the route origin (launch arg start_x / start_y)
+        self.declare_parameter('start_y', 0.0)
+        self.x = float(self.get_parameter('start_x').value)
+        self.y = float(self.get_parameter('start_y').value)
         self.yaw = 0.0
         self.linear_velocity = 0.0
         self.angular_velocity = 0.0

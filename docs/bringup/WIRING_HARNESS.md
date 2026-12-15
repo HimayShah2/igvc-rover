@@ -1,5 +1,7 @@
 # Wiring and Harness Guide
 
+> **CHANGE 2026-12-15 (owner): the BNO085 and the MTF-02P are wired to the Raspberry Pi, NOT to the Mega.** BNO085: Pi 5 I2C bus 1 (pin 3 SDA, pin 5 SCL, 3.3 V logic, address 0x4A), read by `bno08x_driver` (game rotation vector, no magnetometer) and published on `/imu/data`. MTF-02P: Pi 5 UART0 (TX -> Pi pin 10 / GPIO15 RXD, optional RX <- Pi pin 8 / GPIO14 TXD, GND to Pi pin 6, device `/dev/ttyAMA0`, `dtparam=uart0=on`, 3.3 V logic, NO level shifter), read by `serial_bridge_node` (`flow_port`). The Mega keeps the motors, the ultrasonics, the E-stop, the battery divider and the arm; its firmware has `IMU_ENABLE 0` and `MICOLINK_ENABLE 0`, so the Mega sends no `0x20` and no `0x04` frame. Everything below that still shows the BNO085 on Mega pins 20/21 or the MTF-02P on Mega pin 19 (pin table, sections 5.5 and 7, netlist, figures 1, 11, 14) is **SUPERSEDED** and must be regenerated from `tools/wiring/netlist.py` (not done in this change). The Mega pins 18 to 21 are free. NOT bench-verified.
+
 GUJCOST Robofest 6.0 rover. Raspberry Pi 5 + one Arduino Mega 2560 + 6 BTS7960 modules (one module per motor). This guide holds the wiring schematic, the Mega pin-out, the harness labels and wire tables, the ground plan, the USB plan and the team build procedure. A one-page workbench copy is in [WIRING_CARD.md](WIRING_CARD.md).
 
 **Status.** Nothing here was wired or measured. Every pin comes from `firmware/mega_controller/include/config.h` (marked PROPOSED, not bench verified). Every value that no repo file confirms is marked **ASSUMED**. A value that is not in the repo and cannot be worked out is marked **UNKNOWN**: measure it or ask the owner. No pin was changed by the 2026-12-08 decision or by the 2026-12-09 redesign (E-stop, XT60 pairs, sensor wiring): the firmware is the same.
@@ -59,10 +61,10 @@ Power tree and one-side wiring:
 | 5 | out | Left side RPWM | `PIN_LEFT_PWM_R` | OC3A, 20 kHz |
 | 6 | out | Right side RPWM | `PIN_RIGHT_PWM_R` | OC4A, 20 kHz |
 | 7 | out | Right side LPWM | `PIN_RIGHT_PWM_L` | OC4B, 20 kHz |
-| 18 (TX1) | out | MTF-02P RX | `Serial1` | NOT connected. The firmware does not need it |
-| 19 (RX1) | in | MTF-02P TX | `Serial1` | Through a level shifter. Baud `MICOLINK_BAUD` 115200 (**ASSUMED**, reseller page) |
-| 20 (SDA) | both | BNO085 SDA | `Wire` | 100 kHz, address 0x4A, then 0x4B. Through the I2C level shifter (section 5.5). The Arduino `Wire` library turns on the AVR internal pull-ups (to 5 V): another reason for the shifter with a 3.3 V board |
-| 21 (SCL) | out | BNO085 SCL | `Wire` | same |
+| 18 (TX1) | out | (free since 2026-12-15) | `Serial1` | SUPERSEDED: the MTF-02P is on the Pi UART now. Leave open |
+| 19 (RX1) | in | (free since 2026-12-15) | `Serial1` | SUPERSEDED: leave open (`MICOLINK_ENABLE 0`). Old text: through a level shifter. Baud `MICOLINK_BAUD` 115200 (**ASSUMED**, reseller page) |
+| 20 (SDA) | both | (free since 2026-12-15) | `Wire` | SUPERSEDED: the BNO085 is on the Pi I2C (`IMU_ENABLE 0`). Old text: 100 kHz, address 0x4A, then 0x4B. Through the I2C level shifter (section 5.5). The Arduino `Wire` library turns on the AVR internal pull-ups (to 5 V): another reason for the shifter with a 3.3 V board |
+| 21 (SCL) | out | (free since 2026-12-15) | `Wire` | SUPERSEDED, same |
 | 22 | out | Servo waist | `PIN_SERVO_WAIST` | Arm, off in the PoC |
 | 23 | out | Servo shoulder | `PIN_SERVO_SHOULDER` | |
 | 24 | out | Servo elbow | `PIN_SERVO_ELBOW` | |
