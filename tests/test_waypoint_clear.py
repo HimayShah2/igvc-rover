@@ -66,3 +66,33 @@ def test_first_waypoint_uses_prev_xy():
 def test_no_obstacles_never_changes_anything():
     for i in range(len(ROUTE)):
         assert resolve_waypoint(ROUTE, i, [])[0] == 'ok'
+
+
+def test_no_stuck_while_progress_is_made():
+    from igvc_planning.waypoint_clear import StuckTracker
+    t = StuckTracker(5.0, 0.15)
+    d = 4.0
+    for k in range(200):                       # 0.1 s ticks, 0.05 m per tick closer: never stuck
+        assert not t.update(k * 0.1, 3, d)
+        d -= 0.05 if d > 0.5 else 0.0
+        if d <= 0.5:
+            d = 4.0                            # (new leg of the same index would reset anyway)
+            t.reset()
+
+
+def test_stuck_after_stuck_time_and_reset_on_new_waypoint():
+    from igvc_planning.waypoint_clear import StuckTracker
+    t = StuckTracker(5.0, 0.15)
+    res = [t.update(k * 0.1, 3, 2.0 - 0.01 * (k % 3)) for k in range(80)]    # dithering inside 0.15 m
+    assert not any(res[:49]) and res[51] and res[-1]
+    assert not t.update(8.1, 4, 2.0)                                          # a new waypoint starts a new window
+    t.reset()
+    assert not t.update(8.2, 4, 2.0)
+    assert not StuckTracker(5.0, 0.15).update(100.0, 1, 1.0)
+
+
+def test_pause_gap_resets_window():
+    from igvc_planning.waypoint_clear import StuckTracker
+    t = StuckTracker(5.0, 0.15)
+    t.update(0.0, 1, 2.0)
+    assert not t.update(9.0, 1, 2.0)           # 9 s gap = hold / pause, not a stall
