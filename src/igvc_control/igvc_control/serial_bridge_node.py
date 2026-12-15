@@ -108,7 +108,7 @@ class SerialBridgeNode(Node):
         self.declare_parameter('enable_flow_vo', False)
         # Direct Pi UART (merged 2026-12-15 from the code that ran on the Pi, MTF-02P on /dev/ttyAMA0, 3.3 V, no level shifter): a non-empty flow_port
         # makes THIS node read the sensor itself (MicoLink 0xEF or MSPv2 $X<, auto-detected) and the Mega frame 0x04 is ignored. '' = Mega frame 0x04.
-        self.declare_parameter('flow_port', '')
+        self.declare_parameter('flow_port', '/dev/ttyAMA0')
         self.declare_parameter('flow_baud', 115200)
         self.declare_parameter('flow_msp_rad_per_count', DEFAULT_MSP_RAD_PER_COUNT)   # MSP mode only: rad per raw count (bench-calibrate)
         self.declare_parameter('flow_height_offset_m', 0.0)

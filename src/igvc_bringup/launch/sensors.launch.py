@@ -99,7 +99,7 @@ def generate_launch_description():
             'i2c.address': '0x4A',
             'publish.imu.enabled': True,
             'publish.imu.rate': 100,
-            'publish.magnetic_field.enabled': False,    # the heading uses the game rotation vector: no magnetometer needed
+            'publish.magnetic_field.enabled': True,     # as on the Pi-tested launch (2026-12-15); the heading still uses the game rotation vector (not read by any node)
             'publish.magnetic_field.rate': 100,
             'game_rotation_vector': True
         }],

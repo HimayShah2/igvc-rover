@@ -121,6 +121,14 @@
     flow_port: "/dev/ttyAMA0"        # direct Pi UART; '' = the Mega frame 0x04 (only with MICOLINK_ENABLE 1)
     flow_baud: 115200
     enable_flow_vo: true             # publish /vo_speed from the MTF-02P
+    # Pi-tested values (2026-12-15, same as the code that ran on the Pi): MSP/MicoLink is auto-detected by the parser, no height offset, no axis swap, signs +1, sensor at base_link origin.
+    flow_msp_rad_per_count: 0.002
+    flow_height_offset_m: 0.0
+    flow_swap_axes: false
+    flow_sign_x: 1.0
+    flow_sign_y: 1.0
+    flow_pos_x: 0.0
+    flow_pos_y: 0.0
     # camera_node
     qr_code_side_m: 0.221            # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 9; value is the sim board texture, measure the printed code)
     # NOT set here, still Gazebo values (UNMEASURED: fitted in Gazebo, calibrate on the rover, REAL_ROVER_TUNING_GUIDE step 9):

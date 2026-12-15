@@ -1,6 +1,6 @@
 # Wiring card: 6 BTS7960 modules, E-stop, sensors (print on one page)
 
-> **CHANGE 2026-12-15: BNO085 and MTF-02P go to the Raspberry Pi, not the Mega.** BNO085: Pi pin 3 (SDA), pin 5 (SCL), 3.3 V (pin 1), GND (pin 9), address 0x4A. MTF-02P: sensor TX -> Pi pin 10 (RXD), GND -> Pi pin 6, supply per its datasheet, `/dev/ttyAMA0`, no level shifter. The two sensor rows below (Mega pins 19, 20, 21) are SUPERSEDED: leave Mega pins 18 to 21 open. The ultrasonics (27 to 45) and the motors stay on the Mega. NOT bench-verified; figures and netlist are not regenerated yet.
+> **CHANGE 2026-12-15: BNO085 and MTF-02P go to the Raspberry Pi, not the Mega.** BNO085: Pi pin 3 (SDA), pin 5 (SCL), 3.3 V (pin 1), GND (pin 9), address 0x4A. MTF-02P: sensor TX -> Pi pin 10 (RXD), GND -> Pi pin 6, supply per its datasheet, `/dev/ttyAMA0`, no level shifter. The two sensor rows below (Mega pins 19, 20, 21) are SUPERSEDED: leave Mega pins 18 to 21 open. The ultrasonics (32 to 41) and the motors stay on the Mega. NOT bench-verified; figures and netlist are not regenerated yet.
 
 Full text and the reasons: [WIRING_HARNESS.md](WIRING_HARNESS.md). Every net with every endpoint: [WIRING_NETLIST.md](WIRING_NETLIST.md). Figures: 10 (power, drive, E-stop), 14 (Mega, sensors), 7 (E-stop). Colours are **ASSUMED**. Left = +y, front = +x. Power OFF and fuses OUT until the procedure says so. NEVER swap the PWM wires. A wheel that runs backwards: swap `M+` / `M-` of that motor in its motor-side plug (solder the plug AFTER the direction test). Nothing here was bench tested.
 
@@ -39,11 +39,11 @@ Full text and the reasons: [WIRING_HARNESS.md](WIRING_HARNESS.md). Every net wit
 
 | Sensor | Mega pins | Power | Note |
 |---|---|---|---|
-| Ultrasonic front-left (TRIG / ECHO) | 27 / 29 | `5V-SENS` (Mega 5V pin) | **ASSUMED** 5 V HC-SR04 class |
-| Ultrasonic front-right | 31 / 33 | same | |
-| Ultrasonic rear-left | 35 / 37 | same | |
-| Ultrasonic rear-right | 39 / 41 | same | |
-| Ultrasonic rear-centre | 43 / 45 | same | |
+| Ultrasonic front-left (TRIG / ECHO) | 32 / 33 | `5V-SENS` (Mega 5V pin) | **ASSUMED** 5 V HC-SR04 class |
+| Ultrasonic front-right | 34 / 35 | same | |
+| Ultrasonic rear-left | 36 / 37 | same | |
+| Ultrasonic rear-right | 38 / 39 | same | |
+| Ultrasonic rear-centre | 40 / 41 | same | |
 | BNO085 (I2C 0x4A) | SUPERSEDED, now on the Pi: pins 3 / 5. Old: Mega 20 (SDA), 21 (SCL) through the 3.3/5 V shifter | `VIN` from Mega 3V3 pin | breakout type UNKNOWN |
 | MTF-02P (UART 115200) | SUPERSEDED, now on the Pi: TX -> pin 10. Old: TX -> shifter -> 19 (RX1). Pin 18 and sensor RX open | 5 V from `5V-SENS` | pin order: read the label |
 | Battery divider 30 k / 10 k + 100 nF | A1 | from BUS+ bar | bottom resistor to Mega GND (**ASSUMED**) |

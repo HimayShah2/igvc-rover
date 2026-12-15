@@ -4,7 +4,7 @@
 
 Owner question: "make the circuit diagrams for the components along with BOM, and how much do I need them for proper functioning and protection".
 
-Ground truth used: `docs/bringup/WIRING_HARNESS.md`, `WIRING_CARD.md`, `docs/BOM_FINAL.md`, `docs/INVENTORY_FINAL.md`, `firmware/mega_controller/include/config.h` (worktree copy; the Pi-tested copy differs, see section 11), `docs/mega_protocol.md`, `CLAUDE.md`. Diagrams are made by `tools/docs/gen_protection_diagrams.py` (matplotlib, black on white; `schemdraw` is not installed and `pip` is not available). Designators in the diagrams match the BOM in section 12.
+Ground truth used: `docs/bringup/WIRING_HARNESS.md`, `WIRING_CARD.md`, `docs/BOM_FINAL.md`, `docs/INVENTORY_FINAL.md`, `firmware/mega_controller/include/config.h` (now with the Pi-tested ultrasonic pins, see section 11), `docs/mega_protocol.md`, `CLAUDE.md`. Diagrams are made by `tools/docs/gen_protection_diagrams.py` (matplotlib, black on white; `schemdraw` is not installed and `pip` is not available). Designators in the diagrams match the BOM in section 12.
 
 ## Need ratings (how to read them)
 
@@ -204,7 +204,7 @@ No parts to buy: this is wiring discipline (rating ESSENTIAL, cost Rs 0).
 
 ## 11. Conflicts with the current harness and the Pi-tested config
 
-1. **Pins differ between the two `config.h` files.** Worktree copy (used in all figures): ultrasonic TRIG/ECHO on 27/29, 31/33, 35/37, 39/41, 43/45; `MICOLINK_ENABLE 1` (MTF-02P on Serial1, pin 19). Pi-tested copy (`/home/himayspc/pi_pull_2026-12-15/.../config.h`): ultrasonics on 32/33, 34/35, 36/37, 38/39, 40/41; `MICOLINK_ENABLE 0` and the MTF-02P wired straight to the Pi UART (`/dev/ttyAMA0`, 3.3 V LVTTL, no shifter). The PWM pins 5/2/6/7, pin 30, A1 and the I2C pins are the same in both. If the Pi-tested file is the real rover, figure P9 panel A is not needed and the ultrasonic pin numbers change. **Owner decides which is true.**
+1. **RESOLVED 2026-12-15: the worktree `config.h` now uses the Pi-tested pins** (ultrasonics 32 to 41, `MICOLINK_ENABLE 0`, MTF-02P on the Pi UART). Earlier text: the worktree copy had ultrasonic TRIG/ECHO on 27/29, 31/33, 35/37, 39/41, 43/45 and `MICOLINK_ENABLE 1`. Pi-tested copy (`/home/himayspc/pi_pull_2026-12-15/.../config.h`): ultrasonics on 32/33, 34/35, 36/37, 38/39, 40/41; `MICOLINK_ENABLE 0` and the MTF-02P wired straight to the Pi UART (`/dev/ttyAMA0`, 3.3 V LVTTL, no shifter). The PWM pins 5/2/6/7, pin 30, A1 and the I2C pins are the same in both. If the Pi-tested file is the real rover, figure P9 panel A is not needed and the ultrasonic pin numbers change. Applied: the Pi-tested pins. Figure P9 is regenerated with the new pins.
 2. **BOM_FINAL lists "2200 uF 25 V + SMBJ15A".** A 25 V capacitor is under the TVS clamp (24.4 to 25.2 V). Use 35 V. P6KE18A is preferred over SMBJ15A (section 3). The BOM says "3+3": one C1 plus one D1 is enough; more caps are optional.
 3. **Harness taps on BB1.** The logic buck (F8), the divider and the servo buck tap on the BUS+ bar. With K1 fitted they must move before K1, or the E-stop removes the logic supply and the divider reading.
 4. **E-stop.** The harness E-stop is a drive disable only (no power cut). K1 adds a power cut: that conflicts with the "no relay" decision of 2026-12-09 and costs Rs 439. It is rated RECOMMENDED, not default.
@@ -297,7 +297,7 @@ Needs a multimeter and, for the first power-on, a bench supply with a current li
 
 ## 15. Open questions for the owner
 
-1. Which `config.h` is the real rover: the worktree one (ultrasonics on 27 to 45, MTF-02P on the Mega) or the Pi-tested one (ultrasonics on 32 to 41, MTF-02P on the Pi UART)? (section 11)
+1. Which `config.h` is the real rover: ANSWERED 2026-12-15: the Pi-tested one (ultrasonics on 32 to 41, MTF-02P on the Pi UART), now applied (section 11).
 2. Does the Robofest 6.0 / IGVC rulebook need an E-stop that cuts power? If yes, K1 becomes ESSENTIAL (Rs 439).
 3. Main fuse: 30 A (trips on a long 50 deg climb) or 40 A (matches the BMS)? Needs the measured motor current and stall current.
 4. Is the BNO085 breakout 5 V tolerant on SDA/SCL? (decides if U10 is ESSENTIAL for I2C)

@@ -60,7 +60,7 @@ def make_rig(extra_args):
 
 def test_flow_frame_publishes_vo_speed_when_enabled_with_axis_params():
     master, spin, got, bridge, close = make_rig(
-        ['-p', 'enable_flow_vo:=true', '-p', 'flow_swap_axes:=true', '-p', 'flow_sign_y:=-1.0',
+        ['-p', 'enable_flow_vo:=true', '-p', 'flow_port:=""', '-p', 'flow_swap_axes:=true', '-p', 'flow_sign_y:=-1.0',
          '-p', 'flow_good_status:=[0, 2]'])
     try:
         spin(1.0)

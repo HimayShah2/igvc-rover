@@ -646,7 +646,7 @@ def d09():
     s.text(11.2, 6.5, "Why: the Arduino Wire library turns on the AVR internal pull-ups\nto 5 V on SDA and SCL. A 3.3 V-only board would see 5 V.\nESSENTIAL unless the breakout is documented 5 V tolerant.", fs=8, ha="left")
     # C: ultrasonic
     s.text(0.4, 4.5, "C. Ultrasonic x5 (HC-SR04 class, 5 V, ASSUMED). Echo goes to a 5 V Mega pin: no shifter.", fs=9.5, bold=True, ha="left")
-    s.box(0.4, 2.0, 2.2, 1.9, "Mega\nTRIG 27 31 35 39 43\nECHO 29 33 37 41 45", fs=7.8)
+    s.box(0.4, 2.0, 2.2, 1.9, "Mega\nTRIG 32 34 36 38 40\nECHO 33 35 37 39 41", fs=7.8)
     s.wire((2.6, 3.4), (5.0, 3.4)); s.text(3.2, 3.62, "TRIG", fs=8)
     s.wire((2.6, 2.5), (3.4, 2.5))
     s.two("R", (3.4, 2.5), (5.0, 2.5), "R23..R27", "1 k in series", side=-1, sub="OPTIONAL")
@@ -655,7 +655,7 @@ def d09():
     s.box(5.8, 1.8, 2.6, 2.0, "Ultrasonic\nVCC  TRIG\nECHO  GND", fs=8)
     s.wire((8.4, 3.4), (9.4, 3.4)); s.text(9.5, 3.4, "VCC = 5V-SENS", fs=8, ha="left")
     s.text(9.5, 3.0, "+ C 100 uF at the 5V block", fs=8, ha="left")
-    s.text(9.5, 2.2, "Pin numbers: worktree config.h.\nThe Pi-tested config.h uses 32..41:\nsee PROTECTION_BOARD.md section 11.", fs=8, ha="left")
+    s.text(9.5, 2.2, "Pin numbers: Pi-tested config.h\n(32..41), applied 2026-12-15:\nsee PROTECTION_BOARD.md section 11.", fs=8, ha="left")
     s.text(0.4, 0.8, "If a sensor were 3.3 V only (HC-SR04P class): power it from 3V3, ECHO 3.3 V into the 5 V Mega pin is read as HIGH only above 3.0 V: scope it.\n"
                      "A 5 V echo into a 3.3 V-only part would need a divider (1 k / 2 k).", fs=8, ha="left", va="center")
     s.save()
