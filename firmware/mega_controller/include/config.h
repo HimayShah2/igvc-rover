@@ -31,8 +31,8 @@
 // --- Analog inputs (10-bit, 5 V reference) ---
 #define PIN_GRIP_CURRENT_ADC A0
 #define PIN_BATTERY_ADC      A1
-// Placeholder divider: 30 k top / 10 k bottom -> ratio 4.0 (14.6 V -> 3.65 V). SET TO THE REAL DIVIDER.
-#define BATTERY_DIVIDER_RATIO 4.0f
+// Real divider (owner 2026-12-16): 100 k top / 33 k bottom + 100 nF to GND -> ratio (100+33)/33 = 4.0303 (14.6 V -> 3.62 V on A1).
+#define BATTERY_DIVIDER_RATIO 4.0303f
 // ACS712-style / shunt amp scaling: amps = volts / 0.5 (UNVERIFIED for the real sensor).
 #define GRIP_AMPS_PER_VOLT    2.0f
 
