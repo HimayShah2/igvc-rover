@@ -122,6 +122,8 @@ def generate_launch_description():
     )
 
     # 1. Slamtec Official Modern ROS 2 Driver (sllidar_ros2)
+    # Hardware tested 2026-12-16: CP2102N (10c4:ea60) -> /dev/ttyRPLIDAR (udev: tools/99-igvc-rover.rules, port-independent),
+    # health OK, FW 1.01, HW Rev 18, Standard mode 5 kHz -> /scan at ~9.5 Hz (720 pts, 88.8% valid, 0.05..16.0 m).
     sllidar_node = Node(
         package='sllidar_ros2',
         executable='sllidar_node',
@@ -159,34 +161,48 @@ def generate_launch_description():
         respawn_delay=2.0
     )
 
-    # 2a1. Top camera as a USB webcam (v4l2_camera). Namespace 'camera' gives /camera/image_raw, the topic camera_node reads.
+    # 2a1. Top camera as a USB webcam (usb_cam, mjpeg2rgb). Namespace 'camera' gives /camera/image_raw, the topic camera_node reads.
     # Hardware tested 2026-12-16 (udev: tools/60-igvc-cameras.rules): Owl Lite -> /dev/video_top, FINGERS 722 -> /dev/video_down.
-    # Do NOT set pixel_format: 'MJPG': ros-jazzy-v4l2-camera 0.7.3 crashes with cv_bridge::Exception
-    # ("Unrecognized image encoding []") when MJPG is paired with output_encoding: 'rgb8'.
-    # Under default YUYV, the Owl Lite has no 640x360 mode and falls back to 640x480 (~9.1 Hz measured alongside down camera).
+    # Uses ros-jazzy-usb-cam (mjpeg2rgb) instead of v4l2_camera:
+    # - v4l2_camera 0.7.3 crashes with cv_bridge::Exception when MJPG is paired with output_encoding: 'rgb8'.
+    # - Under YUYV, the Owl Lite has no 640x360 mode and falls back to 4:3 640x480 (cropping left/right FOV, ~9.1 Hz).
+    # - With usb_cam mjpeg2rgb, BOTH cameras run true 640x360 rgb8 at 15.0 Hz with full 16:9 horizontal FOV.
+    # Set brightness explicitly: usb_cam defaults brightness to 50, which severely overexposes both cameras (Owl Lite default=0, FINGERS 722 default=-16).
+    # Note: on Linux 6.8+, UVC renamed exposure_auto/white_balance_temperature_auto/focus_auto -> auto_exposure/white_balance_automatic/focus_automatic_continuous,
+    # so usb_cam prints "unknown control" for the old names and leaves auto-exposure/WB enabled on the hardware.
     top_camera_usb_driver = Node(
-        package='v4l2_camera',
-        executable='v4l2_camera_node',
+        package='usb_cam',
+        executable='usb_cam_node_exe',
         name='camera_driver_node',
         namespace='camera',
         output='screen',
-        parameters=[{'video_device': LaunchConfiguration('top_camera_device'), 'image_size': [640, 360], 'output_encoding': 'rgb8',
-                     'time_per_frame': [1, 15]}],
+        parameters=[{'video_device': LaunchConfiguration('top_camera_device'),
+                     'pixel_format': 'mjpeg2rgb',
+                     'image_width': 640,
+                     'image_height': 360,
+                     'framerate': 15.0,
+                     'brightness': 0,
+                     'io_method': 'mmap'}],
         condition=IfCondition(LaunchConfiguration('top_camera_usb')),
         respawn=True,
         respawn_delay=2.0
     )
 
-    # 2a2. Downward front camera (USB webcam, v4l2_camera). The DRIVER publishes /camera_down/image_raw (rgb8, 640x360 at 15 Hz).
-    # Hardware tested 2026-12-16: FINGERS 722 (/dev/video_down) supports 640x360 YUYV (~7.5 Hz raw / ~11.1 Hz compressed alongside top camera).
+    # 2a2. Downward front camera (USB webcam, usb_cam mjpeg2rgb). Publishes /camera_down/image_raw (rgb8, 640x360 at 15 Hz).
+    # Hardware tested 2026-12-16: FINGERS 722 (/dev/video_down) needs brightness=-16 (its hardware default; usb_cam's default 50 blows out highlights).
     down_camera_driver = Node(
-        package='v4l2_camera',
-        executable='v4l2_camera_node',
+        package='usb_cam',
+        executable='usb_cam_node_exe',
         name='camera_down_driver',
         namespace='camera_down',
         output='screen',
-        parameters=[{'video_device': LaunchConfiguration('down_camera_device'), 'image_size': [640, 360], 'output_encoding': 'rgb8',
-                     'time_per_frame': [1, 15]}],
+        parameters=[{'video_device': LaunchConfiguration('down_camera_device'),
+                     'pixel_format': 'mjpeg2rgb',
+                     'image_width': 640,
+                     'image_height': 360,
+                     'framerate': 15.0,
+                     'brightness': -16,
+                     'io_method': 'mmap'}],
         condition=IfCondition(LaunchConfiguration('down_camera')),
         respawn=True,
         respawn_delay=2.0

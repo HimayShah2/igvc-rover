@@ -59,43 +59,36 @@ ls -l /dev/ttyMEGA /dev/ttyRPLIDAR
 ```
 If a link is missing, read the real IDs with `udevadm info -a -n /dev/ttyUSB0 | grep -E "idVendor|idProduct"` and edit the rule. (ASSUMED: your Mega clone uses one of the two IDs above. `rover_bringup.launch.py` also looks into `/dev/serial/by-id` if `/dev/ttyMEGA` is missing.) `tools/bringup/99-igvc-rover.rules` is an older rule file with a placeholder serial number: not needed.
 
-### 3b. USB webcams: udev aliases and the v4l2_camera driver
+### 3b. USB webcams: udev aliases and the `usb_cam` (`mjpeg2rgb`) driver
 
-Plan: two USB webcams of the same model. TOP = signs, lights, QR (`/camera/image_raw`). BOTTOM = lane tape (`/camera_down/image_raw`). The top camera could also be the CSI camera (`camera_ros`, `enable_camera_driver:=true`); that path is untouched.
-Both webcams are the same model, so `/dev/video0` and `/dev/video2` swap between boots. Make one fixed name per camera. A webcam makes two nodes (video0 = capture, video1 = metadata); the rule must pick the capture one (`ATTR{index}=="0"`).
+Hardware tested 2026-12-16: **Owl Lite** (`0c45:6300`, `SN0001`) = TOP (`/dev/video_top`, `/camera/image_raw` for signs/lights/QR); **FINGERS 722** (`32e6:9221`, `20260109002`) = BOTTOM (`/dev/video_down`, `/camera_down/image_raw` for lane/zone tape). The CSI path (`camera_ros`, `enable_camera_driver:=true`) is untouched.
 
-1. Install the driver (apt, Jazzy; not installed on the development PC when this was written, so the command is the standard package name and was NOT run here):
+`sensors.launch.py` uses **`ros-jazzy-usb-cam`** with `pixel_format:=mjpeg2rgb` (not `v4l2_camera`):
+- `ros-jazzy-v4l2-camera` 0.7.3 crashes on `MJPG` + `output_encoding: 'rgb8'` (`cv_bridge::Exception`).
+- Under `YUYV`, Owl Lite has no `640x360` mode and silently falls back to 4:3 `640x480`, which crops left/right FOV (~9.1 Hz).
+- With `usb_cam` `mjpeg2rgb`, both cameras deliver true **`640x360 rgb8 @ 15.0 Hz`** with full 16:9 FOV.
+- **Brightness pitfall:** `usb_cam` defaults `brightness` to `50`, which severely overexposes both cameras. `sensors.launch.py` explicitly sets `brightness: 0` (Owl Lite) and `brightness: -16` (FINGERS 722).
+- On Linux 6.8+, UVC renamed `exposure_auto` / `white_balance_temperature_auto` / `focus_auto` to `auto_exposure` / `white_balance_automatic` / `focus_automatic_continuous`. `usb_cam` prints harmless `unknown control` warnings for the old names and leaves the camera's hardware auto-exposure and auto white balance enabled.
+
+1. Install the driver:
    ```bash
-   sudo apt install ros-jazzy-v4l2-camera v4l-utils ros-jazzy-image-transport-plugins
+   sudo apt install ros-jazzy-usb-cam v4l-utils ros-jazzy-image-transport-plugins
    ```
-2. Read the serial number of each webcam (plug in one at a time):
+2. Install `tools/60-igvc-cameras.rules` (already populated with the Owl Lite and FINGERS 722 IDs/serials):
    ```bash
-   udevadm info -a -n /dev/video0 | grep -E "ATTRS\{(idVendor|idProduct|serial)\}|KERNELS=="
-   ```
-   Cheap webcams often have NO serial, or both have the same one. Then use the USB port path (`KERNELS`, for example `1-2:1.0`) and always plug each camera into the same port.
-3. Write `/etc/udev/rules.d/60-igvc-cameras.rules` (EXAMPLE values: replace them with your own):
-   ```
-   # by serial number (works when the two serials differ)
-   SUBSYSTEM=="video4linux", ATTR{index}=="0", ATTRS{idVendor}=="1234", ATTRS{idProduct}=="5678", ATTRS{serial}=="TOPCAM0001",  SYMLINK+="video_top"
-   SUBSYSTEM=="video4linux", ATTR{index}=="0", ATTRS{idVendor}=="1234", ATTRS{idProduct}=="5678", ATTRS{serial}=="DOWNCAM0002", SYMLINK+="video_down"
-   # or by USB port (when there is no usable serial): KERNELS is the port of the interface, as printed by udevadm
-   # SUBSYSTEM=="video4linux", ATTR{index}=="0", KERNELS=="1-2:1.0", SYMLINK+="video_top"
-   # SUBSYSTEM=="video4linux", ATTR{index}=="0", KERNELS=="1-1:1.0", SYMLINK+="video_down"
-   ```
-   ```bash
-   sudo udevadm control --reload-rules && sudo udevadm trigger
+   sudo cp tools/60-igvc-cameras.rules /etc/udev/rules.d/
+   sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=video4linux
    ls -l /dev/video_top /dev/video_down
    v4l2-ctl -d /dev/video_top --list-formats-ext     # the size and rate the camera really offers
    ```
    The user must be in the `video` group (`sudo usermod -aG video $USER`, log in again).
-4. Turn the cameras on at launch (all of this is OFF by default):
+3. Turn the cameras on at launch (all of this is OFF by default):
    ```bash
-   # top USB webcam (instead of the CSI camera): v4l2_camera on /camera/image_raw, device /dev/video_top
+   # top USB webcam (instead of the CSI camera): usb_cam on /camera/image_raw, device /dev/video_top
    ros2 launch igvc_bringup rover_bringup.launch.py route_file:=... top_camera_usb:=true
-   # bottom (lane) webcam: down_camera:=true starts v4l2_camera on /camera_down/image_raw (device /dev/video_down, argument down_camera_device)
+   # bottom (lane) webcam: down_camera:=true starts usb_cam on /camera_down/image_raw (device /dev/video_down, argument down_camera_device)
    ros2 launch igvc_bringup rover_bringup.launch.py route_file:=... top_camera_usb:=true down_camera:=true
    ```
-   `top_camera_usb` and `top_camera_device` were added on 2026-12-08 (before it, the repo had only the CSI driver for the top camera). `down_camera:=true` also changes what the planner uses (lane estimator reads the down camera; the camera_node lane part is switched off) and gives the URDF a down-camera frame.
    Check: `python3 tools/real/check_topic_rates.py --window 5 --only /camera/image_raw` (and `/camera_down/image_raw`).
    Two USB webcams share the Pi USB bus with the LiDAR and the Mega. Raw 640x360 rgb8 at 15 Hz is about 10 MB/s per camera. Do not run them at 720p.
    NOT run on hardware, and `ros-jazzy-v4l2-camera` is not installed on the development PC: the two driver launch entries were only parsed (`--show-args`, `ros2 launch ... --print`), never started.
