@@ -1,0 +1,11 @@
+# IGVC Rover USB Camera udev Rules
+# Install on Raspberry Pi 5:
+#   sudo cp tools/60-igvc-cameras.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=video4linux
+#   ls -l /dev/video_top /dev/video_down
+
+# Owl Lite Camera (Microdia PC Microscope camera) -> /dev/video_top (signs, lights, QR)
+SUBSYSTEM=="video4linux", ATTR{index}=="0", ATTRS{idVendor}=="0c45", ATTRS{idProduct}=="6300", ATTRS{serial}=="SN0001", SYMLINK+="video_top", MODE="0666", GROUP="video"
+
+# FINGERS 722 Hi-Res Webcam -> /dev/video_down (lane / zone tape)
+SUBSYSTEM=="video4linux", ATTR{index}=="0", ATTRS{idVendor}=="32e6", ATTRS{idProduct}=="9221", ATTRS{serial}=="20260109002", SYMLINK+="video_down", MODE="0666", GROUP="video"

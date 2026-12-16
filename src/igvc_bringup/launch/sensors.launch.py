@@ -160,6 +160,10 @@ def generate_launch_description():
     )
 
     # 2a1. Top camera as a USB webcam (v4l2_camera). Namespace 'camera' gives /camera/image_raw, the topic camera_node reads.
+    # Hardware tested 2026-12-16 (udev: tools/60-igvc-cameras.rules): Owl Lite -> /dev/video_top, FINGERS 722 -> /dev/video_down.
+    # Do NOT set pixel_format: 'MJPG': ros-jazzy-v4l2-camera 0.7.3 crashes with cv_bridge::Exception
+    # ("Unrecognized image encoding []") when MJPG is paired with output_encoding: 'rgb8'.
+    # Under default YUYV, the Owl Lite has no 640x360 mode and falls back to 640x480 (~9.1 Hz measured alongside down camera).
     top_camera_usb_driver = Node(
         package='v4l2_camera',
         executable='v4l2_camera_node',
@@ -174,6 +178,7 @@ def generate_launch_description():
     )
 
     # 2a2. Downward front camera (USB webcam, v4l2_camera). The DRIVER publishes /camera_down/image_raw (rgb8, 640x360 at 15 Hz).
+    # Hardware tested 2026-12-16: FINGERS 722 (/dev/video_down) supports 640x360 YUYV (~7.5 Hz raw / ~11.1 Hz compressed alongside top camera).
     down_camera_driver = Node(
         package='v4l2_camera',
         executable='v4l2_camera_node',
