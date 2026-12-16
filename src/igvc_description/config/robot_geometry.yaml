@@ -39,7 +39,7 @@ robot_geometry:
   imu_x: 0.0                # imu_link (BNO085) position
   imu_y: 0.0
   imu_z: 0.20               # (was: wheel_radius + 0.10)
-  imu_roll: 0.0             # rad (URDF only)
+  imu_roll: 0.0             # rad (URDF only). Keep 0: the chip faces DOWN on the real rover, and bno08x_driver mount_roll pi already rotates /imu/data into the body frame
   imu_pitch: 0.0            # rad (URDF only)
   imu_yaw: 0.0              # rad (URDF only)
   camera_x: 0.325           # camera_link ahead of base_link (= chassis_length/2 - 0.05)

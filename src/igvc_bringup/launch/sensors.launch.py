@@ -101,6 +101,9 @@ def generate_launch_description():
             'publish.imu.rate': 100,
             'publish.magnetic_field.enabled': True,     # as on the Pi-tested launch (2026-12-15)
             'publish.magnetic_field.rate': 100,
+            'mount_roll': 3.141592653589793,   # owner 2026-12-16: BNO085 chip faces DOWN; the driver rotates /imu/data into the body frame (imu_link stays rpy 0 in the URDF)
+            'mount_pitch': 0.0,
+            'mount_yaw': 0.0,   # ASSUMED: board X arrow points forward; check with the nose-up tilt test
             'game_rotation_vector': False   # owner 2026-12-15: Rotation Vector WITH magnetometer (absolute heading for the flow-based dead reckoning); True = gyro+accel only if the heading jumps near the motor wiring
         }],
         remappings=[('/imu', '/imu/data')],

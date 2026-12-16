@@ -52,6 +52,12 @@ private:
     bool publish_imu_;
     bool use_game_rv_ = true;   // true = SH2 game rotation vector (no magnetometer), false = rotation vector
     int imu_rate_;
+    // IGVC: board mounting (body <- sensor), rad. The published /imu/data is rotated into the rover body frame (REP 103),
+    // so consumers that read the quaternion directly get body roll / pitch / yaw. Chip facing DOWN = mount_roll pi.
+    double mount_roll_ = 0.0, mount_pitch_ = 0.0, mount_yaw_ = 0.0;
+    double qm_w_ = 1.0, qm_x_ = 0.0, qm_y_ = 0.0, qm_z_ = 0.0;   // quaternion of the mount rotation
+    double rm_[3][3] = {{1,0,0},{0,1,0},{0,0,1}};                // its rotation matrix
+    void apply_mount();
 
     bool publish_orientation_;
     bool publish_acceleration_;

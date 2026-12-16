@@ -1,3 +1,4 @@
+#include <cmath>
 #include "bno08x_driver/bno08x_ros.hpp"
 #include "bno08x_driver/i2c_interface.hpp"
 #include "bno08x_driver/uart_interface.hpp"
@@ -127,6 +128,9 @@ void BNO08xROS::init_parameters() {
     this->declare_parameter<int>("publish.magnetic_field.rate", 100);
     this->declare_parameter<bool>("publish.imu.enabled", true);
     this->declare_parameter<int>("publish.imu.rate", 100);
+    this->declare_parameter<double>("mount_roll", 0.0);    // IGVC: board mounting, rad (chip facing down = pi)
+    this->declare_parameter<double>("mount_pitch", 0.0);
+    this->declare_parameter<double>("mount_yaw", 0.0);
     this->declare_parameter<bool>("game_rotation_vector", false);  // IGVC owner 2026-12-15: false = Rotation Vector with magnetometer; true = no magnetometer
 
     this->declare_parameter<bool>("i2c.enabled", true);
@@ -145,6 +149,46 @@ void BNO08xROS::init_parameters() {
     this->get_parameter("publish.imu.enabled", publish_imu_);
     this->get_parameter("publish.imu.rate", imu_rate_);
     this->get_parameter("game_rotation_vector", use_game_rv_);
+    this->get_parameter("mount_roll", mount_roll_);
+    this->get_parameter("mount_pitch", mount_pitch_);
+    this->get_parameter("mount_yaw", mount_yaw_);
+    {   // quaternion and matrix of R = Rz(yaw) Ry(pitch) Rx(roll), body <- sensor
+        const double cr = std::cos(mount_roll_ / 2), sr = std::sin(mount_roll_ / 2);
+        const double cp = std::cos(mount_pitch_ / 2), sp = std::sin(mount_pitch_ / 2);
+        const double cy = std::cos(mount_yaw_ / 2), sy = std::sin(mount_yaw_ / 2);
+        qm_w_ = cr * cp * cy + sr * sp * sy;
+        qm_x_ = sr * cp * cy - cr * sp * sy;
+        qm_y_ = cr * sp * cy + sr * cp * sy;
+        qm_z_ = cr * cp * sy - sr * sp * cy;
+        const double w = qm_w_, x = qm_x_, y = qm_y_, z = qm_z_;
+        rm_[0][0] = 1 - 2 * (y * y + z * z); rm_[0][1] = 2 * (x * y - w * z);     rm_[0][2] = 2 * (x * z + w * y);
+        rm_[1][0] = 2 * (x * y + w * z);     rm_[1][1] = 1 - 2 * (x * x + z * z); rm_[1][2] = 2 * (y * z - w * x);
+        rm_[2][0] = 2 * (x * z - w * y);     rm_[2][1] = 2 * (y * z + w * x);     rm_[2][2] = 1 - 2 * (x * x + y * y);
+        RCLCPP_INFO(this->get_logger(), "IMU mount roll %.3f pitch %.3f yaw %.3f rad (body <- sensor)", mount_roll_, mount_pitch_, mount_yaw_);
+    }
+}
+
+/**
+ * @brief IGVC: rotate the assembled IMU message from the sensor frame into the rover body frame.
+ * Vectors: v_body = R v_sensor. Orientation: q_world_body = q_world_sensor * conj(q_mount).
+ */
+void BNO08xROS::apply_mount() {
+    if (mount_roll_ == 0.0 && mount_pitch_ == 0.0 && mount_yaw_ == 0.0) return;
+    auto rot = [this](double &a, double &b, double &c) {
+        const double x = a, y = b, z = c;
+        a = rm_[0][0] * x + rm_[0][1] * y + rm_[0][2] * z;
+        b = rm_[1][0] * x + rm_[1][1] * y + rm_[1][2] * z;
+        c = rm_[2][0] * x + rm_[2][1] * y + rm_[2][2] * z;
+    };
+    auto &av = imu_msg_.angular_velocity; rot(av.x, av.y, av.z);
+    auto &la = imu_msg_.linear_acceleration; rot(la.x, la.y, la.z);
+    auto &q = imu_msg_.orientation;
+    const double w1 = q.w, x1 = q.x, y1 = q.y, z1 = q.z;
+    const double w2 = qm_w_, x2 = -qm_x_, y2 = -qm_y_, z2 = -qm_z_;   // conj(q_mount)
+    q.w = w1 * w2 - x1 * x2 - y1 * y2 - z1 * z2;
+    q.x = w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2;
+    q.y = w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2;
+    q.z = w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2;
 }
 
 /**
@@ -261,6 +305,7 @@ void BNO08xROS::sensor_callback(void *cookie, sh2_SensorValue_t *sensor_value) {
 	if(imu_received_flag_ == (ROTATION_VECTOR_RECEIVED | ACCELEROMETER_RECEIVED | GYROSCOPE_RECEIVED)){
 		this->imu_msg_.header.frame_id = this->frame_id_;
 		this->imu_msg_.header.stamp = this->get_clock()->now();
+		apply_mount();
 		this->imu_publisher_->publish(this->imu_msg_);
 		imu_received_flag_ = 0;
 	}
