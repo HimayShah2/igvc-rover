@@ -78,6 +78,9 @@ pytest can take several minutes on the Pi. If it is too slow, run it with `timeo
 ls -l /dev/ttyAMA0 /dev/rplidar /dev/ttyMEGA /dev/video* 2>&1
 ls -l /dev/v4l/by-id/ 2>&1
 i2cdetect -y 1                  # PASS: 4a (BNO085); 2d = UPS HAT, if fitted
+pinctrl get 14-15               # PASS: both show TXD0 / RXD0 (UART0 for the MTF); no serial console on them
+grep -c 'console=ttyAMA0' /proc/cmdline   # PASS: 0
+vcgencmd get_throttled          # PASS: throttled=0x0 (0x50005 = under-voltage now and since boot: fix the Pi power first)
 groups                          # must include dialout, video, i2c
 ```
 

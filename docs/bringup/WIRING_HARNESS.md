@@ -75,7 +75,7 @@ Power tree and one-side wiring:
 | 34, 35 | out, in | Ultrasonic front-right TRIG, ECHO | `PIN_US_FR_*` | same |
 | 36, 37 | out, in | Ultrasonic rear-left TRIG, ECHO | `PIN_US_RL_*` | same |
 | 38, 39 | out, in | Ultrasonic rear-right TRIG, ECHO | `PIN_US_RR_*` | same |
-| 40, 41 | out, in | Ultrasonic rear-centre TRIG, ECHO | `PIN_US_REAR_*` | same. One sensor pings every 20 ms, round robin |
+| 40, 41 | out, in | Ultrasonic rear-centre TRIG, ECHO | `PIN_US_REAR_*` | same. One sensor pings every 33 ms, round robin (about 6 Hz per sensor) |
 | A0 | in | Grip current | `PIN_GRIP_CURRENT_ADC` | ACS712-class sensor, 2 A per V (UNVERIFIED). Not bought. Open |
 | A1 | in | Battery voltage | `PIN_BATTERY_ADC` | Divider ratio 4.0 (placeholder), 100 nF at the pin. The bottom resistor returns to the Mega GND (**ASSUMED** decision, section 6) |
 | 5V | | Mega 5 V pin | | Net `5V-SENS`: 5 ultrasonic sensors, MTF-02P, level-shifter high sides, 100 uF. It does NOT feed the 6 BTS7960 modules (section 3.3) and it is NOT the net `5V-LOG` |

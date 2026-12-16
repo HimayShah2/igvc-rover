@@ -88,7 +88,7 @@
 #define PIN_US_RR_ECHO             39
 #define PIN_US_REAR_TRIG           40
 #define PIN_US_REAR_ECHO           41
-#define ULTRASONIC_PERIOD_MS       20     // ping 1 sensor every 20 ms round-robin -> 10 Hz full 5-sensor sweep
+#define ULTRASONIC_PERIOD_MS       33     // ping 1 sensor every 33 ms round-robin (HC-SR04 guides: >= 33 ms between pings, no echo crosstalk) -> ~6 Hz full 5-sensor sweep
 #define ULTRASONIC_ECHO_TIMEOUT_US 15000UL
 #define ULTRASONIC_MIN_MM          50
 #define ULTRASONIC_MAX_MM          2500

@@ -107,7 +107,7 @@ The default in `firmware/mega_controller/include/config.h` is `IMU_USE_GAME_ROTA
 
 ## 4. Arduino Mega single link (decision 2026-11-27)
 
-One Arduino Mega 2560 provides motor PWM, arm servos, the BNO085 IMU and the battery voltage. The Pi sees ONE USB-Serial port (`/dev/ttyMEGA`, udev alias in `tools/99-igvc-rover.rules` and `tools/bringup/99-igvc-rover.rules`), and every frame type travels over it in both directions. `serial_bridge_node` opens that one port (`port:=/dev/ttyMEGA`). Same 0xAA frame, same XOR checksum, same 115200 8N1.
+One Arduino Mega 2560 provides motor PWM, arm servos, the BNO085 IMU and the battery voltage. The Pi sees ONE USB-Serial port (`/dev/ttyMEGA`, udev alias in `tools/99-igvc-rover.rules`), and every frame type travels over it in both directions. `serial_bridge_node` opens that one port (`port:=/dev/ttyMEGA`). Same 0xAA frame, same XOR checksum, same 115200 8N1.
 
 | Direction | MSG_ID | Frame | Rate | Payload bytes | Bytes on the wire |
 |---|---|---|---|---|---|
@@ -116,7 +116,7 @@ One Arduino Mega 2560 provides motor PWM, arm servos, the BNO085 IMU and the bat
 | Mega -> Pi | `0x20` | IMUData (BNO085), NOT SENT with `IMU_ENABLE 0` (default) | 100 Hz | 40 | 44 |
 | Mega -> Pi | `0x03` | BatteryVoltage | 5 Hz | 4 | 8 |
 | Mega -> Pi | `0x04` | FlowSample (MTF-02P), NOT SENT with `MICOLINK_ENABLE 0` (default; the sensor is on the Pi UART) | at most 25 Hz | 12 | 16 |
-| Mega -> Pi | `0x05` | Ultrasonic (5x top-plate: FL, FR, RL, RR, REAR) | 10 Hz | 10 | 14 |
+| Mega -> Pi | `0x05` | Ultrasonic (5x top-plate: FL, FR, RL, RR, REAR) | ~6 Hz (one sensor every 33 ms) | 10 | 14 |
 | Pi -> Mega | `0x10` | CmdVel | 10-20 Hz | 8 | 12 |
 | Pi -> Mega | `0x11` | ArmCommand | event | 17 | 21 |
 | Pi -> Mega | `0x12` | SoftEstop | on change, and 2 Hz once `/estop` was seen | 1 | 5 |

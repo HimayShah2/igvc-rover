@@ -418,7 +418,7 @@ void loop() {
         if (sendFrame(MSG_BATTERY, &volts, sizeof(volts))) t_batt = now;
     }
 #if ULTRASONIC_ENABLE
-    // 8. Ultrasonic sensors: round-robin 1 sensor every ULTRASONIC_PERIOD_MS -> 10 Hz frame 0x05.
+    // 8. Ultrasonic sensors: round-robin 1 sensor every ULTRASONIC_PERIOD_MS (33 ms) -> ~6 Hz frame 0x05.
     static uint32_t t_us = 0;
     static uint8_t us_idx = 0;
     if ((uint32_t)(now - t_us) >= ULTRASONIC_PERIOD_MS) {

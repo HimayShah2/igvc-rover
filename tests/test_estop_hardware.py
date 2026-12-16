@@ -58,7 +58,7 @@ def rig():
     master, slave = os.openpty()
     if rclpy.ok():
         rclpy.shutdown()
-    rclpy.init(args=['--ros-args', '-p', f'port:={os.ttyname(slave)}'])
+    rclpy.init(args=['--ros-args', '-p', f'port:={os.ttyname(slave)}', '-p', 'mega_boot_wait_s:=0.0'])
     bridge = SerialBridgeNode()
     tester = Node('estop_tester')
     seen = []
@@ -240,6 +240,36 @@ def test_state_machine_pauses_and_resumes_with_shifted_timers(tmp_path):
         if tester is not None:
             tester.destroy_node()
         rclpy.shutdown()
+        if old is None:
+            os.environ.pop('ROS_DOMAIN_ID', None)
+        else:
+            os.environ['ROS_DOMAIN_ID'] = old
+
+
+def test_mega_boot_wait_holds_frames_then_reasserts_software_estop():
+    """Opening the port resets the Mega (DTR): no frames during mega_boot_wait_s, boot bytes flushed, then a held software True is re-sent."""
+    old = os.environ.get('ROS_DOMAIN_ID')
+    os.environ['ROS_DOMAIN_ID'] = '146'
+    master, slave = os.openpty()
+    if rclpy.ok():
+        rclpy.shutdown()
+    rclpy.init(args=['--ros-args', '-p', f'port:={os.ttyname(slave)}', '-p', 'mega_boot_wait_s:=0.6'])
+    bridge = SerialBridgeNode()
+    try:
+        bridge.estop_state = True                     # a software latch the operator set before the reset
+        os.write(master, b'\x00\xffboot noise\xaa')   # bootloader bytes during the wait: must be flushed, not parsed
+        bridge._write_estop(1)
+        bridge.read_serial()
+        assert read_frames(master, 0.1) == []         # nothing is sent while the Mega boots
+        time.sleep(0.6)
+        bridge.read_serial()                          # boot wait over: flush and re-assert
+        assert (0x12, b'\x01') in read_frames(master, 0.2)
+        assert len(bridge.main_rx_buffer) == 0
+    finally:
+        bridge.destroy_node()
+        rclpy.shutdown()
+        os.close(master)
+        os.close(slave)
         if old is None:
             os.environ.pop('ROS_DOMAIN_ID', None)
         else:

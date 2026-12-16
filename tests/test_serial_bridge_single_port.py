@@ -62,7 +62,7 @@ def rig():
     name = os.ttyname(slave)
     if rclpy.ok():                      # other test modules leave the global context initialised; they re-init on demand
         rclpy.shutdown()
-    rclpy.init(args=['--ros-args', '-p', f'port:={name}', '-p', 'arm_enabled:=true'])
+    rclpy.init(args=['--ros-args', '-p', f'port:={name}', '-p', 'arm_enabled:=true', '-p', 'mega_boot_wait_s:=0.0'])
     bridge = SerialBridgeNode()
     tester = Node('single_port_tester')
     got = dict(enc=[], arm=[], imu=[], bat=[], us={n: [] for n in ('fl', 'fr', 'rl', 'rr', 'rear')})

@@ -106,7 +106,7 @@ The rules (`tools/99-igvc-rover.rules`):
 
 * All three rules also set `MODE:="0777"`, so the `dialout` group is a second safety.
 * Do NOT run `tools/setup_udev_rules.sh` on the Pi. It copies from `/home/himayspc/igvc-rover-master/...`, a path of the development PC.
-* `tools/bringup/99-igvc-rover.rules` is an older file with a placeholder serial number. Do not install it.
+* The older `tools/bringup/99-igvc-rover.rules` (placeholder serial) was deleted on 2026-12-16. Install only `tools/99-igvc-rover.rules`.
 * If an alias is missing, read the real IDs: `udevadm info -a -n /dev/ttyUSB0 | grep -E "idVendor|idProduct"`, then edit the rule. Your Mega clone using one of the two IDs above is **ASSUMED**. `rover_bringup.launch.py` also looks into `/dev/serial/by-id` when `/dev/ttyMEGA` is missing.
 * Check with the real-rover script (needs no ROS): `python3 tools/real/check_serial_ports.py` (on the real-rover branch, exit 0 = both found).
 

@@ -30,7 +30,7 @@ def make_rig(extra_args):
     master, slave = os.openpty()
     if rclpy.ok():
         rclpy.shutdown()
-    rclpy.init(args=['--ros-args', '-p', f'port:={os.ttyname(slave)}'] + extra_args)
+    rclpy.init(args=['--ros-args', '-p', f'port:={os.ttyname(slave)}', '-p', 'mega_boot_wait_s:=0.0'] + extra_args)
     bridge = SerialBridgeNode()
     tester = Node('flow_tester')
     got = []

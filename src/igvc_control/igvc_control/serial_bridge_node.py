@@ -26,6 +26,7 @@ ULTRASONIC_PAYLOAD_LEN = 10
 ULTRASONIC_NAMES = ('fl', 'fr', 'rl', 'rr', 'rear')
 MSG_ESTOP_SW = 0x12          # Pi -> Mega, LEN 1: 1 = latch software E-stop, 0 = clear
 REOPEN_PERIOD_S = 2.0
+MEGA_BOOT_WAIT_S = 2.0       # Mega auto-reset on port open (DTR): bootloader time before frames are accepted
 ESTOP_RESEND_PERIOD_S = 0.5  # 2 Hz, only while the value is True
 ESTOP_CLEAR_REPEAT_S = 0.1   # spacing of the clear repeats after a True->False edge
 ESTOP_CLEAR_FRAMES = 3       # total clear frames per True->False edge
@@ -76,7 +77,12 @@ class SerialBridgeNode(Node):
         self._warned = set()                  # log each port fault once until it recovers
         # the one Mega link; _reopen_timer_cb (re)opens it every REOPEN_PERIOD_S
         self.label, self.port = 'Arduino Mega', self.get_parameter('port').value
-        self.ser_main = self._open_serial(self.label, self.port, baud)
+        # Opening the Mega port toggles DTR and resets the board; its bootloader ignores bytes for about 1-2 s. Frames sent in that
+        # window are lost and the reply bytes are boot noise, so wait mega_boot_wait_s, flush the input, then re-send the E-stop state.
+        self.mega_boot_wait_s = max(0.0, float(self.declare_parameter('mega_boot_wait_s', MEGA_BOOT_WAIT_S).value))
+        self.main_ready_t = 0.0               # monotonic time from which the Mega link is used (after the boot wait)
+        self.main_booting = False
+        self.ser_main = self._open_main()
 
         # Publishers
         self.enc_pub = self.create_publisher(EncoderState, '/encoder_state', 10)
@@ -177,11 +183,37 @@ class SerialBridgeNode(Node):
         self.get_logger().info(f'Connected to {label} on {port}')
         return ser
 
+    def _open_main(self):
+        ser = self._open_serial(self.label, self.port, self.baud)
+        if ser is not None:
+            self.main_ready_t = time.monotonic() + self.mega_boot_wait_s
+            self.main_booting = True
+            if self.mega_boot_wait_s > 0.0:
+                self.get_logger().info(f'Mega reset expected on port open: waiting {self.mega_boot_wait_s:.1f} s before use')
+        return ser
+
+    def _main_ready(self, ser) -> bool:
+        """False during the boot wait after an open. At its end: flush the boot bytes once and re-send the software E-stop state."""
+        if not self.main_booting:
+            return True
+        if time.monotonic() < self.main_ready_t:
+            return False
+        self.main_booting = False
+        try:
+            ser.reset_input_buffer()
+        except (SerialException, OSError) as e:
+            self._link_failed(e)
+            return False
+        self.main_rx_buffer.clear()
+        if self.estop_state is True:
+            self._write_estop(1)              # the reset cleared the Mega's software latch: assert it again at once
+        return True
+
     def _reopen_timer_cb(self):
         if self.ser_main is not None and not self.ser_main.is_open:
             self._link_failed('port closed')
         if self.ser_main is None:
-            self.ser_main = self._open_serial(self.label, self.port, self.baud)
+            self.ser_main = self._open_main()
         if self.flow_enabled and self.flow_port:
             if self.ser_flow is not None and not self.ser_flow.is_open:
                 self._flow_link_failed('port closed')
@@ -231,8 +263,8 @@ class SerialBridgeNode(Node):
 
     def _write(self, packet: bytes):
         ser = self.ser_main
-        if ser is None:
-            return
+        if ser is None or self.main_booting:
+            return                           # no link, or the Mega is still in its bootloader after the open (bytes would be lost)
         try:
             if ser.is_open:
                 ser.write(packet)
@@ -317,7 +349,7 @@ class SerialBridgeNode(Node):
         if self.ser_flow is not None:
             self._read_flow_port()
         ser = self.ser_main
-        if ser is None:
+        if ser is None or not self._main_ready(ser):
             return
         try:
             if not (ser.is_open and ser.in_waiting):

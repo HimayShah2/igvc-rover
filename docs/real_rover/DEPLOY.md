@@ -30,6 +30,12 @@ Optional:
 * `ros-jazzy-rviz2`: only for a screen on the Pi or a remote viewer. `igvc_description/package.xml` lists it as a dependency. `colcon build` does not need it. `rosdep install` does. (ASSUMED: the build works without it.)
 * `ros-jazzy-camera-ros`: the CSI camera driver (`enable_camera_driver:=true` of `sensors.launch.py`, not forwarded by `rover_bringup.launch.py`). ASSUMED to exist as an apt package for Jazzy on arm64. If it does not, build `camera_ros` from source with `libcamera`. The camera is not bought yet (CLAUDE.md section 1): a USB camera needs another driver node that publishes `/camera/image_raw`.
 * `sllidar_ros2` and `bno08x_ros2_driver` are in `src/` (built with the workspace). `bno08x_driver` is the default `imu_source` since 2026-12-15: the BNO085 is wired to the Pi I2C bus 1 (pins 3, 5; `sudo raspi-config` I2C on; check `i2cdetect -y 1` shows 4a), rotation vector WITH magnetometer (owner 2026-12-15), magnetic field published. `serial` (BNO085 on the Mega) needs firmware built with `-DIMU_ENABLE=1`. The MTF-02P is on the Pi UART: add `dtparam=uart0=on` to /boot/firmware/config.txt, reboot, device `/dev/ttyAMA0` (`rover_params.yaml` `flow_port`, `enable_flow_vo` true).
+* Pi 5 serial and I2C notes (from the Raspberry Pi and Adafruit docs; NOT yet checked on this Pi):
+  * The serial console must NOT run on GPIO14/15, or it corrupts the MTF data: `sudo raspi-config` > Interface > Serial Port: login shell NO, hardware port YES. Check with `pinctrl get 14-15` (both must show the UART function, `TXD0`/`RXD0`) and `cat /proc/cmdline` (no `console=ttyAMA0`).
+  * On a Pi 5, `/dev/serial0` points to `ttyAMA10`, the 3-pin debug header. It is NOT the MTF port. Always use `/dev/ttyAMA0`.
+  * The Pi I2C hardware handles the BNO085 clock stretching badly (Adafruit). If the `bno08x_driver` log shows timeouts or CRC errors, or `/imu/data` drops below 100 Hz, add `dtparam=i2c_arm_baudrate=400000` to `/boot/firmware/config.txt` and reboot. Then check `i2cdetect -y 1` (4a) and watch the driver log for some minutes. If errors stay, the fallbacks are the `i2c-gpio` overlay or the BNO085 UART interface.
+* Mega auto-reset: opening `/dev/ttyMEGA` resets the Mega (DTR). `serial_bridge_node` then waits `mega_boot_wait_s` (2.0 s) before it sends or reads, flushes the boot bytes and re-sends a held software E-stop. Never open the Mega port with a second program while the bridge runs.
+* Install only `tools/99-igvc-rover.rules` (Mega, incl. CH340 clones, and the RPLiDAR) and `tools/60-igvc-cameras.rules`.
 * `adafruit_bno08x` (pip) is only for `imu_source:=i2c` (not the default). Not needed.
 * `ultralytics` and `scipy` in `requirements.txt`: not imported by the real packages (checked by grep). Skip them on the Pi. No CUDA.
 
@@ -57,7 +63,7 @@ sudo cp tools/99-igvc-rover.rules /etc/udev/rules.d/
 sudo udevadm control --reload-rules && sudo udevadm trigger
 ls -l /dev/ttyMEGA /dev/ttyRPLIDAR
 ```
-If a link is missing, read the real IDs with `udevadm info -a -n /dev/ttyUSB0 | grep -E "idVendor|idProduct"` and edit the rule. (ASSUMED: your Mega clone uses one of the two IDs above. `rover_bringup.launch.py` also looks into `/dev/serial/by-id` if `/dev/ttyMEGA` is missing.) `tools/bringup/99-igvc-rover.rules` is an older rule file with a placeholder serial number: not needed.
+If a link is missing, read the real IDs with `udevadm info -a -n /dev/ttyUSB0 | grep -E "idVendor|idProduct"` and edit the rule. (ASSUMED: your Mega clone uses one of the two IDs above. `rover_bringup.launch.py` also looks into `/dev/serial/by-id` if `/dev/ttyMEGA` is missing.) The older `tools/bringup/99-igvc-rover.rules` was deleted on 2026-12-16.
 
 ### 3b. USB webcams: udev aliases and the `usb_cam` (`mjpeg2rgb`) driver
 
