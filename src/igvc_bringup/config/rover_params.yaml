@@ -116,6 +116,7 @@
     lane_soft_cap_m: 0.25            # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 11)
     scan_tilt_gate_deg: 3.0          # ASSUMED (2026-12-15): scan ignored while |pitch| or |roll| from /imu/data is above this (ramp ends, 30 mm uneven blocks). The ramp itself is only about 2.7 deg (150 mm over 3.2 m): do not set it below that or the rover is blind on the ramp. 0 = off
     max_decel: 1.0                   # m/s^2, local_planner_node stop check (default 1.2). Real rover 2026-12-17: the Mega slows at MOTOR_DECEL_SLEW_PER_S 2.0 duty/s = about 1.13 m/s^2, so the planner must not count on more
+    heading_min_w: 0.4               # rad/s, lowest turn-on-the-spot rate at a heading waypoint (node default 0.25 = sim). ASSUMED 2026-12-17: 0.25 rad/s = about 0.08 m/s per side (duty about 0.11), likely below the skid-steer pivot breakaway; set from the pivot breakaway calibration (docs/real_rover/CALIBRATION_PLAN_2026-12-18.md)
     soft_map_w: 0.25                 # ASSUMED: weight of the soft venue map in the rollout score (only with launch arg map_file); the LiDAR clearance term is 0.7+
     # Optical-flow sensor MTF-02P wired to the Pi 5 UART (owner 2026-12-15; the device name /dev/ttyAMA0 is from the code that ran on the Pi). The Mega MICOLINK parser is off.
     # axis map, signs, height offset and baud stay UNVERIFIED bench items (flow_swap_axes, flow_sign_x/y, flow_height_offset_m).

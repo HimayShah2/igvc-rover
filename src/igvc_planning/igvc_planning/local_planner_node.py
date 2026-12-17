@@ -599,6 +599,12 @@ class LocalPlannerNode(Node):
         self.approach_gain = float(self.get_parameter('approach_gain').value)
         self.speed_score_w = float(self.get_parameter('speed_score_w').value)
         self.goal_tol = self.get_parameter('goal_tolerance').value
+        # lowest turn rate of the turn on the spot at a heading waypoint (rad/s). 0.25 = sim value; the real skid-steer may need more
+        # duty to break away in a pivot (rover_params.yaml, ASSUMED until the pivot breakaway calibration)
+        self.declare_parameter('heading_min_w', 0.25)
+        self.heading_min_w = float(self.get_parameter('heading_min_w').value)
+        self.hd_stall_t = None
+        self.hd_back_from = None
         self.lane_w = self.get_parameter('lane_score_w').value
         self.lane_hw = self.get_parameter('lane_score_hw').value
         if not self.get_parameter('lane_enabled').value:
@@ -3111,13 +3117,28 @@ class LocalPlannerNode(Node):
         self.goal_has_heading = hd_active
         if hd_active and dist_goal < self.goal_tol:
             self.arrived = (gx, gy)
+        elif hd_active and dist_goal < 0.30 and self.meas_speed < 0.03 and abs(self.last_cmd[0]) < 0.08:
+            # the final creep stalled short of goal_tol (real rover 2026-12-17: stopped 0.17 m short of the L-course corner, end wall
+            # 0.17 m ahead, so the turn on the spot never ran and leg 2 started facing the wall). 0.30 m = the state machine's
+            # heading-waypoint tolerance: after 1.5 s without progress the waypoint counts as reached and the turn starts here.
+            if self.hd_stall_t is None:
+                self.hd_stall_t = now
+            elif now - self.hd_stall_t > 1.5 and self.arrived != (gx, gy):
+                self.arrived = (gx, gy)
+                self.get_logger().info(f'heading goal: creep stalled {dist_goal:.2f} m short: turning on the spot here.')
+        else:
+            self.hd_stall_t = None
         arrived = (hd_active and self.arrived is not None and math.hypot(gx - self.arrived[0], gy - self.arrived[1]) < 0.2
-                   and dist_goal < max(self.goal_tol, 0.30))
+                   and dist_goal < max(self.goal_tol, 0.30) + (0.55 if self.hd_back_from is not None
+                                                               and math.hypot(gx - self.hd_back_from[2], gy - self.hd_back_from[3]) < 0.2 else 0.0))
         if hd_active and (dist_goal < self.goal_tol or arrived):
             err = math.atan2(math.sin(self.heading[2] - yaw), math.cos(self.heading[2] - yaw))
             if abs(err) > math.radians(6.0):                  # close to the waypoint: turn on the spot to the requested heading
-                w = math.copysign(max(0.25, min(0.8, 1.5 * abs(err))), err)
+                w = math.copysign(max(self.heading_min_w, min(0.8, 1.5 * abs(err))), err)
                 x, y, th = self._rollout(0.0, w)
+                upto = np.abs(th) <= abs(err) + 0.1               # only the turn still needed: the 3 s rollout at 0.4-0.8 rad/s sweeps 70-140 deg
+                upto[0] = True                                    # and blocked the last degrees next to a wall (closed-loop corner check 2026-12-17)
+                x, y, th = x[upto], y[upto], th[upto]
                 if (self._clearance(x, y, th, self._update_memory(rx, ry, yaw, now)).min() >= self.margin * 0.5
                         and bool(np.all(self._lane_ok(*self._arc_world(x, y, th, (rx, ry, yaw)), (rx, ry, yaw))))):   # a turning body swings wider
                     cmd = Twist()
@@ -3128,6 +3149,25 @@ class LocalPlannerNode(Node):
                     self.prev_v = 0.0
                     self.last_cmd = (0.0, cmd.angular.z)
                     return
+                # blocked (a 0.98 x 0.71 m body sweeps a 0.61 m radius: L-course corner 2026-12-17 had the end wall 0.66 m ahead):
+                # back up straight at the reverse speed until the turn is free, at most 0.5 m from where the turn was wanted
+                if self.hd_back_from is None or math.hypot(gx - self.hd_back_from[2], gy - self.hd_back_from[3]) > 0.2:
+                    self.hd_back_from = (rx, ry, gx, gy)
+                xb, yb, thb = self._rollout(self.rev_v, 0.0)
+                keep = np.abs(xb) <= 0.5
+                backed = math.hypot(rx - self.hd_back_from[0], ry - self.hd_back_from[1])
+                if backed < 0.5 and self._clearance(xb[keep], yb[keep], thb[keep], self._update_memory(rx, ry, yaw, now)).min() >= self.margin:
+                    cmd = Twist()
+                    cmd.linear.x = float(self.rev_v)
+                    self._note_mode(now, 'HEADING', f'turn on the spot blocked: backing up for room ({backed:.2f} m so far)')
+                    self.cmd_pub.publish(cmd)
+                    self.prev_w = 0.0
+                    self.prev_v = cmd.linear.x
+                    self.last_cmd = (cmd.linear.x, 0.0)
+                    return
+                self.get_logger().warn(f'heading goal: turn on the spot blocked (body would come within {0.5 * self.margin:.3f} m of an obstacle '
+                                       f'or the lane edge) and no room to back up ({backed:.2f} m backed), heading error {math.degrees(err):+.0f} deg',
+                                       throttle_duration_sec=2.0)
         if dist_goal < self.goal_tol:
             self.cmd_pub.publish(Twist())
             self.prev_w = 0.0

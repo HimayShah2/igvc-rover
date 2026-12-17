@@ -1042,6 +1042,8 @@ class TaskStateMachineNode(Node):
                 # -14 deg, right wheels off the deck). 0.12 rad: the planner stops its on-the-spot turn at 6 deg (0.105 rad).
                 yaw_tol = 0.12 if 'Bridge Entry' in desc else 0.26
                 head_on = abs(math.atan2(math.sin(self._pose_yaw() - want_yaw), math.cos(self._pose_yaw() - want_yaw))) < yaw_tol
+                if head_on and 'yaw=' in desc and dist < 0.85:
+                    tolerance = 0.85    # route corner: the planner backs up to 0.5 m for room to turn (2026-12-17), then turns; heading reached = corner done
                 # the planner may not be able to turn on the spot here (no room / lane edge): accept the waypoint after head_on_timeout_s
                 # inside the tolerance instead of waiting forever (audit A3, 2026-12-03)
                 if dist < tolerance and not head_on:
