@@ -1,0 +1,9 @@
+# PoC test course (owner 2026-12-17): 7.0 m straight, sharp 90 deg RIGHT turn, 2.5 m straight; path 1.7 m wide between walls / boxes
+# (the LiDAR sees them, so no virtual boundary); one obstacle somewhere on the path. Slow: use ~/rover_params_obstacle.yaml (max_v 0.2).
+# Frame: odom = the rover centre at launch, +x = the direction it faces, +y = left. Place the rover on the path centre line, facing along leg 1.
+# ASSUMED (owner to correct): the 7.0 m runs from the rover centre at the start to the FAR wall of the corner, so the corner centre is
+# 7.0 - 1.7/2 = 6.15 m ahead; the 2.5 m leg is measured from that corner centre along the new direction (-y).
+# The corner waypoint has yaw=-90: once there, the rover turns on the spot to face the second leg (a sharp turn inside the 1.7 m path).
+waypoints:
+  - [6.15, 0.0, "Leg 1 end, sharp right turn yaw=-90"]
+  - [6.15, -2.5, "Leg 2 end, finish"]
