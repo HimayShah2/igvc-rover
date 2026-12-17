@@ -30,6 +30,21 @@ Full-map routes (`tools/real/routes/`):
 - `competition_2026_route.yaml`: fallback. It has four planned detour waypoints round the box, so the rover passes the box without detecting it. That is the "special case" kind of solution.
 - `competition_2026_map.yaml`: the venue map. It holds the hard 12 x 8 m boundary and the soft walls (for `map_file`).
 
+**Gazebo check of the PoC map, 2026-12-18 00:33-00:38** (`comp_bench.py centre`, the real-rover nodes, the competition world; clean run: 0 leftover processes):
+
+| Judge row | live-avoid route | original route (planned detours) |
+| :--- | :--- | :--- |
+| mission completed | PASS, 149 sim-s | PASS, 154 sim-s |
+| static box 02 (gap >= 0.02 m) | PASS 0.109 m (detected live) | PASS 0.254 m |
+| ramp sides (gap >= 0.02 m) | PASS 0.264 m | **FAIL 0.001 m** |
+| hard boundary | PASS 0.17 m | PASS 0.48 m |
+| NAV STOP (inside, still 4 s) | PASS, 0.279 m from the box centre | PASS, 0.315 m |
+| STOP sign | PASS, halted once (first read 5.7 m out) | PASS |
+| PARK (inside the box) | PASS, 0.043 m from the centre, heading -0.5 deg | PASS, 0.047 m, 2.2 deg |
+| max pitch on the ramp | 7.1 deg | 7.1 deg |
+
+This is the simulator, not the venue: it shows the logic solves the map, not that the real rover will.
+
 All numbers come from the drawing, NOT a survey. On site, measure the real positions and correct the route (CALIBRATION_PLAN D1-D3).
 
 ## 2. The owner's list: what applies to this rover

@@ -184,8 +184,18 @@ Tags: `v1-clean-baseline`, `v2-drift-locked`, `v3-ramp-locked`, `v4-camera-locke
 
 ## 10. Simulator check of the PoC map (laptop, Gazebo, one run at a time)
 
+The sim package has `COLCON_IGNORE` on this branch (the Pi never builds it). Build a copy outside the repo once:
+
 ```bash
-cd ~/igvc-real-rover && source /opt/ros/jazzy/setup.bash && source install/setup.bash
+S=~/simws && rm -rf $S && mkdir -p $S/src && cp -r ~/igvc-real-rover/src/igvc_simulation $S/src/ && rm $S/src/igvc_simulation/COLCON_IGNORE
+cd $S && source /opt/ros/jazzy/setup.bash && source ~/igvc-real-rover/install/setup.bash && colcon build --symlink-install
+```
+
+Then, in each terminal that runs the bench:
+
+```bash
+cd ~/igvc-real-rover && source /opt/ros/jazzy/setup.bash && source install/setup.bash && source ~/simws/install/setup.bash
+ps -eo pid,cmd | grep -E "igvc-real-rover/install/igvc_|gz sim" | grep -v grep    # must print nothing before a run
 python3 tools/validation/robust/comp_bench.py centre                                                    # original route
 COMP_ROUTE=$PWD/tools/real/routes/competition_2026_route_live_avoid.yaml python3 tools/validation/robust/comp_bench.py centre   # live-avoid route
 ```

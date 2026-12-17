@@ -24,7 +24,7 @@ Classes:
 | `rover_bringup.launch.py` did not declare or pass `top_camera_usb` to `sensors.launch.py`. The 2026-12-17 launch command also did not set it, and the log shows only the bottom camera starting. **The STOP sign (PoC task 4) could not be seen.** | Declared `top_camera_usb` and `top_camera_device` and passed them on. | Launch test: with `top_camera_usb:=true` the top camera driver is in the launch (`usb_cam` is not installed on the laptop, so the launch stops there; the Pi has it). |
 | The corner back-up (added 2026-12-17) reversed with only a body-clearance check. The 160 deg LiDAR has no rear view. | Same rear checks as the other reverse moves: `_rear_unsafe` + `_recovery_ok`. | Unit tests + closed-loop corner check (see the run log). |
 | The STOP sign hold (3 s) and cooldown (15 s) were hard-coded tick counts (SM:669, SM:961). | Parameters `stop_hold_s` 3.0 and `stop_cooldown_s` 15.0 (same values). | Unit tests. |
-| The full-map route drives round box 02 through 4 planned "Detour" waypoints, so the rover passes the box without detecting it. The PoC asks to "detect, avoid, resume". | New route `competition_2026_route_live_avoid.yaml`: one waypoint on the straight line past the box. The sensors do the avoiding. | Gazebo `comp_bench` run (see the run log). |
+| The full-map route drives round box 02 through 4 planned "Detour" waypoints, so the rover passes the box without detecting it. The PoC asks to "detect, avoid, resume". | New route `competition_2026_route_live_avoid.yaml`: one waypoint on the straight line past the box. The sensors do the avoiding. | Gazebo `comp_bench centre`, 2026-12-18: live-avoid PASS on every judge row (box gap 0.109 m); the original route fails the ramp-side margin (0.001 m). |
 | The run recorder had no camera-event or pose-fix topics. | `record_run.sh` adds `/qr_detection`, `/checkpoint_correction`, `/zone_edge`, `/zone_edge_arm`. | Recorder self-test on the laptop. |
 
 ## B. Special cases keyed on waypoint description strings (SM)
@@ -133,4 +133,5 @@ Apply them only if the box test (PoC task 3) shows the flip-flop on the real rov
 - Move the numbers of section C into `rover_params.yaml`.
 - Make the planner pause in traffic stop and decision zone (single writer everywhere).
 - Convert the SM tick counters to seconds.
+- `comp_mission.py` / `comp_bench.py`: when the simulator fails to start, the rover nodes stay running and pollute the next run (2026-12-18: 20 leftover nodes made two runs invalid). The crash path (`UnboundLocalError: scans`, comp_mission.py about line 150) must stop the nodes. On the real-rover branch the sim needs a scratch build (the package has `COLCON_IGNORE` here).
 - Bring CLAUDE.md up to date (footprint 0.98 x 0.71 m vs the 0.954 x 0.733 m it states; MD20Amp drivers; IMU on the Pi).
