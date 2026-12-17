@@ -39,6 +39,7 @@
 #include "math.h"
 
 #include <signal.h>
+#include <algorithm>
 
 #ifndef _countof
 #define _countof(_Array) (int)(sizeof(_Array) / sizeof(_Array[0]))
@@ -75,6 +76,9 @@ class SLlidarNode : public rclcpp::Node
         this->declare_parameter<int>("serial_baudrate", 460800);
         this->declare_parameter<std::string>("frame_id", "lidar_link");
         this->declare_parameter<bool>("inverted", false);
+        // IGVC (2026-12-17): this driver publishes angle = pi - device angle, so scan 0 rad is the device BACK. rotate_180 turns the
+        // scan by pi so that lidar_link +x is the device FRONT (the arrow on the C1). Measured on the rover: the body showed up at 0 rad.
+        this->declare_parameter<bool>("rotate_180", false);
         this->declare_parameter<bool>("angle_compensate", false);
         this->declare_parameter<std::string>("scan_mode",std::string());
         this->declare_parameter<float>("scan_frequency",10);
@@ -90,6 +94,7 @@ class SLlidarNode : public rclcpp::Node
         this->get_parameter_or<int>("serial_baudrate", serial_baudrate, 460800);
         this->get_parameter_or<std::string>("frame_id", frame_id, "lidar_link");
         this->get_parameter_or<bool>("inverted", inverted, false);
+        this->get_parameter_or<bool>("rotate_180", rotate_180, false);
         this->get_parameter_or<bool>("angle_compensate", angle_compensate, false);
         this->get_parameter_or<std::string>("scan_mode", scan_mode, std::string());
         this->get_parameter_or<float>("angle_min_deg", angle_min_deg, 0.0f);
@@ -261,6 +266,20 @@ class SLlidarNode : public rclcpp::Node
                 else
                     scan_msg->ranges[node_count-1-i] = read_value;
                 scan_msg->intensities[node_count-1-i] = (float) (nodes[i].quality >> 2);
+            }
+        }
+
+        if (rotate_180 && node_count > 1) {
+            double span = scan_msg->angle_max - scan_msg->angle_min;
+            if (node_count % 2 == 0 && span >= 2.0 * M_PI - 2.5 * scan_msg->angle_increment) {
+                // full circle (angle_compensate: 720 equal steps): move every range by half a turn, keep angle_min/max at -pi..pi
+                std::rotate(scan_msg->ranges.begin(), scan_msg->ranges.begin() + node_count / 2, scan_msg->ranges.end());
+                std::rotate(scan_msg->intensities.begin(), scan_msg->intensities.begin() + node_count / 2, scan_msg->intensities.end());
+            } else {
+                // partial scan: shift the angles by pi instead, kept inside -pi..pi where possible
+                scan_msg->angle_min += M_PI;
+                scan_msg->angle_max += M_PI;
+                if (scan_msg->angle_min > M_PI) { scan_msg->angle_min -= 2.0 * M_PI; scan_msg->angle_max -= 2.0 * M_PI; }
             }
         }
 
@@ -480,6 +499,7 @@ public:
     int serial_baudrate = 115200;
     std::string frame_id;
     bool inverted = false;
+    bool rotate_180 = false;
     bool angle_compensate = true;
     float max_distance = 8.0;
     size_t angle_compensate_multiple = 1;//it stand of angle compensate at per 1 degree

@@ -138,6 +138,9 @@ def generate_launch_description():
             'serial_baudrate': 460800,
             'frame_id': 'lidar_link',
             'inverted': False,
+            # The driver publishes angle = pi - device angle (scan 0 rad = device back). Measured 2026-12-17 with the C1 arrow
+            # to the front: the rover body showed at 0 rad. rotate_180 makes lidar_link +x = the arrow = rover forward.
+            'rotate_180': True,
             'angle_compensate': True,
             'scan_mode': 'Standard',
             'scan_frequency': 10.0
