@@ -15,7 +15,7 @@ FLOW_ARGS="-p enable_flow_vo:=false"
 [ "${FLOW:-0}" = "1" ] && FLOW_ARGS="-p enable_flow_vo:=true -p flow_port:=/dev/ttyAMA0"
 setsid ros2 run bno08x_driver bno08x_driver --ros-args -r /imu:=/imu/data -p frame_id:=imu_link -p i2c.enabled:=true -p i2c.bus:=/dev/i2c-1 \
   -p "i2c.address:='0x4A'" -p publish.imu.enabled:=true -p publish.imu.rate:=100 -p publish.magnetic_field.enabled:=false \
-  -p mount_roll:=3.141592653589793 -p mount_pitch:=0.0 -p mount_yaw:=0.0 &
+  -p mount_roll:=3.141592653589793 -p mount_pitch:=0.064 -p mount_yaw:=0.0 &
 P1=$!
 setsid ros2 run igvc_control serial_bridge_node --ros-args --params-file "$REPO/src/igvc_bringup/config/rover_params.yaml" -p port:="$MEGA" $FLOW_ARGS &
 P2=$!
