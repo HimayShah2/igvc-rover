@@ -1,4 +1,5 @@
 import struct
+import os
 import time
 
 import serial
@@ -39,6 +40,34 @@ def compute_checksum(msg_id: int, length: int, payload: bytes) -> int:
         cs ^= b
     return cs & 0xFF
 
+
+
+def port_holders(port: str, proc_root: str = '/proc') -> list:
+    """PIDs (other than this one) that have the device `port` open, from /proc/<pid>/fd. Empty when the port does not exist
+    or /proc cannot be read (never blocks an open by mistake)."""
+    try:
+        target = os.path.realpath(port)
+        if not os.path.exists(target):
+            return []
+        pids = [d for d in os.listdir(proc_root) if d.isdigit()]
+    except OSError:
+        return []
+    me, out = os.getpid(), []
+    for pid in pids:
+        if int(pid) == me:
+            continue
+        fd_dir = os.path.join(proc_root, pid, 'fd')
+        try:
+            for fd in os.listdir(fd_dir):
+                try:
+                    if os.path.realpath(os.path.join(fd_dir, fd)) == target:
+                        out.append(int(pid))
+                        break
+                except OSError:
+                    continue
+        except OSError:
+            continue
+    return out
 
 class SerialBridgeNode(Node):
     """
@@ -173,6 +202,13 @@ class SerialBridgeNode(Node):
             self.get_logger().warn(text)
 
     def _open_serial(self, label: str, port: str, baud: int):
+        others = port_holders(port)
+        if others:
+            # Opening a port another process holds resets the Mega (DTR) and the two bridges then fight: refuse instead (2026-12-17 run).
+            self._warn_once(f'busy:{port}', f'{label} port {port} is already open in process(es) {others} (another bridge or '
+                                            f'drive_base.sh?): NOT opening it; stop that process. Retrying every {REOPEN_PERIOD_S:.0f} s')
+            return None
+        self._warned.discard(f'busy:{port}')
         try:
             ser = serial.Serial(port, baud, timeout=0.01, write_timeout=0.05)
         except (SerialException, OSError, ValueError) as e:
