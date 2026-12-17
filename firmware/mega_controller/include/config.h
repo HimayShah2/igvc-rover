@@ -17,7 +17,7 @@
 #define PIN_RIGHT_DIR     7   // digital -> right MD20Amp DIR
 #define PWM_TOP           400 // phase-correct, no prescaler: 16 MHz / (2 * 400) = 20 kHz (MD20Amp max 20 kHz)
 // DIR level that makes a side drive FORWARD. Bench: if one side runs backwards, swap MA/MB of its motors (preferred) or flip this.
-#define LEFT_DIR_FORWARD_LEVEL   LOW
+#define LEFT_DIR_FORWARD_LEVEL   HIGH  // owner teleop 2026-12-17: with LOW the left side ran backwards (i = CCW, j = forward)
 #define RIGHT_DIR_FORWARD_LEVEL  LOW
 
 // --- Arm servos (Servo library, Timer5; any digital pins) ---
