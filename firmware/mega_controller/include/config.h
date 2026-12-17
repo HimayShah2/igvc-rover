@@ -36,7 +36,9 @@
 #define PIN_GRIP_CURRENT_ADC A0
 #define PIN_BATTERY_ADC      A1
 // Real divider (owner 2026-12-16): 100 k top / 33 k bottom + 100 nF to GND -> ratio (100+33)/33 = 4.0303 (14.6 V -> 3.62 V on A1).
-#define BATTERY_DIVIDER_RATIO 4.0303f
+// Calibrated 2026-12-17: multimeter 13.3 V while the Mega reported 13.14 V with 4.0303 -> 4.0303 * 13.3 / 13.14 = 4.079
+// (also absorbs the USB 5 V reference error of the ADC; re-check if the Mega is powered differently).
+#define BATTERY_DIVIDER_RATIO 4.079f
 // ACS712-style / shunt amp scaling: amps = volts / 0.5 (UNVERIFIED for the real sensor).
 #define GRIP_AMPS_PER_VOLT    2.0f
 
