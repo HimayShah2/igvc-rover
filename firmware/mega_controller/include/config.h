@@ -107,7 +107,12 @@
 // battery. The 4S LiFePO4 pack is 12.8 V nominal, up to 14.6 V on charge: full duty then runs the motors above their 12 V rating.
 // The Mega does NOT compensate for battery voltage: the Pi motor model (speed_fusion.py) already
 // scales by V_batt / V_nom, compensating here too would count it twice.
-const float V_FULL_DUTY_M_S = (60.0f / 60.0f) * 2.0f * PI * WHEEL_RADIUS;  // 0.565 m/s with r 0.09 m
+// Measured speed gain (owner tape runs 2026-12-17, battery 13.1 V, rover on the floor): cmd 0.10 m/s -> 0.125 m/s (1.25),
+// cmd 0.20 -> 0.275 m/s (1.375); mean 1.31. The motors turn faster than the 60 RPM no-load spec at 12 V, so full duty is
+// about 0.565 * 1.31 = 0.74 m/s. Dividing by the measured value makes a command come out at the real speed.
+// Re-measure with tools/calibration/motor_calibration.py straight after a change of wheels, motors or battery.
+#define MOTOR_SPEED_GAIN 1.31f
+const float V_FULL_DUTY_M_S = (60.0f / 60.0f) * 2.0f * PI * WHEEL_RADIUS * MOTOR_SPEED_GAIN;  // 0.74 m/s with r 0.09 m
 // Duty ramps (owner 2026-12-17: smooth starts and stops, no jerks): duty change per second on each side.
 // Speeding up: 1.0 = 0 to full in 1.0 s (about 0.57 m/s^2). Slowing down or reversing toward 0: 2.0 = full to 0 in 0.5 s
 // (about 1.13 m/s^2); the planner plans its stops with max_decel 1.0 m/s^2 (rover_params.yaml), below this, so it never
