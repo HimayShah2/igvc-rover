@@ -117,6 +117,8 @@ class TaskStateMachineNode(Node):
         # Camera range of a STOP sign at which the rover halts. The sim camera range reads ~0.66 m LESS than the base_link-to-sign distance
         # (camera 0.325 m ahead of base_link, plus the sign face offset), so 0.75 m -> halt 1.31-1.41 m from the sign, stopped <= ~1.47 m (s2b limit 1.55 m).
         self.declare_parameter('max_stop_dist_m', 0.75)
+        self.declare_parameter('stop_hold_s', 3.0)         # s standing still at a STOP sign (was a fixed 30 ticks at 10 Hz)
+        self.declare_parameter('stop_cooldown_s', 15.0)    # s after a traffic stop in which a new STOP read is ignored (drive past the sign; was 150 ticks)
         self.declare_parameter('max_signal_dist_m', 3.0)
         self.declare_parameter('red_reread_block_s', 20.0)   # after a RED/AMBER hold ended by signal_hold_max_s (no GREEN), RED/AMBER reads are ignored this long (a false lamp read must not re-latch the hold for ever); <= 0 = off
         self.declare_parameter('signal_hold_max_s', 60.0)   # RED/AMBER hold safety limit if GREEN is never read (<= 0 = wait for GREEN only); not used for STOP signs
@@ -666,7 +668,7 @@ class TaskStateMachineNode(Node):
         if not self.traffic_stop and self.stop_cooldown <= 0:
             self.traffic_stop = True
             self.stop_sign_hold = True
-            self.traffic_stop_timer = 30  # 3.0 seconds at 10 Hz
+            self.traffic_stop_timer = max(1, int(round(10.0 * float(self.get_parameter('stop_hold_s').value))))   # ticks of the 10 Hz loop
             self._stop_seen = None
             self._publish_hold_waypoint()
             self.cmd_pub.publish(Twist())
@@ -958,7 +960,7 @@ class TaskStateMachineNode(Node):
                         self.traffic_stop = False
                         self.stop_sign_hold = False
                         self._set_cap('amber', 0.0)
-                        self.stop_cooldown = 150  # 15.0s cooldown to drive past the STOP sign
+                        self.stop_cooldown = int(round(10.0 * float(self.get_parameter('stop_cooldown_s').value)))   # ticks: drive past the STOP sign
                         self.publish_waypoint()
                         self.get_logger().info('Traffic stop duration completed. Resuming NAVIGATE.')
                 return

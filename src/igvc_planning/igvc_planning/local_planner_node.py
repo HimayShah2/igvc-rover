@@ -3156,7 +3156,9 @@ class LocalPlannerNode(Node):
                 xb, yb, thb = self._rollout(self.rev_v, 0.0)
                 keep = np.abs(xb) <= 0.5
                 backed = math.hypot(rx - self.hd_back_from[0], ry - self.hd_back_from[1])
-                if backed < 0.5 and self._clearance(xb[keep], yb[keep], thb[keep], self._update_memory(rx, ry, yaw, now)).min() >= self.margin:
+                if (backed < 0.5 and self._clearance(xb[keep], yb[keep], thb[keep], self._update_memory(rx, ry, yaw, now)).min() >= self.margin
+                        and not self._rear_unsafe((rx, ry, yaw), now) and self._recovery_ok(xb[keep], yb[keep], thb[keep], (rx, ry, yaw))):
+                    # same rear checks as the other reverse moves (the 160 deg LiDAR has no rear view; code audit 2026-12-18)
                     cmd = Twist()
                     cmd.linear.x = float(self.rev_v)
                     self._note_mode(now, 'HEADING', f'turn on the spot blocked: backing up for room ({backed:.2f} m so far)')

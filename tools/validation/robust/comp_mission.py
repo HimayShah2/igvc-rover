@@ -24,7 +24,7 @@ import yaml
 
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
 WORLD = os.path.join(ROOT, 'src', 'igvc_simulation', 'worlds', 'competition_2026.sdf')
-ROUTE = os.path.join(ROOT, 'tools', 'real', 'routes', 'competition_2026_route.yaml')
+ROUTE = os.environ.get('COMP_ROUTE') or os.path.join(ROOT, 'tools', 'real', 'routes', 'competition_2026_route.yaml')   # COMP_ROUTE: another route YAML (live-avoid variant)
 MAP = os.path.join(ROOT, 'tools', 'real', 'routes', 'competition_2026_map.yaml')
 LANDMARKS = os.path.join(ROOT, 'tools', 'real', 'routes', 'competition_2026_landmarks.yaml')
 TRACE_COLS = ['t', 'gt_x', 'gt_y', 'gt_yaw', 'gt_roll', 'gt_pitch', 'est_x', 'est_y', 'est_yaw', 'pose_err', 'state', 'wp_name']

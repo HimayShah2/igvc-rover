@@ -1,0 +1,6 @@
+# PoC task 4, traffic sign: STOP sign beside the path. The rover stops for stop_hold_s (3 s) when the sign is 0.35-0.75 m away
+# (max_stop_dist_m), or when the extrapolated range from an earlier read reaches that window, then drives on.
+# Rover on the start mark facing +x; STOP sign 3.0 m ahead, 0.8 m LEFT of the line (2026 map: sign at (7.0, 7.7), path y 6.9), board 0.45 m wide.
+# NEEDS the top camera: IGVC_TOP_CAMERA_USB=true (the rover_start default).
+waypoints:
+  - [5.0, 0.0, "Past STOP sign"]

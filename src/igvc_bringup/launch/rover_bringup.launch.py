@@ -125,6 +125,13 @@ def generate_launch_description():
         description='true = a second USB webcam looks down at the ground ahead of the nose (tape / lane): its driver starts (sensors.launch.py) and '
                     'lane_estimator_node + local_planner_node use it. Default false until fitted (2026-12-07, user OK)'
     )
+    # The TOP camera (STOP sign, traffic light, QR) was not passed to sensors.launch.py, so a top_camera_usb:= given here was not declared
+    # by this file (code audit 2026-12-18; the 2026-12-17 runs started only the bottom camera). Declared and passed on explicitly now.
+    top_camera_usb_arg = DeclareLaunchArgument(
+        'top_camera_usb', default_value='false',
+        description='true = start the TOP USB webcam driver (/camera/image_raw: STOP sign, traffic light, QR). Needed for the PoC sign task')
+    top_camera_device_arg = DeclareLaunchArgument(
+        'top_camera_device', default_value='/dev/video_top', description='device of the top USB webcam (udev alias)')
     # zone_detect:=true or axis_fixes:=true also starts the bottom camera (zone edges only; with lane_enabled false it never feeds a lane or a wall)
     down_eff = PythonExpression(["'true' if '", LaunchConfiguration('down_camera'), "' == 'true' or '", LaunchConfiguration('zone_detect'), "' == 'true' or '", LaunchConfiguration('axis_fixes'), "' == 'true' else 'false'"])
     zone_eff = PythonExpression(["'true' if '", LaunchConfiguration('zone_detect'), "' == 'true' or '", LaunchConfiguration('axis_fixes'), "' == 'true' else 'false'"])
@@ -179,6 +186,8 @@ def generate_launch_description():
             'movers_enabled': LaunchConfiguration('movers_enabled'),
             'down_camera': down_eff,
             'lane_enabled': LaunchConfiguration('lane_enabled'),
+            'top_camera_usb': LaunchConfiguration('top_camera_usb'),
+            'top_camera_device': LaunchConfiguration('top_camera_device'),
         }.items()
     )
 
@@ -294,6 +303,8 @@ def generate_launch_description():
         arm_enabled_arg,
         movers_enabled_arg,
         down_camera_arg,
+        top_camera_usb_arg,
+        top_camera_device_arg,
         lane_enabled_arg,
         map_file_arg,
         zone_detect_arg,

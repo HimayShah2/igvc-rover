@@ -1,0 +1,6 @@
+# PoC task 5, controlled parking: drive into a 2.5 x 2.0 m marked bay and stop completely inside it (PARKING state: 0.08 m, 0.10 rad).
+# Rover on the start mark facing +x; bay entry edge 2.0 m ahead, bay centre 3.25 m ahead (bay 2.5 m deep along x, 2.0 m wide).
+# Score: the whole rover inside the marking, stopped. Measure the centre error with a tape.
+waypoints:
+  - [1.5, 0.0, "Parking Approach yaw=0"]
+  - [3.25, 0.0, "Parking Bay yaw=0 depth=2.5"]

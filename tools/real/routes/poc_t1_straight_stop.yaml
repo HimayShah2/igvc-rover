@@ -1,0 +1,5 @@
+# PoC task 1, autonomous straight navigation + accurate stop (2026 map: START centre -> 01 NAV STOP centre = 4.0 m).
+# Rover on the START mark, facing the stop box (+x). Measure the stop error with a tape: front-axle mark vs the box centre line.
+# A longer drift run: copy this file and set x to 10.0 or 12.0 (needs that much straight floor + 0.8 m in front of any wall).
+waypoints:
+  - [4.0, 0.0, "Nav Stop dwell=4 depth=2.0"]

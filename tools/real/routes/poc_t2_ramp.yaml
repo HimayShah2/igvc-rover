@@ -1,0 +1,6 @@
+# PoC task 2, terrain: ramp then uneven patch, driven straight (2026 map: ramp 3.2 m long, +150 mm, uneven patch 1.5 m right after it).
+# Rover 1.5 m before the ramp foot, centred on the ramp, facing up it (+x). x below = distance from that start mark.
+# Ramp x 1.5-4.7, uneven x 5.2-6.7 (drawing: 0.5 m gap between them). MEASURE the real gaps and edit before the run.
+waypoints:
+  - [4.9, 0.0, "Ramp end"]
+  - [7.5, 0.0, "Past uneven patch"]

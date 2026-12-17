@@ -1,0 +1,5 @@
+# PoC task 3, obstacle detection and avoidance with LIVE sensing: the route runs straight THROUGH the box line, so the rover must
+# detect the box, go round it and come back to the line (no planned detour waypoints).
+# Rover on the start mark facing +x; put the 0.6 x 0.6 m box with its near face 2.5 m ahead, centred on the line. Keep 1.5 m free on one side.
+waypoints:
+  - [5.5, 0.0, "Resume line past static box"]
