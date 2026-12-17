@@ -186,7 +186,7 @@ class CameraPerceptionNode(Node):
         self.declare_parameter('payload_ped_max_w_m', 0.18)           # widest support allowed under the payload (rejects barrels, cones, crates)
         self.declare_parameter('payload_ground_thr', 16.0)            # Lab distance from the ground palette that makes a pixel an object
         self.declare_parameter('payload_min_score', 0.30)
-        self.declare_parameter('camera_x_m', geo('camera_x', 0.325))            # camera_link x in base_link (URDF: chassis_length/2 - 0.05)
+        self.declare_parameter('camera_x_m', geo('camera_x', 0.24))            # camera_link x in base_link (tape-measured 2026-12-17)
         self.declare_parameter('camera_z_m', geo('camera_z', 0.40))             # camera_link z in base_link
         self.declare_parameter('camera_pitch_rad', geo('camera_pitch', 0.0))       # nose-down pitch
         # Red mask is blanked below the row where flat ground this far ahead appears (floor tape). 1.39 m was 'bottom 35 %' of the 85 deg

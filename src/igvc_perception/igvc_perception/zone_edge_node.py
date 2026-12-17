@@ -40,7 +40,7 @@ class ZoneEdgeNode(Node):
             lo if use_hsv else None, hi if use_hsv else None,
             float(self.get_parameter('zone_row_fraction').value), int(self.get_parameter('zone_min_rows').value),
             float(self.get_parameter('zone_contrast_lab').value),
-            hfov_rad=geo('camera_down_hfov', 1.4), cam_x=geo('camera_down_x', 0.40), cam_z=geo('camera_down_z', 0.30), pitch_rad=geo('camera_down_pitch', 0.611))
+            hfov_rad=geo('camera_down_hfov', 1.4), cam_x=geo('camera_down_x', 0.24), cam_z=geo('camera_down_z', 0.30), pitch_rad=geo('camera_down_pitch', 0.611))
         self.armed = bool(self.get_parameter('always_armed').value)
         self.frame_i = 0
         self.last = None

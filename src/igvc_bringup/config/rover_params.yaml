@@ -3,9 +3,9 @@
     # ----------------------------------------------------
     # Chassis & Drive Geometry (Rocker-Bogie 6-Wheel Drive)
     # ----------------------------------------------------
-    wheel_radius: 0.100              # meters (200 mm diameter). Read by pose_estimator_node, slip_detector_node, simulated_mega_bridge (they fall back to robot_geometry.yaml)
-    wheel_separation: 0.653          # UNUSED: no node reads this; real value lives in robot_geometry.yaml (track_width 0.653). Track width, left-to-right centerline in meters
-    wheel_base: 0.720                # UNUSED: no node reads this; real value lives in robot_geometry.yaml (wheelbase 0.754). Stale value 0.720 (front-to-rear axle distance in meters)
+    wheel_radius: 0.090              # meters (180 mm diameter, owner 2026-12-17). Read by pose_estimator_node, slip_detector_node, simulated_mega_bridge (they fall back to robot_geometry.yaml)
+    wheel_separation: 0.630          # UNUSED: no node reads this; real value lives in robot_geometry.yaml (track_width 0.63). Track width, left-to-right centerline in meters
+    wheel_base: 0.720                # UNUSED: no node reads this; real value lives in robot_geometry.yaml (wheelbase 0.80). Stale value 0.720 (front-to-rear axle distance in meters)
 
     # ----------------------------------------------------
     # Kinematic Limits (UNUSED: no node reads the four keys below; the speed limits live in local_planner_node: max_v, max_w)

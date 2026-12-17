@@ -21,20 +21,20 @@ YAML_PATH = os.path.join(ROOT, 'src', 'igvc_description', 'config', 'robot_geome
 GEO = yaml.safe_load(open(YAML_PATH))['robot_geometry']
 
 # (node, parameter) -> the constant that was hard-coded (or the geo() fallback) before this change
-OLD_CONSTANTS = {
-    ('dynamic_obstacle_node', 'lidar_x'): 0.425,                 # was `ob.x + 0.425` in _to_track_frame
-    ('local_planner_node', 'footprint_length'): 0.954,           # was class constant HALF_L = geo(...) / 2
-    ('local_planner_node', 'footprint_width'): 0.733,
-    ('local_planner_node', 'lidar_x'): 0.425,                    # was class constant LIDAR_X
+OLD_CONSTANTS = {   # lidar_x, lidar_z and the footprint were re-measured on the real rover on 2026-12-17
+    ('dynamic_obstacle_node', 'lidar_x'): 0.28,                  # was `ob.x + 0.425` in _to_track_frame
+    ('local_planner_node', 'footprint_length'): 0.98,            # was class constant HALF_L = geo(...) / 2
+    ('local_planner_node', 'footprint_width'): 0.71,
+    ('local_planner_node', 'lidar_x'): 0.28,                     # was class constant LIDAR_X
     ('local_planner_node', 'tape_view_hfov'): 1.229,             # was a literal duplicate of camera_hfov
-    ('lidar_obstacle_node', 'footprint_length'): 0.954,
-    ('lidar_obstacle_node', 'footprint_width'): 0.733,
-    ('lidar_obstacle_node', 'lidar_x'): 0.425,
+    ('lidar_obstacle_node', 'footprint_length'): 0.98, 
+    ('lidar_obstacle_node', 'footprint_width'): 0.71, 
+    ('lidar_obstacle_node', 'lidar_x'): 0.28, 
     ('lidar_obstacle_node', 'lidar_self_margin'): 0.03,
-    ('lane_estimator_node', 'lidar_x'): 0.425,                   # was the literal 0.425
-    ('checkpoint_correction_node', 'lidar_x'): 0.425,
-    ('checkpoint_correction_node', 'lidar_z'): 0.15,             # was geo('wheel_radius') + 0.05
-    ('task_state_machine_node', 'lidar_x'): 0.425,               # was geo('lidar_x', 0.425) inside obs_cb
+    ('lane_estimator_node', 'lidar_x'): 0.28,                    # was the literal 0.425
+    ('checkpoint_correction_node', 'lidar_x'): 0.28, 
+    ('checkpoint_correction_node', 'lidar_z'): 0.30,             # was geo('wheel_radius') + 0.05
+    ('task_state_machine_node', 'lidar_x'): 0.28,                # was geo('lidar_x', 0.425) inside obs_cb
 }
 
 
@@ -68,7 +68,7 @@ def test_new_sensor_pose_keys_default_to_zero():
     for name, keys in G.SENSORS.items():
         for k in keys:
             if k.endswith(('_y', '_roll', '_yaw')) or (name != 'camera' and k.endswith('_pitch')):
-                if k not in ('imu_y',):
+                if k not in ('imu_y', 'camera_y'):     # camera_y tape-measured 2026-12-17 (0.145 m left)
                     assert GEO[k] == 0.0, k
 
 
@@ -133,7 +133,7 @@ def test_lidar_self_mask_explicit_values_equal_defaults():
     x = np.linspace(-1.5, 1.5, 61)
     y = np.linspace(-0.8, 0.8, 61)
     a = lidar_self_mask(x, y)
-    b = lidar_self_mask(x, y, 0.03, 0.954, 0.733, 0.425)
+    b = lidar_self_mask(x, y, 0.03, 0.98, 0.71, 0.28)     # tape-measured values (2026-12-17)
     assert (a == b).all()
 
 

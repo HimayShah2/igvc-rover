@@ -26,7 +26,7 @@ def test_known_ground_point_projects_to_the_right_pixel_and_back():
     p = projector()
     # a point straight ahead on the optical axis: ground distance = z / tan(pitch) from the camera
     x_axis = G['camera_down_x'] + G['camera_down_z'] / math.tan(G['camera_down_pitch'])
-    u, v, ok = p.ground_to_pixel(x_axis, 0.0)
+    u, v, ok = p.ground_to_pixel(x_axis, G['camera_down_y'])
     assert bool(ok) and abs(float(u) - G['camera_down_width_px'] / 2) < 1e-6 and abs(float(v) - G['camera_down_height_px'] / 2) < 1e-6
     for x, y in [(0.7, 0.0), (1.0, 0.4), (1.3, -0.6), (1.8, 0.9), (0.9, -0.2)]:
         u, v, ok = p.ground_to_pixel(x, y)

@@ -370,17 +370,17 @@ class LocalPlannerNode(Node):
     """
 
     # rover footprint in base_link (wheels outermost). Overall 0.954 x 0.733 m (document, p.3)
-    HALF_L = geo('footprint_length', 0.954) / 2.0
-    HALF_W = geo('footprint_width', 0.733) / 2.0
-    LIDAR_X = geo('lidar_x', 0.425)         # lidar_link offset ahead of base_link
+    HALF_L = geo('footprint_length', 0.98) / 2.0
+    HALF_W = geo('footprint_width', 0.71) / 2.0
+    LIDAR_X = geo('lidar_x', 0.28)         # lidar_link offset ahead of base_link
 
     def __init__(self):
         super().__init__('local_planner_node')
-        geo('footprint_length', 0.954, self.get_logger())   # warns once when robot_geometry.yaml is missing
+        geo('footprint_length', 0.98, self.get_logger())   # warns once when robot_geometry.yaml is missing
         # Footprint and LiDAR offset as parameters (default = robot_geometry.yaml = the class values above); read once: restart after a change
-        self.HALF_L = float(self.declare_parameter('footprint_length', geo('footprint_length', 0.954)).value) / 2.0
-        self.HALF_W = float(self.declare_parameter('footprint_width', geo('footprint_width', 0.733)).value) / 2.0
-        self.LIDAR_X = float(self.declare_parameter('lidar_x', geo('lidar_x', 0.425)).value)
+        self.HALF_L = float(self.declare_parameter('footprint_length', geo('footprint_length', 0.98)).value) / 2.0
+        self.HALF_W = float(self.declare_parameter('footprint_width', geo('footprint_width', 0.71)).value) / 2.0
+        self.LIDAR_X = float(self.declare_parameter('lidar_x', geo('lidar_x', 0.28)).value)
         self.declare_parameter('max_v', 0.6)               # m/s (60 RPM x r 0.10 m = 0.628 m/s ceiling)
         self.declare_parameter('max_w', 1.4)               # rad/s
         # approach slow-down: v_cap = max(approach_v_min, approach_gain * goal distance). Was 0.12 / 0.9: the rover crawled into
@@ -785,7 +785,7 @@ class LocalPlannerNode(Node):
             self.create_subscription(Range, topic, lambda m, n=nm: self.ultrasonic_cb(n, m), qos_profile_sensor_data)
         self.declare_parameter('pitch_gate_deg', 1.0)      # (was 4.0: at 3.9 deg the 0.15 m-high scan plane meets the floor 2.2 m ahead, S1 ramp exit phantoms) nose down by more than this: ignore LiDAR returns beyond pitch_range_gate (floor hits); 0 = off
         self.pitch_gate_deg = float(self.get_parameter('pitch_gate_deg').value)
-        self.lidar_h = geo('wheel_radius', 0.10) + 0.05    # scan plane height above the support plane (URDF lidar_joint)
+        self.lidar_h = geo('wheel_radius', 0.09) + 0.05    # scan plane height above the support plane (URDF lidar_joint)
         self.gate_r = math.inf                             # current range gate (from /imu/data pitch)
         self.pitch_hist = []                               # last ~1 s of IMU pitch samples (rad)
         self.tilt_gate = TiltGate()
@@ -953,7 +953,7 @@ class LocalPlannerNode(Node):
             bx, by = dx * c + dy * s, -dx * s + dy * c
             if down:
                 if not (x0 <= bx <= x1 and bool(camera_ground_view(
-                        bx, by, geo('camera_down_x', 0.40), geo('camera_down_y', 0.0), geo('camera_down_z', 0.30), geo('camera_down_pitch', 0.611),
+                        bx, by, geo('camera_down_x', 0.24), geo('camera_down_y', 0.145), geo('camera_down_z', 0.30), geo('camera_down_pitch', 0.611),
                         geo('camera_down_hfov', 1.4), geo('camera_down_width_px', 640), geo('camera_down_height_px', 360), 20.0))):
                     continue
             elif not (x0 <= bx <= x1 and abs(by) <= bx * th):

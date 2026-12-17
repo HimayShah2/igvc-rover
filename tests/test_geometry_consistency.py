@@ -96,8 +96,7 @@ def test_yaml_matches_every_consumer():
     # derived numbers in the yaml agree with each other
     assert abs(g['wheelbase'] + 2 * g['wheel_radius'] - g['footprint_length']) < 1e-9
     assert abs(g['track_width'] + g['wheel_width'] - g['footprint_width']) < 1e-9
-    assert abs(g['chassis_length'] / 2 + 0.05 - g['lidar_x']) < 1e-9
-    assert abs(g['chassis_length'] / 2 - 0.05 - g['camera_x']) < 1e-9
+    # lidar_x and camera_x are tape-measured on the real rover since 2026-12-17 (no longer chassis_length/2 +- 0.05)
     # planner footprint and lidar offset
     planner = read('src/igvc_planning/igvc_planning/local_planner_node.py')
     assert "geo('footprint_length'" in planner and "geo('footprint_width'" in planner and "geo('lidar_x'" in planner

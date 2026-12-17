@@ -2336,7 +2336,7 @@ canvas#apfCanvas {
       <div class="card">
         <div class="card-header">
           <div class="card-title">6WD Skid-Steer Differential Kinematics</div>
-          <span class="hud-pill">W=0.653m · r=0.10m</span>
+          <span class="hud-pill">W=0.63m · r=0.09m</span>
         </div>
         
         <div style="font-size:11px; color:var(--color-muted); line-height:1.6;">

@@ -39,7 +39,7 @@ class SlipDetectorNode(Node):
         self.declare_parameter('q_min', 0.3)
         self.declare_parameter('vo_timeout', 0.5)
         self.declare_parameter('tau_s', 0.5)
-        self.declare_parameter('wheel_radius', geo('wheel_radius', 0.10, self.get_logger()))
+        self.declare_parameter('wheel_radius', geo('wheel_radius', 0.09, self.get_logger()))
         self.threshold = float(self.get_parameter('slip_threshold').value)
         self.q_min = float(self.get_parameter('q_min').value)
         self.vo_timeout = float(self.get_parameter('vo_timeout').value)

@@ -276,7 +276,7 @@ class TaskStateMachineNode(Node):
         self.declare_parameter('head_on_timeout_s', 8.0)
         self.declare_parameter('pass_through_lateral_m', 0.8)   # pass-through acceptance of a corner waypoint: max distance from the leg line
         self.declare_parameter('pass_through_radius_m', 1.2)    # ... and max distance to the waypoint
-        self.declare_parameter('lidar_x', geo('lidar_x', 0.425))   # m, lidar_link ahead of base_link (robot_geometry.yaml)
+        self.declare_parameter('lidar_x', geo('lidar_x', 0.28))   # m, lidar_link ahead of base_link (robot_geometry.yaml)
         self.declare_parameter('qr_route_radius_m', 8.0)   # a route QR is used only within this distance of the Decision Zone Entry
         self.decision_zone_no = 1                # 1-based number of the decision zone ahead (QR 'zone' field); the course has one or two
 
@@ -333,7 +333,7 @@ class TaskStateMachineNode(Node):
             self.waypoints = drop_payload_station(self.waypoints)
         self.declare_parameter('arm_stow_at_start', True)   # send the arm to the stow pose at start (out of the camera view)
         # Camera geometry for the range error model and the arm mask prediction (same values as the camera_node parameters)
-        self.declare_parameter('camera_x_m', geo('camera_x', 0.325))
+        self.declare_parameter('camera_x_m', geo('camera_x', 0.24))
         self.declare_parameter('camera_z_m', geo('camera_z', 0.40))
         self.declare_parameter('camera_pitch_rad', geo('camera_pitch', 0.0))
         self.declare_parameter('camera_focal_px', geo('camera_focal_px', 453.4))

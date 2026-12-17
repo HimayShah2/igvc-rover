@@ -461,8 +461,8 @@ def more_search_command(fwd_m, back_m, v=0.08):
 # object, stops 0.07-0.2 m short, the wheel odometry keeps counting, /pose runs ahead, the state machine reads 'aligned' and the arm closes on
 # air. The pedestals the rover has already picked from are known (PickLedger), so the side of the final approach is chosen so that the footprint
 # stays clear of them.
-FOOT_HALF_L = geo('footprint_length', 0.954) / 2.0
-FOOT_HALF_W = geo('footprint_width', 0.733) / 2.0
+FOOT_HALF_L = geo('footprint_length', 0.98) / 2.0
+FOOT_HALF_W = geo('footprint_width', 0.71) / 2.0
 PEDESTAL_R = 0.05                       # ASSUMED (sim payload pedestal radius); the real station is not known
 
 

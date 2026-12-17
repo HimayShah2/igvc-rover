@@ -30,9 +30,9 @@ class LidarObstacleNode(Node):
         self.declare_parameter('min_angle_deg', -180.0) # Lower angle limit (degrees)
         self.declare_parameter('max_angle_deg', 180.0)  # Upper angle limit (degrees)
         # Rover geometry for the self-hit mask. Default = robot_geometry.yaml (same numbers as before); read once at start.
-        self.declare_parameter('footprint_length', geo('footprint_length', 0.954))
-        self.declare_parameter('footprint_width', geo('footprint_width', 0.733))
-        self.declare_parameter('lidar_x', geo('lidar_x', 0.425))
+        self.declare_parameter('footprint_length', geo('footprint_length', 0.98))
+        self.declare_parameter('footprint_width', geo('footprint_width', 0.71))
+        self.declare_parameter('lidar_x', geo('lidar_x', 0.28))
         self.declare_parameter('lidar_self_margin', geo('lidar_self_margin', 0.03))
         self.fp_len = float(self.get_parameter('footprint_length').value)
         self.fp_wid = float(self.get_parameter('footprint_width').value)

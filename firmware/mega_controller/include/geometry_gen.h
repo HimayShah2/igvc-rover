@@ -2,5 +2,5 @@
 // Do not edit by hand: change the yaml and re-run the script.
 #pragma once
 
-const float TRACK_WIDTH   = 0.653f;  // m: left-to-right wheel centre distance
-const float WHEEL_RADIUS  = 0.1f;  // m
+const float TRACK_WIDTH   = 0.63f;  // m: left-to-right wheel centre distance
+const float WHEEL_RADIUS  = 0.09f;  // m

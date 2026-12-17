@@ -96,8 +96,8 @@ class CheckpointCorrectionNode(Node):
         self.n_rejected = 0
         self.sm_min_step, self.sm_max_tilt = float(gp('scan_match_min_step_m')), math.radians(float(gp('scan_match_max_tilt_deg')))
         # Geometry as parameters (default = robot_geometry.yaml, same numbers as before); read once at start
-        self.declare_parameter('lidar_x', geo('lidar_x', 0.425))
-        self.declare_parameter('lidar_z', geo('lidar_z', geo('wheel_radius', 0.10) + 0.05))
+        self.declare_parameter('lidar_x', geo('lidar_x', 0.28))
+        self.declare_parameter('lidar_z', geo('lidar_z', geo('wheel_radius', 0.09) + 0.05))
         self.lidar_x = float(self.get_parameter('lidar_x').value)
         self.lidar_h = float(self.get_parameter('lidar_z').value)    # scan plane height above the floor
         self.gz = 0.0

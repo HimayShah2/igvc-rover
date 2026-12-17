@@ -87,8 +87,8 @@ class SimulatedMegaBridgeNode(Node):
     def __init__(self):
         super().__init__('simulated_mega_bridge_node')
 
-        self.declare_parameter('wheel_radius', geo('wheel_radius', 0.10, self.get_logger()))          # 200 mm diameter
-        self.declare_parameter('track_width', geo('track_width', 0.653, self.get_logger()))          # 653 mm
+        self.declare_parameter('wheel_radius', geo('wheel_radius', 0.09, self.get_logger()))          # 200 mm diameter
+        self.declare_parameter('track_width', geo('track_width', 0.63, self.get_logger()))          # 653 mm
         self.declare_parameter('publish_derived_imu', False)
         self.declare_parameter('imu_topic', '/imu/data')
         self.declare_parameter('imu_yaw_noise_std', 0.0025)

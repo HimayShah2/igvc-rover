@@ -56,7 +56,7 @@ class PoseEstimatorNode(Node):
     def __init__(self):
         super().__init__('pose_estimator_node')
 
-        self.declare_parameter('wheel_radius', geo('wheel_radius', 0.10, self.get_logger()))       # meters
+        self.declare_parameter('wheel_radius', geo('wheel_radius', 0.09, self.get_logger()))       # meters
         self.declare_parameter('publish_rate', 50.0)        # Hz
         self.declare_parameter('odom_frame', 'odom')
         self.declare_parameter('base_frame', 'base_link')

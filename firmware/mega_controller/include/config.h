@@ -105,7 +105,7 @@
 // battery. The 4S LiFePO4 pack is 12.8 V nominal, up to 14.6 V on charge: full duty then runs the motors above their 12 V rating.
 // The Mega does NOT compensate for battery voltage: the Pi motor model (speed_fusion.py) already
 // scales by V_batt / V_nom, compensating here too would count it twice.
-const float V_FULL_DUTY_M_S = (60.0f / 60.0f) * 2.0f * PI * WHEEL_RADIUS;  // 0.628 m/s
+const float V_FULL_DUTY_M_S = (60.0f / 60.0f) * 2.0f * PI * WHEEL_RADIUS;  // 0.565 m/s with r 0.09 m
 // Duty slew limit (2026-12-04): duty change per second on each side. 4.0 = 0 to full in 0.25 s (about 2.5 m/s^2 = the sim drive,
 // user 2026-12-03 "more acceleration"; the planner brakes at 1.2). A stop (E-stop, watchdog) is NOT slew limited.
 #define MOTOR_SLEW_PER_S 4.0f

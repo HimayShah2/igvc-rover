@@ -16,19 +16,19 @@
 # Every value is a plain number (no formulas). "was:" gives the formula the number came from before it moved here.
 robot_geometry:
   # ---------------------------------------------------------------- chassis and wheels
-  wheel_radius: 0.10        # 200 mm wheel diameter
+  wheel_radius: 0.09        # 180 mm wheel diameter (owner tape 2026-12-17; was 0.10)
   wheel_width: 0.08
-  track_width: 0.653        # left-to-right wheel centre distance (PDF p.3)
-  wheelbase: 0.754          # front-to-rear axle distance; 0.754 + 2*0.10 = 0.954 m overall length
+  track_width: 0.63         # left-to-right wheel centre distance: owner 2026-12-17 rear 0.63 (ASSUMED centre to centre), front 0.56, middle not measured; widest used (footprint), check with the spin test
+  wheelbase: 0.80           # front-to-rear axle distance (owner 2026-12-17, ASSUMED wheel centre to centre)
   chassis_length: 0.75
   chassis_width: 0.45
   chassis_height: 0.25
-  footprint_length: 0.954   # overall length (wheelbase + 2*wheel_radius), planner footprint
-  footprint_width: 0.733    # overall width (track_width + wheel_width), planner footprint
+  footprint_length: 0.98    # overall length (wheelbase + 2*wheel_radius), planner footprint
+  footprint_width: 0.71     # overall width (widest track 0.63 + wheel_width), planner footprint
 
   # ---------------------------------------------------------------- sensor mounts (in base_link)
-  lidar_x: 0.425            # lidar_link ahead of base_link (= chassis_length/2 + 0.05)
-  lidar_z: 0.15             # lidar_link height (was: wheel_radius + 0.05)
+  lidar_x: 0.28             # lidar_link ahead of base_link: 4 cm ahead of the 48 cm box front (owner 2026-12-17; box ASSUMED centred on base_link)
+  lidar_z: 0.30             # lidar_link (scan plane) height above the ground (owner 2026-12-17)
   # Mount orientation and sideways offset. 0 = as before. ONLY the URDF reads these (RViz / simulator): the nodes still assume the sensor
   # looks straight ahead with no sideways offset (the tuning GUI says so on the Geometry tab).
   lidar_y: 0.0
@@ -42,21 +42,21 @@ robot_geometry:
   imu_roll: 0.0             # rad (URDF only). Keep 0: the chip faces DOWN on the real rover, and bno08x_driver mount_roll pi already rotates /imu/data into the body frame
   imu_pitch: 0.0            # rad (URDF only)
   imu_yaw: 0.0              # rad (URDF only)
-  camera_x: 0.325           # camera_link ahead of base_link (= chassis_length/2 - 0.05)
-  camera_y: 0.0             # camera_link left of base_link (URDF only)
+  camera_x: 0.24            # camera_link ahead of base_link: on the box front top bar (owner 2026-12-17; box ASSUMED centred)
+  camera_y: 0.145           # camera_link left of base_link (owner 2026-12-17; URDF only)
   camera_roll: 0.0          # rad (URDF only)
   camera_yaw: 0.0           # rad (URDF only)
-  camera_z: 0.40            # camera_link height (was: chassis_height + wheel_radius + 0.05)
+  camera_z: 0.40            # camera_link height. NOT re-measured on 2026-12-17 (owner: ~16.5 cm from the box top; box height above ground unknown)
   camera_pitch: 0.0         # rad, nose-down (2026-12-08: level; with down_camera the top camera reads only signs, lights, QR, so it looks level to keep raised signs in view. With ONE camera on the real rover set 0.08 again for the lane). ASSUMED mount (checked on paper for 78 deg diagonal: nearest ground 0.81 m, top of view +17.1 deg, payload foot in view from 0.9 m); set the real mount to match
 
   # ---------------------------------------------------------------- second, DOWNWARD-looking front camera (tape / lane only; added 2026-12-07, user OK)
   # The main camera sees the ground only 1.15-2.41 m ahead: in tight bends the inner tape is in its blind zone. This camera looks at the ground just ahead of the
   # nose (flat ground: x 0.57-2.2 m, wider than 1.0 m each side from x 1.4 m). The main camera stays for signs, traffic light and QR. ALL values ASSUMED (no real mount yet).
   # Mount: ahead of the chassis front (0.375 m), 0.30 m high: low enough that the main camera (z 0.40, 0.075 m behind) looks over its body, and the LiDAR (x 0.425, z 0.15) is outside its view.
-  camera_down_x: 0.40       # camera_down_link ahead of base_link
-  camera_down_y: 0.0        # left of base_link
-  camera_down_z: 0.30       # height above the ground (base_link)
-  camera_down_pitch: 0.611  # rad, nose-down (35 deg). ASSUMED mount; measure the real tilt with a phone level on the camera body
+  camera_down_x: 0.24       # camera_down_link ahead of base_link: front top bar, next to the top camera (owner 2026-12-17)
+  camera_down_y: 0.145      # left of base_link (owner 2026-12-17)
+  camera_down_z: 0.30       # height above the ground (base_link). NOT measured: owner says 1 cm below the top camera
+  camera_down_pitch: 0.611  # rad, nose-down (35 deg). ASSUMED: owner 2026-12-17 says the real camera points STRAIGHT DOWN (1.571), tilt decision pending; measure the real tilt with a phone level on the camera body
   camera_down_hfov: 1.4     # rad, HORIZONTAL FOV, ASSUMED wide webcam (80 deg); set it from the real camera (see the main camera note)
   camera_down_width_px: 640
   camera_down_height_px: 360

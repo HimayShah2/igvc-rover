@@ -33,7 +33,7 @@ class DynamicObstacleNode(Node):
         self.declare_parameter('mover_min_diameter_m', 0.1)   # m: compact cluster size limits of the mover definition (planner re-checks all of it)
         self.declare_parameter('mover_max_diameter_m', 0.8)   # m
         self.declare_parameter('mover_max_speed', 0.6)        # m/s: a track faster than this is not a mover (cluster jumps, not an obstacle)
-        self.declare_parameter('lidar_x', geo('lidar_x', 0.425))   # m, lidar_link ahead of base_link (robot_geometry.yaml); read once
+        self.declare_parameter('lidar_x', geo('lidar_x', 0.28))   # m, lidar_link ahead of base_link (robot_geometry.yaml); read once
         self.lidar_x = float(self.get_parameter('lidar_x').value)
 
         self.speed_th = self.get_parameter('speed_threshold').value

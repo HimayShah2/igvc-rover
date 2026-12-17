@@ -146,8 +146,8 @@ class LaneEstimatorNode(Node):
         # With down_camera true the down_* values below replace image_topic, cam_*, hfov, x_max, assumed_width and the length limits.
         self.declare_parameter('down_camera', False)
         self.declare_parameter('down_image_topic', '/camera_down/image_raw')
-        self.declare_parameter('down_cam_x', geo('camera_down_x', 0.40))
-        self.declare_parameter('down_cam_y', geo('camera_down_y', 0.0))
+        self.declare_parameter('down_cam_x', geo('camera_down_x', 0.24))
+        self.declare_parameter('down_cam_y', geo('camera_down_y', 0.145))
         self.declare_parameter('down_cam_z', geo('camera_down_z', 0.30))
         self.declare_parameter('down_cam_pitch', geo('camera_down_pitch', 0.611))
         self.declare_parameter('down_hfov', geo('camera_down_hfov', 1.4))
@@ -161,7 +161,7 @@ class LaneEstimatorNode(Node):
         self.declare_parameter('down_full_len', 0.80)        # m: boundary length that counts as fully seen (main camera: 1.20)
         self.declare_parameter('max_rate_hz', 10.0)
         self.declare_parameter('publish_rate_hz', 20.0)  # between frames the kept lane is re-predicted from /pose and republished
-        self.declare_parameter('cam_x', geo('camera_x', 0.325))
+        self.declare_parameter('cam_x', geo('camera_x', 0.24))
         self.declare_parameter('cam_z', geo('camera_z', 0.40))
         self.declare_parameter('cam_pitch', geo('camera_pitch', 0.0))
         self.declare_parameter('hfov', geo('camera_hfov', 1.2290))
@@ -170,7 +170,7 @@ class LaneEstimatorNode(Node):
         self.declare_parameter('assumed_width', 0.0)     # m; 0 = learn from frames that show both boundaries
         self.declare_parameter('hold_s', 1.0)
         self.declare_parameter('use_scan', True)       # ignore image regions the LiDAR says are occupied by obstacles
-        self.declare_parameter('lidar_x', geo('lidar_x', 0.425))
+        self.declare_parameter('lidar_x', geo('lidar_x', 0.28))
         self.est = None
         self.obstacles = []
         self.scan_t = -1e9
