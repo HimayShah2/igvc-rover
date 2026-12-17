@@ -1798,6 +1798,8 @@ class LocalPlannerNode(Node):
             # scan plane not level (ramp end, uneven blocks): this scan neither adds nor clears anything. The LiDAR is alive, so the scan watchdog
             # is fed: without it the planner held still on the ramp slope (no scan for scan_timeout_s) and the tilt never ended (competition sim 2026-12-15).
             self.scan_gated_t = self.get_clock().now().nanoseconds * 1e-9
+            self.get_logger().warn(f'LiDAR scan IGNORED: IMU tilt above scan_tilt_gate_deg {math.degrees(self.scan_tilt_lim):.1f} deg '
+                                   '(ramp end, or an IMU mount offset: a level rover must read about 0 deg)', throttle_duration_sec=2.0)
             return
         r = np.asarray(msg.ranges, dtype=float)
         self.scan_raw = (float(msg.angle_min), float(msg.angle_increment), r)
