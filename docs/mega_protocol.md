@@ -53,7 +53,7 @@ Emits current angular positions of the 4 arm joints (radians), gripper state, an
   ```
 
 ### 2.3 `0x10`: CmdVel Motion Target (RPi 5 $\to$ Mega @ 10–20 Hz)
-Dispatches commanded forward linear and angular velocity to the open-loop motor drive: the Mega maps speed to PWM duty (duty = speed / 0.628 m/s, no speed feedback, slew-limited).
+Dispatches commanded forward linear and angular velocity to the open-loop motor drive: the Mega maps speed to PWM duty (duty = speed / 0.628 m/s, no speed feedback, slew-limited). Per side the sign goes to a `DIR` pin and the magnitude to a `PWM` pin of one MD20Amp driver (2 drivers, owner decision 2026-12-17).
 
 * **Payload Length**: 8 Bytes (`<2f`)
 * **Binary Layout**:

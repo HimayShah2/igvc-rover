@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Wiring netlist of the IGVC rover (single source of truth for the wiring figures and the net table).
 
-Design date 2026-12-09. NOTHING here was wired or measured. Every pin number must match
+Design date 2026-12-09, drive changed 2026-12-17 (2x Rhino MD20Amp, one per side, replaces 6 BTS7960). NOTHING here was wired or measured. Every pin number must match
 firmware/mega_controller/include/config.h (tools/wiring/check_wiring.py checks that).
 
 Conventions
@@ -31,14 +31,17 @@ def net(name, kind, colour, gauge, ends, note="", poc=True):
 
 
 # ---------------------------------------------------------------------------------------------
-# Drive modules: one BTS7960 module per motor (owner decision 2026-12-08)
+# Drive: 2 single-channel Rhino MD20Amp drivers (Robokits), ONE per side (owner decision 2026-12-17).
+# The 3 motors of a side are wired in parallel on that driver's MA/MB outputs, each lead with its own 10 A fuse.
 # (id, side, place, URDF wheel)
 MODULES = [
     ("L1", "left", "front", "wheel_fl"), ("L2", "left", "middle", "wheel_ml"), ("L3", "left", "rear", "wheel_rl"),
     ("R1", "right", "front", "wheel_fr"), ("R2", "right", "middle", "wheel_mr"), ("R3", "right", "rear", "wheel_rr"),
 ]
-MOD_IDS = [m[0] for m in MODULES]
-SIDE_PINS = {"left": ("D5", "D2", "L_RPWM", "L_LPWM"), "right": ("D6", "D7", "R_RPWM", "R_LPWM")}
+MOD_IDS = [m[0] for m in MODULES]   # motor ids (motor, its fuse and its XT60 pair share the id)
+# side -> (PWM pin, DIR pin, PWM net, DIR net, driver id, driver fuse id, MA net, MB net)
+SIDES = {"left": ("D5", "D2", "L_PWM", "L_DIR", "DRV_L", "F_DRV_L", "L-MA", "L-MB"),
+         "right": ("D6", "D7", "R_PWM", "R_DIR", "DRV_R", "F_DRV_R", "R-MA", "R-MB")}
 
 # Mega pins used by the firmware (config.h). Sensors: ultrasonic TRIG / ECHO pairs.
 ULTRASONICS = [  # (id, name, TRIG pin, ECHO pin)
@@ -56,30 +59,28 @@ part("F_MAIN", "Main fuse 30 A blade (size OPEN)", ["1", "2"], "fuse", assumed=T
 part("SW_MASTER", "Master switch 40 A+", ["1", "2"], "switch")
 part("C_RAIL", "2200 uF 25 V at the bus (BOM)", ["+", "-"], "passive")
 part("TVS_RAIL", "TVS SMBJ15A at the bus (BOM)", ["K", "A"], "passive")
+for side, (_, _, pwm, dirn, drv, fdrv, _, _) in SIDES.items():
+    part(fdrv, f"Driver fuse {side} (RECOMMENDED 30 A, owner decides; size ASSUMED)", ["1", "2"], "fuse", assumed=True,
+         note="1 = bus side, 2 = driver VCC")
+    part(drv, f"Rhino MD20Amp driver {side} (Robokits, 6-30 V, 20 A cont., 60 A peak, NO reverse-polarity protection)",
+         ["VCC", "GND", "MA", "MB", "CTL_GND", "5V", "PWM", "SLP", "DIR"], "driver", assumed=True,
+         note="board pinout UNVERIFIED (exact MD20Amp page not found; header GND, 5V, PWM, SLP, DIR from the RMCS-2313 manual). "
+              "5V is an OUTPUT of the driver. SLP semantics UNVERIFIED")
 for m, side, place, wheel in MODULES:
     part(f"F_{m}", f"10 A inline fuse {m} (owner has 6; slow-blow recommended)", ["1", "2"], "fuse",
-         note="1 = bus side, 2 = module side")
-    part(f"XP_{m}", f"XT60 pair {m} power lead (source side female, module side male)",
+         note="1 = driver MA side, 2 = motor lead")
+    part(f"XM_{m}", f"XT60 pair {m} motor lead (driver side female, motor side male)",
          ["S+", "S-", "L+", "L-"], "connector", assumed=True,
-         note="S = female half on the bus side, L = male pigtail on the module")
-    part(f"MOD_{m}", f"BTS7960 module {m} ({side} {place}, {wheel})",
-         ["B+", "B-", "M+", "M-", "RPWM", "LPWM", "R_EN", "L_EN", "VCC", "GND", "R_IS", "L_IS"], "driver",
-         note="R_IS and L_IS open (not read by the firmware)")
-    part(f"XM_{m}", f"XT60 pair {m} motor lead (module side female, motor side male)",
-         ["S+", "S-", "L+", "L-"], "connector", assumed=True,
-         note="S = female on the module side, L = male on the motor side. M+ on the + pole")
-    part(f"MOT_{m}", f"Rhino IG32 12 V motor {m} (7.5 A max load, no encoder)", ["+", "-"], "motor")
+         note="S = female on the driver side, L = male on the motor side. MA on the + pole")
+    part(f"MOT_{m}", f"Rhino IG32 12 V motor {m} ({side} {place}, {wheel}; 7.5 A max load, no encoder)", ["+", "-"], "motor")
     part(f"C_MOT_{m}", f"0.1 uF across motor {m}", ["1", "2"], "passive")
-part("BUCK_LOG", "Logic buck 5.0 V (reused buck 1, set and meter BEFORE use)", ["IN+", "IN-", "OUT+", "OUT-"],
-     "buck", assumed=True)
-part("F_LOG", "Fuse 2 A at the logic buck input (size ASSUMED)", ["1", "2"], "fuse", assumed=True)
 part("F_SERVO", "Fuse 10 A at the servo buck input (BOM)", ["1", "2"], "fuse", poc=False)
 part("BUCK_SERVO", "Servo buck 6.0 to 7.4 V + 2200 uF (arm OFF in the PoC)", ["IN+", "IN-", "OUT+", "OUT-"],
      "buck", poc=False)
 part("ARM", "Arm: 4 servos RKI-1248 (arm OFF in the PoC; wrist pin 25 unused)",
      ["V+", "GND", "SIG_WAIST", "SIG_SHOULDER", "SIG_ELBOW", "SIG_GRIPPER"], "load", poc=False)
-part("R_DIV1", "Divider top 30 k 1 % (placeholder, ratio 4.0)", ["1", "2"], "passive", assumed=True)
-part("R_DIV2", "Divider bottom 10 k 1 %", ["1", "2"], "passive", assumed=True)
+part("R_DIV1", "Divider top 100 k (owner 2026-12-16: 100 k / 33 k + 100 nF, ratio 4.0303)", ["1", "2"], "passive")
+part("R_DIV2", "Divider bottom 33 k (owner 2026-12-16)", ["1", "2"], "passive")
 part("C_DIV", "100 nF at the A1 pin", ["1", "2"], "passive")
 
 # PARTS: E-stop (hardware drive disable)
@@ -115,56 +116,53 @@ net("BATT+", "power", "red", "12 AWG", ["BATT.+", "XT90S.A+"])
 net("BATT-", "power", "black", "12 AWG", ["BATT.-", "XT90S.A-"])
 net("MAIN-F", "power", "red", "12 AWG", ["XT90S.B+", "F_MAIN.1"])
 net("MAIN-S", "power", "red", "12 AWG", ["F_MAIN.2", "SW_MASTER.1"])
-net("BUS+", "power", "red", "12 AWG to the bar, 14 AWG taps",
-    ["SW_MASTER.2", "C_RAIL.+", "TVS_RAIL.K"] + [f"F_{m}.1" for m in MOD_IDS]
-    + ["F_LOG.1", "F_SERVO.1", "R_DIV1.1"],
+net("BUS+", "power", "red", "12 AWG to the bar, 12 AWG taps",
+    ["SW_MASTER.2", "C_RAIL.+", "TVS_RAIL.K", "F_DRV_L.1", "F_DRV_R.1", "F_SERVO.1", "R_DIV1.1"],
     note="bus bar after the master switch. No relay in the default design")
-net("STAR", "power", "black", "12 AWG to the stud, 14 AWG returns",
-    ["XT90S.B-", "C_RAIL.-", "TVS_RAIL.A"] + [f"XP_{m}.S-" for m in MOD_IDS]
-    + ["BUCK_LOG.IN-", "BUCK_LOG.OUT-", "BUCK_SERVO.IN-", "BUCK_SERVO.OUT-", "ARM.GND"],
+net("STAR", "power", "black", "12 AWG to the stud and to each driver GND",
+    ["XT90S.B-", "C_RAIL.-", "TVS_RAIL.A", "DRV_L.GND", "DRV_R.GND",
+     "BUCK_SERVO.IN-", "BUCK_SERVO.OUT-", "ARM.GND"],
     note="star ground stud or bar next to the battery minus")
-for m in MOD_IDS:
-    net(f"P-{m}+F", "power", "red", "14 AWG", [f"F_{m}.2", f"XP_{m}.S+"], note="fused lead")
-    net(f"P-{m}+", "power", "red", "14 AWG", [f"XP_{m}.L+", f"MOD_{m}.B+"])
-    net(f"P-{m}-", "power", "black", "14 AWG", [f"XP_{m}.L-", f"MOD_{m}.B-"])
-    MATES.append((f"XP_{m}.S+", f"XP_{m}.L+", "XT60"))
-    MATES.append((f"XP_{m}.S-", f"XP_{m}.L-", "XT60"))
-    net(f"M-{m}+S", "power", "red", "14 AWG", [f"MOD_{m}.M+", f"XM_{m}.S+"], note="twisted with M-")
-    net(f"M-{m}-S", "power", "black", "14 AWG", [f"MOD_{m}.M-", f"XM_{m}.S-"])
-    net(f"M-{m}+", "power", "red", "14 AWG", [f"XM_{m}.L+", f"MOT_{m}.+", f"C_MOT_{m}.1"])
-    net(f"M-{m}-", "power", "black", "14 AWG", [f"XM_{m}.L-", f"MOT_{m}.-", f"C_MOT_{m}.2"])
-    MATES.append((f"XM_{m}.S+", f"XM_{m}.L+", "XT60"))
-    MATES.append((f"XM_{m}.S-", f"XM_{m}.L-", "XT60"))
-    TIES.append((f"MOD_{m}.GND", f"MOD_{m}.B-", "ASSUMED: module logic GND is tied to B- on the board (meter it)"))
+for side, (_, _, pwm, dirn, drv, fdrv, ma, mb) in SIDES.items():
+    mods = [m for m, s_, _, _ in MODULES if s_ == side]
+    net(f"P-{drv[-1]}+", "power", "red", "12 AWG", [f"{fdrv}.2", f"{drv}.VCC"], note="fused driver supply")
+    net(ma, "power", "red", "12 AWG to a junction block, 14 AWG per motor",
+        [f"{drv}.MA"] + [f"F_{m}.1" for m in mods], note="driver MA output, 3 motors in parallel")
+    net(mb, "power", "black", "12 AWG to a junction block, 14 AWG per motor",
+        [f"{drv}.MB"] + [f"XM_{m}.S-" for m in mods], note="driver MB output, 3 motors in parallel")
+    for m in mods:
+        net(f"M-{m}+F", "power", "red", "14 AWG", [f"F_{m}.2", f"XM_{m}.S+"], note="fused motor lead, twisted with the MB lead")
+        net(f"M-{m}+", "power", "red", "14 AWG", [f"XM_{m}.L+", f"MOT_{m}.+", f"C_MOT_{m}.1"])
+        net(f"M-{m}-", "power", "black", "14 AWG", [f"XM_{m}.L-", f"MOT_{m}.-", f"C_MOT_{m}.2"])
+        MATES.append((f"XM_{m}.S+", f"XM_{m}.L+", "XT60"))
+        MATES.append((f"XM_{m}.S-", f"XM_{m}.L-", "XT60"))
+    TIES.append((f"{drv}.CTL_GND", f"{drv}.GND", "ASSUMED: control header GND is tied to the power GND on the board (meter it)"))
 MATES.append(("XT90S.A+", "XT90S.B+", "XT90-S"))
 MATES.append(("XT90S.A-", "XT90S.B-", "XT90-S"))
 
-# NETS: logic power
-net("LOG-IN", "power", "red", "16 AWG", ["F_LOG.2", "BUCK_LOG.IN+"])
-net("5V-LOG", "power", "orange", "ND", ["BUCK_LOG.OUT+", "SW_ESTOP.COM"] + [f"MOD_{m}.VCC" for m in MOD_IDS],
-    note="logic buck 5.0 V. NEVER joined to the Mega 5V pin. Not switched by the E-stop")
-net("EN-ESTOP", "signal", "yellow", "ND",
-    ["SW_ESTOP.NC", "R_PD.1", "R_B.1"] + [f"MOD_{m}.R_EN" for m in MOD_IDS] + [f"MOD_{m}.L_EN" for m in MOD_IDS],
-    note="5 V only while the E-stop switch is closed. Open = all 12 enable pins low = drive disabled (motors coast)")
+# NETS: E-stop (drive disable through the SLP pins)
+net("5V-DRV", "power", "orange", "ND", ["DRV_L.5V", "SW_ESTOP.COM"],
+    note="5 V OUTPUT of the LEFT driver. NEVER joined to the Mega 5V pin. Not switched by the E-stop. DRV_R.5V stays open")
+net("EN-ESTOP", "signal", "yellow", "ND", ["SW_ESTOP.NC", "R_PD.1", "R_B.1", "DRV_L.SLP", "DRV_R.SLP"],
+    note="5 V only while the E-stop switch is closed. Open = both SLP pins low = drivers asleep (motors free, UNVERIFIED)")
 net("GND", "ground", "black", "ND",
     ["MEGA.GND", "R_PD.2", "Q1.E", "R_DIV2.2", "C_DIV.2", "C_SENS.-", "BNO.GND", "MTF.GND",
-     "SHIFT_I2C.GND", "SHIFT_UART.GND"] + [f"MOD_{m}.GND" for m in MOD_IDS]
+     "SHIFT_I2C.GND", "SHIFT_UART.GND", "DRV_L.CTL_GND", "DRV_R.CTL_GND"]
     + [f"{u[0]}.GND" for u in ULTRASONICS],
-    note="logic ground. Reaches STAR through each module GND to B- tie (ASSUMED). The Pi 0 V joins it only through the USB cable (U1)")
+    note="logic ground. Reaches STAR through each driver CTL_GND to GND tie (ASSUMED). The Pi 0 V joins it only through the USB cable (U1)")
 net("ESTOP-B", "signal", "yellow", "ND", ["R_B.2", "Q1.B"])
 net("ESTOP-SENSE", "signal", "yellow", "ND", ["Q1.C", "MEGA.D30"],
     note="Mega pin 30 with INPUT_PULLUP. LOW = healthy, HIGH = E-stop (same levels as config.h)")
 
-# NETS: motor PWM (fan-out: 3 module inputs per Mega pin)
-for side, (rp, lp, rn, ln) in SIDE_PINS.items():
-    mods = [m for m, s, _, _ in MODULES if s == side]
-    net(rn, "signal", "green", "ND", [f"MEGA.{rp}"] + [f"MOD_{m}.RPWM" for m in mods], note="20 kHz")
-    net(ln, "signal", "blue", "ND", [f"MEGA.{lp}"] + [f"MOD_{m}.LPWM" for m in mods], note="20 kHz")
+# NETS: motor PWM and DIR (one pair per side, straight from the Mega to one driver)
+for side, (pp, dp, pn, dn, drv, _, _, _) in SIDES.items():
+    net(pn, "signal", "green", "ND", [f"MEGA.{pp}", f"{drv}.PWM"], note="20 kHz, PWM high = drive, low = brake")
+    net(dn, "signal", "blue", "ND", [f"MEGA.{dp}", f"{drv}.DIR"], note="DIR low = MA+ / MB- (forward by default)")
 
 # NETS: sensor power
 net("5V-SENS", "power", "red", "ND",
     ["MEGA.5V", "MTF.5V", "C_SENS.+", "SHIFT_I2C.HV", "SHIFT_UART.HV"] + [f"{u[0]}.VCC" for u in ULTRASONICS],
-    note="Mega 5V pin (from the Pi USB). Not switched by the E-stop. Not the same net as 5V-LOG")
+    note="Mega 5V pin (from the Pi USB). Not switched by the E-stop. Not the same net as 5V-DRV")
 net("3V3", "power", "purple", "ND", ["MEGA.3V3", "BNO.VIN", "SHIFT_I2C.LV", "SHIFT_UART.LV"],
     note="Mega 3V3 pin: 50 mA limit (ASSUMED, Arduino figure). Level-shifter low-side reference")
 
@@ -205,8 +203,7 @@ OPEN_PINS = {
     "SHIFT_UART.HV2": "channel 2 unused", "SHIFT_UART.LV2": "channel 2 unused",
     "MTF.RX": "MicoLink command input unused",
     "SW_ESTOP.NO": "unused contact",
-    **{f"MOD_{m}.R_IS": "current sense not read" for m in MOD_IDS},
-    **{f"MOD_{m}.L_IS": "current sense not read" for m in MOD_IDS},
+    "DRV_R.5V": "5 V output of the right driver: not used (only the left driver feeds the E-stop switch)",
 }
 
 # Estimates only. Basis in the last column. Nothing was measured.
@@ -225,13 +222,18 @@ BUDGET_3V3 = [("BNO085", 15, "ASSUMED"), ("2 level shifter low sides", 1, "ASSUM
 # Rules the checker enforces on the merged netlist (after MATES and TIES).
 # Each rule: (name, [pins that must be in ONE merged node], [pins that must be in DIFFERENT nodes])
 FORBIDDEN_MERGES = [
-    ("BUS+ must not meet STAR", "F_L1.1", "XP_L1.S-"),
-    ("5V-LOG must not meet 5V-SENS (two 5 V sources)", "BUCK_LOG.OUT+", "MEGA.5V"),
-    ("5V-LOG must not meet EN-ESTOP (the switch must be in the path)", "BUCK_LOG.OUT+", "MOD_L1.R_EN"),
-    ("EN-ESTOP must not meet GND", "MOD_L1.R_EN", "MEGA.GND"),
+    ("BUS+ must not meet STAR", "F_DRV_L.1", "DRV_L.GND"),
+    ("5V-DRV must not meet 5V-SENS (two 5 V sources)", "DRV_L.5V", "MEGA.5V"),
+    ("5V-DRV must not meet EN-ESTOP (the switch must be in the path)", "DRV_L.5V", "DRV_L.SLP"),
+    ("EN-ESTOP must not meet GND", "DRV_L.SLP", "MEGA.GND"),
     ("3V3 must not meet 5V-SENS", "MEGA.3V3", "MEGA.5V"),
     ("Left PWM must not meet right PWM", "MEGA.D5", "MEGA.D6"),
-    ("RPWM must not meet LPWM", "MEGA.D5", "MEGA.D2"),
+    ("Left DIR must not meet right DIR", "MEGA.D2", "MEGA.D7"),
+    ("Left PWM must not meet left DIR", "MEGA.D5", "MEGA.D2"),
+    ("Right PWM must not meet right DIR", "MEGA.D6", "MEGA.D7"),
+    ("MA must not meet MB (left)", "DRV_L.MA", "DRV_L.MB"),
+    ("MA must not meet MB (right)", "DRV_R.MA", "DRV_R.MB"),
+    ("Left motors must not meet right motors", "DRV_L.MA", "DRV_R.MA"),
     ("Pin 30 must not meet GND directly", "MEGA.D30", "MEGA.GND"),
 ]
 

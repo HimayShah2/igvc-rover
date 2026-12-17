@@ -10,23 +10,23 @@
 <circle cx="680.0" cy="210.0" r="2.6" fill="#000"/>
 <text x="680.0" y="225.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">D5</text>
 <polyline points="680.0,210.0 680.0,185.0" fill="none" stroke="#1f8a3b" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
-<g transform="translate(680.0,185.0)"><polygon points="0.0,0.0 -8.0,-9.0 -237.0,-9.0 -237.0,9.0 -8.0,9.0" fill="#fff" stroke="#1f8a3b" stroke-width="1.2"/><text x="-12" y="4" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">D5 PIN_LEFT_PWM_R OC3A = L_RPWM</text></g>
-<text x="672.0" y="205.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">to sheet 1, modules L1 L2 L3</text>
+<g transform="translate(680.0,185.0)"><polygon points="0.0,0.0 -8.0,-9.0 -216.0,-9.0 -216.0,9.0 -8.0,9.0" fill="#fff" stroke="#1f8a3b" stroke-width="1.2"/><text x="-12" y="4" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">D5 PIN_LEFT_PWM OC3A = L_PWM</text></g>
+<text x="672.0" y="205.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">to sheet 1, DRV_L</text>
 <circle cx="720.0" cy="210.0" r="2.6" fill="#000"/>
 <text x="720.0" y="225.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">D2</text>
 <polyline points="720.0,210.0 720.0,140.0" fill="none" stroke="#1f5fbf" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
-<g transform="translate(720.0,140.0)"><polygon points="0.0,0.0 -8.0,-9.0 -237.0,-9.0 -237.0,9.0 -8.0,9.0" fill="#fff" stroke="#1f5fbf" stroke-width="1.2"/><text x="-12" y="4" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">D2 PIN_LEFT_PWM_L OC3B = L_LPWM</text></g>
-<text x="712.0" y="160.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">to sheet 1, modules L1 L2 L3</text>
+<g transform="translate(720.0,140.0)"><polygon points="0.0,0.0 -8.0,-9.0 -181.0,-9.0 -181.0,9.0 -8.0,9.0" fill="#fff" stroke="#1f5fbf" stroke-width="1.2"/><text x="-12" y="4" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">D2 PIN_LEFT_DIR = L_DIR</text></g>
+<text x="712.0" y="160.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">to sheet 1, DRV_L</text>
 <circle cx="820.0" cy="210.0" r="2.6" fill="#000"/>
 <text x="820.0" y="225.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">D7</text>
 <polyline points="820.0,210.0 820.0,140.0" fill="none" stroke="#1f5fbf" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
-<g transform="translate(820.0,140.0)"><polygon points="0.0,0.0 8.0,-9.0 244.0,-9.0 244.0,9.0 8.0,9.0" fill="#fff" stroke="#1f5fbf" stroke-width="1.2"/><text x="12" y="4" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">D7 PIN_RIGHT_PWM_L OC4B = R_LPWM</text></g>
-<text x="828.0" y="160.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">to sheet 1, modules R1 R2 R3</text>
+<g transform="translate(820.0,140.0)"><polygon points="0.0,0.0 8.0,-9.0 188.0,-9.0 188.0,9.0 8.0,9.0" fill="#fff" stroke="#1f5fbf" stroke-width="1.2"/><text x="12" y="4" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">D7 PIN_RIGHT_DIR = R_DIR</text></g>
+<text x="828.0" y="160.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">to sheet 1, DRV_R</text>
 <circle cx="860.0" cy="210.0" r="2.6" fill="#000"/>
 <text x="860.0" y="225.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">D6</text>
 <polyline points="860.0,210.0 860.0,185.0" fill="none" stroke="#1f8a3b" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
-<g transform="translate(860.0,185.0)"><polygon points="0.0,0.0 8.0,-9.0 244.0,-9.0 244.0,9.0 8.0,9.0" fill="#fff" stroke="#1f8a3b" stroke-width="1.2"/><text x="12" y="4" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">D6 PIN_RIGHT_PWM_R OC4A = R_RPWM</text></g>
-<text x="868.0" y="205.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">to sheet 1, modules R1 R2 R3</text>
+<g transform="translate(860.0,185.0)"><polygon points="0.0,0.0 8.0,-9.0 223.0,-9.0 223.0,9.0 8.0,9.0" fill="#fff" stroke="#1f8a3b" stroke-width="1.2"/><text x="12" y="4" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">D6 PIN_RIGHT_PWM OC4A = R_PWM</text></g>
+<text x="868.0" y="205.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">to sheet 1, DRV_R</text>
 <circle cx="640.0" cy="270.0" r="2.6" fill="#000"/>
 <text x="646.0" y="274.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">D30 PIN_ESTOP</text>
 <polyline points="640.0,270.0 610.0,270.0" fill="none" stroke="#c9a400" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
@@ -353,12 +353,12 @@
 <text x="930.0" y="784.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">model not in the repo, not bought.</text>
 <text x="930.0" y="798.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">TRIG on the even pin, ECHO on the odd pin. 5 V echo goes</text>
 <text x="930.0" y="812.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">straight into the Mega pin.</text>
-<text x="930.0" y="850.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" font-weight="bold" fill="#000">5V-SENS is NOT 5V-LOG.</text>
-<text x="930.0" y="866.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" font-weight="bold" fill="#000">Never join the Mega 5V pin to the module logic buck.</text>
+<text x="930.0" y="850.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" font-weight="bold" fill="#000">5V-SENS is NOT 5V-DRV.</text>
+<text x="930.0" y="866.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" font-weight="bold" fill="#000">Never join the Mega 5V pin to the driver 5V pin.</text>
 <text x="930.0" y="890.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">The Mega is powered from the Pi USB (U1). The 5V-SENS and 3V3</text>
 <text x="930.0" y="904.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">rails are not switched by the E-stop.</text>
-<text x="30.0" y="1080.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" font-weight="bold" fill="#000">5V-SENS is NOT 5V-LOG. Never join the Mega 5V pin</text>
-<text x="30.0" y="1094.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" font-weight="bold" fill="#000">to the module logic buck.</text>
+<text x="30.0" y="1080.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" font-weight="bold" fill="#000">5V-SENS is NOT 5V-DRV. Never join the Mega 5V pin</text>
+<text x="30.0" y="1094.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" font-weight="bold" fill="#000">to the driver 5V pin.</text>
 <text x="30.0" y="1124.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">Servo pins D22 D23 D24 D26 and the arm: OFF in the PoC</text>
 <text x="30.0" y="1138.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">(dashed). D25 (wrist), D18 (TX1) and A0 are open.</text>
 <rect x="1460.0" y="600.0" width="300.0" height="175.0" rx="3" fill="#fff" stroke="#000" stroke-width="1"/>
@@ -378,5 +378,5 @@
 <text x="1532.0" y="758.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">dot = wires joined</text>
 <text x="1460.0" y="800.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">Pin numbers follow firmware/mega_controller/include/config.h.</text>
 <text x="1460.0" y="814.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">Sheet 1 has the power, drive and E-stop wiring.</text>
-<text x="20.0" y="1236.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" font-weight="bold" fill="#000">Design 2026-12-09. NOT wired, NOT measured. ASSUMED items are dashed.</text>
+<text x="20.0" y="1236.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" font-weight="bold" fill="#000">Design 2026-12-17 (2x MD20Amp drivers). NOT wired, NOT measured. ASSUMED items are dashed.</text>
 </svg>

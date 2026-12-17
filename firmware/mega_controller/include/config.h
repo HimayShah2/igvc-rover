@@ -2,19 +2,23 @@
 #include <Arduino.h>
 
 // ============ ARDUINO MEGA 2560 PIN MAP (PROPOSED, UNVERIFIED: no board is wired yet) ============
-// 5 V logic. Pins drive signal inputs only (BTS7960 RPWM/LPWM, servo signal, E-stop sense).
+// 5 V logic. Pins drive signal inputs only (motor driver PWM/DIR, servo signal, E-stop sense).
 
-// --- Motor PWM: 20 kHz on Timer3 (pins 5, 2) and Timer4 (pins 6, 7) ---
-// Open loop (no encoders: the Rhino IG32 heavy-duty motors in the 2026-12-01 quotation have none): all three motors on a side
-// get the same duty, so each side uses ONE R/L PWM pair. One BTS7960 module is ONE full H-bridge (one motor channel).
-// 6 modules (owner decision 2026-12-08): ONE module per motor. Per side the 3 modules share the same R/L PWM pair (3 inputs per pin;
-// bench check, docs/bringup/WIRING_HARNESS.md). Each carries 7.5 A max load (under the ~15 A uncooled). Module VCC/EN: separate 5 V logic net.
-// Do NOT move these to pins 44-46 (Timer5 belongs to the Servo library) or 4/13 (Timer0 = millis).
-#define PIN_LEFT_PWM_R    5   // OC3A
-#define PIN_LEFT_PWM_L    2   // OC3B
-#define PIN_RIGHT_PWM_R   6   // OC4A
-#define PIN_RIGHT_PWM_L   7   // OC4B
-#define PWM_TOP           400 // phase-correct, no prescaler: 16 MHz / (2 * 400) = 20 kHz (BTS7960 max 25 kHz)
+// --- Motor drivers: 2x Rhino MD20Amp, ONE single-channel driver per side (owner decision 2026-12-17, replaces the 6 BTS7960) ---
+// Sign-magnitude interface (Robokits RMCS-2313 manual / Cytron MD20A datasheet, Cytron-equivalent design; the exact MD20Amp page
+// was not found): PWM high = drive, PWM low = BRAKE (both outputs low), DIR selects the direction (DIR low: MA+, MB-).
+// PWM DC..20 kHz; 20 A continuous; the on-board limiter CHOPS the PWM at the peak limit (DIP S1/S2: 60/40/16 A), it does not latch off.
+// Open loop (no encoders): all three motors of a side are wired in parallel on that side's driver and get the same duty.
+// PWM on Timer3 channel A (pin 5) and Timer4 channel A (pin 6), 20 kHz. DIR on pins 2 and 7 as plain digital outputs (the
+// OC3B / OC4B compare outputs are switched off). Do NOT move these to pins 44-46 (Timer5 = Servo library) or 4/13 (Timer0 = millis).
+#define PIN_LEFT_PWM      5   // OC3A -> left MD20Amp PWM
+#define PIN_LEFT_DIR      2   // digital -> left MD20Amp DIR
+#define PIN_RIGHT_PWM     6   // OC4A -> right MD20Amp PWM
+#define PIN_RIGHT_DIR     7   // digital -> right MD20Amp DIR
+#define PWM_TOP           400 // phase-correct, no prescaler: 16 MHz / (2 * 400) = 20 kHz (MD20Amp max 20 kHz)
+// DIR level that makes a side drive FORWARD. Bench: if one side runs backwards, swap MA/MB of its motors (preferred) or flip this.
+#define LEFT_DIR_FORWARD_LEVEL   LOW
+#define RIGHT_DIR_FORWARD_LEVEL  LOW
 
 // --- Arm servos (Servo library, Timer5; any digital pins) ---
 #define PIN_SERVO_WAIST     22

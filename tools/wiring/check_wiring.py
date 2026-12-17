@@ -95,34 +95,51 @@ def check_merges():
     f = find_nodes()
     for name, a, b in N.FORBIDDEN_MERGES:
         report(f(a) != f(b), f"c forbidden merge: {name} ({a} / {b})")
-    bad = [m for m in N.MOD_IDS if f(f"MOD_{m}.B+") == f("SW_MASTER.2")]
-    report(not bad, "c MOD_xx.B+ not in the node of BUS+ (the 10 A fuse is between)" + (f" {bad}" if bad else ""))
-    bad = [m for m in N.MOD_IDS if f(f"MOD_{m}.M+") != f(f"MOT_{m}.+") or f(f"MOD_{m}.M-") != f(f"MOT_{m}.-")]
-    report(not bad, "c MOD_xx.M+ with MOT_xx.+ and M- with MOT_xx.-" + (f" {bad}" if bad else ""))
-    bad = [m for m in N.MOD_IDS if f(f"MOD_{m}.M+") == f(f"MOD_{m}.M-")]
-    report(not bad, "c motor leads M+ and M- not shorted" + (f" {bad}" if bad else ""))
+    bad = [d for d in ("DRV_L", "DRV_R") if f(f"{d}.VCC") == f("SW_MASTER.2")]
+    report(not bad, "c DRV_x.VCC not in the node of BUS+ (the driver fuse is between)" + (f" {bad}" if bad else ""))
+    bad = []
+    for m, side, _, _ in N.MODULES:
+        drv = N.SIDES[side][4]
+        if (f(f"{drv}.MA") != f(f"F_{m}.1") or f(f"F_{m}.2") != f(f"MOT_{m}.+")
+                or f(f"{drv}.MB") != f(f"MOT_{m}.-") or f(f"{drv}.MA") == f(f"MOT_{m}.+")):
+            bad.append(m)
+    report(not bad, "c each motor: driver MA -> its 10 A fuse -> MOT.+ and driver MB -> MOT.- (own side driver)" + (f" {bad}" if bad else ""))
+    bad = [d for d in ("DRV_L", "DRV_R") if f(f"{d}.MA") == f(f"{d}.MB")]
+    report(not bad, "c driver MA and MB not shorted" + (f" {bad}" if bad else ""))
     node = f("Q1.C")
     members = sorted(p for p in all_pins() if f(p) == node)
     report(members == ["MEGA.D30", "Q1.C"], f"c ESTOP-SENSE node = Q1.C + MEGA.D30 only {members if members != ['MEGA.D30', 'Q1.C'] else ''}")
     node = f("SW_ESTOP.NC")
     members = [p for p in all_pins() if f(p) == node]
-    en = [p for p in members if re.match(r"MOD_[LR][123]\.[RL]_EN$", p)]
-    other_mod = [p for p in members if p.startswith("MOD_") and p not in en]
-    report(len(en) == 12 and not other_mod and "SW_ESTOP.NC" in members,
-           f"c EN-ESTOP node has {len(en)} enable pins (6 R_EN + 6 L_EN) and SW_ESTOP.NC")
-    rn = sum(1 for p in en if p.endswith("R_EN"))
-    report(rn == 6, f"c EN-ESTOP has 6 R_EN ({rn})")
-    # the E-stop switch must be the only path from the logic buck to the enables
-    report(f("BUCK_LOG.OUT+") != f("SW_ESTOP.NC"), "c 5V-LOG and EN-ESTOP are different nodes (only the switch joins them)")
+    drv_pins = sorted(p for p in members if p.startswith("DRV_"))
+    report(drv_pins == ["DRV_L.SLP", "DRV_R.SLP"] and "SW_ESTOP.NC" in members,
+           f"c EN-ESTOP node has exactly the 2 SLP pins and SW_ESTOP.NC {drv_pins}")
+    # the E-stop switch must be the only path from the driver 5 V pin to the SLP pins
+    report(f("DRV_L.5V") != f("SW_ESTOP.NC"), "c 5V-DRV and EN-ESTOP are different nodes (only the switch joins them)")
+    node = f("SW_ESTOP.COM")
+    members = sorted(p for p in all_pins() if f(p) == node)
+    report(members == ["DRV_L.5V", "SW_ESTOP.COM"], f"c switch COM is joined to DRV_L.5V only {members}")
+    # PWM never on the same node as DIR, each Mega drive pin goes to exactly one driver pin
+    ok = True
+    for side, (pp, dp, pn, dn, drv, _, _, _) in N.SIDES.items():
+        ok &= f(f"MEGA.{pp}") == f(f"{drv}.PWM") and f(f"MEGA.{dp}") == f(f"{drv}.DIR")
+        ok &= f(f"MEGA.{pp}") != f(f"MEGA.{dp}")
+        ok &= len([p for p in all_pins() if f(p) == f(f"MEGA.{pp}")]) == 2
+        ok &= len([p for p in all_pins() if f(p) == f(f"MEGA.{dp}")]) == 2
+    report(ok, "c PWM and DIR of each side: Mega pin to its own driver pin only, PWM never on the DIR node")
 
 
 def check_counts():
-    xp = [p for p in N.PARTS if p.startswith("XP_") or p.startswith("XM_")]
-    report(len(xp) == 12, f"d 12 XT60 pair parts ({len(xp)})")
-    mods = [p for p in N.PARTS if p.startswith("MOD_")]
-    report(len(mods) == 6, f"d 6 BTS7960 modules ({len(mods)})")
+    drv = [p for p in N.PARTS if p.startswith("DRV_")]
+    report(len(drv) == 2, f"d 2 drivers DRV_L, DRV_R ({len(drv)})")
+    xm = [p for p in N.PARTS if p.startswith("XM_")]
+    report(len(xm) == 6, f"d 6 XT60 motor pair parts ({len(xm)})")
     fs = [f"F_{m}" for m in N.MOD_IDS]
-    report(all(x in N.PARTS for x in fs) and len(fs) == 6, "d 6 branch fuses F_L1..F_R3")
+    report(all(x in N.PARTS for x in fs) and len(fs) == 6, "d 6 motor fuses F_L1..F_R3")
+    nf = [p for p in N.PARTS if p.startswith("F_DRV_")]
+    report(len(nf) == 2, f"d 2 driver fuses ({len(nf)})")
+    gone = [p for p in N.PARTS if p.startswith(("MOD_", "XP_", "BUCK_LOG", "F_LOG"))]
+    report(not gone, "d no BTS7960 modules, no logic buck, no per-module power XT60" + (f" {gone}" if gone else ""))
 
 
 def parse_config():
@@ -142,8 +159,8 @@ def pin_name(v):
 def check_firmware(seen):
     defs = parse_config()
     expect = {
-        "PIN_LEFT_PWM_R": "L_RPWM", "PIN_LEFT_PWM_L": "L_LPWM",
-        "PIN_RIGHT_PWM_R": "R_RPWM", "PIN_RIGHT_PWM_L": "R_LPWM",
+        "PIN_LEFT_PWM": "L_PWM", "PIN_LEFT_DIR": "L_DIR",
+        "PIN_RIGHT_PWM": "R_PWM", "PIN_RIGHT_DIR": "R_DIR",
         "PIN_ESTOP": "ESTOP-SENSE", "PIN_BATTERY_ADC": "VBAT-SENSE",
         "PIN_SERVO_WAIST": "SERVO-WAIST", "PIN_SERVO_SHOULDER": "SERVO-SHOULDER",
         "PIN_SERVO_ELBOW": "SERVO-ELBOW", "PIN_SERVO_GRIPPER": "SERVO-GRIPPER",
@@ -217,11 +234,14 @@ def check_figures():
         t = texts[SHEET1]
         labels = re.findall(r">([^<]*)<", t)
         miss = [m for m in N.MOD_IDS if not any(re.search(r"\b%s\b" % m, s) for s in labels)]
-        report(not miss, "g sheet 1 shows every module id L1..R3" + (f" missing {miss}" if miss else ""))
-        report(sum(1 for s in labels if "10 A" in s) >= 6, "g sheet 1 shows the 10 A fuse text for every row")
+        report(not miss, "g sheet 1 shows every motor id L1..R3" + (f" missing {miss}" if miss else ""))
+        report(sum(1 for s in labels if "10 A" in s) >= 6, "g sheet 1 shows the 10 A fuse text for every motor")
+        report(all(any(d in s for s in labels) for d in ("DRV_L", "DRV_R")), "g sheet 1 shows both drivers")
         report("OFF in the PoC" in t, "g sheet 1 says OFF in the PoC for the arm block")
     if ESTOP in texts:
         report("Pin 30" in texts[ESTOP] or "pin 30" in texts[ESTOP], "g figure 07 mentions pin 30")
+    old = [os.path.basename(p) for p, t in texts.items() if "BTS7960" in t or "RPWM" in t or "5V-LOG" in t]
+    report(not old, "g generated figures have no BTS7960 / RPWM / 5V-LOG text" + (f" {old}" if old else ""))
 
 
 def check_info():

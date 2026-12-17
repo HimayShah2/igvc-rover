@@ -71,7 +71,7 @@ Edit `include/config.h`, then build and flash again. Options with `#ifndef` can 
 | Option | Default | What it does | When to change it |
 |---|---|---|---|
 | `PIN_*` | see [wiring](WIRING_HARNESS.md) section 2 | pin map. PROPOSED, not verified | only if the wiring differs. Keep PWM off pins 44 to 46, 4, 13 |
-| `PWM_TOP` | 400 | 20 kHz = 16 MHz / (2 x 400) | do not change. BTS7960 limit is 25 kHz |
+| `PWM_TOP` | 400 | 20 kHz = 16 MHz / (2 x 400) | do not change. MD20Amp limit is 20 kHz (RMCS-2313 manual and MD20A data sheet; board page not found: UNVERIFIED) |
 | `BATTERY_DIVIDER_RATIO` | 4.0 (placeholder) | battery volts = ADC volts x ratio | set to the measured ratio (bring-up guide section 2.3) |
 | `GRIP_AMPS_PER_VOLT` | 2.0 | grip current scale (ACS712-style) | arm only. Sensor not bought |
 | `ARM_HAS_WRIST` | 0 | 1 = also use pin 25 | real arm has no wrist: leave 0 |

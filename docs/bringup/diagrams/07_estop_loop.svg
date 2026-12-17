@@ -5,13 +5,13 @@
 <rect x="0" y="0" width="1300" height="700" fill="#ffffff"/>
 <text x="650.0" y="26.0" font-family="Helvetica, Arial, sans-serif" font-size="16" text-anchor="middle" font-weight="bold" fill="#000">Figure 7. E-stop loop: hardware drive disable and the Mega pin 30 sense</text>
 <rect x="30.0" y="100.0" width="140.0" height="80.0" rx="3" fill="#f4f4f4" stroke="#000" stroke-width="1.5" stroke-dasharray="6 4"/>
-<text x="100.0" y="130.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" font-weight="bold" fill="#000">BUCK_LOG</text>
-<text x="100.0" y="144.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">5.0 V</text>
-<text x="100.0" y="158.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">ASSUMED</text>
+<text x="100.0" y="130.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" font-weight="bold" fill="#000">DRV_L</text>
+<text x="100.0" y="144.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">MD20Amp 5V pin</text>
+<text x="100.0" y="158.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">(output, ASSUMED)</text>
 <circle cx="170.0" cy="140.0" r="2.6" fill="#000"/>
-<text x="165.0" y="144.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">OUT+</text>
+<text x="165.0" y="144.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="end" fill="#000">5V</text>
 <polyline points="170.0,140.0 250.0,140.0" fill="none" stroke="#e07000" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="210.0" y="128.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">5V-LOG</text>
+<text x="210.0" y="128.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">5V-DRV</text>
 <rect x="250.0" y="100.0" width="170.0" height="90.0" rx="3" fill="#f4f4f4" stroke="#000" stroke-width="1.5"/>
 <text x="335.0" y="144.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" font-weight="bold" fill="#000">SW_ESTOP</text>
 <text x="335.0" y="158.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#000">E-stop mushroom,</text>
@@ -24,7 +24,7 @@
 <circle cx="520.0" cy="140.0" r="3.5" fill="#000"/>
 <polyline points="520.0,140.0 780.0,140.0" fill="none" stroke="#c9a400" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#ah)"/>
 <text x="530.0" y="126.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" font-weight="bold" fill="#000">EN-ESTOP node</text>
-<text x="600.0" y="162.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">to R_EN and L_EN of all 6 modules (12 pins)</text>
+<text x="600.0" y="162.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">to the SLP pin of DRV_L and of DRV_R</text>
 <polyline points="520.0,140.0 520.0,205.0" fill="none" stroke="#c9a400" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
 <circle cx="520.0" cy="205.0" r="3.5" fill="#000"/>
 <rect x="490.0" y="220.0" width="60.0" height="36.0" rx="3" fill="#f4f4f4" stroke="#000" stroke-width="1.5" stroke-dasharray="6 4"/>
@@ -83,7 +83,7 @@
 <rect x="480.0" y="358.0" width="140.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
 <text x="486.0" y="377.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">LOW</text>
 <rect x="620.0" y="358.0" width="650.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
-<text x="626.0" y="377.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">drive enabled, firmware runs.</text>
+<text x="626.0" y="377.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">drivers awake, firmware runs.</text>
 <rect x="30.0" y="386.0" width="260.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
 <text x="36.0" y="405.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">E-stop pressed</text>
 <rect x="290.0" y="386.0" width="110.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
@@ -93,7 +93,7 @@
 <rect x="480.0" y="386.0" width="140.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
 <text x="486.0" y="405.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">HIGH (pull-up)</text>
 <rect x="620.0" y="386.0" width="650.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
-<text x="626.0" y="405.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">drive disabled in hardware, firmware sees E-stop, zeroes PWM.</text>
+<text x="626.0" y="405.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">SLP low: drivers asleep (UNVERIFIED), firmware sees E-stop, zeroes PWM.</text>
 <rect x="30.0" y="414.0" width="260.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
 <text x="36.0" y="433.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">Wire to switch cut</text>
 <rect x="290.0" y="414.0" width="110.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
@@ -105,7 +105,7 @@
 <rect x="620.0" y="414.0" width="650.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
 <text x="626.0" y="433.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">same as pressed (fails safe).</text>
 <rect x="30.0" y="442.0" width="260.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
-<text x="36.0" y="461.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">Logic buck dead or F_LOG blown</text>
+<text x="36.0" y="461.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">Left driver unpowered (F_DRV_L blown)</text>
 <rect x="290.0" y="442.0" width="110.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
 <text x="296.0" y="461.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">0 V</text>
 <rect x="400.0" y="442.0" width="80.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
@@ -113,7 +113,7 @@
 <rect x="480.0" y="442.0" width="140.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
 <text x="486.0" y="461.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">HIGH</text>
 <rect x="620.0" y="442.0" width="650.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
-<text x="626.0" y="461.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">same as pressed; sensors stay on.</text>
+<text x="626.0" y="461.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">same as pressed: both SLP low; Mega and sensors stay on.</text>
 <rect x="30.0" y="470.0" width="260.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
 <text x="36.0" y="489.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">Wire to pin 30 cut</text>
 <rect x="290.0" y="470.0" width="110.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
@@ -135,8 +135,8 @@
 <rect x="620.0" y="498.0" width="650.0" height="28.0" rx="0" fill="#fff" stroke="#000" stroke-width="1"/>
 <text x="626.0" y="517.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">hardware path still works; firmware does not see the press.</text>
 <text x="30.0" y="556.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">Bench with no E-stop fitted: jumper pin 30 to GND (config.h).</text>
-<text x="30.0" y="570.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">Open items: some modules may have on-board pull-ups on the enable pins: measure EN-ESTOP with the switch open,</text>
-<text x="30.0" y="584.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">it must read below 0.8 V.</text>
-<text x="30.0" y="598.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">R_PD, R_B, Q1 and BUCK_LOG are ASSUMED parts (dashed). The mushroom switch is wired COM + NC; NO is unused.</text>
-<text x="20.0" y="686.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" font-weight="bold" fill="#000">Design 2026-12-09. NOT wired, NOT measured. ASSUMED items are dashed.</text>
+<text x="30.0" y="570.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">UNVERIFIED: that the board has an SLP pin and that SLP low frees the motor. Measure EN-ESTOP with the switch open (below 0.8 V).</text>
+<text x="30.0" y="584.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">FALLBACK if there is no SLP pin: the E-stop opens the motor battery feed (relay or contactor, 40 A or more). Owner decides.</text>
+<text x="30.0" y="598.0" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="start" fill="#000">R_PD, R_B, Q1 and the driver 5V source are ASSUMED (dashed). The mushroom switch is wired COM + NC; NO is unused.</text>
+<text x="20.0" y="686.0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="start" font-weight="bold" fill="#000">Design 2026-12-17 (2x MD20Amp drivers). NOT wired, NOT measured. ASSUMED items are dashed.</text>
 </svg>

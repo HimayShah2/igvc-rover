@@ -2,6 +2,20 @@
 
 > **RECOMMENDATION, NOT BUILT, UNVERIFIED.** Nothing here was wired, measured or run. No code was changed. Every part value that does not come from the repo is marked **UNVERIFIED** (from memory, check the data sheet) or **ASSUMED**. Prices are **estimates** (INR, no live price was fetched). Where the harness already has a part, this file says "already in harness" and does not count it twice.
 
+> **SUPERSEDED IN PART, 2026-12-17 (TODO: this file is NOT rewritten).** The owner replaced the 6 BTS7960 modules by 2 Rhino MD20Amp single-channel drivers (one per side, 3 motors in parallel). The text and the diagrams below were written for 6 BTS7960 modules with `RPWM`/`LPWM`/`R_EN`/`L_EN`. Read them with these changes (details: `WIRING_HARNESS.md`, `WIRING_NETLIST.md`, Figures 7, 10, 14):
+>
+> | Item in this file | Now |
+> |---|---|
+> | F2 to F7, 10 A per module | 2 driver fuses (30 A RECOMMENDED, owner decides) + 6 motor-lead fuses (10 A, owned) |
+> | Pins 5, 2, 6, 7 = RPWM / LPWM, 3 inputs per pin | pins 5 / 6 = `PWM`, pins 2 / 7 = `DIR`, ONE driver input per pin. No fan-out: U7 buffer is not needed |
+> | E-stop on `R_EN`, `L_EN` of 6 modules | E-stop on `SLP` of 2 drivers (UNVERIFIED: needs the pin; fallback: K1 contactor in the battery feed, then ESSENTIAL) |
+> | U8 logic buck 5V-LOG, F8, C21 | removed. The left driver `5V` pin (net `5V-DRV`) feeds the E-stop switch only |
+> | BTS7960 voltage limits (27.5 V, 40 V) | MD20Amp supply range 6 to 30 V (manual; board UNVERIFIED), NO reverse-polarity protection: add a check, a reversed lead destroys the driver |
+> | Module GND to `B-` tie | driver control `GND` to power `GND` tie (meter it) |
+> | Motors COAST when disabled | PWM low = BRAKE; only `SLP` low frees the motors (UNVERIFIED) |
+>
+> The figures `protection_*` (PNG / SVG, made by `tools/docs/gen_protection_diagrams.py`) still show the old design and are NOT regenerated (TODO). The BOM (section 12) and the must-buy list (section 13) are NOT recomputed (MD20Amp price not in the repo).
+
 Owner question: "make the circuit diagrams for the components along with BOM, and how much do I need them for proper functioning and protection".
 
 Ground truth used: `docs/bringup/WIRING_HARNESS.md`, `WIRING_CARD.md`, `docs/BOM_FINAL.md`, `docs/INVENTORY_FINAL.md`, `firmware/mega_controller/include/config.h` (now with the Pi-tested ultrasonic pins, see section 11), `docs/mega_protocol.md`, `CLAUDE.md`. Diagrams are made by `tools/docs/gen_protection_diagrams.py` (matplotlib, black on white; `schemdraw` is not installed and `pip` is not available). Designators in the diagrams match the BOM in section 12.

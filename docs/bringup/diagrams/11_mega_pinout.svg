@@ -60,19 +60,19 @@
 <polyline points="940,130 1000,130" fill="none" stroke="#000" stroke-width="1.8"/>
 <rect x="1000" y="119" width="60" height="22" rx="3" fill="#eeeeee" stroke="#000" stroke-width="1.5"/>
 <text x="1030.0" y="133.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">5</text>
-<text x="1070" y="134" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">LEFT_PWM_R (RPWM) OC3A, 20 kHz</text>
+<text x="1070" y="134" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">LEFT_PWM (PWM) OC3A, 20 kHz</text>
 <polyline points="940,160 1000,160" fill="none" stroke="#000" stroke-width="1.8"/>
 <rect x="1000" y="149" width="60" height="22" rx="3" fill="#eeeeee" stroke="#000" stroke-width="1.5"/>
 <text x="1030.0" y="163.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">2</text>
-<text x="1070" y="164" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">LEFT_PWM_L (LPWM) OC3B, 20 kHz</text>
+<text x="1070" y="164" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">LEFT_DIR (DIR), digital</text>
 <polyline points="940,190 1000,190" fill="none" stroke="#000" stroke-width="1.8"/>
 <rect x="1000" y="179" width="60" height="22" rx="3" fill="#eeeeee" stroke="#000" stroke-width="1.5"/>
 <text x="1030.0" y="193.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">6</text>
-<text x="1070" y="194" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">RIGHT_PWM_R (RPWM) OC4A, 20 kHz</text>
+<text x="1070" y="194" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">RIGHT_PWM (PWM) OC4A, 20 kHz</text>
 <polyline points="940,220 1000,220" fill="none" stroke="#000" stroke-width="1.8"/>
 <rect x="1000" y="209" width="60" height="22" rx="3" fill="#eeeeee" stroke="#000" stroke-width="1.5"/>
 <text x="1030.0" y="223.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">7</text>
-<text x="1070" y="224" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">RIGHT_PWM_L (LPWM) OC4B, 20 kHz</text>
+<text x="1070" y="224" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">RIGHT_DIR (DIR), digital</text>
 <polyline points="940,280 1000,280" fill="none" stroke="#888888" stroke-width="0.9"/>
 <rect x="1000" y="269" width="60" height="22" rx="3" fill="#ffffff" stroke="#000" stroke-width="1.5" stroke-dasharray="6,4"/>
 <text x="1030.0" y="283.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" fill="#000">4, 13</text>
@@ -88,7 +88,7 @@
 <polyline points="940,500 1000,500" fill="none" stroke="#000" stroke-width="1.8"/>
 <rect x="1000" y="489" width="60" height="22" rx="3" fill="#eeeeee" stroke="#000" stroke-width="1.5"/>
 <text x="1030.0" y="503.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">5V</text>
-<text x="1070" y="504" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">Sensor 5 V only (net 5V-SENS). NOT the module logic</text>
+<text x="1070" y="504" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="start" fill="#000">Sensor 5 V only (net 5V-SENS). NOT the driver 5V pin</text>
 <polyline points="940,530 1000,530" fill="none" stroke="#000" stroke-width="1.8"/>
 <rect x="1000" y="519" width="60" height="22" rx="3" fill="#eeeeee" stroke="#000" stroke-width="1.5"/>
 <text x="1030.0" y="533.5" font-family="Helvetica, Arial, sans-serif" font-size="10" text-anchor="middle" font-weight="bold" fill="#000">GND</text>

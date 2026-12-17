@@ -1,6 +1,8 @@
 # IGVC Rover: Real-Rover Bring-Up Guide
 
 GUJCOST Robofest 6.0 rover. Raspberry Pi 5 + one Arduino Mega 2560. Ubuntu 24.04, ROS 2 Jazzy.
+
+> **CHANGE 2026-12-17 (owner): 2 Rhino MD20Amp single-channel drivers (one per side, 3 motors in parallel) replace the 6 BTS7960 modules; no logic buck; E-stop through the `SLP` pins (UNVERIFIED on the board).** Sections 3, 4 (E-stop) and the test steps below are updated. Board pinout, `SLP`, the DIP current limit and the `5V` pin are UNVERIFIED (exact page not found). See [WIRING_HARNESS.md](WIRING_HARNESS.md). Appendix and risk lists that mention the BTS7960 in dated history lines were left as they were. Figure 4 is OLD (TODO).
 Audience: the owner, and teammates who wire and power the rover for the first time.
 
 **Status (read first).** Nothing in this guide was run on the real rover. Every "expected" value comes from the code, the firmware or a repo document, not from a measurement. The Mega firmware is not bench-verified (firmware README). Every value that the repo does not confirm is marked **ASSUMED**.
@@ -112,10 +114,10 @@ Full wiring schematic, Mega pin-out, cable table, ground plan: [WIRING_HARNESS.m
 | Battery | Pro-Range IFR32650 4S2P LiFePO4, 12.8 V nominal, 12 Ah, 3C = 36 A continuous, 14.6 V full, 10 V cutoff | INVENTORY section 1 |
 | BMS | 40 A continuous | BOM section 5 |
 | Main fuse | 30 A blade (BOM). The old wiring guide says 40 A. Use 30 A until you decide otherwise; BOM section 4 now says a 50 deg climb needs more (size OPEN) | BOM section 4; wiring guide |
-| Branch fuses | 10 A per BTS7960 module (owner, one per motor; motor 7.5 A max load, stall not stated), 10 A servo buck input, 2 A logic buck input (**ASSUMED**). No Pi fuse | owner 2026-12-08; BOM section 4 |
+| Branch fuses | 30 A per MD20Amp driver (RECOMMENDED, owner decides), 10 A per motor lead (owner, one per motor; motor 7.5 A max load, stall not stated), 10 A servo buck input. No logic buck, no Pi fuse | owner 2026-12-08 / 2026-12-17; BOM section 4 |
 | Wire | 12 AWG battery to bus; 14 AWG to drivers and motors; 16 AWG servo-buck input; 14 AWG servo output | BOM section 4 |
 | Pi 5 supply | Own 4-cell battery shield on the Pi (model: owner fills in). Needs 5.1 V, 5 A (25.5 W) per the BOM. NOT on the motor bus | owner 2026-12-08; BOM section 6 |
-| Logic 5 V for the 6 modules | Recommended: separate 5 V buck from the motor battery (buck 1 of the two "12 A 300 W" bucks, freed because the Pi has no buck), 5.0 V **ASSUMED**, not the Mega 5 V pin | INVENTORY; `WIRING_HARNESS.md` section 3.3 |
+| Logic 5 V for the drivers | None needed: the MD20Amp makes its own 5 V (`5V` pin, output). Only the E-stop circuit takes a few mA from the left driver. Not the Mega 5 V pin | `WIRING_HARNESS.md` section 3.3 |
 | Servo rail | 6.0 V start, up to 7.4 V (RKI-1248 rated 6 to 8.4 V). Add 2200 uF at the buck output | INVENTORY section 2; owner decision |
 | Mega | about 100 mA, powered from the Pi USB | BOM section 6 |
 | Ground | one star-ground stud near battery minus | wiring guide section 4 |
@@ -123,7 +125,7 @@ Full wiring schematic, Mega pin-out, cable table, ground plan: [WIRING_HARNESS.m
 Rules:
 * The Pi must never share the servo rail (servo current steps reset the Pi). Source: INVENTORY section 2.
 * Pi 5 fed from the 5 V pins: set `usb_max_current_enable=1` in `config.txt` or USB is limited to 600 mA (BOM section 6; marked unverified there). **ASSUMED**: confirm against the Raspberry Pi documentation.
-* The E-stop is a hardware drive disable: it opens the enable path (EN-ESTOP) of all 6 BTS7960 modules. The battery power stays live. The Pi (own battery shield), the Mega, the sensors and the logic buck stay on. Wiring is **ASSUMED** (Figure 7).
+* The E-stop is a hardware drive disable: it opens the `SLP` path (EN-ESTOP) of both MD20Amp drivers (UNVERIFIED: needs the pin). The battery power stays live. The Pi (own battery shield), the Mega and the sensors stay on. Wiring is **ASSUMED** (Figure 7).
 * Add TVS and 2200 uF at the motor bus (BOM section 7.1).
 
 ### 2.2 Current budget
@@ -163,26 +165,28 @@ $$V_{adc} = \frac{ADC}{1023}\cdot 5\,\mathrm{V} \qquad V_{bat} = V_{adc}\cdot k 
 
 ## 3. Motor drive
 
-![Figure 4: BTS7960 channel](diagrams/04_bts7960_channel.svg)
+> **TODO: Figure 4 shows the OLD BTS7960 channel. Use Figure 10 (sheet 1) of the wiring guide.**
 
-*Figure 4. One side. The right side is identical with pins 6 and 7.*
+![Figure 4: BTS7960 channel (OLD)](diagrams/04_bts7960_channel.svg)
+
+*Figure 4. OLD design. Do not wire from it.*
 
 ### 3.1 What the firmware does (`firmware/mega_controller`)
 
 * The drive is open loop. All motors on one side get the same duty.
-* Each side uses ONE RPWM/LPWM pair from the Mega, fanned out to its 3 BTS7960 modules (one module per motor, 6 modules). `R_EN` and `L_EN` are tied high (to the `5V-LOG` net, `WIRING_HARNESS.md` section 3.3). `CLAUDE.md` says "6 channels"; the firmware and the INVENTORY say two PWM pairs. Follow the firmware.
-* Owner decision 2026-12-08: ONE module per motor, 6 modules (INVENTORY lists 4 in the quotation; the owner says he has 6: confirm). Each module carries 7.5 A max load, under the about 15 A of an uncooled module. Fan-out: 3 module inputs per Mega pin (bench check, `WIRING_HARNESS.md` section 3.2).
-* Positive duty drives `RPWM`, negative duty drives `LPWM`. The other input is set to 0 first.
+* Each side uses ONE `PWM` pin and ONE `DIR` pin of the Mega, each wired straight to ONE MD20Amp driver (no fan-out). The 3 motors of a side are in parallel on that driver. `CLAUDE.md` says "6 channels"; the firmware and the INVENTORY say two drivers. Follow the firmware.
+* Owner decision 2026-12-17: ONE driver per side (replaces the 6 BTS7960 of 2026-12-08). 3 x 7.5 A max load = 22.5 A per driver, above the 20 A continuous rating: measure the real current and cool the drivers (`WIRING_HARNESS.md` section 3.2).
+* Sign-magnitude: the magnitude of the duty goes to `PWM` (Timer3 / Timer4, 20 kHz), the sign goes to `DIR` (LOW = forward by default, `LEFT_DIR_FORWARD_LEVEL`, `RIGHT_DIR_FORWARD_LEVEL`). On a direction change the PWM goes to 0 first, then `DIR` switches. PWM low = the driver BRAKES (the BTS7960 coasted).
 
 ### 3.2 Pin table (all six motors)
 
-| Side | Motor (URDF wheel) | Module | Mega pin | Signal | Timer output |
+| Side | Motor (URDF wheel) | Driver | Mega pin | Signal | Timer output |
 |---|---|---|---|---|---|
-| Left | front, middle, rear (`wheel_fl`, `wheel_ml`, `wheel_rl`) | modules L1, L2, L3 (one each) | 5 | RPWM | OC3A |
-| Left | same | same | 2 | LPWM | OC3B |
-| Right | front, middle, rear (`wheel_fr`, `wheel_mr`, `wheel_rr`) | modules R1, R2, R3 (one each) | 6 | RPWM | OC4A |
-| Right | same | same | 7 | LPWM | OC4B |
-| all | all | all | 5 V logic buck (net `5V-LOG`, recommended) | `R_EN`, `L_EN`, `VCC` | not a Mega pin: see Figure 4 |
+| Left | front, middle, rear (`wheel_fl`, `wheel_ml`, `wheel_rl`) | `DRV_L` (3 motors in parallel) | 5 | `PWM` | OC3A |
+| Left | same | same | 2 | `DIR` | plain digital output |
+| Right | front, middle, rear (`wheel_fr`, `wheel_mr`, `wheel_rr`) | `DRV_R` (3 motors in parallel) | 6 | `PWM` | OC4A |
+| Right | same | same | 7 | `DIR` | plain digital output |
+| all | all | all | not a Mega pin | `SLP`, `5V` (left driver output) | E-stop path only: see Figure 7 |
 
 Do not move motor PWM to pins 44 to 46 (Servo library uses Timer5) or to pins 4 and 13 (Timer0 is `millis()`).
 
@@ -192,7 +196,7 @@ The firmware sets Timer3 and Timer4 to mode 10 (phase-correct PWM, TOP = `ICRn`)
 
 $$f_{PWM} = \frac{f_{clk}}{2\,N\,TOP} = \frac{16\ \mathrm{MHz}}{2\cdot 1\cdot 400} = 20\ \mathrm{kHz}$$
 
-The fast-PWM form $f_{PWM} = \frac{f_{clk}}{N\,(1+TOP)}$ does not apply here. With TOP = 400 it would give 39.9 kHz. The BTS7960 maximum is 25 kHz (`config.h`). Duty resolution is 400 counts: `OCRnx = round(|duty| * 400)`.
+The fast-PWM form $f_{PWM} = \frac{f_{clk}}{N\,(1+TOP)}$ does not apply here. With TOP = 400 it would give 39.9 kHz. The MD20Amp maximum is 20 kHz (`config.h`; RMCS-2313 manual and MD20A data sheet, board page not found: UNVERIFIED). Duty resolution is 400 counts: `OCRnx = round(|duty| * 400)`.
 
 ### 3.4 Kinematics and speed limits
 
@@ -341,10 +345,10 @@ UNVERIFIED bench items: sensor baud (`MICOLINK_BAUD`), the 3.3 V TX level and th
 
 ### 5.1 Hardware loop (firmware)
 
-* Default design (2026-12-09, **ASSUMED** wiring): no relay. One single-pole mushroom switch (COM + NC used, healthy = closed) sits between net 5V-LOG (logic buck, 5.0 V ASSUMED) and net EN-ESTOP. EN-ESTOP feeds R_EN and L_EN of all 6 BTS7960 modules (12 pins). VCC of the modules stays on 5V-LOG. A 10 k pull-down (R_PD) holds EN-ESTOP low when the switch opens. Pressed, cut wire or dead logic buck: all 12 enable pins go low, the outputs switch off, the motors coast (no braking), and the Mega cannot override it.
-* The Mega still reads the E-stop on pin 30 (firmware unchanged: `INPUT_PULLUP`, LOW = healthy, HIGH = E-stop). Level from an NPN inverter Q1 (2N2222 or BC547 class, ASSUMED part): base from EN-ESTOP through R_B 10 k, emitter GND, collector to pin 30. Healthy: EN-ESTOP 5 V, Q1 on, pin 30 LOW. Pressed, cut or dead buck: Q1 off, pin 30 HIGH.
-* With no switch fitted, EN-ESTOP stays low (no drive) and the Mega stays in E-stop. On the bench without the E-stop fitted, jumper pin 30 to GND (`config.h`); the modules then still need their enable pins high.
-* Limit: the battery power stays live on B+ / M+ / M-. If a BTS7960 output stage fails shorted, that motor can still run. If the rulebook needs a real power cut (UNVERIFIED), the option is one 12 V automotive relay of 40 A or more in the BUS+ feed of the 6 branch fuses, coil driven from EN-ESTOP through a transistor with a 1N4007 across the coil. It is not in the default build, not in the quotation, not drawn.
+* Default design (2026-12-09, moved to the drivers 2026-12-17, **ASSUMED** wiring): no relay. One single-pole mushroom switch (COM + NC used, healthy = closed) sits between net 5V-DRV (the `5V` output pin of the LEFT driver) and net EN-ESTOP. EN-ESTOP feeds the `SLP` pin of both MD20Amp drivers. A 10 k pull-down (R_PD) holds EN-ESTOP low when the switch opens. Pressed, cut wire or unpowered left driver: both `SLP` pins go low, the drivers sleep (UNVERIFIED: needs an `SLP` pin and that `SLP` low frees the motor), and the Mega cannot override it.
+* The Mega still reads the E-stop on pin 30 (firmware unchanged: `INPUT_PULLUP`, LOW = healthy, HIGH = E-stop). Level from an NPN inverter Q1 (2N2222 or BC547 class, ASSUMED part): base from EN-ESTOP through R_B 10 k, emitter GND, collector to pin 30. Healthy: EN-ESTOP 5 V, Q1 on, pin 30 LOW. Pressed, cut or left driver unpowered: Q1 off, pin 30 HIGH.
+* With no switch fitted, EN-ESTOP stays low (the drivers sleep) and the Mega stays in E-stop. On the bench without the E-stop fitted, jumper pin 30 to GND (`config.h`) and jumper `SLP` to the driver `5V` pin.
+* Limit: the battery power stays live on `VCC` / `MA` / `MB`. If a driver output stage fails shorted, that motor can still run. FALLBACK if the board has no `SLP` pin, and OPTION if the rulebook needs a real power cut (UNVERIFIED): one 12 V automotive relay of 40 A or more in the BUS+ feed of the 2 driver fuses, coil driven from the E-stop through a transistor with a 1N4007 across the coil. Not in the default build, not in the quotation, not drawn. Owner decides.
 * On E-stop the Mega zeroes the motor PWM at once, freezes the arm, and sets `estop_active = 1` in frame `0x01`.
 
 ### 5.2 Software latch
@@ -591,8 +595,8 @@ Stop at the first FAIL. The detailed text of each step follows in (a) to (l).
 
 | # | Subsystem (step) | Exact command or action | PASS | Hardware status |
 |---|---|---|---|---|
-| 1 | Power and fuses, no motors (a), (b) | Fuses of the 6 modules OUT. Main fuse in. Multimeter on the bus, the logic buck, the Pi shield. | Bus 12.2 to 13.2 V; logic buck 5.0 V (**ASSUMED**); Pi 5.1 V; each rail within 0.1 V; nothing warm in 60 s; no short bus to star ground | Never ran on hardware |
-| 2 | Logic 5 V and PWM fan-out (b2) | [WIRING_HARNESS.md](WIRING_HARNESS.md) section 3.2 bench check: H-L to the 3 left modules, B+ OFF, `/cmd_vel` 0.1 at 10 Hz, scope or meter at the module header | 20 kHz, clean edges, same amplitude at the module end as at the Mega pin; `5V-LOG` 5.0 V at every header; logic current written on the wiring card | Never ran on hardware |
+| 1 | Power and fuses, no motors (a), (b) | Motor fuses (10 A) OUT. Driver fuses and main fuse in. Multimeter on the bus, the driver `VCC` (polarity first: no reverse protection), the Pi shield. | Bus 12.2 to 13.2 V; driver `VCC` the same; Pi 5.1 V; each rail within 0.1 V; nothing warm in 60 s; no short bus to star ground | Never ran on hardware |
+| 2 | Driver 5 V and PWM (b2) | [WIRING_HARNESS.md](WIRING_HARNESS.md) section 8 steps 5 and 6: `5V` pin of the left driver, `/cmd_vel` 0.1 at 10 Hz, scope or meter at the driver `PWM` pin | 20 kHz, clean edges, 0 to 5 V; `5V-DRV` about 5 V (UNVERIFIED); `SLP` 5 V with the switch released | Never ran on hardware |
 | 3 | Mega link (c), (e) | `ros2 launch tools/bringup/bench.launch.py`, then `ros2 topic hz /encoder_state`, `ros2 topic hz /imu/data`, `ros2 topic hz /battery_voltage` | `/encoder_state` about 50 Hz (ticks 0, `seq` increases); `/imu/data` about 100 Hz (at least 80); `/battery_voltage` about 5 Hz and within 0.1 V of the multimeter | Never ran on hardware |
 | 4 | Hardware E-stop (d) | `ros2 topic echo /encoder_state --field estop` while a slow `/cmd_vel` runs; press the button | All wheels coast to a stop at once; `estop` shows `true` (1); EN-ESTOP below 0.8 V (UNVERIFIED); pin 30 HIGH; Pi and Mega stay on; stays latched after release | Never ran on hardware (firmware compiles; protocol tested with a pseudo-terminal) |
 | 5 | `/estop` True and clear (d2) | `ros2 topic echo /estop`; press the button; release; `ros2 topic pub -t 1 -w 1 /estop std_msgs/msg/Bool "{data: false}"` | `/estop` True within 0.5 s of the press and again every 0.5 s while latched; after the release plus `false`, `/estop` goes `false` and `estop` field 0; a `false` while the button is pressed does NOT clear it | Never ran on hardware |
@@ -610,8 +614,8 @@ Stop at the first FAIL. The detailed text of each step follows in (a) to (l).
 * Purpose: find wiring faults before any power.
 * Do:
   1. Battery fuse removed. Compare the wiring with Figures 1, 2, 4, 5, 6, 7.
-  2. Multimeter, continuity: battery + to bus is NOT connected to ground (no short between bus and star ground). Each BTS7960 `B+` has its 10 A fuse. The harness is built with the [team procedure](WIRING_HARNESS.md#8-team-build-procedure-power-off-until-step-5) and the [wiring card](WIRING_CARD.md). No Mega pin touches the 12.8 V bus.
-  3. E-stop path: with the switch released, EN-ESTOP is at 5V-LOG and Q1 pulls pin 30 LOW; with the switch pressed, EN-ESTOP falls and pin 30 is HIGH. Check with the multimeter, logic buck on, battery fuse removed.
+  2. Multimeter, continuity: battery + to bus is NOT connected to ground (no short between bus and star ground). Each driver `VCC` has its fuse (30 A recommended) and each motor lead its 10 A fuse. The harness is built with the [team procedure](WIRING_HARNESS.md#8-team-build-procedure-power-off-until-step-5) and the [wiring card](WIRING_CARD.md). No Mega pin touches the 12.8 V bus.
+  3. E-stop path: with the switch released, EN-ESTOP is at 5V-DRV and Q1 pulls pin 30 LOW; with the switch pressed, EN-ESTOP falls and pin 30 is HIGH. Check with the multimeter, driver power on, motor fuses removed.
   4. Divider: R1 + R2 about 40 k between bus and GND; A1 node about 1/4 of the bus voltage.
   5. Motor leads twisted, 0.1 uF across each motor, signal wires 5 cm from motor leads.
 * Pass: no short; the E-stop path opens when pressed.
@@ -621,15 +625,15 @@ Stop at the first FAIL. The detailed text of each step follows in (a) to (l).
 
 * Purpose: check the rails.
 * Do: disconnect the motor leads (or open the drive-rail fuses). Insert the main fuse, close the master switch. Measure with the multimeter.
-* Expected: bus 12.2 to 13.2 V (LiFePO4 nominal 12.8 V); logic buck 5.0 V (**ASSUMED**); Pi 5.1 V from its battery shield; servo buck 6.0 V (arm off: may stay unconnected).
+* Expected: bus 12.2 to 13.2 V (LiFePO4 nominal 12.8 V); driver `5V` pin about 5 V (**UNVERIFIED**); Pi 5.1 V from its battery shield; servo buck 6.0 V (arm off: may stay unconnected).
 * Pass: every rail within 0.1 V of the target; nothing warm in 60 s.
 * If it fails: switch off at once. Check the buck input fuse and polarity. A Pi that reboots under load: check the battery shield (5 A path) and `usb_max_current_enable`.
 
 ### (b2) Logic 5 V and PWM fan-out (no motor power)
 
-* Purpose: the 6 modules take their logic 5 V from the separate buck, and the Mega PWM pins drive 3 module inputs each.
-* Do: the 10 A fuses stay OUT. Follow [WIRING_HARNESS.md](WIRING_HARNESS.md) section 8 steps 5 and 6 and the bench check of section 3.2. Measure the logic buck output (5.0 V, **ASSUMED**) before the orange wire joins the modules, then the current with all 6 connected. Never join `5V-LOG` to the Mega 5 V pin.
-* Pass: 5.0 V at the header of every module; PWM at the module end is 20 kHz with clean edges and the same amplitude as at the Mega pin (pins 5 and 2 left, 6 and 7 right).
+* Purpose: the E-stop circuit takes its 5 V from the left driver, and each Mega PWM pin drives ONE driver input.
+* Do: the 10 A motor fuses stay OUT. Follow [WIRING_HARNESS.md](WIRING_HARNESS.md) section 8 steps 5 and 6. Measure the `5V` pin of the left driver (about 5 V, **UNVERIFIED**) before the orange wire joins the switch. Never join `5V-DRV` to the Mega 5 V pin.
+* Pass: `5V-DRV` about 5 V; `SLP` 5 V with the switch released; PWM at the driver `PWM` pin is 20 kHz with clean edges (pins 5 and 2 left, 6 and 7 right).
 * If it fails: shorten the signal lead, or ask the owner about one buffer per side (not in the BOM). Never ran on hardware.
 
 ### (c) Mega flash and serial link
@@ -668,7 +672,7 @@ python3 tools/real/check_estop.py               # real-rover branch
 * Expected: `PASS start state`, `PASS latch`, `PASS clear`, exit 0.
 * Manual test:
   1. Publish a slow command in a second terminal: `ros2 topic pub -r 10 /cmd_vel geometry_msgs/msg/Twist "{linear: {x: 0.1}}"`. The wheels turn.
-  2. Press the E-stop: all wheels coast to a stop at once (no braking), `estop` shows `true`. EN-ESTOP reads below 0.8 V (UNVERIFIED limit; some modules may have on-board enable pull-ups), pin 30 reads HIGH. The Pi and the Mega stay on.
+  2. Press the E-stop: all wheels stop at once (the drivers sleep: UNVERIFIED; the Mega also zeroes the PWM, which brakes), `estop` shows `true`. EN-ESTOP reads below 0.8 V (UNVERIFIED limit; the board may have an on-board `SLP` pull-up), pin 30 reads HIGH. If a wheel keeps turning, the `SLP` path does not work on this board: use the relay fallback. The Pi and the Mega stay on.
   3. STOP the publisher (Ctrl-C). Release the switch. `estop` stays `true` (latched).
   4. Clear: `ros2 topic pub -t 1 -w 1 /estop std_msgs/msg/Bool "{data: true}"`, then `ros2 topic pub -t 1 -w 1 /estop std_msgs/msg/Bool "{data: false}"`. (`-w 1` waits for one subscriber; `--once` alone can be lost before discovery.) `estop` goes `false`.
   5. Restart the command publisher: the wheels start again.
@@ -778,9 +782,9 @@ Use only the drivers (`bench.launch.py`). Start with the drive fuses in and the 
 | Left side only, forward | `{linear: {x: 0.1}, angular: {z: -0.306}}` | left 3 wheels, right stopped |
 | Spin left | `{angular: {z: 0.5}}` | left side backward, right side forward (counter-clockwise from above) |
 
-* Pass: every wheel turns the right way. If one wheel or one side is reversed, swap `M+` and `M-` of that module (of the 3 modules of the side). Never swap the RPWM/LPWM wires. Stop with Ctrl-C and check the 500 ms watchdog.
-* If a side does not move: check the module `R_EN`/`L_EN` (high), the fuse, the PWM pin with a scope (20 kHz), `B+`/`B-`.
-* Heat: touch the modules after 2 minutes. Stop if too hot.
+* Pass: every wheel turns the right way. If one side is reversed, swap `MA` and `MB` at that driver (or the leads of its 3 motors); if one wheel is reversed, swap that motor's leads. Never swap the Mega wires (`PWM`, `DIR`). Stop with Ctrl-C and check the 500 ms watchdog.
+* If a side does not move: check the 10 A motor fuses, the driver fuse, `SLP` (high), `DIR` and `PWM` at the driver (scope: 20 kHz), `FAULT` LED (undervoltage), `OC` LED and the DIP current limit, `VCC` / `GND`.
+* Heat: touch the drivers after 2 minutes. Stop if too hot.
 
 ### (j) Teleop
 
@@ -910,7 +914,7 @@ Exit 0 = pass, 1 = fail, 2 = inconclusive. A pass applies only to the property c
 | Rover runs away after E-stop release | the Mega resumes on the next `0x10`, planner resumes with the clear | `ros2 topic echo /cmd_vel` | keep a hand on the button after a clear (5.4) |
 | Pose drifts while the button is pressed | `/estop` True not seen by `pose_estimator_node` (bridge not running or link down) | `ros2 topic echo /estop` | check the Mega link; the bridge publishes `/estop` from frame `0x01` (5.4) |
 | Wheels stop every 0.5 s | `/cmd_vel` below 2 Hz, or `--once` | `ros2 topic hz /cmd_vel` | publish at 10 Hz |
-| One side reversed | motor leads or RPWM/LPWM swapped | test (i) | swap that side's leads |
+| One side reversed | `MA`/`MB` or motor leads swapped | test (i) | swap `MA` and `MB` at that driver (never the Mega wires) |
 | `/imu/data` missing | BNO085 wiring, address, level | `i2cdetect` on a test bench | wire per Figure 5 |
 | `/imu/data` about 50 to 70 Hz | TX frames skipped at link load | `ros2 topic hz /imu/data` | Appendix D item; consider 230400 baud |
 | Yaw jumps near steel | magnetometer in the rotation vector | tuning guide 4 | try `IMU_USE_GAME_ROTATION_VECTOR 1` |
@@ -973,10 +977,10 @@ Exit 0 = pass, 1 = fail, 2 = inconclusive. A pass applies only to the property c
 | Pin | Function | Notes |
 |---|---|---|
 | 0, 1 (Serial0) | USB link to the Pi | 115200 8N1 |
-| 2 | LEFT_PWM_L (LPWM), OC3B | 20 kHz |
-| 5 | LEFT_PWM_R (RPWM), OC3A | 20 kHz |
-| 6 | RIGHT_PWM_R (RPWM), OC4A | 20 kHz |
-| 7 | RIGHT_PWM_L (LPWM), OC4B | 20 kHz |
+| 2 | LEFT_DIR (left driver `DIR`) | plain digital output, LOW = forward |
+| 5 | LEFT_PWM (left driver `PWM`), OC3A | 20 kHz |
+| 6 | RIGHT_PWM (right driver `PWM`), OC4A | 20 kHz |
+| 7 | RIGHT_DIR (right driver `DIR`) | plain digital output, LOW = forward |
 | 18 (TX1) | MTF-02P, not connected | `Serial1` |
 | 19 (RX1) | MTF-02P TX through a level shifter | `Serial1`, 115200 (**ASSUMED**) |
 | 20 (SDA), 21 (SCL) | BNO085, 100 kHz | `0x4A` / `0x4B` |
@@ -1027,8 +1031,8 @@ Exit 0 = pass, 1 = fail, 2 = inconclusive. A pass applies only to the property c
 
 ### Appendix C. List of **ASSUMED** values to confirm
 
-1. Six BTS7960 modules, one per motor (owner: has 6; the quotation lists 4). Logic 5 V from a separate buck (5.0 V, 2 A fuse: ASSUMED). Fan-out of 3 inputs per Mega pin: bench check.
-2. E-stop hardware wiring: switch in the 5V-LOG to EN-ESTOP path, 10 k pull-down, NPN inverter to pin 30 (Figure 7); optional power-cut relay only if the rulebook needs it.
+1. Two MD20Amp drivers (one per side; owner decision 2026-12-17). Board pinout, `SLP`, DIP limit, `5V` pin: UNVERIFIED. 22.5 A per driver at max load against 20 A continuous: measure. No logic buck.
+2. E-stop hardware wiring: switch in the 5V-DRV to EN-ESTOP (`SLP`) path, 10 k pull-down, NPN inverter to pin 30 (Figure 7); fallback: relay in the battery feed if the board has no `SLP` pin (owner decides).
 3. MTF-02P: baud 115200, 3.3 V TX and the level shifter, 5 V supply source, level-shifter reference, sensor pin order, axis signs, mount height and position.
 4. Camera: which camera, its driver node, the 78 degree diagonal FOV, mount pitch 0.0 rad (0.08 with one camera), 640 x 360.
 5. `ROS_DOMAIN_ID=10` and a free Pi network.
@@ -1036,7 +1040,7 @@ Exit 0 = pass, 1 = fail, 2 = inconclusive. A pass applies only to the property c
 7. BNO085: 5 V tolerance of the I2C lines, pull-ups present, breakout power pin.
 8. BNO085 reports the accelerometer with gravity (`flow_accel_has_gravity` true).
 9. R_IS and L_IS current-sense pins left open.
-10. Main fuse 30 A (BOM) vs 40 A (wiring guide), size OPEN; 10 A per module (owner); 10 A servo buck input. Pi shield model.
+10. Main fuse 30 A (BOM) vs 40 A (wiring guide), size OPEN; 30 A per driver (RECOMMENDED) and 10 A per motor lead (owner); 10 A servo buck input. Pi shield model.
 11. Motor typical current 1.5 A each; IG32 stall current unknown.
 12. Gamepad buttons 4 and 5 for teleop.
 13. `icr_x` 0.04 m, `max_decel` 1.2, camera extrinsics, footprint: all sim- or CAD-derived.
@@ -1064,7 +1068,7 @@ Exit 0 = pass, 1 = fail, 2 = inconclusive. A pass applies only to the property c
 
 ### Appendix E. What this guide could not confirm
 
-No hardware was available. Not run: the Mega firmware on a board, the 20 kHz PWM, the watchdog, the E-stop, the BNO085 rate, the MTF-02P (baud, signs, levels), the BTS7960 fan-out, the camera, any rover launch. The real-rover scripts were not run. SVG files were checked for valid XML only, not rendered.
+No hardware was available. Not run: the Mega firmware on a board, the 20 kHz PWM, the watchdog, the E-stop, the BNO085 rate, the MTF-02P (baud, signs, levels), the MD20Amp drivers (all of them), the camera, any rover launch. The real-rover scripts were not run. SVG files were checked for valid XML only, not rendered.
 
 ### Appendix F. Related documents
 

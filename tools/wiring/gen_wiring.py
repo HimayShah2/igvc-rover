@@ -20,7 +20,7 @@ import netlist as N  # noqa: E402
 
 DIAG = os.path.join(ROOT, "docs/bringup/diagrams")
 FONT = "Helvetica, Arial, sans-serif"
-STATUS = "Design 2026-12-09. NOT wired, NOT measured. ASSUMED items are dashed."
+STATUS = "Design 2026-12-17 (2x MD20Amp drivers). NOT wired, NOT measured. ASSUMED items are dashed."
 COL = {"red": "#b00000", "black": "#111", "green": "#1f8a3b", "blue": "#1f5fbf", "orange": "#e07000",
        "yellow": "#c9a400", "purple": "#7a3fa0", "white": "#666", "grey": "#777", "ND": "#111"}
 CW = 7.0  # average character width at 11 px (Helvetica)
@@ -107,7 +107,7 @@ class Svg:
         else:
             self.text(x, y - 6, name, 11, "middle")
 
-    def flag(self, x, y, name, d="r", color="#000", fill="#fff", up=False):
+    def flag(self, x, y, name, d="r", color="#000", fill="#fff", up=False, down=False):
         """Net-label pennant, tail at (x,y). d = r or l (horizontal); up=True draws it pointing up."""
         w = tw(name) + 12
         if d == "r":
@@ -117,7 +117,7 @@ class Svg:
             pts = [(0, 0), (-8, -9), (-8 - w, -9), (-8 - w, 9), (-8, 9)]
             tx, anc = -12, "end"
         p = " ".join(f"{a:.1f},{b:.1f}" for a, b in pts)
-        tr = f"translate({x:.1f},{y:.1f})" + (" rotate(-90)" if up else "")
+        tr = f"translate({x:.1f},{y:.1f})" + (" rotate(-90)" if up else "") + (" rotate(90)" if down else "")
         self.add(f'<g transform="{tr}"><polygon points="{p}" fill="{fill}" stroke="{color}" stroke-width="1.2"/>'
                  f'<text x="{tx}" y="4" font-family="{FONT}" font-size="11" text-anchor="{anc}" fill="#000">'
                  f'{escape(name)}</text></g>')
@@ -190,85 +190,80 @@ def sheet1():
     s.text(600, 56, "BATT- through the XT90-S to the STAR bar (black, 12 AWG)", 11)
     s.text(STARX, 48, "STAR: star ground stud / bar", 12, "middle", bold=True)
 
-    # ---- rows
-    rows = [m for m in N.MODULES]
-    for i, (m, side, place, wheel) in enumerate(rows):
-        y0 = 95 + 180 * i
-        yp, ym, yr = y0 + 90, y0 + 130, y0 + 163
-        rp, lp, rn, ln = N.SIDE_PINS[side]
-        # bus tap and fuse
-        s.dot(BUSX, yp)
-        s.wire([(BUSX, yp), (595, yp)], "BUS+")
-        s.box(595, yp - 18, 60, 36, f"F_{m}", ["10 A"], dashed=False, tdy=14)
-        s.pin(595, yp, "l", None)
-        s.pin(655, yp, "r", None)
-        s.wire([(655, yp), (690, yp)], f"P-{m}+F")
-        s.text(672, yp - 6, f"P-{m}", 11, "middle")
-        # XP connector: S half (female, bus side) and L half (male, module side)
-        s.text(740, yp - 26, f"XP_{m} XT60 pair", 11, "middle")
-        s.box(690, yp - 18, 40, 62, None, [], dashed=True)
-        s.box(750, yp - 18, 40, 62, None, [], dashed=True)
-        s.text(710, yp + 6, "S", 11, "middle", bold=True)
-        s.text(770, yp + 6, "L", 11, "middle", bold=True)
-        s.text(710, yp + 22, "female", 11, "middle")
-        s.text(770, yp + 22, "male", 11, "middle")
-        for yy in (yp, ym):
-            s.line([(730, yy), (750, yy)], "#111", 1.5, dash=True)
-        s.pin(690, yp, "l", None)
-        s.pin(690, ym, "l", None)
-        s.text(702, ym + 4, "", 11)
-        s.wire([(690, ym), (675, ym), (675, yr), (STARX, yr)], f"P-{m}-")
-        s.dot(STARX, yr)
-        s.wire([(790, yp), (840, yp)], f"P-{m}+")
-        s.text(815, yp - 6, f"P-{m}", 11, "middle")
-        s.wire([(790, ym), (840, ym)], f"P-{m}-")
-        # module
-        mx, my, mw, mh = 840, y0 + 66, 210, 92
-        s.rect(mx, my, mw, mh, fill="#f4f4f4")
-        s.text(mx + mw / 2, my + 30, f"Module {m} BTS7960", 11, "middle", bold=True)
-        s.text(mx + mw / 2, my + 44, f"{wheel} ({side} {place})", 11, "middle")
-        s.text(mx + mw / 2, my + 58, f"RPWM pin {rp[1:]}, LPWM pin {lp[1:]}", 11, "middle")
-        s.text(mx + 30, my + 84, "R_IS open", 11, "middle")
-        s.text(mx + 170, my + 84, "L_IS open", 11, "middle")
-        s.pin(mx, yp, "l", "B+")
-        s.pin(mx, ym, "l", "B-")
-        s.pin(mx + mw, yp, "r", "M+")
-        s.pin(mx + mw, ym, "r", "M-")
-        for j, (pn, fl) in enumerate((("RPWM", rn), ("LPWM", ln), ("VCC", "5V-LOG"), ("R_EN", "EN-ESTOP"),
-                                      ("L_EN", "EN-ESTOP"), ("GND", "GND"))):
-            px = mx + 22 + 34 * j
-            s.pin(px, my, "t", pn)
-            fc = {"RPWM": "#1f8a3b", "LPWM": "#1f5fbf", "VCC": "#e07000", "R_EN": "#c9a400", "L_EN": "#c9a400",
-                  "GND": "#111"}[pn]
-            s.line([(px, my), (px, my - 2)], fc, 1.5)
-            s.flag(px, my - 2, fl, "r", color=fc, up=True)
-        s.text(mx - 8, y0 + 40, f"H-{side[0].upper()}", 12, "end", bold=True)
-        # motor lead
-        s.text(1120, yp - 26, f"XM_{m} XT60 pair", 11, "middle")
-        s.wire([(1050, yp), (1090, yp)], f"M-{m}+S")
-        s.text(1070, yp - 6, f"M-{m}", 11, "middle")
-        s.wire([(1050, ym), (1090, ym)], f"M-{m}-S")
-        s.box(1090, yp - 18, 40, 62, None, [], dashed=True)
-        s.box(1150, yp - 18, 40, 62, None, [], dashed=True)
-        s.text(1110, yp + 6, "S", 11, "middle", bold=True)
-        s.text(1170, yp + 6, "L", 11, "middle", bold=True)
-        s.text(1110, yp + 22, "female", 11, "middle")
-        s.text(1170, yp + 22, "male", 11, "middle")
-        for yy in (yp, ym):
-            s.line([(1130, yy), (1150, yy)], "#111", 1.5, dash=True)
-        s.wire([(1190, yp), (1330, yp)], f"M-{m}+")
-        s.wire([(1190, ym), (1330, ym)], f"M-{m}-")
-        s.text(1290, yp - 6, f"M-{m}", 11, "middle")
-        # C_MOT between the motor leads
-        s.dot(1210, yp)
-        s.dot(1210, ym)
-        s.line([(1210, yp), (1210, yp + 8)], "#111", 1.5)
-        s.line([(1210, ym), (1210, ym - 8)], "#111", 1.5)
-        s.rect(1200, yp + 8, 20, 24, fill="#fff")
-        s.text(1230, yp + 24, f"C_MOT_{m} 0.1 uF", 11, "start")
-        s.box(1330, yp - 18, 100, 62, f"MOT_{m}", ["IG32 12 V", "no encoder"], tdy=14)
-        s.pin(1330, yp, "l", "+")
-        s.pin(1330, ym, "l", "-")
+    # ---- drive: one driver per side, 3 motors in parallel on MA / MB
+    for k, (side, (pp, dp, pn, dn, drv, fdrv, ma, mb)) in enumerate(N.SIDES.items()):
+        by = 95 + 520 * k
+        mods = [m for m in N.MODULES if m[1] == side]
+        ya, yb = by + 60, by + 100
+        s.dot(BUSX, ya)
+        s.wire([(BUSX, ya), (575, ya)], "BUS+")
+        s.box(575, ya - 18, 70, 36, fdrv, ["30 A"], dashed=True, tdy=14)
+        s.text(610, ya - 26, "RECOMMENDED, owner decides", 11, "middle")
+        s.wire([(645, ya), (680, ya)], f"P-{drv[-1]}+")
+        dx, dy, dw, dh = 680, by + 20, 200, 190
+        s.rect(dx, dy, dw, dh, fill="#f4f4f4")
+        s.text(dx + dw / 2, dy + 16, f"{drv}  Rhino MD20Amp", 12, "middle", bold=True)
+        for i, t in enumerate((f"{side} side: motors " + " ".join(m[0] for m in mods),
+                               f"PWM pin {pp[1:]}, DIR pin {dp[1:]}",
+                               "20 A cont., 60 A peak",
+                               "no reverse protection",
+                               "pinout UNVERIFIED")):
+            s.text(dx + dw / 2, dy + 112 + 14 * i, t, 11, "middle")
+        s.pin(dx, ya, "l", "VCC")
+        s.pin(dx, yb, "l", "GND")
+        s.pin(dx + dw, ya, "r", "MA")
+        s.pin(dx + dw, yb, "r", "MB")
+        s.wire([(dx, yb), (668, yb), (668, by + 480), (STARX, by + 480)], "STAR")
+        s.dot(STARX, by + 480)
+        s.text(900, by + 494, f"{drv} GND to STAR (black, 12 AWG)", 11)
+        for j, (pn_, fl, fc) in enumerate((("PWM", pn, "#1f8a3b"), ("DIR", dn, "#1f5fbf"), ("SLP", "EN-ESTOP", "#c9a400"),
+                                           ("5V", "5V-DRV", "#e07000"), ("CTL_GND", "GND", "#111"))):
+            px = dx + 24 + 38 * j
+            s.pin(px, dy + dh, "b", pn_)
+            if pn_ == "5V" and side == "right":
+                s.text(px, dy + dh + 18, "open", 11, "middle")
+                continue
+            s.flag(px, dy + dh + 2, fl, "r", color=fc, down=True)
+        xa, xb = 920, 900
+        yps = [by + 60 + 170 * j for j in range(3)]
+        s.wire([(dx + dw, ya), (xa, ya)], ma)
+        s.wire([(xa, ya), (xa, yps[2])], ma, w=5)
+        s.wire([(dx + dw, yb), (xb, yb)], mb)
+        s.wire([(xb, yb), (xb, yps[2] + 40)], mb, w=5)
+        s.text(xb - 6, yb + 30, mb, 11, "end")
+        s.text(xa + 6, ya - 8, ma, 11)
+        for j, (m, side_, place, wheel) in enumerate(mods):
+            yp, ym = yps[j], yps[j] + 40
+            s.dot(xa, yp)
+            s.wire([(xa, yp), (940, yp)], ma)
+            s.box(940, yp - 18, 60, 36, f"F_{m}", ["10 A"], dashed=False, tdy=14)
+            s.wire([(1000, yp), (1030, yp)], f"M-{m}+F")
+            if j < 2:
+                hop_wire(s, mb, xb, 1030, ym, [xa])
+            else:
+                s.wire([(xb, ym), (1030, ym)], mb)
+            s.dot(xb, ym)
+            s.text(1030, yp - 26, f"XM_{m} XT60 pair", 11, "start")
+            s.box(1030, yp - 18, 40, 62, None, [], dashed=True)
+            s.box(1090, yp - 18, 40, 62, None, [], dashed=True)
+            s.text(1050, yp + 6, "S", 11, "middle", bold=True)
+            s.text(1110, yp + 6, "L", 11, "middle", bold=True)
+            s.text(1050, yp + 22, "female", 11, "middle")
+            s.text(1110, yp + 22, "male", 11, "middle")
+            for yy in (yp, ym):
+                s.line([(1070, yy), (1090, yy)], "#111", 1.5, dash=True)
+            s.wire([(1130, yp), (1330, yp)], f"M-{m}+")
+            s.wire([(1130, ym), (1330, ym)], f"M-{m}-")
+            s.text(1280, yp - 6, f"M-{m}", 11, "middle")
+            s.dot(1210, yp)
+            s.dot(1210, ym)
+            s.line([(1210, yp), (1210, yp + 8)], "#111", 1.5)
+            s.line([(1210, ym), (1210, ym - 8)], "#111", 1.5)
+            s.rect(1200, yp + 8, 20, 24, fill="#fff")
+            s.text(1230, yp + 24, f"C_MOT_{m} 0.1 uF", 11, "start")
+            s.box(1330, yp - 18, 100, 62, f"MOT_{m}", ["IG32 12 V", f"{place}, no enc."], tdy=14)
+            s.pin(1330, yp, "l", "+")
+            s.pin(1330, ym, "l", "-")
 
     # ---- left region: rail parts
     s.box(395, 175, 125, 30, "C_RAIL 2200 uF", [], tdy=19)
@@ -284,23 +279,11 @@ def sheet1():
     s.text(30, 195, "Bus capacitor and TVS hang on BUS+", 11)
     # control strip
     s.text(30, 275, "CONTROL STRIP (logic power and E-stop)", 12, bold=True)
-    s.dot(BUSX, 310)
-    s.wire([(BUSX, 310), (520, 310)], "BUS+")
-    s.box(450, 292, 70, 36, "F_LOG", ["2 A"], dashed=True, tdy=14)
-    s.wire([(450, 310), (410, 310)], "LOG-IN")
-    s.box(260, 295, 150, 75, "BUCK_LOG", ["5.0 V", "ASSUMED"], dashed=True, tdy=32)
-    s.pin(410, 310, "r", "IN+")
-    s.pin(410, 350, "r", "IN-")
-    s.pin(260, 310, "l", "OUT+")
-    s.pin(260, 350, "l", "OUT-")
-    s.wire([(410, 350), (440, 350)], "STAR")
-    s.flag(440, 350, "STAR", "r")
-    s.wire([(260, 350), (228, 350)], "STAR")
-    s.flag(228, 350, "STAR", "l")
-    s.wire([(260, 310), (170, 310), (170, 410)], "5V-LOG")
-    s.flag(170, 380, "5V-LOG", "l", color=COL["orange"])
+    s.text(30, 292, "E-stop switch COM is fed from the LEFT driver 5V pin (no logic buck).", 11)
+    s.text(30, 306, "5V-DRV is a driver OUTPUT. Never join it to the Mega 5V pin.", 11, bold=True)
+    s.wire([(170, 380), (170, 410)], "5V-DRV")
+    s.flag(170, 380, "5V-DRV", "l", color=COL["orange"])
     s.dot(170, 380)
-    s.text(30, 292, "5V-LOG goes to VCC of all 6 modules", 11)
     s.box(130, 410, 200, 84, "SW_ESTOP", ["E-stop mushroom,", "NC closed when healthy"], tdy=34)
     s.pin(170, 410, "t", None)
     s.text(182, 425, "COM", 11, "start")
@@ -329,18 +312,18 @@ def sheet1():
     s.text(462, 514, "(sheet 2)", 11)
     s.wire([(425, 545), (425, 566)], "GND")
     s.flag(425, 566, "GND", "r")
-    s.text(30, 590, "EN-ESTOP: switch open (pressed, wire cut or buck dead): 12 enable pins low,", 11)
-    s.text(30, 604, "drive disabled, motors COAST. Mega cannot override.", 11, bold=True)
+    s.text(30, 590, "EN-ESTOP: switch open (pressed, wire cut or driver 5V dead): both SLP pins low,", 11)
+    s.text(30, 604, "drivers asleep, motors free (UNVERIFIED: needs the SLP pin). Mega cannot override.", 11, bold=True)
     s.text(30, 618, "Switch open = EN-ESTOP pulled low by R_PD, Q1 off, Mega pin 30 reads HIGH = E-stop.", 11)
     # battery divider
     s.text(30, 660, "BATTERY SENSE DIVIDER", 12, bold=True)
     s.dot(BUSX, 690)
     s.wire([(BUSX, 690), (520, 690)], "BUS+")
-    s.box(440, 675, 80, 30, "R_DIV1 30 k", [], dashed=True, tdy=19)
+    s.box(440, 675, 80, 30, "R_DIV1 100 k", [], dashed=True, tdy=19)
     s.wire([(440, 690), (305, 690)], "VBAT-SENSE")
     s.dot(400, 690)
     s.wire([(400, 690), (400, 730)], "VBAT-SENSE")
-    s.box(360, 730, 80, 30, "R_DIV2 10 k", [], dashed=True, tdy=19)
+    s.box(360, 730, 80, 30, "R_DIV2 33 k", [], dashed=True, tdy=19)
     s.wire([(400, 760), (400, 780)], "GND")
     s.flag(400, 780, "GND", "r")
     s.wire([(305, 690), (305, 730)], "VBAT-SENSE")
@@ -380,28 +363,28 @@ def sheet1():
         s.text(462, yy + 4, f"to Mega {pn}", 11)
     s.text(30, 1062, "Arm signals: pin D25 (wrist) is open, the real arm has no wrist.", 11)
     # notes
-    s.text(30, 1100, "No relay in the default design. Optional power-cut relay:", 11)
-    s.text(30, 1114, "see WIRING_HARNESS.md section 7.", 11)
-    s.text(30, 1142, "12 XT60 pairs: 6 power leads + 6 motor leads (+ 1 XT90-S).", 11, bold=True)
-    s.text(30, 1160, "XP_xx / XM_xx: S = female half, L = male half, ASSUMED parts (dashed).", 11)
+    s.text(30, 1100, "FALLBACK if the driver has no SLP pin: the E-stop opens the motor battery", 11)
+    s.text(30, 1114, "feed (relay or contactor rated 40 A or more). Owner decides. See WIRING_HARNESS.md.", 11)
+    s.text(30, 1142, "6 XT60 motor pairs XM_xx (+ 1 XT90-S). The drivers take the supply on screw terminals.", 11, bold=True)
+    s.text(30, 1160, "XM_xx: S = female half, L = male half, ASSUMED parts (dashed).", 11)
     # right region
     legend(s, 1490, 90)
-    s.lines(1490, 300, ["Signal harness per side (5 wires each):",
-                        "H-L to modules L1 L2 L3, H-R to modules R1 R2 R3",
-                        "green RPWM, blue LPWM, orange VCC,",
-                        "yellow EN (R_EN + L_EN), black GND"], bold_first=True)
+    s.lines(1490, 300, ["Control harness per side (3 signal wires + GND):",
+                        "green PWM, blue DIR, yellow SLP (both sides),",
+                        "black GND to the Mega GND. Only the LEFT driver",
+                        "5V pin is used (E-stop switch COM)."], bold_first=True)
     s.lines(1490, 380, ["Mega pins (sheet 2):",
-                        "L_RPWM = D5, L_LPWM = D2 (left side)",
-                        "R_RPWM = D6, R_LPWM = D7 (right side)",
+                        "L_PWM = D5, L_DIR = D2 (left driver)",
+                        "R_PWM = D6, R_DIR = D7 (right driver)",
                         "ESTOP-SENSE = D30, VBAT-SENSE = A1"], bold_first=True)
     s.lines(1490, 460, ["Lead ids:",
-                        "P-L1..P-R3 fused power leads (F_xx to module)",
-                        "M-L1..M-R3 motor leads (module to motor)"], bold_first=True)
+                        "M-L1..M-R3 motor leads (fuse to motor)",
+                        "L-MA / L-MB, R-MA / R-MB driver outputs"], bold_first=True)
     s.lines(1490, 520, ["Left side: L1 front, L2 middle, L3 rear.",
                         "Right side: R1 front, R2 middle, R3 rear.",
-                        "Each module has its own 10 A fuse F_xx."], bold_first=False)
-    s.lines(1490, 590, ["Return poles: each XP S- goes down and",
-                        "right to the STAR bar (thick black bar)."])
+                        "Each motor lead has its own 10 A fuse F_xx.",
+                        "Run backwards: swap MA/MB at that driver."], bold_first=False)
+    s.lines(1490, 600, ["Driver GND goes right to the STAR bar", "(thick black bar)."])
     footer(s)
     return s
 
@@ -430,18 +413,18 @@ def sheet2():
     s.text(MX + MW / 2, MY + 18, "MEGA", 14, "middle", bold=True)
     s.text(MX + MW / 2, MY + 33, "Arduino Mega 2560, 5 V logic", 11, "middle")
     # --- top: motor PWM
-    top = [("D5", 680, 185, "l", "L_RPWM", "PIN_LEFT_PWM_R OC3A", "L1 L2 L3"),
-           ("D2", 720, 140, "l", "L_LPWM", "PIN_LEFT_PWM_L OC3B", "L1 L2 L3"),
-           ("D7", 820, 140, "r", "R_LPWM", "PIN_RIGHT_PWM_L OC4B", "R1 R2 R3"),
-           ("D6", 860, 185, "r", "R_RPWM", "PIN_RIGHT_PWM_R OC4A", "R1 R2 R3")]
+    top = [("D5", 680, 185, "l", "L_PWM", "PIN_LEFT_PWM OC3A", "DRV_L"),
+           ("D2", 720, 140, "l", "L_DIR", "PIN_LEFT_DIR", "DRV_L"),
+           ("D7", 820, 140, "r", "R_DIR", "PIN_RIGHT_DIR", "DRV_R"),
+           ("D6", 860, 185, "r", "R_PWM", "PIN_RIGHT_PWM OC4A", "DRV_R")]
     for pn, x, fy, d, net, fw, mods in top:
         s.pin(x, MY, "t", pn)
         s.wire([(x, MY), (x, fy)], net)
         s.flag(x, fy, f"{pn} {fw} = {net}", d, color=ncol(net))
         if d == "l":
-            s.text(x - 8, fy + 20, f"to sheet 1, modules {mods}", 11, "end")
+            s.text(x - 8, fy + 20, f"to sheet 1, {mods}", 11, "end")
         else:
-            s.text(x + 8, fy + 20, f"to sheet 1, modules {mods}", 11, "start")
+            s.text(x + 8, fy + 20, f"to sheet 1, {mods}", 11, "start")
         # --- left edge
     L = MX
     def lp(y, pn, label, net=None, flagtxt=None, note=None, dash=False, openpin=False):
@@ -591,11 +574,11 @@ def sheet2():
     # --- notes
     s.lines(930, 770, ["Ultrasonic sensors: ASSUMED HC-SR04 class 5 V parts;", "model not in the repo, not bought.",
                        "TRIG on the even pin, ECHO on the odd pin. 5 V echo goes", "straight into the Mega pin."], 11)
-    s.text(930, 850, "5V-SENS is NOT 5V-LOG.", 12, bold=True)
-    s.text(930, 866, "Never join the Mega 5V pin to the module logic buck.", 11, bold=True)
+    s.text(930, 850, "5V-SENS is NOT 5V-DRV.", 12, bold=True)
+    s.text(930, 866, "Never join the Mega 5V pin to the driver 5V pin.", 11, bold=True)
     s.lines(930, 890, ["The Mega is powered from the Pi USB (U1). The 5V-SENS and 3V3", "rails are not switched by the E-stop."], 11)
-    s.text(30, 1080, "5V-SENS is NOT 5V-LOG. Never join the Mega 5V pin", 11, bold=True)
-    s.text(30, 1094, "to the module logic buck.", 11, bold=True)
+    s.text(30, 1080, "5V-SENS is NOT 5V-DRV. Never join the Mega 5V pin", 11, bold=True)
+    s.text(30, 1094, "to the driver 5V pin.", 11, bold=True)
     s.lines(30, 1124, ["Servo pins D22 D23 D24 D26 and the arm: OFF in the PoC", "(dashed). D25 (wrist), D18 (TX1) and A0 are open."])
     legend(s, 1450, 1000 - 20) if False else legend(s, 1460, 600)
     s.lines(1460, 800, ["Pin numbers follow firmware/mega_controller/include/config.h.", "Sheet 1 has the power, drive and E-stop wiring."])
@@ -608,10 +591,10 @@ def sheet2():
 def fig07():
     s = Svg(1300, 700, "Figure 7. E-stop hardware path (generated from tools/wiring/netlist.py)")
     s.text(650, 26, "Figure 7. E-stop loop: hardware drive disable and the Mega pin 30 sense", 16, "middle", bold=True)
-    s.box(30, 100, 140, 80, "BUCK_LOG", ["5.0 V", "ASSUMED"], dashed=True, tdy=30)
-    s.pin(170, 140, "r", "OUT+")
-    s.wire([(170, 140), (250, 140)], "5V-LOG")
-    s.flag(210, 140, "5V-LOG", "r", color=COL["orange"]) if False else s.text(210, 128, "5V-LOG", 11, "middle")
+    s.box(30, 100, 140, 80, "DRV_L", ["MD20Amp 5V pin", "(output, ASSUMED)"], dashed=True, tdy=30)
+    s.pin(170, 140, "r", "5V")
+    s.wire([(170, 140), (250, 140)], "5V-DRV")
+    s.text(210, 128, "5V-DRV", 11, "middle")
     s.box(250, 100, 170, 90, "SW_ESTOP", ["E-stop mushroom,", "NC closed when healthy"], tdy=44)
     s.pin(250, 140, "l", "COM")
     s.pin(420, 140, "r", "NC")
@@ -619,7 +602,7 @@ def fig07():
     s.dot(520, 140)
     s.wire([(520, 140), (780, 140)], "EN-ESTOP", arrow=True)
     s.text(530, 126, "EN-ESTOP node", 11, bold=True)
-    s.text(600, 162, "to R_EN and L_EN of all 6 modules (12 pins)", 11)
+    s.text(600, 162, "to the SLP pin of DRV_L and of DRV_R", 11)
     s.wire([(520, 140), (520, 205)], "EN-ESTOP")
     s.dot(520, 205)
     s.box(490, 220, 60, 36, "R_PD", ["10 k"], dashed=True, tdy=14)
@@ -653,10 +636,10 @@ def fig07():
     cols = [30, 290, 400, 480, 620]
     widths = [260, 110, 80, 140, 650]
     hdr = ["Case", "EN-ESTOP", "Q1", "Pin 30", "Result"]
-    rows = [("Healthy, switch closed", "5 V", "on", "LOW", "drive enabled, firmware runs."),
-            ("E-stop pressed", "0 V (R_PD)", "off", "HIGH (pull-up)", "drive disabled in hardware, firmware sees E-stop, zeroes PWM."),
+    rows = [("Healthy, switch closed", "5 V", "on", "LOW", "drivers awake, firmware runs."),
+            ("E-stop pressed", "0 V (R_PD)", "off", "HIGH (pull-up)", "SLP low: drivers asleep (UNVERIFIED), firmware sees E-stop, zeroes PWM."),
             ("Wire to switch cut", "0 V", "off", "HIGH", "same as pressed (fails safe)."),
-            ("Logic buck dead or F_LOG blown", "0 V", "off", "HIGH", "same as pressed; sensors stay on."),
+            ("Left driver unpowered (F_DRV_L blown)", "0 V", "off", "HIGH", "same as pressed: both SLP low; Mega and sensors stay on."),
             ("Wire to pin 30 cut", "5 V", "on", "HIGH (pull-up)", "firmware E-stop; hardware path still enabled."),
             ("Q1 shorted C-E", "n/a", "-", "LOW", "hardware path still works; firmware does not see the press.")]
     y = 330
@@ -667,9 +650,9 @@ def fig07():
             s.text(x + 6, y + 19, row[c], 11, bold=(r_i == 0))
         y += h
     s.lines(30, y + 30, ["Bench with no E-stop fitted: jumper pin 30 to GND (config.h).",
-                         "Open items: some modules may have on-board pull-ups on the enable pins: measure EN-ESTOP with the switch open,",
-                         "it must read below 0.8 V.",
-                         "R_PD, R_B, Q1 and BUCK_LOG are ASSUMED parts (dashed). The mushroom switch is wired COM + NC; NO is unused."], 11)
+                         "UNVERIFIED: that the board has an SLP pin and that SLP low frees the motor. Measure EN-ESTOP with the switch open (below 0.8 V).",
+                         "FALLBACK if there is no SLP pin: the E-stop opens the motor battery feed (relay or contactor, 40 A or more). Owner decides.",
+                         "R_PD, R_B, Q1 and the driver 5V source are ASSUMED (dashed). The mushroom switch is wired COM + NC; NO is unused."], 11)
     footer(s)
     return s
 
@@ -680,7 +663,7 @@ def netlist_md():
     o = ["<!-- GENERATED by tools/wiring/gen_wiring.py: do not edit by hand -->", "",
          "# WIRING_NETLIST", "",
          "GENERATED by tools/wiring/gen_wiring.py: do not edit by hand. Source: tools/wiring/netlist.py.",
-         "Design 2026-12-09. NOT wired, NOT measured. ASSUMED = not confirmed by a repo file.", "",
+         "Design 2026-12-09, drive changed 2026-12-17 (2x Rhino MD20Amp). NOT wired, NOT measured. ASSUMED = not confirmed by a repo file.", "",
          "## 1. Parts", "", "| Id | Description | Pins | PoC | ASSUMED |", "| --- | --- | --- | --- | --- |"]
     for pid, p in N.PARTS.items():
         d = p["label"] + (f" ({p['note']})" if p["note"] else "")

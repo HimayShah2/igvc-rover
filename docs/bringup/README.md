@@ -25,12 +25,14 @@ Suggested order for a new teammate: SETUP_DEV_PC, then WIRING_HARNESS and SETUP_
 
 ## Diagrams (`diagrams/`)
 
+> **2026-12-17 drive change (2 MD20Amp drivers replace 6 BTS7960).** Figures 7, 10, 14 (generated), 1 and 11 (labels edited) are current. **TODO, still show the old BTS7960 design:** Figure 2 (`02_power_tree.svg`), Figure 4 (`04_bts7960_channel.svg`), Figure 12 (`12_ground_star.svg`) and `protection_*` (made by `tools/docs/gen_protection_diagrams.py`). Do not wire from them.
+
 | Figure | File | Content |
 |---|---|---|
 | 1 | [01_system_block.svg](diagrams/01_system_block.svg) | system block diagram |
 | 2 | [02_power_tree.svg](diagrams/02_power_tree.svg) | power tree, fuses, wire |
 | 3 | [03_battery_divider.svg](diagrams/03_battery_divider.svg) | battery divider on A1 |
-| 4 | [04_bts7960_channel.svg](diagrams/04_bts7960_channel.svg) | one BTS7960 side |
+| 4 | [04_bts7960_channel.svg](diagrams/04_bts7960_channel.svg) | one BTS7960 side (OLD design, TODO: replaced by 2 MD20Amp drivers 2026-12-17; use Figure 10) |
 | 5 | [05_bno085_i2c.svg](diagrams/05_bno085_i2c.svg) | BNO085 on I2C |
 | 6 | [06_mtf02p_level_shifter.svg](diagrams/06_mtf02p_level_shifter.svg) | MTF-02P through a level shifter |
 | 7 | [07_estop_loop.svg](diagrams/07_estop_loop.svg) | E-stop hardware path and truth table |

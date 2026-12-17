@@ -26,7 +26,7 @@ Nothing in this branch has run on the real rover yet. Every value marked ASSUMED
 | BNO085 IMU | Pi I2C bus 1 (pins 3/5), address 0x4A | `bno08x_driver` (rotation vector WITH magnetometer) | `/imu/data` |
 | MTF-02P flow + ToF | Pi UART `/dev/ttyAMA0`, 115200 | `serial_bridge_node` (`flow_port`) | `/vo_speed` |
 | Arduino Mega 2560 | Pi USB (`/dev/ttyMEGA` alias) | `serial_bridge_node` | `/cmd_vel` in; `/encoder_state`, `/battery_voltage`, ultrasonics, `/estop` out |
-| 6 motors + 6 BTS7960 | Mega PWM pins 5/2 (left) and 6/7 (right) | Mega firmware | none |
+| 6 motors + 2 MD20Amp drivers (one per side) | Mega pins 5 (PWM) / 2 (DIR) left and 6 (PWM) / 7 (DIR) right | Mega firmware | none |
 | 5 ultrasonics | Mega pins 32-41 (FL 32/33, FR 34/35, RL 36/37, RR 38/39, REAR 40/41) | Mega firmware | via `serial_bridge_node` |
 | Hardware E-stop | Mega pin 30 | Mega firmware | `/estop` |
 | RPLiDAR | Pi USB (`/dev/rplidar`) | `sllidar_node` | `/scan` |
@@ -130,7 +130,7 @@ Then check each sensor by hand:
 4. **E-stop.**
    - Press the switch: `/estop` must go `true`.
    - Release the switch, then run `rover_clear`: `/estop` must go `false`.
-   - With the motor power on and a test `/cmd_vel`, measure the BTS7960 EN line with a multimeter: it must be below 0.8 V while the switch is pressed.
+   - With the motor power on and a test `/cmd_vel`, measure the `SLP` pin of each MD20Amp driver (net `EN-ESTOP`) with a multimeter: it must be below 0.8 V while the switch is pressed (UNVERIFIED limit; the board must have an `SLP` pin, else see `WIRING_HARNESS.md` section 7 fallback).
 5. **LiDAR.** Put a box 1 m in front of the rover: it must appear in `/scan` and in `/obstacle_list`.
 6. **Top camera.** Hold a printed STOP sign 3 m in front of the rover. The annotated image on the laptop GUI must show the detection.
 

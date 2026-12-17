@@ -74,32 +74,41 @@ static_assert(sizeof(UltrasonicPacket) == 10, "0x05 payload must be 10 bytes");
 
 // ================= MOTORS (20 kHz hardware PWM, Timer3 + Timer4) =================
 static void motorsInit() {
-    // Pins low first so the drivers are off while the timers are configured.
-    const uint8_t pins[4] = {PIN_LEFT_PWM_R, PIN_LEFT_PWM_L, PIN_RIGHT_PWM_R, PIN_RIGHT_PWM_L};
+    // Pins low first so the drivers see PWM low (= brake) while the timers are configured.
+    const uint8_t pins[4] = {PIN_LEFT_PWM, PIN_LEFT_DIR, PIN_RIGHT_PWM, PIN_RIGHT_DIR};
     for (uint8_t i = 0; i < 4; i++) { pinMode(pins[i], OUTPUT); digitalWrite(pins[i], LOW); }
-    // Mode 10: phase-correct PWM, TOP = ICRn; non-inverting on OCnA and OCnB; clock = F_CPU (no prescaler).
-    TCCR3A = _BV(COM3A1) | _BV(COM3B1) | _BV(WGM31);
+    digitalWrite(PIN_LEFT_DIR, LEFT_DIR_FORWARD_LEVEL);
+    digitalWrite(PIN_RIGHT_DIR, RIGHT_DIR_FORWARD_LEVEL);
+    // Mode 10: phase-correct PWM, TOP = ICRn; non-inverting on OCnA only (OCnB = pins 2/7 stay plain DIR outputs); clock = F_CPU.
+    TCCR3A = _BV(COM3A1) | _BV(WGM31);
     TCCR3B = _BV(WGM33) | _BV(CS30);
-    ICR3 = PWM_TOP; OCR3A = 0; OCR3B = 0;
-    TCCR4A = _BV(COM4A1) | _BV(COM4B1) | _BV(WGM41);
+    ICR3 = PWM_TOP; OCR3A = 0;
+    TCCR4A = _BV(COM4A1) | _BV(WGM41);
     TCCR4B = _BV(WGM43) | _BV(CS40);
-    ICR4 = PWM_TOP; OCR4A = 0; OCR4B = 0;
+    ICR4 = PWM_TOP; OCR4A = 0;
 }
 
-// duty in [-1, 1]; positive = forward (R input). Opposite input is cleared first: R and L are never both on.
-static void setSide(volatile uint16_t* ocr_r, volatile uint16_t* ocr_l, float duty) {
+// duty in [-1, 1]; positive = forward. Sign-magnitude: |duty| on PWM, sign on DIR. On a direction change the PWM is set to 0
+// first, then DIR is switched, then the new duty is applied (the slew limit in loop() already ramps through zero).
+static void setSide(volatile uint16_t* ocr, uint8_t dir_pin, uint8_t fwd_level, uint8_t* cur_dir, float duty) {
     uint16_t counts = (uint16_t)(fabsf(duty) * PWM_TOP + 0.5f);
     if (counts > PWM_TOP) counts = PWM_TOP;
-    noInterrupts();
-    if (duty > 0.0f)      { *ocr_l = 0; *ocr_r = counts; }
-    else if (duty < 0.0f) { *ocr_r = 0; *ocr_l = counts; }
-    else                  { *ocr_r = 0; *ocr_l = 0; }
+    uint8_t want = (duty >= 0.0f) ? fwd_level : (fwd_level == LOW ? HIGH : LOW);
+    noInterrupts();                               // 16-bit OCR writes go through the timer TEMP register
+    if (counts == 0) { *ocr = 0; interrupts(); return; }   // PWM low = brake; keep DIR as it is
+    if (want != *cur_dir) {
+        *ocr = 0;
+        digitalWrite(dir_pin, want);
+        *cur_dir = want;
+    }
+    *ocr = counts;
     interrupts();
 }
 
+static uint8_t dir_l = LEFT_DIR_FORWARD_LEVEL, dir_r = RIGHT_DIR_FORWARD_LEVEL;
 static void setMotors(float duty_left, float duty_right) {
-    setSide(&OCR3A, &OCR3B, duty_left);
-    setSide(&OCR4A, &OCR4B, duty_right);
+    setSide(&OCR3A, PIN_LEFT_DIR, LEFT_DIR_FORWARD_LEVEL, &dir_l, duty_left);
+    setSide(&OCR4A, PIN_RIGHT_DIR, RIGHT_DIR_FORWARD_LEVEL, &dir_r, duty_right);
 }
 
 static float duty_l = 0.0f, duty_r = 0.0f;       // slew-limited side duties (zeroed by every stop)
