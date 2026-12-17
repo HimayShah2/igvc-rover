@@ -115,7 +115,7 @@ Also check from the `straight` table:
   stay BELOW the real top speed, so the controller keeps some headroom.
 
 ### 3d. Acceleration
-`MOTOR_SLEW_PER_S` (`config.h`, 4.0 = full duty in 0.25 s). If the rover jerks, tips the arm, or the wheels slip at a start,
+`MOTOR_ACCEL_SLEW_PER_S` 1.0 (0 to full in 1.0 s) and `MOTOR_DECEL_SLEW_PER_S` 2.0 (full to 0 in 0.5 s) (`config.h`). If the rover jerks, tips the arm, or the wheels slip at a start,
 lower it. The planner assumes it can brake at 1.2 m/s² (`max_decel` in `local_planner_node.py`, not overridden in `rover_params.yaml`; `CLAUDE.md` 4.C): a real stopping distance longer than the planner thinks causes
 contacts. Measure the stopping distance from 0.6 m/s with the E-stop and with a zero `/cmd_vel`.
 

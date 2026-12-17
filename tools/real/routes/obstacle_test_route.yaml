@@ -1,0 +1,5 @@
+# Obstacle avoidance test (owner 2026-12-17): ONE goal 5 m straight ahead. Place the rover at the start facing +x.
+# Put a box (at least 30 cm wide and tall enough for the LiDAR plane at 0.30 m) about 2.5 m ahead on the line.
+# Clear 6 m ahead and 1.5 m each side. The mission starts as soon as the stack is up: keep the E-stop in hand.
+waypoints:
+  - [5.0, 0.0, "Goal past the obstacle"]

@@ -222,7 +222,7 @@ If one side would need $|d| > 1$, BOTH sides are divided by the larger one. The 
 | Battery 12.8 V | no-load speed about $0.628 \cdot 12.8/12 = 0.67$ m/s. The Mega does NOT compensate for the battery voltage; the Pi motor model does |
 | Battery 14.6 V (full) | motors run 22 % above their 12 V rating at 100 % duty (INVENTORY section 5) |
 
-Other firmware limits: duty slew `MOTOR_SLEW_PER_S = 4.0` (0 to full in 0.25 s). A stop is never slew limited. `MOTOR_MIN_DUTY = 0.0` (static-friction deadband not measured).
+Other firmware limits: duty ramps `MOTOR_ACCEL_SLEW_PER_S` 1.0 (0 to full in 1.0 s) and `MOTOR_DECEL_SLEW_PER_S` 2.0 (full to 0 in 0.5 s); the planner plans stops with `max_decel` 1.0 m/s^2. The E-stop and the watchdog cut at once. `MOTOR_MIN_DUTY = 0.0` (static-friction deadband not measured).
 
 ### 3.5 The 500 ms watchdog
 
@@ -1006,7 +1006,7 @@ Exit 0 = pass, 1 = fail, 2 = inconclusive. A pass applies only to the property c
 | `wheelbase` | same (`rover_params.yaml` says 0.720) | 0.754 m | UNMEASURED | |
 | `BATTERY_DIVIDER_RATIO` | `config.h` | 4.0 | placeholder | |
 | `MOTOR_MIN_DUTY` | `config.h` | 0.0 | UNMEASURED | |
-| `MOTOR_SLEW_PER_S` | `config.h` | 4.0 | UNMEASURED | |
+| `MOTOR_ACCEL_SLEW_PER_S` / `MOTOR_DECEL_SLEW_PER_S` | `config.h` | 1.0 / 2.0 | set 2026-12-17 (smooth starts and stops) | |
 | `MICOLINK_BAUD` | `config.h` | 115200 | **ASSUMED** | |
 | `IMU_USE_GAME_ROTATION_VECTOR` | `config.h` | 0 | choice | |
 | `GRIP_AMPS_PER_VOLT` | `config.h` | 2.0 | UNVERIFIED (arm off) | |

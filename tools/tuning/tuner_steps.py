@@ -53,7 +53,7 @@ STEPS = [
                       moves=True, needs='tools/calibration/motor_calibration.py', calib='motor', sub='spin')]},
     {'id': '3d', 'title': 'Acceleration and stopping distance', 'guide': '3d',
      'todo': 'Measure the stopping distance from 0.6 m/s (E-stop and zero /cmd_vel). If it is longer than the planner thinks, lower max_decel. '
-             'MOTOR_SLEW_PER_S is firmware.',
+             'MOTOR_ACCEL_SLEW_PER_S / MOTOR_DECEL_SLEW_PER_S are firmware.',
      'params': [('local_planner_node', 'max_decel')], 'commands': []},
     {'id': '4', 'title': 'IMU (BNO085): the only heading source', 'guide': '4',
      'todo': 'Calibrate the BNO085. Gravity check on a level floor (+9.81 on +Z). 90 degree turns by hand: +-2 deg. Drift over 5 min with motors on: under 1 deg. '

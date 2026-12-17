@@ -108,9 +108,13 @@
 // The Mega does NOT compensate for battery voltage: the Pi motor model (speed_fusion.py) already
 // scales by V_batt / V_nom, compensating here too would count it twice.
 const float V_FULL_DUTY_M_S = (60.0f / 60.0f) * 2.0f * PI * WHEEL_RADIUS;  // 0.565 m/s with r 0.09 m
-// Duty slew limit (2026-12-04): duty change per second on each side. 4.0 = 0 to full in 0.25 s (about 2.5 m/s^2 = the sim drive,
-// user 2026-12-03 "more acceleration"; the planner brakes at 1.2). A stop (E-stop, watchdog) is NOT slew limited.
-#define MOTOR_SLEW_PER_S 4.0f
+// Duty ramps (owner 2026-12-17: smooth starts and stops, no jerks): duty change per second on each side.
+// Speeding up: 1.0 = 0 to full in 1.0 s (about 0.57 m/s^2). Slowing down or reversing toward 0: 2.0 = full to 0 in 0.5 s
+// (about 1.13 m/s^2); the planner plans its stops with max_decel 1.0 m/s^2 (rover_params.yaml), below this, so it never
+// expects a harder stop than the ramp gives. (Was one 4.0 for both = 0.25 s, 2026-12-04.)
+// The E-stop and the 500 ms watchdog are NOT ramped: they cut the PWM at once (safety).
+#define MOTOR_ACCEL_SLEW_PER_S 1.0f
+#define MOTOR_DECEL_SLEW_PER_S 2.0f
 // Static-friction deadband (UNMEASURED, 0 = off): the smallest duty that turns the wheels on the floor. A non-zero command is
 // mapped to MOTOR_MIN_DUTY + (1 - MOTOR_MIN_DUTY) * |d|. Measure on the bench: raise duty from 0 until the rover creeps.
 #define MOTOR_MIN_DUTY 0.0f

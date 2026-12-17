@@ -473,7 +473,7 @@ Braking used in the stop check. Guide: 0.8. Use the measured stopping distance (
 Speed ramp-up limit. 100 = off. Default `100` m/s^2. Restart needed.
 
 1. **What it does.** Speed ramp-up limit. 100 = off.
-2. **How to find it.** No documented method. Keep 100 (off). TG 3d suggests lowering MOTOR_SLEW_PER_S in the firmware when the rover jerks.
+2. **How to find it.** No documented method. Keep 100 (off). TG 3d suggests lowering MOTOR_ACCEL_SLEW_PER_S / MOTOR_DECEL_SLEW_PER_S in the firmware when the rover jerks.
 3. **How to set it.** Restart needed. local_planner_node reads this value once, at start. Set it, then restart local_planner_node (a live Set is stored but not used). Editor range 0.1 to 100 m/s^2 (not a hard node limit). Change by steps of 0.1 m/s^2.
 
 #### `approach_v_min`

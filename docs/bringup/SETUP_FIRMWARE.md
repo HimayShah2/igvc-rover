@@ -85,7 +85,7 @@ Edit `include/config.h`, then build and flash again. Options with `#ifndef` can 
 | `ESTOP_ACTIVE_LEVEL` | HIGH | NC switch open = E-stop | do not invert: a cut wire must be an E-stop |
 | `ESTOP_RELEASE_DEBOUNCE_MS` | 50 | pin must read healthy this long | |
 | `WATCHDOG_TIMEOUT_MS` | 500 | motors stop 500 ms after the last `0x10` | do not raise |
-| `MOTOR_SLEW_PER_S` | 4.0 | duty change per second (0 to full in 0.25 s). A stop is never slew limited | |
+| `MOTOR_ACCEL_SLEW_PER_S` / `MOTOR_DECEL_SLEW_PER_S` | 1.0 / 2.0 | duty change per second: speeding up 0 to full in 1.0 s, slowing down full to 0 in 0.5 s (2026-12-17). The E-stop and the watchdog cut at once | |
 | `MOTOR_MIN_DUTY` | 0.0 | static-friction deadband (not measured) | measure on the bench (tuning guide section 3) |
 | `SERVO_MIN_US`, `SERVO_MAX_US` | 500, 2500 | servo pulse range | arm only |
 | `USE_HW_WDT` (in `main.cpp`) | 0 | AVR hardware watchdog (250 ms) | keep 0. Many bootloaders boot-loop with it on |

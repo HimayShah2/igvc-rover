@@ -130,7 +130,12 @@ static float applyDeadband(float d) {
     return d > 0.0f ? a : -a;
 }
 
-static float slewToward(float cur, float target, float max_step) {
+// One ramp step toward target. Moving away from 0 (speeding up) uses MOTOR_ACCEL_SLEW_PER_S; moving toward 0 (slowing down,
+// or the first half of a reversal) uses MOTOR_DECEL_SLEW_PER_S. Never overshoots the target.
+static float slewToward(float cur, float target, float dt) {
+    bool slowing = (cur > 0.0f && target < cur) || (cur < 0.0f && target > cur);
+    float max_step = (slowing ? MOTOR_DECEL_SLEW_PER_S : MOTOR_ACCEL_SLEW_PER_S) * dt;
+    if (slowing && fabsf(target - cur) > fabsf(cur) && max_step > fabsf(cur)) return 0.0f;   // reversal: stop at 0 first, speed up next pass
     if (target > cur + max_step) return cur + max_step;
     if (target < cur - max_step) return cur - max_step;
     return target;
@@ -347,9 +352,8 @@ void loop() {
     } else {
         float tl, tr;
         sideDuties(target_v, target_w, &tl, &tr);
-        float step = MOTOR_SLEW_PER_S * dt_m;
-        duty_l = slewToward(duty_l, tl, step);
-        duty_r = slewToward(duty_r, tr, step);
+        duty_l = slewToward(duty_l, tl, dt_m);
+        duty_r = slewToward(duty_r, tr, dt_m);
         setMotors(applyDeadband(duty_l), applyDeadband(duty_r));
     }
 
