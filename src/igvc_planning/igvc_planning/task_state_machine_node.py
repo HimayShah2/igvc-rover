@@ -870,6 +870,7 @@ class TaskStateMachineNode(Node):
         self._near_t0 = None
         if self.current_waypoint_idx >= len(self.waypoints):
             self.state = CompetitionState.COMPLETED
+            self._set_planner_pause(True)       # the planner stops driving at once (2026-12-17: it kept chasing the last goal with escape legs after the finish)
             self.cmd_pub.publish(Twist())
             self.get_logger().info('IGVC Course Fully Completed! Rover disarmed.')
             return False
