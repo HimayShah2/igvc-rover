@@ -1033,7 +1033,8 @@ class TaskStateMachineNode(Node):
             passed_x = False
             head_on = True
             needs_heading = ('Bridge Entry' in desc or 'Tunnel Entry' in desc or 'Payload Approach' in desc or 'Parking Approach' in desc or 'Decision Zone Entry' in desc
-                             or 'Payload Station' in desc)   # S9 run 11: grasp entered at yaw -116 deg (still turning): payload out of the camera view
+                             or 'Payload Station' in desc
+                             or ('yaw=' in desc and 'Parking Bay' not in desc))   # route corner "... yaw=-90": stop and pivot on the spot (real rover 2026-12-17: the arc turn was jerky) / S9 run 11: grasp entered at yaw -116 deg (still turning): payload out of the camera view
             if needs_heading:       # entered head-on (Decision Zone: face the -x-facing QR board on the signpost): turn on the spot to +x first (planner does it inside 0.30 m of the goal)
                 tolerance = 0.30
                 want_yaw = self._approach_yaw(desc)
@@ -1639,7 +1640,7 @@ class TaskStateMachineNode(Node):
             wp.pose.position.x = float(x)
             wp.pose.position.y = float(y)
             wp.pose.orientation.w = 1.0
-            if 'Parking Bay' in desc or 'Bridge Entry' in desc or 'Tunnel Entry' in desc or 'Payload Approach' in desc or 'Parking Approach' in desc or 'Decision Zone Entry' in desc or 'Payload Station' in desc:   # park aligned with the bay axis (+x): the planner turns on the spot at the goal
+            if 'yaw=' in desc or 'Parking Bay' in desc or 'Bridge Entry' in desc or 'Tunnel Entry' in desc or 'Payload Approach' in desc or 'Parking Approach' in desc or 'Decision Zone Entry' in desc or 'Payload Station' in desc:   # any "yaw=<deg>" waypoint, or park aligned with the bay axis (+x): the planner turns on the spot at the goal
                 from geometry_msgs.msg import Vector3
                 hd = Vector3(); hd.x, hd.y, hd.z = float(x), float(y), float(self._approach_yaw(desc))
                 self.heading_pub.publish(hd)
