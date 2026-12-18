@@ -329,7 +329,7 @@ void loop() {
 
     // 1. E-stop LATCH. Pin open (NC switch pressed or wire cut) or a software request latches it; it stays latched when the pin
     //    is released. It clears only on an explicit 0x12 = 0 frame, and only while the pin has read healthy for the debounce time.
-    bool pin_active = (digitalRead(PIN_ESTOP) == ESTOP_ACTIVE_LEVEL);
+    bool pin_active = ESTOP_PIN_ENABLED && (digitalRead(PIN_ESTOP) == ESTOP_ACTIVE_LEVEL);   // ESTOP_PIN_ENABLED 0 = pin ignored (config.h)
     if (pin_active) t_estop_ok = now;
     bool pin_healthy = !pin_active && (uint32_t)(now - t_estop_ok) >= ESTOP_RELEASE_DEBOUNCE_MS;
     if (pin_active || sw_estop_request) estop_active = true;

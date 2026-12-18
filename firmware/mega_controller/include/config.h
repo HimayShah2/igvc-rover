@@ -48,6 +48,9 @@
 // A normally-open switch with active-LOW logic would fail unsafe (a cut wire reads "not pressed"), so it is NOT used.
 // Consequence: with no switch fitted the Mega stays in E-stop. On the bench, jumper pin 30 to GND.
 #define PIN_ESTOP 30
+// Owner 2026-12-18: hardware E-stop input OFF (pin 30 ignored: an open wire latched every run). 1 = latch on an open pin 30 again.
+// The 500 ms /cmd_vel watchdog and the software E-stop (0x12) stay active.
+#define ESTOP_PIN_ENABLED 0
 #define ESTOP_ACTIVE_LEVEL HIGH
 #define ESTOP_RELEASE_DEBOUNCE_MS 50   // pin must read healthy this long before it counts as released (engaging is immediate)
 
