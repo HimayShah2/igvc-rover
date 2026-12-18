@@ -239,10 +239,10 @@ After every run: copy the map with `scp mouse@10.190.65.30:~/.ros/igvc_maps/map_
 | A2 yaw jump, motors on/off, magnetometer mode | owner 2026-12-18: PASS. Run was hand-lifted by people (yaw wandered -3..+5 deg, so the trace is NOT conclusive); not repeated on blocks | PASS (owner call) | `game_rotation_vector` unchanged |
 | A2 yaw jump, motors on/off, game mode | | | |
 | A4 /scan rate alone / full stack, longest gap | alone, measured 2026-12-18: 9.95 Hz over 20 s, longest gap 0.20 s, 720 points/scan; full-stack run not done yet | alone PASS | |
-| A5 LiDAR wall angle | | | |
+| A5 LiDAR wall angle | measured 2026-12-18: -0.43 deg (sd 0.22, 33 scans) | PASS (within 1 deg) | no change needed |
 | A3 IMU level roll / pitch | | | `mount_pitch` |
-| A6 LiDAR range 1 m / 3 m (true vs median) | | | LiDAR scale / offset |
-| A7 ultrasonics: topics live, hand at 30 cm | | | none (read only) |
+| A6 LiDAR range 1 m / 3 m (true vs median) | measured 2026-12-18: true 1.000 -> median 0.990 (-1.0 cm); true 3.000 -> 3.012 (+1.2 cm); sd 0.002. Opposite signs, no scale trend: within tape error. The suspected ~6 % LiDAR scale error is NOT present | PASS | none |
+| A7 ultrasonics: topics live, hand at 30 cm | measured 2026-12-18: NO messages on all five /ultrasonic/* topics (run with the bridge state unknown). Bridge publishes only on Mega frame 0x05 | FAIL, open | none (read only) |
 | A8 battery: reported vs meter, new ratio | | | `BATTERY_DIVIDER_RATIO` |
 | C3 pivot gain / lowest turning rate (breakaway.py) | | | |
 | B1 top camera: RMS, HFOV | | | |
