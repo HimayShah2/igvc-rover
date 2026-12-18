@@ -601,6 +601,8 @@ class LocalPlannerNode(Node):
         self.goal_tol = self.get_parameter('goal_tolerance').value
         # lowest turn rate of the turn on the spot at a heading waypoint (rad/s). 0.25 = sim value; the real skid-steer may need more
         # duty to break away in a pivot (rover_params.yaml, ASSUMED until the pivot breakaway calibration)
+        self.declare_parameter('min_drive_v', 0.06)          # m/s: a smaller forward command is raised to this (motor breakaway; 0 = off)
+        self.declare_parameter('no_escape_near_goal_m', 0.5)  # m: no stall escape leg this close to the goal
         self.declare_parameter('final_hold_lat_m', 0.35)   # m: within 0.8 m of a goal and this far beside it, drive straight on (0 = off)
         self.declare_parameter('heading_min_w', 0.25)
         self.heading_min_w = float(self.get_parameter('heading_min_w').value)
@@ -3226,6 +3228,8 @@ class LocalPlannerNode(Node):
             self.progress_ref = (dist_goal, now, gx, gy)      # a detour is the stall response: it ends by itself (goal line clear or timeout)
         elif (in_cor_ or self.narrow_on) and now - self.progress_ref[1] > 6.0:
             self.progress_ref = (dist_goal, now, gx, gy)      # no escape / detour from the stall timer inside a corridor or narrow zone
+        elif now - self.progress_ref[1] > 6.0 and dist_goal < float(self.get_parameter('no_escape_near_goal_m').value):
+            self.progress_ref = (dist_goal, now, gx, gy)      # close to the goal: no escape leg (it drove the rover away from the corner / finish, 2026-12-18)
         elif now - self.progress_ref[1] > 6.0 and self._creep_progress(dist_goal, now):
             self.progress_ref = (dist_goal, now, gx, gy)      # final creep is closing the last centimetres: not a stall
         elif (now - self.progress_ref[1] > 6.0 and dist_goal > 0.8 and not self._boxed_in(obs) and not futile_
@@ -3604,6 +3608,9 @@ class LocalPlannerNode(Node):
             # gentle back-out (S9 run 7: the reverse jerks threw the payload off the deck): reverse speed ramps in and out
             st_ = ra_ * max(0.05, min(0.3, t_now - self.prev_v_t))
             v = max(self.prev_v - st_, min(self.prev_v + st_, v)) if v < 0.0 or self.prev_v < 0.0 else v
+        mdv = float(self.get_parameter('min_drive_v').value)
+        if 0.0 < v < mdv:
+            v = mdv                   # the motors do not move the rover below this (real rover 2026-12-18: 0.03 m/s stalled at the goal)
         self.prev_v, self.prev_v_t = float(v), t_now
         cmd.linear.x = float(v)
         w_out = w / self.yaw_gain if v >= 0.0 else w
