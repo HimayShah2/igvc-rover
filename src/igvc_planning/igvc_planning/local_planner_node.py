@@ -606,6 +606,7 @@ class LocalPlannerNode(Node):
         self.goal_tol = self.get_parameter('goal_tolerance').value
         # lowest turn rate of the turn on the spot at a heading waypoint (rad/s). 0.25 = sim value; the real skid-steer may need more
         # duty to break away in a pivot (rover_params.yaml, ASSUMED until the pivot breakaway calibration)
+        self.declare_parameter('pivot_enabled', True)         # False: never turn on the spot (owner 2026-12-18: pivots stall on high-grip floor); turns are forward arcs only
         self.declare_parameter('grid_path_enabled', False)    # A* over the LiDAR memory when the goal corridor is blocked; ignores tape: on only without lane tape (real rover yaml)
         self.declare_parameter('grid_path_res_m', 0.1)        # m per grid cell (8 x 8 m grid around the rover)
         self.declare_parameter('grid_path_lookahead_m', 1.2)
@@ -2013,6 +2014,8 @@ class LocalPlannerNode(Node):
         acap = (lambda w_: min(turn_speed_cap(w_, self.max_v, self.max_w, wf_, vt_), alat_ / abs(w_) if alat_ > 0.0 and abs(w_) > 1e-3 else math.inf)) \
             if (pose is not None and dash is None) else (lambda w_: math.inf)
         cands = [(float(v), float(w)) for v in self.v_samples if v <= v_cap + 1e-6 for w in self.w_samples if v <= acap(float(w)) + 1e-6]
+        if not self.get_parameter('pivot_enabled').value:
+            cands = [c for c in cands if c[0] > 1e-6 or abs(c[1]) < 1e-6]      # no turn on the spot: arcs and the stop only
         if v_cap < self.v_samples[-1]:
             cands += [(float(min(v_cap, acap(float(w)))), float(w)) for w in self.w_samples]
         if dash is not None:               # straight through at the highest reachable speed
@@ -2877,7 +2880,14 @@ class LocalPlannerNode(Node):
         rear = self.us_latest.get('rear') if getattr(self, 'us_enabled', False) else None
         return not (rear is not None and now - rear[1] < 0.6 and math.isfinite(rear[0]) and rear[0] < dist)
 
+    def _no_pivot(self, v, w):
+        """pivot_enabled False: a turn on the spot (v ~ 0, w != 0) becomes a stop; forward / reverse arcs pass."""
+        if not self.get_parameter('pivot_enabled').value and abs(v) < 0.02 and abs(w) > 1e-6:
+            return v, 0.0
+        return v, w
+
     def _publish_direct(self, v, w):
+        v, w = self._no_pivot(v, w)
         cmd = Twist()
         cmd.linear.x = float(v)
         cmd.angular.z = float(max(-self.max_w, min(self.max_w, w)))
@@ -3156,7 +3166,7 @@ class LocalPlannerNode(Node):
                                                                and math.hypot(gx - self.hd_back_from[2], gy - self.hd_back_from[3]) < 0.2 else 0.0))
         if hd_active and (dist_goal < self.goal_tol or arrived):
             err = math.atan2(math.sin(self.heading[2] - yaw), math.cos(self.heading[2] - yaw))
-            if abs(err) > math.radians(6.0):                  # close to the waypoint: turn on the spot to the requested heading
+            if abs(err) > math.radians(6.0) and self.get_parameter('pivot_enabled').value:   # close to the waypoint: turn on the spot to the requested heading
                 w = math.copysign(max(self.heading_min_w, min(0.8, 1.5 * abs(err))), err)
                 x, y, th = self._rollout(0.0, w)
                 upto = np.abs(th) <= abs(err) + 0.1               # only the turn still needed: the 3 s rollout at 0.4-0.8 rad/s sweeps 70-140 deg
@@ -3392,7 +3402,7 @@ class LocalPlannerNode(Node):
         if self.grid_wp is not None:
             goal_b = (float(self.grid_wp[0]), float(self.grid_wp[1]))
             err = math.atan2(goal_b[1], goal_b[0])
-            if abs(err) > float(self.get_parameter('grid_path_pivot_rad').value):
+            if abs(err) > float(self.get_parameter('grid_path_pivot_rad').value) and self.get_parameter('pivot_enabled').value:
                 # the route bends sharply (box ahead, wall beside): the arcs do not turn that hard at creep speed, so turn on the
                 # spot to the route first, with the same swept-body check as the corner turn (closed-loop sim 2026-12-18)
                 w = math.copysign(max(self.heading_min_w, min(0.8, 1.5 * abs(err))), err)
@@ -3677,6 +3687,7 @@ class LocalPlannerNode(Node):
                     and bool(np.all(self._lane_ok(*self._arc_world(xm, ym, thm, (rx, ry, yaw)), (rx, ry, yaw))))):
                 v = mdv
         self.prev_v, self.prev_v_t = float(v), t_now
+        v, w = self._no_pivot(v, w)
         cmd.linear.x = float(v)
         w_out = w / self.yaw_gain if v >= 0.0 else w
         cmd.angular.z = float(max(-self.max_w, min(self.max_w, w_out)))
