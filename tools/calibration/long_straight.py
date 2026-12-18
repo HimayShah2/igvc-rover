@@ -41,11 +41,15 @@ class Run(Node):
         self.yaw = None
         self.t_imu = self.t_scan = None
         self.ahead = None
+        self.imu_gap = 0.0
 
     def _imu(self, m):
         q = m.orientation
         self.yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
-        self.t_imu = time.monotonic()
+        now = time.monotonic()
+        if self.t_imu is not None:
+            self.imu_gap = max(self.imu_gap, now - self.t_imu)
+        self.t_imu = now
 
     def _scan(self, m):
         r = np.asarray(m.ranges, dtype=float)
@@ -76,11 +80,14 @@ def main():
     p.add_argument('--abort-deg', type=float, default=20.0)
     p.add_argument('--stop-m', type=float, default=0.6)
     p.add_argument('--no-scan-stop', action='store_true')
+    p.add_argument('--open-loop', action='store_true', help='no heading hold and no IMU-silent abort (w = 0); distance <= 6 m; the IMU error is still printed if it publishes')
     a = p.parse_args()
     if not a.confirm:
         sys.exit('Refusing to move the rover: add --confirm.')
     if not (0 < a.v <= MAX_V) or not (0 < a.distance <= MAX_DIST) or a.gain <= 0.3 or not (0 < a.w_max <= 0.5):
         sys.exit('limits: 0 < v <= %.2f, 0 < distance <= %.0f, gain > 0.3, 0 < w-max <= 0.5' % (MAX_V, MAX_DIST))
+    if a.open_loop and a.distance > 6.0:
+        sys.exit('--open-loop is limited to 6 m')
     t_run = a.distance / (a.v * a.gain)
     if t_run > MAX_T:
         sys.exit('planned time %.0f s is over the %.0f s limit' % (t_run, MAX_T))
@@ -110,10 +117,10 @@ def main():
             herr = wrap(n.yaw - yaw0)
             if el >= t_run:
                 break
-            if abs(herr) > math.radians(a.abort_deg):
+            if not a.open_loop and abs(herr) > math.radians(a.abort_deg):
                 reason = 'ABORT heading error %.1f deg' % math.degrees(herr)
                 break
-            if now - n.t_imu > 1.0:
+            if not a.open_loop and now - n.t_imu > 1.0:
                 reason = 'ABORT /imu/data silent'
                 break
             if not a.no_scan_stop:
@@ -124,16 +131,18 @@ def main():
                     reason = 'STOP obstacle %.2f m ahead' % n.ahead
                     break
             cmd.linear.x = a.v
-            cmd.angular.z = max(-a.w_max, min(a.w_max, -a.kp * herr))
+            cmd.angular.z = 0.0 if a.open_loop else max(-a.w_max, min(a.w_max, -a.kp * herr))
             n.pub.publish(cmd)
             rclpy.spin_once(n, timeout_sec=1.0 / RATE)
+            for _ in range(60):          # drain the queued IMU / scan messages
+                rclpy.spin_once(n, timeout_sec=0.0)
     except (KeyboardInterrupt, EOFError):
         reason = 'Ctrl-C'
     finally:
         for _ in range(10):
             n.stop()
             rclpy.spin_once(n, timeout_sec=0.05)
-    print('Stopped (%s) after %.1f s, IMU heading error %+.2f deg.' % (reason, el, math.degrees(herr)))
+    print('Stopped (%s) after %.1f s, IMU heading error %+.2f deg, longest IMU gap %.2f s.' % (reason, el, math.degrees(herr), n.imu_gap))
     try:
         d = float(input('Tape distance moved in m: '))
         y = float(input('Sideways offset in m (+ = left of the start line): '))
