@@ -54,7 +54,10 @@ def main():
         t = (stamp - t0) * 1e-9
         if topic not in types:
             continue
-        m = deserialize_message(raw, get_message(types[topic]))
+        try:
+            m = deserialize_message(raw, get_message(types[topic]))
+        except (ModuleNotFoundError, AttributeError, ValueError):
+            continue          # message type not importable here (igvc_msgs needs the workspace sourced): skip that topic
         if topic == '/pose':
             p = m.pose.position
             yaw = rpy(m.pose.orientation)[2]
