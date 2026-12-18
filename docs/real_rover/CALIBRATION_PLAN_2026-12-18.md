@@ -16,6 +16,32 @@ The ultrasonics are left out (owner: "dont touch the ultrasonics for now").
 source /opt/ros/jazzy/setup.bash && source ~/igvc-rover/install/setup.bash && cd ~/igvc-rover
 ```
 
+## Script index (one command per item, each prints one `RESULT` line: paste it to the session)
+
+Read-only (send nothing): `tools/calibration/sensor_check.py`. Motors (need `--confirm`, hard time limits, zero Twist at the end and on Ctrl-C): `tools/calibration/breakaway.py`, `motor_calibration.py`. Each script header has the tape measurements and PASS rule.
+
+| Item | Command |
+| :--- | :--- |
+| A1 | `python3 tools/calibration/imu_yaw_watch.py --duration 120` |
+| A2 | `python3 tools/calibration/imu_yaw_watch.py --duration 90 --mark` |
+| A3 | `python3 tools/calibration/sensor_check.py imu-level` |
+| A4 | `python3 tools/calibration/sensor_check.py lidar-rate --duration 20` (alone, then again under load) |
+| A5 | `python3 tools/calibration/sensor_check.py lidar-yaw` (rover square to a wall at 1 m) |
+| A6 | `python3 tools/calibration/sensor_check.py lidar-range --true 1.00`, then `--true 3.00` (true distance from the LiDAR housing front); `lidar-range --fit 1.00:<m1> 3.00:<m3>` gives scale/offset |
+| A7 | `python3 tools/calibration/sensor_check.py ultrasonic --duration 15` (hand at 30 cm in front of one sensor at a time; read only) |
+| A8 | `python3 tools/calibration/sensor_check.py battery --meter <multimeter V>` (firmware ratio now 4.079) |
+| B1 | `python3 tools/calibration/camera_intrinsics.py --camera top --cols 9 --rows 6 --square 0.023` (and `--camera bottom`) |
+| B2 | `python3 tools/calibration/camera_mount.py --camera top --board-x 2.00` / `--camera bottom --board-x 0.60` |
+| B3 | tape only (see B3) |
+| C1 | `python3 tools/calibration/breakaway.py --confirm fwd --speeds 0.03 0.05 0.07 0.10 --duration 3` |
+| C2 | `python3 tools/calibration/breakaway.py --confirm rev --speeds 0.05 0.10 0.15 --duration 3` |
+| C3 | `python3 tools/calibration/breakaway.py --confirm pivot --rates 0.25 0.35 0.45 0.6 --duration 3` |
+| C4 | `python3 tools/calibration/breakaway.py --confirm pivots90 --w 0.5 --turns 4` |
+| C5 | `python3 tools/calibration/motor_calibration.py --confirm straight --speeds 0.1 0.2 0.3 --duration 5` |
+| C6 | `python3 tools/calibration/motor_calibration.py --confirm drift --v 0.2 --duration 10` (and `--no-hold`) |
+
+Checked 2026-12-18 on the PC with fake topics (sensor_check: all six commands; breakaway: argument limits and the `--confirm` refusal only). NOT run on the Pi or the rover; breakaway's motion paths are untested live.
+
 ## Schedule
 
 | Time | Block | Items |
@@ -214,6 +240,11 @@ After every run: copy the map with `scp mouse@10.190.65.30:~/.ros/igvc_maps/map_
 | A2 yaw jump, motors on/off, game mode | | | |
 | A4 /scan rate alone / full stack, longest gap | | | |
 | A5 LiDAR wall angle | | | |
+| A3 IMU level roll / pitch | | | `mount_pitch` |
+| A6 LiDAR range 1 m / 3 m (true vs median) | | | LiDAR scale / offset |
+| A7 ultrasonics: topics live, hand at 30 cm | | | none (read only) |
+| A8 battery: reported vs meter, new ratio | | | `BATTERY_DIVIDER_RATIO` |
+| C3 pivot gain / lowest turning rate (breakaway.py) | | | |
 | B1 top camera: RMS, HFOV | | | |
 | B1 bottom camera: RMS, HFOV | | | |
 | B2 top camera: z, pitch | | | `camera_z`, `camera_pitch` |
