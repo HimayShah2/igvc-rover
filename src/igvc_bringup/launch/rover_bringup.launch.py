@@ -85,6 +85,13 @@ def generate_launch_description():
         description='true = LiDAR landmark position fix (checkpoint_correction_node). Only with a surveyed landmark_map'
     )
 
+    self_map_arg = DeclareLaunchArgument(
+        'scan_match_self_map',
+        default_value='false',
+        description='true (with scan_match_enabled:=true) = no surveyed map needed: the LiDAR fix learns static walls / posts from its own scans '
+                    'while driving and saves them to ~/.ros/igvc_maps/landmarks_<time>.yaml on shutdown. A landmark_map, if given, seeds it'
+    )
+
     landmark_map_arg = DeclareLaunchArgument(
         'landmark_map',
         default_value=default_landmark_map,
@@ -213,6 +220,7 @@ def generate_launch_description():
             LaunchConfiguration('params_file'),
             {'checkpoint_file': LaunchConfiguration('checkpoint_file'),
              'scan_match_enabled': PythonExpression(["'", LaunchConfiguration('scan_match_enabled'), "' == 'true'"]),
+             'scan_match_self_map': PythonExpression(["'", LaunchConfiguration('scan_match_self_map'), "' == 'true'"]),
              'landmark_map_file': LaunchConfiguration('landmark_map')}
         ]
     )
@@ -317,6 +325,7 @@ def generate_launch_description():
         checkpoint_arg,
         route_file_arg,
         scan_match_arg,
+        self_map_arg,
         landmark_map_arg,
         imu_source_arg,
         robot_description_launch,

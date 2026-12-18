@@ -12,6 +12,7 @@ from ament_index_python.packages import get_package_share_directory
 from igvc_msgs.msg import CheckpointCorrection, SlipRatio
 from igvc_localization import scan_match
 from igvc_localization.fix_gate import FixGate
+from igvc_localization.self_map import SelfMap
 
 try:
     from igvc_description.geometry import geo
@@ -79,6 +80,17 @@ class CheckpointCorrectionNode(Node):
         self.declare_parameter('scan_match_one_axis_min_eig', 40.0)  # ... an eigenvalue of at least this (a long wall)
         self.declare_parameter('scan_match_use_optional', False)  # landmark map keys optional_segments / optional_circles (low trust, e.g. the random static box): OFF by default
         self.declare_parameter('scan_match_slip_block', False)    # True = no landmark fix while /slip_ratio is bad (CLAUDE.md section 3 says so; the code had it off since 2026-12-03)
+        # Self-mapping mode (opt-in): no surveyed map; the node learns static walls / posts from its own scans (self_map.py)
+        self.declare_parameter('scan_match_self_map', False)
+        self.declare_parameter('self_map_min_obs', 6)             # sightings before a learned feature is used for matching ...
+        self.declare_parameter('self_map_min_spread_m', 1.0)      # ... taken from positions at least this far apart
+        self.declare_parameter('self_map_max_features', 120)      # map size cap (weakest unconfirmed features go first)
+        self.declare_parameter('self_map_build_max_travel_m', 5.0)  # new features only within this odometry travel of the last verified pose
+        self.declare_parameter('self_map_drop_misses', 6)         # consecutive scans a feature is expected in view but absent: dropped
+        self.declare_parameter('self_map_post_radius_m', 0.06)    # smallest post radius assumed for compact clusters
+        self.declare_parameter('self_map_search_m', 1.0)          # coarse match search half-width in this mode (cheaper than the 2.0 of a surveyed map)
+        self.declare_parameter('self_map_save_dir', '~/.ros/igvc_maps')
+        self.declare_parameter('self_map_status_period_s', 5.0)
         gp = lambda n: self.get_parameter(n).value  # noqa: E731
         self.sm_on = bool(gp('scan_match_enabled'))
         self.sm_period, self.sm_gain = float(gp('scan_match_period_s')), float(gp('scan_match_gain'))
@@ -91,6 +103,11 @@ class CheckpointCorrectionNode(Node):
                           ambig_ratio=float(gp('scan_match_ambig_ratio')),
                           one_axis_max_offset_m=float(gp('scan_match_one_axis_max_m')),
                           one_axis_min_eig=float(gp('scan_match_one_axis_min_eig')))
+        self.self_map = None
+        self.n_fix_ok = 0
+        self.last_reject = ''
+        self.n_skipped = 0
+        self.prev_xy = None
         self.gate = FixGate(max_jump_m=float(gp('scan_match_max_jump_m')), confirm_k=int(gp('scan_match_confirm_k')),
                             confirm_tol_m=float(gp('scan_match_confirm_tol_m')), max_step_m=float(gp('scan_match_max_step_m')))
         self.n_rejected = 0
@@ -112,7 +129,21 @@ class CheckpointCorrectionNode(Node):
                     lm = os.path.join(get_package_share_directory('igvc_bringup'), 'config', 'landmark_map.yaml')
                 except Exception:
                     lm = ''
-            if lm and os.path.exists(lm):
+            if bool(gp('scan_match_self_map')):
+                self.self_map = SelfMap(min_obs=int(gp('self_map_min_obs')), min_spread_m=float(gp('self_map_min_spread_m')),
+                                        max_features=int(gp('self_map_max_features')),
+                                        build_max_travel_m=float(gp('self_map_build_max_travel_m')),
+                                        drop_misses=int(gp('self_map_drop_misses')), post_radius_m=float(gp('self_map_post_radius_m')))
+                self.sm_kw['search_m'] = float(gp('self_map_search_m'))
+                if lm and os.path.exists(lm):             # a surveyed / earlier-learned map seeds fixed features
+                    segs, circ = scan_match.load_map(lm, bool(gp('scan_match_use_optional')))
+                    self.self_map.seed(segs, circ)
+                self.get_logger().info(f'LiDAR landmark SELF-MAP mode ON (seeded {len(self.self_map.feats)} features from "{lm}"); '
+                                       f'learned map is saved to {gp("self_map_save_dir")} on shutdown')
+                self.create_subscription(LaserScan, '/scan', self.scan_cb, qos_profile_sensor_data)
+                self.create_subscription(Imu, '/imu/data', self.imu_cb, qos_profile_sensor_data)
+                self.create_timer(float(gp('self_map_status_period_s')), self.status_cb)
+            elif lm and os.path.exists(lm):
                 self.segs, self.circ = scan_match.load_map(lm, bool(gp('scan_match_use_optional')))
                 self.get_logger().info(f'LiDAR landmark fix ON: {len(self.segs)} faces, {len(self.circ)} poles from {lm}')
                 self.create_subscription(LaserScan, '/scan', self.scan_cb, qos_profile_sensor_data)
@@ -126,6 +157,13 @@ class CheckpointCorrectionNode(Node):
         q = msg.pose.orientation
         yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
         t = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+        if self.self_map is not None:
+            xy = (msg.pose.position.x, msg.pose.position.y)
+            if self.prev_xy is not None:
+                step = math.hypot(xy[0] - self.prev_xy[0], xy[1] - self.prev_xy[1])
+                if step < 0.2:                       # a bigger step is a fix jump, not driving
+                    self.self_map.add_travel(step)
+            self.prev_xy = xy
         self.pose_hist.append((t, msg.pose.position.x, msg.pose.position.y, yaw))
 
     def imu_cb(self, msg: Imu):
@@ -161,15 +199,26 @@ class CheckpointCorrectionNode(Node):
                                         r_min=max(0.15, msg.range_min), r_max=r_max,
                                         self_mask=lidar_self_mask)
         sensor = np.array([x + self.lidar_x * math.cos(yaw), y + self.lidar_x * math.sin(yaw)])
-        r = scan_match.match(pts, self.segs, self.circ, sensor=sensor, **self.sm_kw)
+        if self.self_map is not None:
+            slip_bad = slip_blocks_correction(self.last_slip_bad_t, now, self.slip_hold)
+            r, acc, (dx, dy), why = self.self_map.step(now, pts, sensor, yaw, msg.ranges, msg.angle_min, msg.angle_increment,
+                                                       not slip_bad, self.gate, self.sm_gain, self.sm_kw)
+            if r is None:
+                return
+        else:
+            r = scan_match.match(pts, self.segs, self.circ, sensor=sensor, **self.sm_kw)
+            acc, (dx, dy), why = (False, (0.0, 0.0), '')
         if not r['ok']:
             self.n_rejected += 1 if r['n_in'] > 0 else 0
             if r['n_in'] > 0:          # landmarks in view but no fix: say why (no landmark in view stays quiet)
+                self.last_reject = r['reason']
                 self.get_logger().info(f'LiDAR fix skipped: {r["reason"]}', throttle_duration_sec=5.0)
             return
-        acc, (dx, dy), why = self.gate.evaluate(now, r['delta'], self.sm_gain)
+        if self.self_map is None:
+            acc, (dx, dy), why = self.gate.evaluate(now, r['delta'], self.sm_gain)
         if not acc:
             self.n_rejected += 1
+            self.last_reject = why
             self.get_logger().info(f'LiDAR fix REJECTED ({self.n_rejected} so far): {why}; offset ({r["delta"][0]:+.2f}, '
                                    f'{r["delta"][1]:+.2f}) m, {r["n_in"]} pts', throttle_duration_sec=1.0)
             return
@@ -187,9 +236,29 @@ class CheckpointCorrectionNode(Node):
         corr.checkpoint_id = SCAN_FIX_ID
         corr.x, corr.y = float(xn + dx), float(yn + dy)
         self.corr_pub.publish(corr)
+        self.n_fix_ok += 1
+        nseg = len(self.segs) if self.self_map is None else self.self_map.match_nseg
         self.pose_hist.clear()                   # the estimate jumps: older poses no longer match
         self.get_logger().info(f'LiDAR landmark fix: offset ({r["delta"][0]:+.2f}, {r["delta"][1]:+.2f}) m, applied ({dx:+.2f}, {dy:+.2f}); '
-                               f'[{why}] landmarks {[("face %d" % i) if i < len(self.segs) else ("post %d" % (i - len(self.segs))) for i in r.get("feat_idx", [])]} {r["n_in"]} pts rms {r["rms"]:.3f} eig ({r["eig"][0]:.0f}, {r["eig"][1]:.0f}) at ({xn:.2f}, {yn:.2f})')
+                               f'[{why}] landmarks {[("face %d" % i) if i < nseg else ("post %d" % (i - nseg)) for i in r.get("feat_idx", [])]} {r["n_in"]} pts rms {r["rms"]:.3f} eig ({r["eig"][0]:.0f}, {r["eig"][1]:.0f}) at ({xn:.2f}, {yn:.2f})')
+
+    def status_cb(self):
+        sm = self.self_map
+        ns, nc, n = sm.counts()
+        self.get_logger().info(
+            f'self-map: {ns + nc} confirmed ({ns} walls, {nc} posts) of {n} features, built {sm.n_built}, dropped {sm.n_dropped}; '
+            f'fixes applied {self.n_fix_ok}, rejected {self.n_rejected}'
+            f'{(" (last: " + self.last_reject + ")") if self.last_reject else ""}; travel since verified pose {sm.travel:.1f} m, '
+            f'scans {sm.n_scans}')
+
+    def save_map(self):
+        if self.self_map is None:
+            return
+        try:
+            path = self.self_map.save(self.get_parameter('self_map_save_dir').value)
+            self.get_logger().info(f'self-map saved: {path}' if path else 'self-map: nothing confirmed, no file written')
+        except Exception as e:  # noqa: BLE001
+            self.get_logger().error(f'self-map save failed: {e}')
 
     def slip_cb(self, msg: SlipRatio):
         if slip_is_bad(msg.ratio, msg.traction_loss, self.slip_limit):
@@ -204,8 +273,10 @@ def main(args=None):
     except KeyboardInterrupt:
         pass
     finally:
+        node.save_map()
         node.destroy_node()
-        rclpy.shutdown()
+        if rclpy.ok():
+            rclpy.shutdown()
 
 
 if __name__ == '__main__':
