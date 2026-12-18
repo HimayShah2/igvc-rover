@@ -102,7 +102,7 @@
     # ----------------------------------------------------
     # pose_estimator_node
     icr_x: 0.04                      # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 6)
-    motor_gain: 1.0                  # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 3c)
+    motor_gain: 1.03                 # real rover 2026-12-18: 4 tape runs (2-4 m) gave the estimate 3 % short on average, scatter about +-10 % (slip / bumps)
     motor_tau: 0.25                  # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 3c)
     motor_turn_k: 0.0                # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 3c)
     nominal_voltage: 12.0            # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 3c)

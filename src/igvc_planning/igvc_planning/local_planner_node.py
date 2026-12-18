@@ -601,6 +601,7 @@ class LocalPlannerNode(Node):
         self.goal_tol = self.get_parameter('goal_tolerance').value
         # lowest turn rate of the turn on the spot at a heading waypoint (rad/s). 0.25 = sim value; the real skid-steer may need more
         # duty to break away in a pivot (rover_params.yaml, ASSUMED until the pivot breakaway calibration)
+        self.declare_parameter('final_hold_lat_m', 0.35)   # m: within 0.8 m of a goal and this far beside it, drive straight on (0 = off)
         self.declare_parameter('heading_min_w', 0.25)
         self.heading_min_w = float(self.get_parameter('heading_min_w').value)
         self.hd_stall_t = None
@@ -3344,6 +3345,12 @@ class LocalPlannerNode(Node):
 
         c, s = math.cos(yaw), math.sin(yaw)
         goal_b = (( tx - rx) * c + (ty - ry) * s, -(tx - rx) * s + (ty - ry) * c)
+        if (self.escape_goal is None and not getattr(self, 'goal_has_heading', False) and 0.0 < goal_b[0] < 0.8
+                and abs(goal_b[1]) < float(self.get_parameter('final_hold_lat_m').value)):
+            # final approach: keep the heading, do not steer onto the exact point. Within this sideways offset the rover is on target
+            # (the state machine accepts a stop point by the along-heading distance); steering to it turned the rover 10-40 deg in the
+            # last half metre (real rover 2026-12-18). Obstacles still veto the arcs.
+            goal_b = (goal_b[0], 0.0)
 
         # camera lane-keeping: shift the goal towards the lane centre (soft; obstacles still veto arcs)
         shift = 0.0
