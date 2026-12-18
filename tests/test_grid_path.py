@@ -1,0 +1,50 @@
+"""grid_path: A* over the LiDAR obstacle memory finds the open side (L course 2026-12-18: wall on the left, box ahead, wide gap right)."""
+import os
+import sys
+
+import numpy as np
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src', 'igvc_planning'))
+from igvc_planning import grid_path  # noqa: E402
+
+HW, M = 0.355, 0.07
+
+
+def _line(x0, y0, x1, y1, step=0.05):
+    n = max(2, int(np.hypot(x1 - x0, y1 - y0) / step))
+    return np.stack([np.linspace(x0, x1, n), np.linspace(y0, y1, n)], axis=1)
+
+
+def test_clear_way_goes_straight():
+    wp, _ = grid_path.plan(np.zeros((0, 2)), (3.0, 0.0), HW, M)
+    assert wp[0] > 1.0 and abs(wp[1]) < 0.15
+
+
+def test_wall_left_box_ahead_goes_right():
+    wall = _line(-1.0, 0.45, 4.0, 0.45)                  # wall 7 cm beside the left body side
+    box = _line(0.6, -0.2, 0.6, 0.45)                    # box ahead, touching the wall
+    wp, _ = grid_path.plan(np.vstack([wall, box]), (3.0, 0.0), HW, M)
+    assert wp[1] < -0.3                                  # the open side is right
+
+
+def test_gap_too_narrow_on_both_sides_returns_none():
+    wall_l = _line(-1.0, 0.6, 4.0, 0.6)
+    wall_r = _line(-1.0, -0.6, 4.0, -0.6)
+    box = _line(1.0, -0.6, 1.0, 0.6)
+    assert grid_path.plan(np.vstack([wall_l, wall_r, box]), (3.0, 0.0), HW, M) is None
+
+
+def test_far_goal_is_clipped_to_the_grid():
+    wp, _ = grid_path.plan(np.zeros((0, 2)), (20.0, 0.0), HW, M)
+    assert wp[0] > 1.0
+
+
+def test_corridor_of_the_l_route():
+    from igvc_planning.soft_map import corridor_segments
+    s = corridor_segments([(7.0, 0.0), (7.0, -2.5)], 1.0)
+    assert s.shape == (4, 4)
+    left, right = s[:2], s[2:]
+    assert abs(left[0][1] - 0.5) < 1e-9 and abs(right[0][1] + 0.5) < 1e-9          # leg 1 walls at y = +-0.5
+    assert abs(left[0][2] - 7.5) < 1e-9 and abs(left[0][3] - 0.5) < 1e-9            # outer corner at (7.5, 0.5)
+    assert abs(right[0][2] - 6.5) < 1e-9 and abs(right[0][3] + 0.5) < 1e-9          # inner corner at (6.5, -0.5)
+    assert abs(left[1][2] - 7.5) < 1e-9 and abs(left[1][3] + 2.5) < 1e-9            # leg 2 outer wall at x = 7.5

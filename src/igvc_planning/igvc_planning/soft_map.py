@@ -86,3 +86,39 @@ def load_optional_map(path):
         return None, []
     m = load_soft_map(str(path).strip())
     return m['segments'], m['boundary']
+
+
+def corridor_segments(waypoints, width, back_m=0.5):
+    """Soft walls of a corridor of `width` centred on the route polyline (owner 2026-12-18: the course is a 1 m corridor along the route,
+    walls soft). The polyline starts at the rover start (0, 0) (extended `back_m` behind it) and runs through the waypoints (x, y) in the
+    route frame. Each side is offset width/2 and joined at the corners (miter: line intersection). Returns an (N, 4) array [x0, y0, x1, y1]."""
+    pts = [(0.0, 0.0)] + [(float(w[0]), float(w[1])) for w in waypoints]
+    clean = [pts[0]]
+    for p in pts[1:]:
+        if math.hypot(p[0] - clean[-1][0], p[1] - clean[-1][1]) > 1e-3:
+            clean.append(p)
+    if len(clean) < 2 or width <= 0.0:
+        return np.zeros((0, 4))
+    d0 = (clean[1][0] - clean[0][0], clean[1][1] - clean[0][1])
+    L0 = math.hypot(*d0)
+    clean[0] = (clean[0][0] - back_m * d0[0] / L0, clean[0][1] - back_m * d0[1] / L0)
+    h = 0.5 * float(width)
+    out = []
+    for side in (1.0, -1.0):
+        lines = []                                   # (point on the offset line, direction) per leg
+        for a, b in zip(clean, clean[1:]):
+            dx, dy = b[0] - a[0], b[1] - a[1]
+            L = math.hypot(dx, dy)
+            nx, ny = -dy / L * side, dx / L * side   # left normal for side +1
+            lines.append(((a[0] + h * nx, a[1] + h * ny), (dx, dy), (b[0] + h * nx, b[1] + h * ny)))
+        verts = [lines[0][0]]
+        for (p1, d1, _), (p2, d2, _) in zip(lines, lines[1:]):
+            den = d1[0] * d2[1] - d1[1] * d2[0]
+            if abs(den) < 1e-9:                      # straight on: the offset lines meet at the shared end
+                verts.append(p2)
+                continue
+            t = ((p2[0] - p1[0]) * d2[1] - (p2[1] - p1[1]) * d2[0]) / den
+            verts.append((p1[0] + t * d1[0], p1[1] + t * d1[1]))
+        verts.append(lines[-1][2])
+        out += [[a[0], a[1], b[0], b[1]] for a, b in zip(verts, verts[1:])]
+    return np.array(out, dtype=float).reshape(-1, 4)

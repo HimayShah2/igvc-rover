@@ -1,6 +1,9 @@
+import os
 import math
 import random
 import numpy as np
+
+from igvc_planning import grid_path
 import rclpy
 from rclpy.node import Node
 from rclpy.parameter import Parameter
@@ -33,7 +36,7 @@ from igvc_planning.approach_limits import turn_speed_cap, parking_speed_cap
 from igvc_planning.detour_recovery import SideLock, choose_side, nose_gap_ahead, rev_commit_tick, reverse_needed, side_commit_extend
 from igvc_planning.sensor_use import SensorUse, arc_cut_source
 from igvc_planning.tilt_gate import TiltGate, quat_roll_pitch
-from igvc_planning.soft_map import load_optional_map, soft_map_penalty, lidar_tilt_blocked, scan_alive
+from igvc_planning.soft_map import corridor_segments, load_optional_map, soft_map_penalty, lidar_tilt_blocked, scan_alive
 from igvc_planning.narrow_staging import NarrowStaging, Out
 from igvc_planning.narrow_centre import BackoffGuard, LineShift, guard_hit, measure_offset, shift_from_measure, shift_line
 from igvc_planning.mover_definition import MoverLimits, judge, place_ok
@@ -517,6 +520,8 @@ class LocalPlannerNode(Node):
         # Competition map (2026-12-15, no painted guide line): venue YAML with the arena boundary (hard cut) and SOFT prior walls (soft_map.py).
         # A soft wall only subtracts soft_map_w * penalty (0..1) from an arc's score; the LiDAR clearance term alone is worth up to 0.7 + far_clear_w.
         self.declare_parameter('soft_map_file', '')             # '' = off
+        self.declare_parameter('corridor_width_m', 0.0)         # > 0: soft walls of a corridor this wide along the route (owner 2026-12-18)
+        self.declare_parameter('corridor_route_file', '')       # route yaml the corridor follows (rover_bringup passes route_file)
         self.declare_parameter('soft_map_w', 0.25)              # moderate: well below the LiDAR clearance term; LiDAR / ultrasonics keep the hard veto
         self.declare_parameter('soft_map_range_m', 0.30)        # m between the body edge and a soft wall where the cost starts
         # LiDAR scan tilt gate: while |pitch| or |roll| from /imu/data is above this the scan is ignored (no insert, no clearing): ramp ends and the
@@ -601,6 +606,10 @@ class LocalPlannerNode(Node):
         self.goal_tol = self.get_parameter('goal_tolerance').value
         # lowest turn rate of the turn on the spot at a heading waypoint (rad/s). 0.25 = sim value; the real skid-steer may need more
         # duty to break away in a pivot (rover_params.yaml, ASSUMED until the pivot breakaway calibration)
+        self.declare_parameter('grid_path_enabled', False)    # A* over the LiDAR memory when the goal corridor is blocked; ignores tape: on only without lane tape (real rover yaml)
+        self.declare_parameter('grid_path_res_m', 0.1)        # m per grid cell (8 x 8 m grid around the rover)
+        self.declare_parameter('grid_path_lookahead_m', 1.2)
+        self.declare_parameter('grid_path_pivot_rad', 0.6)    # rad: route bearing above this = turn on the spot first  # m along the route: the point the rollouts steer to
         self.declare_parameter('min_drive_v', 0.06)          # m/s: a smaller forward command is raised to this (motor breakaway; 0 = off)
         self.declare_parameter('no_escape_near_goal_m', 0.5)  # m: no stall escape leg this close to the goal
         self.declare_parameter('final_hold_lat_m', 0.35)   # m: within 0.8 m of a goal and this far beside it, drive straight on (0 = off)
@@ -640,6 +649,16 @@ class LocalPlannerNode(Node):
             self.get_logger().info(f'Soft map ON: {len(self.soft_segs)} soft wall segments, weight {self.soft_w}, boundary {"set" if self.boundary is not None else "off"} from {self.get_parameter("soft_map_file").value}')
         else:
             self.get_logger().info('Soft map OFF (map_file empty): waypoints + LiDAR + ultrasonics only, no soft walls, no boundary')
+        cw_ = float(self.get_parameter('corridor_width_m').value)
+        rf_ = str(self.get_parameter('corridor_route_file').value)
+        if cw_ > 0.0 and rf_:
+            import yaml
+            with open(os.path.expanduser(rf_)) as f_:
+                wps_ = [(float(w[0]), float(w[1])) for w in (yaml.safe_load(f_) or {}).get('waypoints', [])]
+            cs_ = corridor_segments(wps_, cw_)
+            self.soft_segs = cs_ if self.soft_segs is None else np.vstack([self.soft_segs, cs_])
+            self.get_logger().info(f'Route corridor ON: {cw_:.2f} m wide soft walls along {len(wps_)} waypoints of {rf_} '
+                                   f'({len(cs_)} segments, weight {self.soft_w}; LiDAR / ultrasonics keep the hard veto, avoidance may cross them)')
         self.narrow = parse_rects(self.get_parameter_or('narrow_zones', Parameter('narrow_zones', Parameter.Type.DOUBLE_ARRAY, [])).value)
         self.narrow_on = False             # narrow-surface mode active (logged on change)
         self.narrow_line = None            # ((ax, ay), (bx, by)) line being tracked
@@ -768,6 +787,7 @@ class LocalPlannerNode(Node):
         self.rev_commit = None             # straight reverse before a detour: dict(x0, y0, dist, side, t0, tmax)
         self.rc_counts = {}                # obstacle cell -> (reverses started, time)
         self.side_lock = SideLock()        # side chosen at the reverse, held side_hold_s
+        self.grid_wp = None                # grid path waypoint (base_link) this cycle, or None
         self.still_since = None            # time the rover has been standing still since
         self.early_block_until = 0.0       # no early static lean before this time (the last lean ended in the cycle it started)
         self.early_detours = []            # (time, dist_goal) of early lean-past detours started in the last 20 s (futility check)
@@ -3271,10 +3291,26 @@ class LocalPlannerNode(Node):
             self.progress_ref = (dist_goal, now, gx, gy)
             self.get_logger().info(f'No progress for 6 s: escape waypoint at {math.degrees(ang):.0f} deg.' if ang is not None
                                    else 'No progress for 6 s: no clear escape leg inside the boundary and the path, backing out.')
+        # GRID PATH (2026-12-18): when the straight footprint corridor to the goal is blocked, search the free space of the
+        # LiDAR memory (A*, body width + margin) and steer to a point on the route found. Replaces the side guesses (lean,
+        # re-pick, escape) while a route exists; with no route the old recoveries run as before. Switch: grid_path_enabled.
+        self.grid_wp = None
+        if (self.get_parameter('grid_path_enabled').value and self.escape_goal is None and dist_goal > 0.8
+                and obs.shape[0] and not self._corridor_clear(self._to_base(gx, gy, rx, ry, yaw), obs)):
+            gp_res_ = grid_path.plan(obs, self._to_base(gx, gy, rx, ry, yaw), self.HALF_W, self.margin,
+                                     res=float(self.get_parameter('grid_path_res_m').value),
+                                     lookahead=float(self.get_parameter('grid_path_lookahead_m').value))
+            if gp_res_ is not None:
+                self.grid_wp = gp_res_[0]
+                if self.detour is not None:
+                    self.detour = None
+                    self.get_logger().info('Grid path found: detour lean cancelled.')
+                self.get_logger().info(f'grid path: waypoint ({self.grid_wp[0]:.2f}, {self.grid_wp[1]:.2f}) route {gp_res_[1]:.1f} m',
+                                       throttle_duration_sec=2.0)
         # EARLY detour (research 2026-12-03 + user): do not wait 6 s for the stall detector.
         #  overtake: a measured mover ahead in our corridor, going our way, >= 0.1 m/s slower than we can drive -> pass it now
         #  parked lean: a static obstacle within 2 m ahead blocks the straight corridor and no mover is near -> lean now
-        if (self.get_parameter('early_detour').value and self.detour is None and self.escape_goal is None and dist_goal > 0.8 and not in_cor_ and not self.narrow_on
+        if (self.get_parameter('early_detour').value and self.grid_wp is None and self.detour is None and self.escape_goal is None and dist_goal > 0.8 and not in_cor_ and not self.narrow_on
                 and not futile_ and now >= self.early_block_until):
             gb0 = self._to_base(gx, gy, rx, ry, yaw)
             why = None
@@ -3353,6 +3389,26 @@ class LocalPlannerNode(Node):
 
         c, s = math.cos(yaw), math.sin(yaw)
         goal_b = (( tx - rx) * c + (ty - ry) * s, -(tx - rx) * s + (ty - ry) * c)
+        if self.grid_wp is not None:
+            goal_b = (float(self.grid_wp[0]), float(self.grid_wp[1]))
+            err = math.atan2(goal_b[1], goal_b[0])
+            if abs(err) > float(self.get_parameter('grid_path_pivot_rad').value):
+                # the route bends sharply (box ahead, wall beside): the arcs do not turn that hard at creep speed, so turn on the
+                # spot to the route first, with the same swept-body check as the corner turn (closed-loop sim 2026-12-18)
+                w = math.copysign(max(self.heading_min_w, min(0.8, 1.5 * abs(err))), err)
+                x_, y_, th_ = self._rollout(0.0, w)
+                upto = np.abs(th_) <= abs(err) + 0.1
+                upto[0] = True
+                x_, y_, th_ = x_[upto], y_[upto], th_[upto]
+                if self._clearance(x_, y_, th_, obs).min() >= self.margin * 0.5:
+                    cmd = Twist()
+                    self._note_mode(now, 'GRID_TURN', f'turn on the spot to the grid route, {math.degrees(err):+.0f} deg')
+                    cmd.angular.z = float(max(-self.max_w, min(self.max_w, w / self.yaw_gain)))
+                    self.cmd_pub.publish(cmd)
+                    self.progress_ref = (dist_goal, now, gx, gy)      # turning to the route is not a stall
+                    self.prev_w = self.prev_v = 0.0
+                    self.last_cmd = (0.0, cmd.angular.z)
+                    return
         if (self.escape_goal is None and not getattr(self, 'goal_has_heading', False) and 0.0 < goal_b[0] < 0.8
                 and abs(goal_b[1]) < float(self.get_parameter('final_hold_lat_m').value)):
             # final approach: keep the heading, do not steer onto the exact point. Within this sideways offset the rover is on target

@@ -239,7 +239,7 @@ def generate_launch_description():
         executable='local_planner_node',
         name='local_planner_node',
         output='screen',
-        parameters=[LaunchConfiguration('params_file'), {'tape_view_down': down_on, 'movers_enabled': PythonExpression(["'", LaunchConfiguration('movers_enabled'), "' == 'true'"]),
+        parameters=[LaunchConfiguration('params_file'), {'corridor_width_m': LaunchConfiguration('corridor_width_m'), 'corridor_route_file': LaunchConfiguration('route_file'), 'tape_view_down': down_on, 'movers_enabled': PythonExpression(["'", LaunchConfiguration('movers_enabled'), "' == 'true'"]),
                                                      # lane switch: false = no lane cue, no tape map, no tape wall, lane_score_w = lane_score_hw = 0 (node code)
                                                      'lane_enabled': lane_on, 'tape_map_enabled': lane_on,
                                                      'soft_map_file': LaunchConfiguration('map_file')}]
@@ -307,7 +307,26 @@ def generate_launch_description():
         parameters=[LaunchConfiguration('params_file')]
     )
 
+    live_view_arg = DeclareLaunchArgument(
+        'live_view', default_value='true',
+        description='Web live view on live_view_port: top camera, bottom camera, LiDAR view with the ultrasonic cones (owner rule 2026-12-18: every run)')
+    live_view_port_arg = DeclareLaunchArgument('live_view_port', default_value='8080', description='Port of the live view')
+    live_view_node = Node(
+        package='igvc_bringup', executable='live_view_node', name='live_view_node', output='screen',
+        parameters=[{'port': LaunchConfiguration('live_view_port')}],
+        condition=IfCondition(LaunchConfiguration('live_view')),
+    )
+
+    corridor_arg = DeclareLaunchArgument(
+        'corridor_width_m', default_value='0.0',
+        description='> 0: soft walls of a corridor this wide along route_file, from the rover start (owner 2026-12-18: L course 1.0). Soft = '
+                    'only a score cost; LiDAR / ultrasonics keep the hard veto and obstacle avoidance may cross them')
+
     return LaunchDescription([
+        corridor_arg,
+        live_view_arg,
+        live_view_port_arg,
+        live_view_node,
         arm_enabled_arg,
         movers_enabled_arg,
         down_camera_arg,
