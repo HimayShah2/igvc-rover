@@ -308,7 +308,7 @@ def generate_launch_description():
     )
 
     live_view_arg = DeclareLaunchArgument(
-        'live_view', default_value='true',
+        'live_view', default_value='false',
         description='Web live view on live_view_port: top camera, bottom camera, LiDAR view with the ultrasonic cones (owner rule 2026-12-18: every run)')
     live_view_port_arg = DeclareLaunchArgument('live_view_port', default_value='8080', description='Port of the live view')
     live_view_node = Node(
