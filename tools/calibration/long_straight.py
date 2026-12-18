@@ -97,6 +97,9 @@ def main():
             sys.exit('no /scan within 5 s (start the LiDAR, or use --no-scan-stop)')
         print('Plan: %.1f m at %.2f m/s x gain %.2f = %.1f s. Clear lane of %.0f m? Person at the E-stop?' % (a.distance, a.v, a.gain, t_run, a.distance + 1))
         input('Enter to start (Ctrl-C aborts)... ')
+        t_f = time.monotonic()
+        while time.monotonic() - t_f < 0.5:      # refresh /imu/data and /scan after the wait for Enter
+            rclpy.spin_once(n, timeout_sec=0.05)
         yaw0 = n.yaw
         cmd = Twist()
         t0 = time.monotonic()
