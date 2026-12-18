@@ -234,7 +234,7 @@ After every run: copy the map with `scp mouse@10.190.65.30:~/.ros/igvc_maps/map_
 
 | Item | Value | PASS? | Parameter set |
 | :--- | :--- | :--- | :--- |
-| A1 rest drift, magnetometer mode | | | |
+| A1 rest drift, magnetometer mode | measured 2026-12-18: -0.02 deg in 120 s = -0.009 deg/min, 100 Hz (start -67.40 deg). Mode not stated by owner; assumed default (magnetometer) | PASS (<0.5 deg) | `game_rotation_vector` (with A2) |
 | A1 rest drift, game mode | | | |
 | A2 yaw jump, motors on/off, magnetometer mode | | | `game_rotation_vector` |
 | A2 yaw jump, motors on/off, game mode | | | |
