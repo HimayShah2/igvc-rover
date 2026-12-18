@@ -236,7 +236,7 @@ After every run: copy the map with `scp mouse@10.190.65.30:~/.ros/igvc_maps/map_
 | :--- | :--- | :--- | :--- |
 | A1 rest drift, magnetometer mode | measured 2026-12-18: -0.02 deg in 120 s = -0.009 deg/min, 100 Hz (start -67.40 deg). Mode not stated by owner; assumed default (magnetometer) | PASS (<0.5 deg) | `game_rotation_vector` (with A2) |
 | A1 rest drift, game mode | measured 2026-12-18: +0.04 deg in 120 s = +0.019 deg/min, 100 Hz (start -179.91 deg) | PASS (<0.5 deg) | `game_rotation_vector` (with A2) |
-| A2 yaw jump, motors on/off, magnetometer mode | | | `game_rotation_vector` |
+| A2 yaw jump, motors on/off, magnetometer mode | owner 2026-12-18: PASS. Run was hand-lifted by people (yaw wandered -3..+5 deg, so the trace is NOT conclusive); not repeated on blocks | PASS (owner call) | `game_rotation_vector` unchanged |
 | A2 yaw jump, motors on/off, game mode | | | |
 | A4 /scan rate alone / full stack, longest gap | | | |
 | A5 LiDAR wall angle | | | |
