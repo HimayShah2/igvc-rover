@@ -9,7 +9,7 @@ Never opens the Mega port. Needs a clear, flat lane of distance + 1 m, a person 
   Mark the front centre on the floor at the start. After the stop, type the tape distance in m and the sideways offset in m (+ = left of the start line).
 
 Stops (zero Twist, also on Ctrl-C and on any error): the time is up; the IMU heading error passes --abort-deg (default 20); /imu/data silent for 1 s;
-an obstacle closer than --stop-m (default 0.6 m) within +-25 deg ahead in /scan; /scan silent for 1.5 s. Hard limits: v <= 0.3 m/s, distance <= 20 m, run <= 90 s.
+an obstacle closer than --stop-m (default 0.6 m) within +-25 deg ahead in /scan; /scan silent for 1.5 s. Hard limits: v <= 0.3 m/s (0.6 with --allow-fast), distance <= 20 m, run <= 90 s.
 Heading hold: w = -kp * (yaw - yaw_start), |w| <= 0.5 rad/s (same law as motor_calibration.py drift).
 PASS: the distance is within 5 % of the planned one, and the sideways offset is under 0.30 m over 15 m (about 1.1 deg). One RESULT line.
 """
@@ -79,13 +79,15 @@ def main():
     p.add_argument('--w-max', type=float, default=0.5)
     p.add_argument('--abort-deg', type=float, default=20.0)
     p.add_argument('--stop-m', type=float, default=0.6)
+    p.add_argument('--allow-fast', action='store_true', help='owner OK 2026-12-18: raise the speed cap from 0.3 to 0.6 m/s (the planner maximum)')
     p.add_argument('--no-scan-stop', action='store_true')
     p.add_argument('--open-loop', action='store_true', help='no heading hold and no IMU-silent abort (w = 0); distance <= 6 m; the IMU error is still printed if it publishes')
     a = p.parse_args()
     if not a.confirm:
         sys.exit('Refusing to move the rover: add --confirm.')
-    if not (0 < a.v <= MAX_V) or not (0 < a.distance <= MAX_DIST) or a.gain <= 0.3 or not (0 < a.w_max <= 0.5):
-        sys.exit('limits: 0 < v <= %.2f, 0 < distance <= %.0f, gain > 0.3, 0 < w-max <= 0.5' % (MAX_V, MAX_DIST))
+    v_cap = 0.6 if a.allow_fast else MAX_V
+    if not (0 < a.v <= v_cap) or not (0 < a.distance <= MAX_DIST) or a.gain <= 0.3 or not (0 < a.w_max <= 0.5):
+        sys.exit('limits: 0 < v <= %.2f (--allow-fast: 0.6), 0 < distance <= %.0f, gain > 0.3, 0 < w-max <= 0.5' % (v_cap, MAX_DIST))
     if a.open_loop and a.distance > 6.0:
         sys.exit('--open-loop is limited to 6 m')
     t_run = a.distance / (a.v * a.gain)
