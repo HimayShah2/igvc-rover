@@ -117,6 +117,7 @@ class TaskStateMachineNode(Node):
         # Camera range of a STOP sign at which the rover halts. The sim camera range reads ~0.66 m LESS than the base_link-to-sign distance
         # (camera 0.325 m ahead of base_link, plus the sign face offset), so 0.75 m -> halt 1.31-1.41 m from the sign, stopped <= ~1.47 m (s2b limit 1.55 m).
         self.declare_parameter('max_stop_dist_m', 0.75)
+        self.declare_parameter('stop_tolerance_m', 0.10)   # m: arrival tolerance at a stop point (last waypoint, dwell=); pass-through points keep 0.35 (PoC task 1, 2026-12-18)
         self.declare_parameter('stop_hold_s', 3.0)         # s standing still at a STOP sign (was a fixed 30 ticks at 10 Hz)
         self.declare_parameter('stop_cooldown_s', 15.0)    # s after a traffic stop in which a new STOP read is ignored (drive past the sign; was 150 ticks)
         self.declare_parameter('max_signal_dist_m', 3.0)
@@ -873,6 +874,7 @@ class TaskStateMachineNode(Node):
         if self.current_waypoint_idx >= len(self.waypoints):
             self.state = CompetitionState.COMPLETED
             self._set_planner_pause(True)       # the planner stops driving at once (2026-12-17: it kept chasing the last goal with escape legs after the finish)
+            self._publish_hold_waypoint()
             self.cmd_pub.publish(Twist())
             self.get_logger().info('IGVC Course Fully Completed! Rover disarmed.')
             return False
@@ -912,6 +914,13 @@ class TaskStateMachineNode(Node):
             self.cmd_pub.publish(Twist())          # zero command; the planner also holds (the Mega already zeroes the motors)
             return
         now_s = self.get_clock().now().nanoseconds * 1e-9
+        if self.state == CompetitionState.COMPLETED:
+            # stay stopped: the pause can reach a busy planner late (real rover 2026-12-18: it drove 0.1 m/s for 1.3 s after the finish).
+            # Pause again, keep the goal on the rover and send zero every tick.
+            self._set_planner_pause(True)
+            self._publish_hold_waypoint()
+            self.cmd_pub.publish(Twist())
+            return
         if self.state == CompetitionState.IDLE:
             self.cmd_pub.publish(Twist())
             self.get_logger().error('IDLE: no route given: set route_file; refusing the built-in simulator course', throttle_duration_sec=10.0)
@@ -1032,6 +1041,8 @@ class TaskStateMachineNode(Node):
             # 1.0 m / x-only rule and 0.5 m / x-within-1-m accepted it 0.55-0.6 m right of the lane, next to the decision signpost at
             # (28.0, 4.1), and the next leg ran into the post (S9 runs 6 and 8, 2026-12-04).
             tolerance = 0.35   # the bay's 0.08 m limit is enforced in the PARKING state
+            if (self.current_waypoint_idx == len(self.waypoints) - 1 or 'dwell=' in desc) and 'Parking Bay' not in desc:
+                tolerance = float(self.get_parameter('stop_tolerance_m').value)   # a stop point (finish / dwell): the planner creeps to it
             passed_x = False
             head_on = True
             needs_heading = ('Bridge Entry' in desc or 'Tunnel Entry' in desc or 'Payload Approach' in desc or 'Parking Approach' in desc or 'Decision Zone Entry' in desc
