@@ -1087,6 +1087,15 @@ class TaskStateMachineNode(Node):
                     along = ((rx - tx) * lx + (ry - ty) * ly) / math.hypot(lx, ly)
                     self.get_logger().info(f'{desc}: accepted as passed: distance {dist:.2f} m, along-track overshoot {along:.2f} m.')
                     passed_through = True
+            stop_pt = (self.current_waypoint_idx == len(self.waypoints) - 1 or 'dwell=' in desc) and 'Parking Bay' not in desc
+            if stop_pt and not needs_heading:
+                # a stop point is reached along the rover heading: within stop_tolerance_m ahead, <= 0.35 m beside. Chasing the last
+                # few cm sideways turned the rover 40 deg on the spot (real rover 2026-12-18, 4 m run with a 3 cm landmark fix).
+                yaw_ = self._pose_yaw()
+                along_ = (tx - rx) * math.cos(yaw_) + (ty - ry) * math.sin(yaw_)
+                lat_ = -(tx - rx) * math.sin(yaw_) + (ty - ry) * math.cos(yaw_)
+                if along_ < float(self.get_parameter('stop_tolerance_m').value) and abs(lat_) < 0.35:
+                    dist = 0.0
             if (dist < tolerance and head_on) or passed_x or passed_through:
                 self.get_logger().info(f'Reached: {desc}')
                 if self._caps['sign'] > 0.0:     # a SPEED_LIMIT sign applies until the next checkpoint
