@@ -102,7 +102,7 @@ def generate_launch_description():
             'publish.magnetic_field.enabled': True,     # as on the Pi-tested launch (2026-12-15)
             'publish.magnetic_field.rate': 100,
             'mount_roll': 3.141592653589793,   # owner 2026-12-16: BNO085 chip faces DOWN; the driver rotates /imu/data into the body frame (imu_link stays rpy 0 in the URDF)
-            'mount_pitch': 0.064,   # owner rig 2026-12-17: level rover read pitch 3.10 deg (board tilted on its mount) and the planner's 3 deg scan tilt gate then dropped every LiDAR scan; 0.064 rad gives 0.03 deg
+            'mount_pitch': 0.005,   # owner rig 2026-12-17: level rover read pitch 3.10 deg (board tilted on its mount) and the planner's 3 deg scan tilt gate then dropped every LiDAR scan; 0.064 rad gives 0.03 deg
             'mount_yaw': 0.0,   # ASSUMED: board X arrow points forward; check with the nose-up tilt test
             'game_rotation_vector': False   # owner 2026-12-15: Rotation Vector WITH magnetometer (absolute heading for the flow-based dead reckoning); True = gyro+accel only if the heading jumps near the motor wiring
         }],
