@@ -3609,8 +3609,13 @@ class LocalPlannerNode(Node):
             st_ = ra_ * max(0.05, min(0.3, t_now - self.prev_v_t))
             v = max(self.prev_v - st_, min(self.prev_v + st_, v)) if v < 0.0 or self.prev_v < 0.0 else v
         mdv = float(self.get_parameter('min_drive_v').value)
-        if 0.0 < v < mdv:
-            v = mdv                   # the motors do not move the rover below this (real rover 2026-12-18: 0.03 m/s stalled at the goal)
+        if 0.0 < v < mdv and dist_goal < 0.6:
+            # final approach only: the motors do not move the rover below this (real rover 2026-12-18: 0.03 m/s stalled 12 cm short).
+            # Never elsewhere (a slow-down for an obstacle or a tape wall stays), and only if the faster arc is clear.
+            xm, ym, thm = self._rollout(mdv, w)
+            if (self._clearance(xm, ym, thm, obs).min() >= self.margin
+                    and bool(np.all(self._lane_ok(*self._arc_world(xm, ym, thm, (rx, ry, yaw)), (rx, ry, yaw))))):
+                v = mdv
         self.prev_v, self.prev_v_t = float(v), t_now
         cmd.linear.x = float(v)
         w_out = w / self.yaw_gain if v >= 0.0 else w
