@@ -3305,6 +3305,10 @@ class LocalPlannerNode(Node):
                         side = sd_
                 if self.side_lock.active(now):
                     side = 0.4 * self.side_lock.get(now)      # the side chosen at the reverse stays (no left / right flip-flop)
+                elif why.startswith('static'):
+                    # lock the first side picked for a static obstacle: the detour re-pick flipped it onto the blocked side and pinned the
+                    # rover 7 cm from the wall with a wide gap on the other side (real rover L course, 2026-12-18)
+                    self.side_lock.set(1.0 if side > 0 else -1.0, now, float(self.get_parameter('side_hold_s').value))
                 if True:
                     self.detour = (side, now + self.DETOUR_HOLD_S)
                     self.progress_ref = (dist_goal, now, gx, gy)
