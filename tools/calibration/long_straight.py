@@ -108,6 +108,7 @@ def main():
         while time.monotonic() - t_f < 0.5:      # refresh /imu/data and /scan after the wait for Enter
             rclpy.spin_once(n, timeout_sec=0.05)
         yaw0 = n.yaw
+        n.imu_gap = 0.0                          # count only the gap while the motors run
         cmd = Twist()
         t0 = time.monotonic()
         reason = 'time up'
