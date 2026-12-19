@@ -2,7 +2,7 @@ import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
-from launch.conditions import IfCondition
+from launch.conditions import IfCondition, UnlessCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
@@ -238,6 +238,7 @@ def generate_launch_description():
         package='igvc_planning',
         executable='local_planner_node',
         name='local_planner_node',
+        condition=UnlessCondition(LaunchConfiguration('mapping_mode')),
         output='screen',
         parameters=[LaunchConfiguration('params_file'), {'corridor_width_m': LaunchConfiguration('corridor_width_m'), 'corridor_route_file': LaunchConfiguration('route_file'), 'tape_view_down': down_on, 'movers_enabled': PythonExpression(["'", LaunchConfiguration('movers_enabled'), "' == 'true'"]),
                                                      # lane switch: false = no lane cue, no tape map, no tape wall, lane_score_w = lane_score_hw = 0 (node code)
@@ -289,6 +290,7 @@ def generate_launch_description():
         package='igvc_planning',
         executable='task_state_machine_node',
         name='task_state_machine_node',
+        condition=UnlessCondition(LaunchConfiguration('mapping_mode')),
         output='screen',
         parameters=[
             LaunchConfiguration('params_file'),
@@ -322,7 +324,14 @@ def generate_launch_description():
         description='> 0: soft walls of a corridor this wide along route_file, from the rover start (owner 2026-12-18: L course 1.0). Soft = '
                     'only a score cost; LiDAR / ultrasonics keep the hard veto and obstacle avoidance may cross them')
 
+    mapping_arg = DeclareLaunchArgument(
+        'mapping_mode', default_value='false',
+        description='true: teleop mapping run (owner 2026-12-19). No planner and no state machine (nothing else writes /cmd_vel); sensors, pose '
+                    'estimate and the LiDAR self-map run. Use with scan_match_enabled:=true scan_match_self_map:=true; the learned map is saved '
+                    'to ~/.ros/igvc_maps/landmarks_<time>.yaml on Ctrl-C. Drive with teleop_twist_keyboard. route_file is still required (not used)')
+
     return LaunchDescription([
+        mapping_arg,
         corridor_arg,
         live_view_arg,
         live_view_port_arg,
