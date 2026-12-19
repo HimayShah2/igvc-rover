@@ -828,6 +828,7 @@ class LocalPlannerNode(Node):
         self.create_subscription(PointCloud2, '/lane_tape_points', self.tape_cb, 10)
         self.create_subscription(PoseStamped, '/target_waypoint', self.wp_cb, 10)
         self.create_subscription(ObstacleList, '/obstacle_list', self.obs_cb, 10)
+        self.declare_parameter('grid_side_hold_s', 8.0)   # s: a grid path side, once chosen, is kept this long (refreshed while used)
         self.declare_parameter('scan_min_intensity', 0.0)   # 0 = off; returns weaker than this are dropped (ground graze of a tilted LiDAR)
         self.create_subscription(LaserScan, '/scan', self.scan_cb, qos_profile_sensor_data)
         for nm, topic in zip(ULTRASONIC_NAMES, list(self.get_parameter('ultrasonic_topics').value)):
@@ -1855,6 +1856,12 @@ class LocalPlannerNode(Node):
             if ts_ <= 0.0:
                 ts_ = self.get_clock().now().nanoseconds * 1e-9
             self.tilt_gate.update(ts_, roll_, pitch, self.tilted)
+
+    def _grid_pref(self, now, gx, gy):
+        lk = getattr(self, 'grid_side_lock', None)
+        if lk is not None and now < lk[1] and math.hypot(lk[2] - gx, lk[3] - gy) < 0.5:
+            return lk[0]
+        return self.get_parameter('avoid_side_preference').value
 
     def scan_cb(self, msg):
         if self.scan_tilted:
@@ -3351,6 +3358,9 @@ class LocalPlannerNode(Node):
             self.progress_ref = (dist_goal, now, gx, gy)
             self.get_logger().info(f'No progress for 6 s: escape waypoint at {math.degrees(ang):.0f} deg.' if ang is not None
                                    else 'No progress for 6 s: no clear escape leg inside the boundary and the path, backing out.')
+        # grid side lock: the half-plane preference is relative to the rover heading, so turning toward one side made the other
+        # look blocked and the side flipped every cycle ("dancing" in front of a box, field PoC 2026-12-19). A chosen side is kept
+        # for grid_side_hold_s (refreshed while the grid path runs) for the same goal.
         # GRID PATH (2026-12-18): when the straight footprint corridor to the goal is blocked, search the free space of the
         # LiDAR memory (A*, body width + margin) and steer to a point on the route found. Replaces the side guesses (lean,
         # re-pick, escape) while a route exists; with no route the old recoveries run as before. Switch: grid_path_enabled.
@@ -3360,9 +3370,12 @@ class LocalPlannerNode(Node):
             gp_res_ = grid_path.plan(obs, self._to_base(gx, gy, rx, ry, yaw), self.HALF_W, self.margin,
                                      res=float(self.get_parameter('grid_path_res_m').value),
                                      lookahead=float(self.get_parameter('grid_path_lookahead_m').value),
-                                     prefer=self.get_parameter('avoid_side_preference').value)
+                                     prefer=self._grid_pref(now, gx, gy))
             if gp_res_ is not None:
                 self.grid_wp = gp_res_[0]
+                side_ = 'left' if gp_res_[2].startswith('left') else 'right' if gp_res_[2].startswith('right') else None
+                if side_ is not None:          # field 2026-12-19: keep the side once chosen (it flipped left/right every 2 s at a box)
+                    self.grid_side_lock = (side_, now + float(self.get_parameter('grid_side_hold_s').value), gx, gy)
                 if self.detour is not None:
                     self.detour = None
                     self.get_logger().info('Grid path found: detour lean cancelled.')
