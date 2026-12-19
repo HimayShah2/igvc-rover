@@ -141,6 +141,7 @@
     flow_pos_y: 0.0
     # camera_node
     qr_code_side_m: 0.221            # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 9; value is the sim board texture, measure the printed code)
+    sign_range_basis_m: 0.18         # field 2026-12-19: printed STOP sign is 180 mm (tools/make_traffic_signs.py --size-mm 180); the 0.35 default read every range ~1.9x too far, so the 0.75 m halt never fired
     # NOT set here, still Gazebo values (UNMEASURED: fitted in Gazebo, calibrate on the rover, REAL_ROVER_TUNING_GUIDE step 9):
     #   camera intrinsics and mount (camera_hfov, camera_focal_px, camera_x/z/pitch): src/igvc_description/config/robot_geometry.yaml
     #   lane colour / edge thresholds (DEFAULTS dict, tuned on sim textures): src/igvc_perception/igvc_perception/lane_estimator.py
