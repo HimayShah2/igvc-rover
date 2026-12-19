@@ -1,0 +1,196 @@
+/**:
+  ros__parameters:
+    turn_cap_w_free: 0.3             # field 2026-12-19 PoC run: the 2nd U-turn was too wide (skid steer on concrete turns at ~half the commanded rate, yaw_gain 0.5);
+    turn_cap_v: 0.1                  #   slow to 0.1 m/s in sharp turns -> about half the turn radius
+    scan_min_intensity: 6.0          # field 2026-12-19: rover body tilts ~5-7 deg nose-down (structure, not adjustable); the LiDAR beam grazes the ground ~0.5-1 m ahead with weak returns (intensity 2-5) -> dropped
+    # ----------------------------------------------------
+    # Chassis & Drive Geometry (Rocker-Bogie 6-Wheel Drive)
+    # ----------------------------------------------------
+    wheel_radius: 0.090              # meters (180 mm diameter, owner 2026-12-17). Read by pose_estimator_node, slip_detector_node, simulated_mega_bridge (they fall back to robot_geometry.yaml)
+    wheel_separation: 0.630          # UNUSED: no node reads this; real value lives in robot_geometry.yaml (track_width 0.63). Track width, left-to-right centerline in meters
+    wheel_base: 0.720                # UNUSED: no node reads this; real value lives in robot_geometry.yaml (wheelbase 0.80). Stale value 0.720 (front-to-rear axle distance in meters)
+
+    # ----------------------------------------------------
+    # Kinematic Limits (UNUSED: no node reads the four keys below; the speed limits live in local_planner_node: max_v, max_w)
+    # ----------------------------------------------------
+    max_linear_speed: 1.5            # m/s
+    max_angular_speed: 1.2           # rad/s
+    max_linear_acceleration: 1.0     # m/s^2
+    max_angular_acceleration: 1.5    # rad/s^2
+
+    # ----------------------------------------------------
+    # Serial Bridge & IMU Hardware Interfaces
+    # ----------------------------------------------------
+    # Only port and baud_rate are read (serial_bridge_node; rover_bringup.launch.py overrides port with find_mega_port()). serial_timeout_ms and the bno085_* keys are UNUSED: no node reads them.
+    port: "/dev/ttyMEGA"               # the one Arduino Mega link (serial_bridge_node); every frame travels on it
+    baud_rate: 115200
+    serial_timeout_ms: 20
+    bno085_i2c_bus: "/dev/i2c-1"      # UNUSED (the real rover's BNO085 sits on the Mega; bno08x_driver takes i2c.bus from sensors.launch.py). Planned wiring: RPi 5 Hardware I2C bus 1 (Pin 3 SDA, Pin 5 SCL)
+    bno085_i2c_address: "0x4A"       # UNUSED (sensors.launch.py sets i2c.address for bno08x_driver). BNO085 standard address (ALT: 0x4B)
+    bno085_rate: 100                 # UNUSED: no node reads it
+
+    # ----------------------------------------------------
+    # RPLiDAR 2D Laser Scanner Configuration (Slamtec sllidar_ros2)
+    # ----------------------------------------------------
+    channel_type: "serial"
+    serial_port: "/dev/ttyRPLIDAR"
+    serial_baudrate: 460800          # RPLiDAR C1 / R2 default baud (A1=115200, A2=256000)
+    frame_id: "lidar_link"
+    inverted: false
+    angle_compensate: true
+    scan_mode: "Standard"
+    scan_frequency: 10.0
+    # UNUSED: lidar_serial_port, lidar_baud_rate, lidar_frame_id (the driver reads serial_port, serial_baudrate, frame_id; sensors.launch.py also sets those inline)
+    lidar_serial_port: "/dev/ttyRPLIDAR"
+    lidar_baud_rate: 460800
+    lidar_frame_id: "lidar_link"
+    min_range: 0.12                 # meters (lidar_obstacle_node; was 0.15 under an ignored key, kept node default 0.12)
+    max_range: 8.0                  # meters (lidar_obstacle_node; was 12.0 under an ignored key, kept effective 8.0)
+    gap_threshold: 0.25              # Euclidean distance threshold for clustering (meters)
+    min_cluster_points: 3
+    scan_fov_deg: 160.0              # Field of View (30.0 - 360.0 degrees)
+    min_angle_deg: -80.0            # Min scan angle (degrees)
+    max_angle_deg: 80.0             # Max scan angle (degrees)
+
+    # ----------------------------------------------------
+    # Camera Perception & Tag Detection
+    # UNUSED: no node reads the camera_*, tag_family and yolo_* keys below (camera_ros gets width/height inline in sensors.launch.py; camera_node has no such parameters)
+    # ----------------------------------------------------
+    camera_device_id: "/dev/video0"
+    camera_frame_id: "camera_link"
+    camera_image_width: 640
+    camera_image_height: 360
+    camera_fps: 30
+    tag_family: "tag36h11"           # AprilTag or standard QR
+    yolo_model_path: "yolov8n.pt"
+    yolo_confidence_threshold: 0.50
+
+    # ----------------------------------------------------
+    # UNUSED: the apf_k_* ... apf_perturbation_amplitude keys below. APF is retired; local_planner_node is a rollout planner and reads none of them.
+    # (Its own apf_enabled/apf_w/apf_range_m/apf_front_gain/apf_rear_gain are a repulsion term of the rollout score and are not set here.)
+    # ----------------------------------------------------
+    apf_k_attractive: 1.2            # Attractive gain toward goal
+    apf_k_repulsive: 2.5             # Repulsive gain from obstacles
+    apf_obstacle_influence_dist: 1.8 # meters (d0)
+    apf_max_repulsive_force: 3.0
+    apf_stuck_velocity_threshold: 0.05 # m/s
+    apf_stuck_time_threshold: 2.0    # seconds before triggering perturbation
+    apf_perturbation_amplitude: 0.8  # rad/s random perturbation
+
+    # ----------------------------------------------------
+    # Manipulator Arm Kinematics (UNUSED: no node reads these arm_* / gripper_* keys; the sim arm is 4-DOF, the real arm is planned as 3-DOF + gripper)
+    # ----------------------------------------------------
+    arm_link_lengths: [0.120, 0.150, 0.140, 0.080]  # Base-to-shoulder, upper-arm, forearm, wrist-to-grasp-centre (guide 8.1)
+    arm_joint_limits_min: [-1.57, -0.78, -2.09, -1.57] # rad (matches URDF)
+    arm_joint_limits_max: [1.57, 1.57, 0.52, 1.57]    # rad
+    gripper_open_angle: 0.0          # rad
+    gripper_close_angle: 1.2         # rad
+
+    # ----------------------------------------------------
+    # Real-rover guards (branch real-rover only)
+    # ----------------------------------------------------
+    # task_state_machine_node: no route given = ERROR + IDLE. The built-in waypoint table is the SIMULATOR arena course.
+    # rover_bringup.launch.py also sets this and passes route_file:=... (docs/real_rover/ROUTE_AND_MAP.md).
+    require_route: true
+    # checkpoint_correction_node: the LiDAR landmark fix stays OFF until config/landmark_map.yaml holds a SURVEYED map of the real venue.
+    # Turn on with: ros2 launch igvc_bringup rover_bringup.launch.py scan_match_enabled:=true landmark_map:=/path/venue_landmarks.yaml
+    scan_match_enabled: false
+    # task_state_machine_node sends this rectangle [x0, y0, x1, y1] to the planner as `traversable_zones` (LiDAR points inside are ignored: ramps).
+    # The node default is the SIMULATOR bridge and ramp (13.6, -3.3, 23.8, -1.7). All zeros = off. Set a real rectangle only after measuring the venue.
+    planner_traversable_zones: [0.0, 0.0, 0.0, 0.0]
+
+    # ----------------------------------------------------
+    # Values fitted in Gazebo (numbers kept: no better values exist yet). Each is a guess on the real rover.
+    # Step numbers are those of docs/REAL_ROVER_TUNING_GUIDE.md.
+    # ----------------------------------------------------
+    # pose_estimator_node
+    icr_x: 0.04                      # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 6)
+    motor_gain: 1.03                 # real rover 2026-12-18: 4 tape runs (2-4 m) gave the estimate 3 % short on average, scatter about +-10 % (slip / bumps)
+    motor_tau: 0.25                  # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 3c)
+    motor_turn_k: 0.0                # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 3c)
+    nominal_voltage: 12.0            # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 3c)
+    flow_scale_init: 1.0             # MEASURE ON SITE (REAL_ROVER_TUNING_GUIDE step 5). The Gazebo run used 1.03: NOT a real-rover value, do not copy it
+    flow_q_min: 0.3                  # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 5)
+    flow_sigma: 0.03                 # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 5)
+    flow_model_sigma: 0.12           # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 5)
+    flow_timeout: 0.3                # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 5)
+    # local_planner_node
+    lane_half_width: 0.88            # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 9; value is the SIM arena tape spacing, set the real lane)
+    lane_soft_cap_m: 0.25            # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 11)
+    scan_tilt_gate_deg: 8.0          # field 2026-12-19 PoC run: on the return leg the floor slope (relative to the start level) passed 3 deg and EVERY scan was ignored for 35 s; the weak ground graze is now dropped by scan_min_intensity
+    tilt_zero_at_start: true         # owner 2026-12-19: IMU level taken at start (the first tilt_zero_s = 1 s of roll / pitch count as level; tilt_zero.py). Read by local_planner_node, checkpoint_correction_node, pose_estimator_node, pose_fix_node; yaw untouched
+    avoid_side_preference: left      # owner 2026-12-19: around a static obstacle try the LEFT side first (grid path, detour, reverse-commit, escape leg); the right only when the left is too narrow (default none)
+    max_decel: 1.0                   # m/s^2, local_planner_node stop check (default 1.2). Real rover 2026-12-17: the Mega slows at MOTOR_DECEL_SLEW_PER_S 2.0 duty/s = about 1.13 m/s^2, so the planner must not count on more
+    heading_min_w: 0.4               # rad/s, lowest turn-on-the-spot rate at a heading waypoint (node default 0.25 = sim). ASSUMED 2026-12-17: 0.25 rad/s = about 0.08 m/s per side (duty about 0.11), likely below the skid-steer pivot breakaway; set from the pivot breakaway calibration (docs/real_rover/CALIBRATION_PLAN_2026-12-18.md)
+    pivot_enabled: false             # owner 2026-12-18: turning on the spot stalls on high-grip floor (heavy torque); all turns are forward arcs
+    grid_path_enabled: true          # 2026-12-18: A* over the LiDAR memory when the way is blocked (real rover, no lane tape; the sim lane courses keep it off)
+    line_follow_enabled: true        # owner 2026-12-19: steer at a point on the line previous waypoint -> goal (pure pursuit, line_lookahead_m 1.0), not at the waypoint point: IMU-only heading drifted +6 deg in 2.5 m on a 15 m straight (real rover)
+    soft_map_w: 0.25                 # ASSUMED: weight of the soft venue map in the rollout score (only with launch arg map_file); the LiDAR clearance term is 0.7+
+    # Optical-flow sensor MTF-02P wired to the Pi 5 UART (owner 2026-12-15; the device name /dev/ttyAMA0 is from the code that ran on the Pi). The Mega MICOLINK parser is off.
+    # axis map, signs, height offset and baud stay UNVERIFIED bench items (flow_swap_axes, flow_sign_x/y, flow_height_offset_m).
+    flow_port: "/dev/ttyAMA0"        # direct Pi UART; '' = the Mega frame 0x04 (only with MICOLINK_ENABLE 1)
+    flow_baud: 115200
+    enable_flow_vo: true    # field-test override (make_test_params.sh)
+    # Pi-tested values (2026-12-15, same as the code that ran on the Pi): MSP/MicoLink is auto-detected by the parser, no height offset, no axis swap, signs +1, sensor at base_link origin.
+    flow_msp_rad_per_count: 0.00465   # MEASURED 2026-12-19: 4.75 m tape run gave 0.00478; two 10 s checks read +2.4% / +3.2% (2.85 vs 2.78, 2.89 vs 2.80 m) -> 0.00465
+    flow_swap_axes: true             # MEASURED 2026-12-19: forward motion appears on the sensor y axis
+    flow_height_offset_m: 0.0
+    flow_sign_x: 1.0
+    flow_sign_y: 1.0
+    flow_pos_x: 0.0
+    flow_pos_y: 0.0
+    # camera_node
+    # Perception switches (owner 2026-12-19): STOP sign only. Everything else stays in the code but is OFF.
+    # Turn signs (LEFT/RIGHT, and the blue-board parking sign) are kept but off: set detect_turn_signs: true to use them.
+    # Traffic lights are off after the false TRAFFIC_LIGHT_AMBER halt of 60 s at the ramp on 2026-12-19.
+    detect_stop_sign: true
+    detect_turn_signs: false
+    detect_speed_signs: false
+    detect_traffic_lights: false
+    detect_zebra: false
+    detect_cones: false
+    detect_qr: false
+    detect_payload: false
+    stop_min_confidence: 0.6         # STOP sign score floor (0..1) before /qr_detection is published; no size or range in it
+    stop_pole_fusion: true           # confident STOP + LiDAR pole 1.2-1.8 m on the same side = halt (task_state_machine_node)
+    qr_code_side_m: 0.221            # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 9; value is the sim board texture, measure the printed code)
+    sign_range_basis_m: 0.18         # field 2026-12-19: printed STOP sign is 180 mm (tools/make_traffic_signs.py --size-mm 180); the 0.35 default read every range ~1.9x too far, so the 0.75 m halt never fired
+    # NOT set here, still Gazebo values (UNMEASURED: fitted in Gazebo, calibrate on the rover, REAL_ROVER_TUNING_GUIDE step 9):
+    #   camera intrinsics and mount (camera_hfov, camera_focal_px, camera_x/z/pitch): src/igvc_description/config/robot_geometry.yaml
+    #   lane colour / edge thresholds (DEFAULTS dict, tuned on sim textures): src/igvc_perception/igvc_perception/lane_estimator.py
+    #   visual_odometry_node window x_min/x_max/y_half (only with use_camera_speed:=true): REAL_ROVER_TUNING_GUIDE step 9
+    #   payload colour / size (payload_*, sim red cylinder; arm off on the rover): camera_node
+
+    # ----------------------------------------------------
+    # 5x Top-Plate Ultrasonic Sensors (4 inset corners + 1 rear center)
+    # ----------------------------------------------------
+    enable_ultrasonic: true
+    ultrasonic_enabled: true
+    ultrasonic_mem_s: 2.0
+    ultrasonic_range_max_use_m: 1.8
+    ultrasonic_point_radius_m: 0.05
+    ultrasonic_clear_margin_m: 0.12
+    ultrasonic_corner_inset_x: 0.04
+    ultrasonic_corner_inset_y: 0.03
+    ultrasonic_rear_inset_x: 0.03
+    ultrasonic_fl_yaw: 0.7854
+    ultrasonic_fr_yaw: -0.7854
+    ultrasonic_rl_yaw: 2.3562
+    ultrasonic_rr_yaw: -2.3562
+    ultrasonic_rear_yaw: 3.1416
+    ultrasonic_fov: 0.5236
+
+    # ----------------------------------------------------
+    # Axis fixes (launch arg axis_fixes, default true): zone_edge_node + pose_fix_node
+    # ----------------------------------------------------
+    # zone_edge_node: yellow tape HSV (OpenCV H 0-179). SIM-TUNED, RETUNE ON SITE with the real tape and the bottom camera
+    # (service in zone_edge_node logs the learned range: copy it here). Values below are what the Gazebo competition world needed.
+    zone_hsv_low: [20, 100, 100]     # sim-tuned, retune on site
+    zone_hsv_high: [40, 255, 255]    # sim-tuned, retune on site
+    zone_row_fraction: 0.3           # sim-tuned, retune on site (node default 0.55)
+    zone_min_rows: 2                 # sim-tuned, retune on site (node default 3)
+    # pose_fix_node
+    ramp_lead_m: 0.0                 # MEASURE ON SITE: base_link distance behind the ramp foot when the pitch passes pitch_on_deg. Gazebo gave 0.05: NOT a real-rover value
+    max_v: 0.2    # field-test override (make_test_params.sh)
+    min_drive_v: 0.0    # field-test override (make_test_params.sh)
+    rev_commit_trigger_m: 0.7    # field-test override (make_test_params.sh)
