@@ -129,7 +129,7 @@
     flow_baud: 115200
     enable_flow_vo: true             # publish /vo_speed from the MTF-02P
     # Pi-tested values (2026-12-15, same as the code that ran on the Pi): MSP/MicoLink is auto-detected by the parser, no height offset, no axis swap, signs +1, sensor at base_link origin.
-    flow_msp_rad_per_count: 0.00478   # MEASURED 2026-12-19: 0.3 m/s 14.6 s straight, tape 4.75 m, flow 1.989 m at 0.002 (x2.39)
+    flow_msp_rad_per_count: 0.00465   # MEASURED 2026-12-19: 4.75 m tape run gave 0.00478; two 10 s checks read +2.4% / +3.2% (2.85 vs 2.78, 2.89 vs 2.80 m) -> 0.00465
     flow_swap_axes: true             # MEASURED 2026-12-19: forward motion appears on the sensor y axis
     flow_height_offset_m: 0.0
     flow_sign_x: 1.0
