@@ -7,6 +7,7 @@ from geometry_msgs.msg import PoseStamped
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import LaserScan, Imu
+from igvc_localization.tilt_zero import TiltZero
 import os
 from ament_index_python.packages import get_package_share_directory
 from igvc_msgs.msg import CheckpointCorrection, SlipRatio
@@ -70,6 +71,10 @@ class CheckpointCorrectionNode(Node):
         self.declare_parameter('scan_match_pole_min_eig', 1.5)
         self.declare_parameter('scan_match_min_step_m', 0.03)     # smaller offsets are not published
         self.declare_parameter('scan_match_max_tilt_deg', 2.5)    # scan plane not level (ramp, bridge ends): no fix (was 4: the plane meets the floor at ~2 m)
+        # IMU level at start (owner 2026-12-19, tilt_zero.py): roll / pitch of the first tilt_zero_s seconds count as level. False = raw IMU tilt (simulator).
+        self.declare_parameter('tilt_zero_at_start', False)
+        self.declare_parameter('tilt_zero_s', 1.0)
+        self.declare_parameter('tilt_zero_max_deg', 12.0)
         self.declare_parameter('scan_match_max_gyro', 0.3)        # rad/s: turning faster skews the ~0.1 s scan sweep: no fix (audit L2)
         self.declare_parameter('scan_match_max_jump_m', 0.35)     # a fix moving the estimate more than this needs confirmation
         self.declare_parameter('scan_match_confirm_k', 3)         # this many consecutive fixes must agree for a big jump
@@ -120,6 +125,8 @@ class CheckpointCorrectionNode(Node):
         self.gz = 0.0
         self.pose_hist = deque(maxlen=100)       # (t, x, y, yaw) from /pose, 2 s at 50 Hz
         self.tilt = 0.0
+        self.tilt_zero = (TiltZero(float(self.get_parameter('tilt_zero_s').value), float(self.get_parameter('tilt_zero_max_deg').value), self.get_logger())
+                          if self.get_parameter('tilt_zero_at_start').value else None)
         self.sm_last_t = -1e9
         self.segs = self.circ = None
         if self.sm_on:
@@ -170,6 +177,9 @@ class CheckpointCorrectionNode(Node):
         q = msg.orientation
         roll = math.atan2(2.0 * (q.w * q.x + q.y * q.z), 1.0 - 2.0 * (q.x * q.x + q.y * q.y))
         pitch = math.asin(max(-1.0, min(1.0, 2.0 * (q.w * q.y - q.z * q.x))))
+        if self.tilt_zero is not None:
+            ts = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+            roll, pitch = self.tilt_zero.update(ts if ts > 0.0 else self.get_clock().now().nanoseconds * 1e-9, roll, pitch)
         self.tilt = max(abs(roll), abs(pitch))
         self.gz = float(msg.angular_velocity.z)
 

@@ -36,6 +36,7 @@ from igvc_planning.approach_limits import turn_speed_cap, parking_speed_cap
 from igvc_planning.detour_recovery import SideLock, choose_side, nose_gap_ahead, rev_commit_tick, reverse_needed, side_commit_extend
 from igvc_planning.sensor_use import SensorUse, arc_cut_source
 from igvc_planning.tilt_gate import TiltGate, quat_roll_pitch
+from igvc_planning.tilt_zero import TiltZero
 from igvc_planning.soft_map import corridor_segments, load_optional_map, soft_map_penalty, lidar_tilt_blocked, scan_alive
 from igvc_planning.narrow_staging import NarrowStaging, Out
 from igvc_planning.narrow_centre import BackoffGuard, LineShift, guard_hit, measure_offset, shift_from_measure, shift_line
@@ -530,6 +531,11 @@ class LocalPlannerNode(Node):
         # LiDAR scan tilt gate: while |pitch| or |roll| from /imu/data is above this the scan is ignored (no insert, no clearing): ramp ends and the
         # 30 mm uneven blocks tilt the scan plane. 0 = off. (The older nose-down range gate pitch_gate_deg stays; this one is symmetric and has roll.)
         self.declare_parameter('scan_tilt_gate_deg', 0.0)
+        # IMU level at start (owner 2026-12-19): the roll / pitch of the first tilt_zero_s seconds count as level (tilt_zero.py); every tilt gate here uses the
+        # difference. False = raw IMU tilt (simulator).
+        self.declare_parameter('tilt_zero_at_start', False)
+        self.declare_parameter('tilt_zero_s', 1.0)
+        self.declare_parameter('tilt_zero_max_deg', 12.0)
         self.declare_parameter('lane_max_abs_lat', 0.9)    # m: a reported offset beyond this would put the rover outside the lane: ignore
         # Lane edge = HARD path constraint (2026-12-03: the rover must stay on the path while it avoids). From the camera lane cue a lane
         # centre line is kept in the world frame (held lane_edge_hold_s after the cue drops: an obstacle being passed hides the tape).
@@ -643,6 +649,9 @@ class LocalPlannerNode(Node):
         self.soft_range = float(self.get_parameter('soft_map_range_m').value)
         self.scan_tilt_lim = math.radians(float(self.get_parameter('scan_tilt_gate_deg').value))
         self.scan_tilted = False
+        self.tilt_zero = (TiltZero(float(self.get_parameter('tilt_zero_s').value), float(self.get_parameter('tilt_zero_max_deg').value), self.get_logger())
+                          if self.get_parameter('tilt_zero_at_start').value else None)
+        self._cmd_moving = False
         segs, bnd = load_optional_map(self.get_parameter('soft_map_file').value)     # '' = off; a bad file stops the node at start on purpose
         if segs is not None:
             self.soft_segs = segs
@@ -831,6 +840,8 @@ class LocalPlannerNode(Node):
         self.goal_has_heading = False                      # the current goal carries a /target_heading (parking, pick bay)
         self.tilted = False                                # pitched or rocking: the scan plane sweeps static walls, so they look like movers
         self.create_subscription(Imu, '/imu/data', self.imu_cb, qos_profile_sensor_data)
+        if self.tilt_zero is not None:
+            self.create_subscription(Twist, '/cmd_vel', self._cmd_seen_cb, 10)     # only to end the tilt-zero window when the rover is first commanded to move
         su_s_ = float(self.get_parameter('sensor_use_log_s').value)
         if su_s_ > 0.0:
             self.create_timer(su_s_, self._log_sensor_use)
@@ -1814,21 +1825,29 @@ class LocalPlannerNode(Node):
         self.lane_hist = (self.lane_hist + [(self.lane_lat_err, self.lane_hdg_err)])[-8:]
 
     # ------------------------------------------------------------------ memory
+    def _cmd_seen_cb(self, msg):
+        if abs(msg.linear.x) > 1e-3 or abs(msg.angular.z) > 1e-3:
+            self._cmd_moving = True
+
     def imu_cb(self, msg):
         q = msg.orientation
         if q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w > 0.5:
-            pitch = math.asin(max(-1.0, min(1.0, 2.0 * (q.w * q.y - q.z * q.x))))
+            roll_, pitch = quat_roll_pitch(q.x, q.y, q.z, q.w)
+            if self.tilt_zero is not None:
+                ts0 = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+                if ts0 <= 0.0:
+                    ts0 = self.get_clock().now().nanoseconds * 1e-9
+                roll_, pitch = self.tilt_zero.update(ts0, roll_, pitch, self._cmd_moving)
             self.gate_r = pitch_range_gate(pitch, self.lidar_h, self.pitch_gate_deg)
             self.pitch_hist = (self.pitch_hist + [pitch])[-100:]
             self.tilted = abs(pitch) > 0.05 or max(self.pitch_hist) - min(self.pitch_hist) > 0.03
-            roll_ = quat_roll_pitch(q.x, q.y, q.z, q.w)[0]
             self.scan_tilted = lidar_tilt_blocked(pitch, roll_, self.scan_tilt_lim)
             gp_ = self.get_parameter
             self.tilt_gate.configure(float(gp_('tape_tilt_angle_rad').value), float(gp_('tape_tilt_rate_rad_s').value), float(gp_('tape_tilt_settle_s').value))
             ts_ = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
             if ts_ <= 0.0:
                 ts_ = self.get_clock().now().nanoseconds * 1e-9
-            self.tilt_gate.update(ts_, quat_roll_pitch(q.x, q.y, q.z, q.w)[0], pitch, self.tilted)
+            self.tilt_gate.update(ts_, roll_, pitch, self.tilted)
 
     def scan_cb(self, msg):
         if self.scan_tilted:

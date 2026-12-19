@@ -10,6 +10,7 @@ from geometry_msgs.msg import Twist, Vector3Stamped
 from std_msgs.msg import Bool, Float32
 from igvc_localization.speed_fusion import SpeedFusion
 from igvc_localization.flow_imu_fusion import FlowImuFusion
+from igvc_localization.tilt_zero import TiltZero
 from igvc_msgs.msg import CheckpointCorrection
 from igvc_localization.axis_fix import AXIS_OF_ID, apply_axis_fix
 import tf2_ros
@@ -75,6 +76,10 @@ class PoseEstimatorNode(Node):
         self.declare_parameter('motor_turn_k', 0.0)         # forward speed lost in a turn: v / (1 + turn_k * |w_cmd|) (floor calibration)
         self.declare_parameter('axis_fix_gate_m', 0.8)      # single-axis fixes (ids 210-213, pose_fix_node): larger offsets are rejected
         self.declare_parameter('pitch_correction', True)    # horizontal distance = ground distance * cos(IMU pitch)
+        # IMU level at start (owner 2026-12-19, tilt_zero.py): roll / pitch of the first tilt_zero_s seconds count as level. False = raw IMU tilt (simulator).
+        self.declare_parameter('tilt_zero_at_start', False)
+        self.declare_parameter('tilt_zero_s', 1.0)
+        self.declare_parameter('tilt_zero_max_deg', 12.0)
         # Skid-steer side-slip: in a turn the body rotates about a point icr_x metres ahead of base_link (centre of mass ahead
         # of the axle centre: arm), so base_link also moves sideways at -icr_x * yaw_rate. That point has no sideways speed,
         # so it is the one integrated along the IMU heading. 0.04 m is measured on the Gazebo plant (side-slip -1.3..-6.4 deg
@@ -101,6 +106,9 @@ class PoseEstimatorNode(Node):
                                              flow_scale_init=self.get_parameter('flow_scale_init').value,
                                              accel_has_gravity=bool(self.get_parameter('flow_accel_has_gravity').value))
         self.pitch = 0.0
+        self.tilt_zero = (TiltZero(float(self.get_parameter('tilt_zero_s').value), float(self.get_parameter('tilt_zero_max_deg').value), self.get_logger())
+                          if self.get_parameter('tilt_zero_at_start').value else None)
+        self._cmd_moving = False
         self.last_step_ns = None
         self.declare_parameter('cmd_timeout_s', 0.5)        # = the Mega /cmd_vel watchdog
         # Start-heading alignment (audit A1, 2026-12-03). The BNO085 rotation vector is referenced to magnetic north (the game vector to
@@ -189,6 +197,9 @@ class PoseEstimatorNode(Node):
         self.angular_velocity = msg.angular_velocity.z
         q = msg.orientation
         self.pitch = math.asin(max(-1.0, min(1.0, 2.0 * (q.w * q.y - q.z * q.x))))
+        if self.tilt_zero is not None:                      # heading (yaw) above is untouched
+            roll_raw = math.atan2(2.0 * (q.w * q.x + q.y * q.z), 1.0 - 2.0 * (q.x * q.x + q.y * q.y))
+            self.pitch = self.tilt_zero.update(self._imu_last_t, roll_raw, self.pitch, self._cmd_moving)[1]
         self.fusion.set_gyro(msg.angular_velocity.z)
         self.fusion.set_pitch(self.pitch, self.get_clock().now().nanoseconds * 1e-9)
         if self.flow_fusion is not None:
@@ -200,6 +211,8 @@ class PoseEstimatorNode(Node):
 
     def cmd_callback(self, msg: Twist):
         self.cmd_t = self.get_clock().now().nanoseconds * 1e-9
+        if abs(msg.linear.x) > 1e-3 or abs(msg.angular.z) > 1e-3:
+            self._cmd_moving = True
         if self.estop:
             return                          # the Mega holds the motors at zero while the E-stop is latched
         self._speed_model().set_command(msg.linear.x, msg.angular.z)

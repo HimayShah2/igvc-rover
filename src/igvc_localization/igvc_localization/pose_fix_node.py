@@ -15,6 +15,7 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Imu
+from igvc_localization.tilt_zero import TiltZero
 
 from igvc_localization.axis_fix import (ID_EDGE_X, ID_EDGE_Y, ID_RAMP_X, ID_RAMP_Y, ID_SIDE_Y, PitchRise, edge_fix, fit_side_line, load_optional_fix_map, pixel_ground, ramp_fix,
                                          side_line_fix)
@@ -42,6 +43,10 @@ class PoseFixNode(Node):
         self.declare_parameter('tape_width_m', 0.05)
         self.declare_parameter('ramp_lead_m', 0.05)           # base_link distance behind the ramp foot (along the travel direction) when the pitch passes pitch_on_deg. 0.05 m = MEASURED in Gazebo (GT at the 3.5 deg crossing); the real rover needs its own floor measurement
         self.declare_parameter('pitch_on_deg', 3.5)
+        # IMU level at start (owner 2026-12-19, tilt_zero.py): roll / pitch of the first tilt_zero_s seconds count as level. False = raw IMU tilt (simulator).
+        self.declare_parameter('tilt_zero_at_start', False)
+        self.declare_parameter('tilt_zero_s', 1.0)
+        self.declare_parameter('tilt_zero_max_deg', 12.0)
         self.declare_parameter('edge_min_gap_s', 0.4)         # at most one edge fix per this time
         self.declare_parameter('slip_block_ratio', 0.25)
         self.declare_parameter('slip_hold_s', 3.0)
@@ -53,6 +58,8 @@ class PoseFixNode(Node):
         self.last_slip_bad_t = None
         self.last_edge_fix_t = -1e9
         self.pitch = PitchRise(on_deg=float(gp('pitch_on_deg').value))
+        self.tilt_zero = (TiltZero(float(self.get_parameter('tilt_zero_s').value), float(self.get_parameter('tilt_zero_max_deg').value), self.get_logger())
+                          if self.get_parameter('tilt_zero_at_start').value else None)
         self.n_fix = 0
         self.pending_ramp = None                                # (t, r, est x, est y) of a ramp event that slip blocked; applied when the slip clears (max ramp_pending_s)
         self.declare_parameter('ramp_pending_s', 6.0)
@@ -171,10 +178,16 @@ class PoseFixNode(Node):
         self._send(ID_SIDE_Y, 'y', cur[2] + r['delta'], cur[1], f'side tape line {r["name"]}: y {r["delta"]:+.3f} m ({r["n"]} px over {r["length"]:.1f} m)')
 
     def _imu_cb(self, m):
+        q = m.orientation
+        if self.tilt_zero is not None:                       # keep learning the level even while ramp_fix is off or no pose yet
+            ts = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
+            roll = math.atan2(2.0 * (q.w * q.x + q.y * q.z), 1.0 - 2.0 * (q.x * q.x + q.y * q.y))
+            pitch = math.asin(max(-1.0, min(1.0, 2.0 * (q.w * q.y - q.z * q.x))))
+            pitch = self.tilt_zero.update(ts if ts > 0.0 else self._now(), roll, pitch)[1]
         if not self.get_parameter('ramp_fix_enabled').value or self.pose is None:
             return
-        q = m.orientation
-        pitch = math.asin(max(-1.0, min(1.0, 2.0 * (q.w * q.y - q.z * q.x))))   # REP 103: positive = nose down
+        if self.tilt_zero is None:
+            pitch = math.asin(max(-1.0, min(1.0, 2.0 * (q.w * q.y - q.z * q.x))))   # REP 103: positive = nose down
         if not self.pitch.update(self._now(), -pitch):
             return
         gp = self.get_parameter
