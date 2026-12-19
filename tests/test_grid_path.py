@@ -68,5 +68,19 @@ def test_left_blocked_by_a_wall_goes_right():
 
 
 def test_preference_does_not_hide_a_goal_on_the_other_side():
-    wp, _, side = grid_path.plan(np.zeros((0, 2)), (2.0, -2.0), HW, M, prefer='left')     # goal right: the blocked search fails, the open one works
-    assert side == 'right (left blocked)' and wp[1] < 0.0
+    wp, _, side = grid_path.plan(np.zeros((0, 2)), (2.0, -2.0), HW, M, prefer='left')     # goal to the right: sides are relative to the goal line
+    assert side == 'left' and wp[1] < 0.0                                                   # nothing blocks: straight at the goal
+
+
+def test_side_is_relative_to_the_goal_line_not_the_heading():
+    # rover already turned 45 deg left around a box: goal now front-right, box between. Left (of the goal line) is still open.
+    box = _line(1.0, -0.9, 1.4, -0.5)                      # box on the rover->goal line (goal at (2.5,-2.5))
+    wp, _, side = grid_path.plan(box, (2.5, -2.5), HW, M, prefer='left')
+    assert side == 'left'
+
+
+def test_box_on_the_preferred_side_takes_the_open_side():
+    box = _line(1.2, 0.1, 1.2, 0.7)                        # box mostly LEFT of the line (field: box at y +0.42)
+    wall = _line(-1.0, 0.95, 4.0, 0.95)                    # wall leaves only a squeeze on the left
+    wp, _, side = grid_path.plan(np.vstack([box, wall]), (3.0, 0.0), HW, M, prefer='left')
+    assert side.startswith('right') and wp[1] < 0.0

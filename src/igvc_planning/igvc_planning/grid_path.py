@@ -29,7 +29,7 @@ def _inflate(occ, r_cells):
     return out
 
 
-def plan(obs, goal_b, half_w, margin, res=0.1, half_size=4.0, lookahead=1.2, prefer='none'):
+def plan(obs, goal_b, half_w, margin, res=0.1, half_size=4.0, lookahead=1.2, prefer='none', prefer_bias_m=1.0):
     """A* from the rover (origin, base_link) to goal_b over the obstacles.
 
     obs: (N, >=2) array of obstacle points x, y (+ optional radius in column 2) in base_link.
@@ -42,14 +42,18 @@ def plan(obs, goal_b, half_w, margin, res=0.1, half_size=4.0, lookahead=1.2, pre
     (the rover is where it is; a cell blocked by inflation must not stop the search from starting).
     """
     if prefer in ('left', 'right'):
+        # LEFT-HEAVY, NOT LEFT-ONLY (owner 2026-12-19): search both sides (sides relative to the rover->goal line). The preferred
+        # side wins unless it is more than prefer_bias_m longer than the other (a box sitting on the preferred side leaves only a
+        # squeeze there: then the open side is taken). Only one side passable -> that side.
         other = 'right' if prefer == 'left' else 'left'
-        lim_y = half_w + margin
-        goal_on_other = goal_b[0] > 0.0 and ((goal_b[1] < -lim_y) if prefer == 'left' else (goal_b[1] > lim_y))
-        r = None if goal_on_other else _plan(obs, goal_b, half_w, margin, res, half_size, lookahead, other)
-        if r is not None:
-            return r[0], r[1], prefer
+        rp = _plan(obs, goal_b, half_w, margin, res, half_size, lookahead, other)    # route on the preferred side
+        ro = _plan(obs, goal_b, half_w, margin, res, half_size, lookahead, prefer)   # route on the other side
+        if rp is not None and (ro is None or rp[1] <= ro[1] + prefer_bias_m):
+            return rp[0], rp[1], prefer
+        if ro is not None:
+            return ro[0], ro[1], f'{other} ({prefer} ' + ('blocked)' if rp is None else 'longer)')
         r = _plan(obs, goal_b, half_w, margin, res, half_size, lookahead, None)
-        return None if r is None else (r[0], r[1], f'{other} ({prefer} blocked)')
+        return None if r is None else (r[0], r[1], 'none')
     r = _plan(obs, goal_b, half_w, margin, res, half_size, lookahead, None)
     return None if r is None else (r[0], r[1], 'none')
 
@@ -69,10 +73,16 @@ def _plan(obs, goal_b, half_w, margin, res, half_size, lookahead, block):
         extra = 0.0
     occ = _inflate(occ, int(math.ceil((half_w + margin + extra) / res)))
     if block is not None:
+        # sides are taken relative to the LINE rover -> goal, not the rover heading (field PoC 2026-12-19: with the heading-relative
+        # half-plane, a rover already turned toward its side saw the goal on the 'blocked' side and flipped left/right).
         c = (np.arange(n) + 0.5) * res - half_size                  # cell centre coordinate (same for x and y)
         yy, xx = c[:, None], c[None, :]
+        gd = math.hypot(goal_b[0], goal_b[1]) or 1.0
+        ux, uy = goal_b[0] / gd, goal_b[1] / gd
+        side = ux * yy - uy * xx                                    # + = left of the rover->goal line
+        along = ux * xx + uy * yy
         lim_y = half_w + margin
-        occ |= ((yy < -lim_y) if block == 'right' else (yy > lim_y)) & (xx > 0.0)
+        occ |= ((side < -lim_y) if block == 'right' else (side > lim_y)) & (along > 0.0)
 
     gx, gy = float(goal_b[0]), float(goal_b[1])
     d = math.hypot(gx, gy)
