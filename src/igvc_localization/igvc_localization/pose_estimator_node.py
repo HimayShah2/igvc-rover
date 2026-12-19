@@ -197,6 +197,7 @@ class PoseEstimatorNode(Node):
         self.angular_velocity = msg.angular_velocity.z
         q = msg.orientation
         self.pitch = math.asin(max(-1.0, min(1.0, 2.0 * (q.w * q.y - q.z * q.x))))
+        pitch_raw = self.pitch                              # gravity removal needs the RAW pitch (accel x is in the tilted sensor frame)
         if self.tilt_zero is not None:                      # heading (yaw) above is untouched
             roll_raw = math.atan2(2.0 * (q.w * q.x + q.y * q.z), 1.0 - 2.0 * (q.x * q.x + q.y * q.y))
             self.pitch = self.tilt_zero.update(self._imu_last_t, roll_raw, self.pitch, self._cmd_moving)[1]
@@ -204,7 +205,7 @@ class PoseEstimatorNode(Node):
         self.fusion.set_pitch(self.pitch, self.get_clock().now().nanoseconds * 1e-9)
         if self.flow_fusion is not None:
             self.flow_fusion.set_gyro(msg.angular_velocity.z)
-            self.flow_fusion.set_imu(msg.linear_acceleration.x, self.pitch)
+            self.flow_fusion.set_imu(msg.linear_acceleration.x, pitch_raw)   # field 2026-12-19: zeroed pitch left 1.2 m/s^2 of gravity, bias pinned at -1, all flow rejected
 
     def _speed_model(self):
         return self.flow_fusion if self.flow_fusion is not None else self.fusion
