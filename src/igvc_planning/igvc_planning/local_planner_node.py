@@ -3,7 +3,7 @@ import math
 import random
 import numpy as np
 
-from igvc_planning import grid_path
+from igvc_planning import grid_path, line_follow
 import rclpy
 from rclpy.node import Node
 from rclpy.parameter import Parameter
@@ -515,6 +515,9 @@ class LocalPlannerNode(Node):
         self.declare_parameter('side_hold_s', 12.0)              # s the side chosen after the reverse is kept (no left / right flip)
         self.declare_parameter('side_commit_max_s', 90.0)        # s a side commitment is renewed while the same obstacle still blocks
         self.declare_parameter('evade_hold_s', 2.5)        # s the evade stays latched (mover predicted from its last measured state) after the measured track is lost
+        self.declare_parameter('line_follow_enabled', False)     # steer at a point ON the line previous waypoint -> current waypoint (pure pursuit); off = steer at the waypoint point (sim default)
+        self.declare_parameter('line_lookahead_m', 1.0)          # m ahead of the rover's projection on the leg; within this of the waypoint the waypoint itself
+        self.declare_parameter('line_follow_min_leg_m', 1.0)     # legs shorter than this are not line-followed
         self.declare_parameter('lane_score_w', 1.0)        # rollout score weight of the arc END offset from the lane centre (0 = off); needs the lane cue
         self.declare_parameter('lane_score_hw', 0.5)       # same for the arc end heading versus the lane direction
         # Competition map (2026-12-15, no painted guide line): venue YAML with the arena boundary (hard cut) and SOFT prior walls (soft_map.py).
@@ -676,6 +679,8 @@ class LocalPlannerNode(Node):
         self.cor_last = None               # (corridor command, time) of the last cycle in which both walls fitted
         self.arbiter = ModeArbiter(float(self.get_parameter('corridor_release_s').value))
         self.prev_target = None            # (x, y): the goal before the current one (start of the line to track)
+        self.line_start = None             # (x, y): rover pose when the first waypoint arrived (start of the first leg)
+        self.line_log_t = -1e9
         self.add_on_set_parameters_callback(self._params_cb)   # the mission layer may declare the bridge/ramp zone at run time
         self.rev_cycles = 0
         self.meas_speed, self.prev_pose_t = 0.0, None
@@ -1124,6 +1129,8 @@ class LocalPlannerNode(Node):
             print(f'local_planner_node: map not saved: {ex}', flush=True)
 
     def wp_cb(self, msg):
+        if self.target_waypoint is None and self.line_start is None and self.current_pose is not None:
+            self.line_start = (self.current_pose.pose.position.x, self.current_pose.pose.position.y)
         if self.target_waypoint is None or math.hypot(
             msg.pose.position.x - self.target_waypoint.pose.position.x,
             msg.pose.position.y - self.target_waypoint.pose.position.y,
@@ -3396,6 +3403,27 @@ class LocalPlannerNode(Node):
                 tx, ty = self.escape_goal[0], self.escape_goal[1]
             else:
                 self.escape_goal = None
+
+        # LINE FOLLOWING (owner 2026-12-19): steer at a point on the line previous waypoint -> goal, so a heading error at the start of a
+        # leg does not turn into a lateral drift (IMU yaw only, no encoders). Recoveries own the goal while they are active.
+        if (self.get_parameter('line_follow_enabled').value and (tx, ty) == (gx, gy) and self.escape_goal is None and self.detour is None
+                and self.grid_wp is None and not self.narrow_on and not in_cor_ and not hd_active and dist_goal >= 0.8
+                and self.stage.state == 'idle' and not getattr(self, 'stage_near', False) and not (stg is not None and stg.own)):
+            if self.line_start is None:
+                self.line_start = (rx, ry)
+            a_ = self.prev_target if self.prev_target is not None else self.line_start
+            if a_ is not None:
+                lpx_, lpy_, le_, ls_, lleg_ = line_follow.line_pursuit_point(
+                    a_[0], a_[1], self.target_waypoint.pose.position.x, self.target_waypoint.pose.position.y, rx, ry,
+                    float(self.get_parameter('line_lookahead_m').value))
+                if lleg_ > float(self.get_parameter('line_follow_min_leg_m').value):
+                    tx, ty = lpx_, lpy_
+                    if now - self.line_log_t > 5.0:
+                        self.line_log_t = now
+                        la_ = math.atan2(self.target_waypoint.pose.position.y - a_[1], self.target_waypoint.pose.position.x - a_[0])
+                        herr_ = math.degrees(math.atan2(math.sin(yaw - la_), math.cos(yaw - la_)))
+                        self.get_logger().info(f'line follow: leg ({a_[0]:.2f},{a_[1]:.2f})->({self.target_waypoint.pose.position.x:.2f},'
+                                               f'{self.target_waypoint.pose.position.y:.2f}), cross-track e {le_:+.2f} m, heading err {herr_:+.1f} deg')
 
         c, s = math.cos(yaw), math.sin(yaw)
         goal_b = (( tx - rx) * c + (ty - ry) * s, -(tx - rx) * s + (ty - ry) * c)

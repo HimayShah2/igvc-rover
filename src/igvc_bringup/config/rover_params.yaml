@@ -119,6 +119,7 @@
     heading_min_w: 0.4               # rad/s, lowest turn-on-the-spot rate at a heading waypoint (node default 0.25 = sim). ASSUMED 2026-12-17: 0.25 rad/s = about 0.08 m/s per side (duty about 0.11), likely below the skid-steer pivot breakaway; set from the pivot breakaway calibration (docs/real_rover/CALIBRATION_PLAN_2026-12-18.md)
     pivot_enabled: false             # owner 2026-12-18: turning on the spot stalls on high-grip floor (heavy torque); all turns are forward arcs
     grid_path_enabled: true          # 2026-12-18: A* over the LiDAR memory when the way is blocked (real rover, no lane tape; the sim lane courses keep it off)
+    line_follow_enabled: true        # owner 2026-12-19: steer at a point on the line previous waypoint -> goal (pure pursuit, line_lookahead_m 1.0), not at the waypoint point: IMU-only heading drifted +6 deg in 2.5 m on a 15 m straight (real rover)
     soft_map_w: 0.25                 # ASSUMED: weight of the soft venue map in the rollout score (only with launch arg map_file); the LiDAR clearance term is 0.7+
     # Optical-flow sensor MTF-02P wired to the Pi 5 UART (owner 2026-12-15; the device name /dev/ttyAMA0 is from the code that ran on the Pi). The Mega MICOLINK parser is off.
     # axis map, signs, height offset and baud stay UNVERIFIED bench items (flow_swap_axes, flow_sign_x/y, flow_height_offset_m).
