@@ -1936,6 +1936,14 @@ Camera range of a STOP sign at which the rover halts. Default `0.75` m. Restart 
 2. **How to find it.** Try a STOP sign: the rover must halt within 1 m of the sign (TG 13.4). The sim value 0.75 gave 1.3 to 1.4 m from the sign.
 3. **How to set it.** Restart needed. task_state_machine_node reads this value once, at start. Set it, then restart task_state_machine_node (a live Set is stored but not used). Editor range 0.2 to 5 m (not a hard node limit). Change by steps of 0.05 m.
 
+#### `stop_hold_s`
+
+Seconds standing still at a STOP sign. Default `5` s. Live.
+
+1. **What it does.** Seconds the rover stands still at a STOP sign.
+2. **How to find it.** No documented method. Keep 5.0 s (competition STOP sign hold).
+3. **How to set it.** Live. Press Set: task_state_machine_node uses the new value on its next cycle. Editor range 0.5 to 30 s (not a hard node limit). Change by steps of 0.5 s.
+
 #### `max_signal_dist_m`
 
 Range at which a traffic signal is acted on. Default `3` m. Restart needed.

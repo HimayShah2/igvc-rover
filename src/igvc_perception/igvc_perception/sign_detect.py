@@ -83,8 +83,9 @@ class Det:
     reason: str = ''          # for rejected candidates
 
 
-RED1 = (np.array([0, 90, 30]), np.array([12, 255, 255]))
-RED2 = (np.array([168, 90, 30]), np.array([180, 255, 255]))
+# Min S=82 (lowered from 90) catches slightly washed-out indoor signs while avoiding S<=81 tunnel pole artifacts
+RED1 = (np.array([0, 82, 30]), np.array([12, 255, 255]))
+RED2 = (np.array([168, 82, 30]), np.array([180, 255, 255]))
 
 
 def cam_height(row, depth_m, fx, pitch, cam_z, cy):
@@ -249,6 +250,74 @@ def _dark_run(dark, x, y, direction, band, limit, min_frac=0.6, max_gap=2):
     return last
 
 
+_LENS_CORE_SPEC = {
+    'TRAFFIC_LIGHT_RED': (((0, 16), (162, 180)), 65, 110, 85),
+    'TRAFFIC_LIGHT_AMBER': (((10, 42),), 65, 110, 80),
+    'TRAFFIC_LIGHT_GREEN': (((38, 98),), 60, 100, 75),
+}
+
+
+def _false_light_reason(hsv, x, y, w, h, tag):
+    """Reject STOP-sign parts misread as lamps (blurred letters, white O/P collars, red face surround)."""
+    H, W = hsv.shape[:2]
+    if w < 4 or h < 4:
+        return None
+    hp = hsv[y:y + h, x:x + w]
+    ih, iw = hp.shape[:2]
+    if iw < 4 or ih < 4:
+        return None
+
+    # Core solid-lens check + wide low-saturation text check (ignores compact central glare spots)
+    yy_i, xx_i = np.ogrid[0:ih, 0:iw]
+    ell = (((xx_i - iw / 2.0) / max(iw * 0.36, 1.0)) ** 2 + ((yy_i - ih / 2.0) / max(ih * 0.36, 1.0)) ** 2) <= 1.0
+    if int(ell.sum()) >= 12 and tag in _LENS_CORE_SPEC:
+        hue_ranges, min_s, min_v, text_max_s = _LENS_CORE_SPEC[tag]
+        ih_v, is_v, iv_v = hp[:, :, 0][ell], hp[:, :, 1][ell], hp[:, :, 2][ell]
+        hue_ok = np.zeros_like(ih_v, dtype=bool)
+        for lo, hi in hue_ranges:
+            hue_ok |= (ih_v >= lo) & (ih_v <= hi)
+        is_lc = (hue_ok & (is_v >= min_s) & (iv_v >= min_v)) | (iv_v >= 235)
+        if float(np.mean(is_lc)) < 0.72:
+            return 'not solid lens'
+        if min(iw, ih) >= 24:
+            tx = (hp[:, :, 1] < text_max_s) & (hp[:, :, 2] < 235) & (hp[:, :, 2] > 75) & ell
+            if float(np.mean(tx[ell])) > 0.12:
+                ty, tx_c = np.nonzero(tx)
+                if (tx_c.max() - tx_c.min() + 1) >= 0.45 * iw or (ty.max() - ty.min() + 1) >= 0.45 * ih:
+                    return 'text inside'
+
+    # 4-sided white-collar check: catches O/P red letter counters enclosed by white strokes on >= 3 sides
+    lens_v = float(np.percentile(hp[:, :, 2], 75))
+    c_pad = max(3, min(8, int(round(0.22 * min(w, h)))))
+    white_thr_v = max(110.0, 0.65 * lens_v)
+    strips = (
+        hsv[max(0, y - c_pad):y, x:x + w],
+        hsv[y + h:min(H, y + h + c_pad), x:x + w],
+        hsv[y:y + h, max(0, x - c_pad):x],
+        hsv[y:y + h, x + w:min(W, x + w + c_pad)],
+    )
+    white_sides = sum(1 for st in strips if st.size > 0 and float(np.mean((st[:, :, 1] < 100) & (st[:, :, 2] > white_thr_v))) > 0.25)
+    if white_sides >= 3:
+        return 'white collar'
+
+    # Red-surround check: rejects a red blob sitting inside a larger red STOP sign face
+    if tag == 'TRAFFIC_LIGHT_RED':
+        pad_x = max(10, int(round(0.95 * w)))
+        pad_y = max(10, int(round(0.95 * h)))
+        sx0, sy0 = max(0, x - pad_x), max(0, y - pad_y)
+        sx1, sy1 = min(W, x + w + pad_x), min(H, y + h + pad_y)
+        sp = hsv[sy0:sy1, sx0:sx1]
+        sm = np.ones(sp.shape[:2], dtype=bool)
+        sm[max(0, y - 2 - sy0):min(sp.shape[0], y + h + 2 - sy0),
+           max(0, x - 2 - sx0):min(sp.shape[1], x + w + 2 - sx0)] = False
+        if int(sm.sum()) >= 24:
+            sh, ss, sv = sp[:, :, 0][sm], sp[:, :, 1][sm], sp[:, :, 2][sm]
+            if float(np.mean(((sh <= 15) | (sh >= 160)) & (ss >= 55) & (sv >= 30))) > 0.22:
+                return 'red surround'
+
+    return None
+
+
 def detect_lights(hsv, cfg, fx, pitch, cam_z, light_cut_row, rejects, ox=0, oy=0, full_h=None, full_w=None, post=True):
     """Lamps in `hsv`. `hsv` may be a crop of a bigger frame whose top-left corner is (ox, oy) there: every returned position is in FULL-frame pixels
     (full_h / full_w = the size of that frame); light_cut_row is a full-frame row. post=False skips the pair veto (the caller does it over all crops)."""
@@ -355,6 +424,10 @@ def detect_lights(hsv, cfg, fx, pitch, cam_z, light_cut_row, rejects, ox=0, oy=0
                     slot_ok = False
             if not slot_ok:
                 rej('slot/colour mismatch')
+                continue
+            why = _false_light_reason(hsv, x, y, w, h, tag)
+            if why:
+                rej(why)
                 continue
             score = _clip01(0.5 * _clip01((frac - 0.4) / 0.4) + 0.5 * _clip01((circ - 0.5) / 0.4))
             dist, lat = published_range(cfg.light_lens_m, h, cx + ox, Wf, fx)

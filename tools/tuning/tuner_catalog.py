@@ -359,6 +359,7 @@ _f(T, N, 'head_on_timeout_s', 8.0, 1.0, 60.0, 0.5, 's', 'Longest wait at a waypo
 # ---------------------------------------------------------------- Signs & state machine
 T, N = TAB_SIGNS, 'task_state_machine_node'
 _f(T, N, 'max_stop_dist_m', 0.75, 0.2, 5.0, 0.05, 'm', 'Camera range of a STOP sign at which the rover halts.')
+_f(T, N, 'stop_hold_s', 5.0, 0.5, 30.0, 0.5, 's', 'Seconds standing still at a STOP sign.', False)
 _f(T, N, 'max_signal_dist_m', 3.0, 0.5, 8.0, 0.1, 'm', 'Range at which a traffic signal is acted on.')
 _f(T, N, 'signal_hold_max_s', 60.0, 0.0, 300.0, 1.0, 's', 'Longest RED / AMBER hold if GREEN is never read. 0 = wait for GREEN only.')
 _f(T, N, 'red_reread_block_s', 20.0, 0.0, 120.0, 1.0, 's', 'After a RED hold ended by its time limit, RED / AMBER reads are ignored this long. 0 = off.', False)
@@ -795,6 +796,7 @@ _h(TS, 'head_on_timeout_s', 'Longest wait at a waypoint for the final heading to
 
 # ---- Signs & state machine
 _h(TS, 'max_stop_dist_m', 'Camera range of a STOP sign at which the rover halts. The camera is ahead of base_link, so the stop distance from the sign is larger.', 'Try a STOP sign: the rover must halt within 1 m of the sign (TG 13.4). The sim value 0.75 gave 1.3 to 1.4 m from the sign.', '')
+_h(TS, 'stop_hold_s', 'Seconds the rover stands still at a STOP sign.', NODOC + 'Keep 5.0 s (competition STOP sign hold).', '')
 _h(TS, 'max_signal_dist_m', 'Range at which a traffic signal is acted on.', NODOC + 'Keep 3.0 m.', '')
 _h(TS, 'signal_hold_max_s', 'Longest RED/AMBER hold when GREEN is never read. 0 = wait for GREEN only.', NODOC + 'Keep 60 s.', '')
 _h(TS, 'require_route', 'Safety switch for the route. True: with no route_file and no waypoints_json the node logs an ERROR, goes to IDLE and publishes zero /cmd_vel. False (default): it then drives the built-in table, which is the Gazebo course, so the real rover must set True.', 'Test: start the stack with True and no route_file; the log says "IDLE: no route given" and /cmd_vel stays zero (BRINGUP_GUIDE step l0).', 'Set True in the params copy of the real rover before any floor run. Needs a node restart.')

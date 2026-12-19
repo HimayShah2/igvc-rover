@@ -181,3 +181,56 @@ def test_side_line_ignores_across_line_and_noise():
 
 def test_estimator_accepts_side_id():
     assert af.apply_axis_fix(0.0, 0.0, 214, 9.0, 0.4)[:2] == pytest.approx((0.0, 0.4))
+
+
+def test_optional_fix_map_and_pose_fix_node_accept_none():
+    for off in ('', '  ', None, 'none', 'OFF', 'false', '0'):
+        res = af.load_optional_fix_map(off)
+        assert res == {'edges': [], 'ramps': [], 'lines': []}
+    assert len(af.load_optional_fix_map(MAP)['edges']) > 0
+
+    rclpy = pytest.importorskip('rclpy')
+    from igvc_localization.pose_fix_node import PoseFixNode
+    if rclpy.ok():
+        rclpy.shutdown()
+    rclpy.init(args=['--ros-args', '-p', 'fix_map_file:=none'])
+    try:
+        node = PoseFixNode()
+        assert node.map == {'edges': [], 'ramps': [], 'lines': []}
+        node.destroy_node()
+    finally:
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+def test_rover_bringup_launch_top_camera_and_map_gated_axis_fixes():
+    import importlib.util
+    import launch
+    from launch.actions import DeclareLaunchArgument
+
+    rb_path = os.path.join(os.path.dirname(__file__), '..', 'src', 'igvc_bringup', 'launch', 'rover_bringup.launch.py')
+    spec = importlib.util.spec_from_file_location('rover_bringup_test', rb_path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    ld = mod.generate_launch_description()
+    ctx = launch.LaunchContext()
+    for e in ld.entities:
+        if isinstance(e, DeclareLaunchArgument):
+            e.visit(ctx)
+    assert ctx.launch_configurations['top_camera_usb'] == 'true'
+    # Locate the down_camera / zone_detect expressions passed to sensors.launch.py & zone_edge_node
+    ctx.launch_configurations['map_file'] = 'none'
+    ctx.launch_configurations['axis_fixes'] = 'true'
+    sensors_act = [
+        e for e in ld.entities
+        if type(e).__name__ == 'IncludeLaunchDescription'
+        and any(k == 'top_camera_usb' for k, _ in e.launch_arguments)
+    ][0]
+    val = lambda v: (v[0] if isinstance(v, (list, tuple)) else v).perform(ctx)
+    args_none = {k: val(v) for k, v in sensors_act.launch_arguments}
+    assert args_none['top_camera_usb'] == 'true'
+    assert args_none['down_camera'] == 'false'
+
+    ctx.launch_configurations['map_file'] = MAP
+    args_map = {k: val(v) for k, v in sensors_act.launch_arguments}
+    assert args_map['down_camera'] == 'true'

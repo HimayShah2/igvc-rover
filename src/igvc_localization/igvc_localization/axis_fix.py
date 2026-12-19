@@ -39,6 +39,13 @@ def load_fix_map(path):
     return dict(edges=edges, ramps=ramps, lines=lines)
 
 
+def load_optional_fix_map(path):
+    """'' / blanks / none / off = fix map OFF (ros2 launch passes 'none' when IGVC_MAP_FILE is unset)."""
+    if str(path or '').strip().lower() in ('', 'none', 'off', 'false', '0'):
+        return dict(edges=[], ramps=[], lines=[])
+    return load_fix_map(str(path).strip())
+
+
 def edge_fix(pose, d_meas, edges, tape_w=0.05, gate_m=0.8, span_margin=0.4, ambiguity_m=0.3):
     """pose = (x, y, yaw) of the estimate at the image time; d_meas = ground distance ahead of base_link of the FAR side of the tape band (m).
     Returns None or dict(name, axis, value, delta, d_pred, d_meas) with value = the corrected coordinate of `axis`."""

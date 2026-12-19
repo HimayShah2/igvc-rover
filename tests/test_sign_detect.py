@@ -322,3 +322,38 @@ def test_camera_node_lists_detections_and_keeps_single_tag_wrapper():
         n.destroy_node()
         if mine:
             rclpy.shutdown()
+
+
+def test_blurred_phone_stop_and_white_collar_do_not_trigger_red_light():
+    import math
+    angles = [math.radians(22.5 + 45 * k) for k in range(8)]
+    pts = np.array([[int(320 + 35 * math.cos(a)), int(150 + 35 * math.sin(a))] for a in angles], np.int32)
+    for v_red in (130, 150, 175, 200):
+        phone = np.full((360, 640, 3), (120, 125, 130), dtype=np.uint8)
+        cv2.rectangle(phone, (250, 70), (390, 230), (20, 20, 20), -1)
+        cv2.fillPoly(phone, [pts], (20, 25, v_red))
+        cv2.polylines(phone, [pts], True, (135, 135, 135), 2)
+        cv2.putText(phone, 'STOP', (293, 158), cv2.FONT_HERSHEY_SIMPLEX, 0.72, (135, 135, 135), 3, cv2.LINE_AA)
+        blurred = cv2.GaussianBlur(phone, (9, 9), 0)
+        dets, rejects = sd.detect_signs_and_lights(blurred, CFG, B.FX, 0.0, B.CAMZ, B.RED_CUT, B.LIGHT_CUT)
+        assert tags(dets) == ['STOP_SIGN'], (v_red, tags(dets))
+        vis = blurred.copy()
+        sd.draw(vis, dets, rejects, CFG)
+
+    # White-collared red counter (O/P hole proxy) inside a dark red square must never read as a red light
+    proxy = np.full((360, 640, 3), (185, 190, 185), dtype=np.uint8)
+    cv2.rectangle(proxy, (245, 95), (395, 265), (10, 10, 65), -1)
+    cv2.circle(proxy, (320, 180), 9, (20, 30, 245), -1)
+    cv2.circle(proxy, (320, 180), 14, (245, 245, 245), 5)
+    assert 'TRAFFIC_LIGHT_RED' not in tags(detect(proxy))
+
+
+def test_washed_out_indoor_red_stop_sign_detected():
+    import math
+    angles = [math.radians(22.5 + 45 * k) for k in range(8)]
+    pts = np.array([[int(320 + 80 * math.cos(a)), int(150 + 80 * math.sin(a))] for a in angles], np.int32)
+    img = np.full((360, 640, 3), (170, 175, 180), dtype=np.uint8)
+    col_s84 = tuple(int(c) for c in cv2.cvtColor(np.uint8([[[4, 84, 200]]]), cv2.COLOR_HSV2BGR)[0, 0])
+    cv2.fillPoly(img, [pts], col_s84)
+    cv2.putText(img, 'STOP', (265, 162), cv2.FONT_HERSHEY_SIMPLEX, 1.35, (240, 240, 240), 6, cv2.LINE_AA)
+    assert tags(detect(img)) == ['STOP_SIGN']

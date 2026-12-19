@@ -11,11 +11,12 @@ import math
 import rclpy
 from geometry_msgs.msg import PointStamped, PoseStamped
 from igvc_msgs.msg import CheckpointCorrection, SlipRatio
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Imu
 
-from igvc_localization.axis_fix import (ID_EDGE_X, ID_EDGE_Y, ID_RAMP_X, ID_RAMP_Y, ID_SIDE_Y, PitchRise, edge_fix, fit_side_line, load_fix_map, pixel_ground, ramp_fix,
+from igvc_localization.axis_fix import (ID_EDGE_X, ID_EDGE_Y, ID_RAMP_X, ID_RAMP_Y, ID_SIDE_Y, PitchRise, edge_fix, fit_side_line, load_optional_fix_map, pixel_ground, ramp_fix,
                                          side_line_fix)
 from sensor_msgs.msg import Image
 from igvc_localization.checkpoint_correction_node import slip_blocks_correction, slip_is_bad
@@ -46,7 +47,7 @@ class PoseFixNode(Node):
         self.declare_parameter('slip_hold_s', 3.0)
         gp = self.get_parameter
         path = str(gp('fix_map_file').value)
-        self.map = load_fix_map(path) if path else dict(edges=[], ramps=[])
+        self.map = load_optional_fix_map(path)
         self.hist = []                                          # [(t, x, y, yaw)] of /pose
         self.pose = None
         self.last_slip_bad_t = None
@@ -214,11 +215,12 @@ def main(args=None):
     node = PoseFixNode()
     try:
         rclpy.spin(node)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
         node.destroy_node()
-        rclpy.shutdown()
+        if rclpy.ok():
+            rclpy.shutdown()
 
 
 if __name__ == '__main__':

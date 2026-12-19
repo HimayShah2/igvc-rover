@@ -131,7 +131,7 @@ def judge(n, d, B=None):
     add('final stop', f'GT {fd:.3f} m from the last waypoint', f'<= {FINAL_M} m (node accepts Home within 0.35 m of its own pose + S9 end pose error)', fd <= FINAL_M)
     n_stop = sum(1 for s in B.signs if s['what'] == 'stop')
     n_speed = sum(1 for s in B.signs if s['what'] != 'stop')
-    halts, lims = log.count('Halting rover for 3.0s'), len(re.findall(r'-> /speed_limit =', log))
+    halts, lims = len(re.findall(r'Halting rover for [0-9.]+s', log)), len(re.findall(r'-> /speed_limit =', log))
     add('STOP signs', f'{halts} halt(s) for {n_stop} sign(s)', '>= number of STOP signs', halts >= n_stop)
     add('speed-limit signs', f'{lims} /speed_limit line(s) for {n_speed} sign(s)', '>= number of speed signs', lims >= n_speed)
     red, green, amber = log.find('RED light detected'), log.rfind('GREEN light detected'), log.count('AMBER light')

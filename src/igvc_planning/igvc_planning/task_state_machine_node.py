@@ -118,7 +118,7 @@ class TaskStateMachineNode(Node):
         # (camera 0.325 m ahead of base_link, plus the sign face offset), so 0.75 m -> halt 1.31-1.41 m from the sign, stopped <= ~1.47 m (s2b limit 1.55 m).
         self.declare_parameter('max_stop_dist_m', 0.75)
         self.declare_parameter('stop_tolerance_m', 0.10)   # m: arrival tolerance at a stop point (last waypoint, dwell=); pass-through points keep 0.35 (PoC task 1, 2026-12-18)
-        self.declare_parameter('stop_hold_s', 3.0)         # s standing still at a STOP sign (was a fixed 30 ticks at 10 Hz)
+        self.declare_parameter('stop_hold_s', 5.0)         # s standing still at a STOP sign (was a fixed 30 ticks / 3.0 s at 10 Hz)
         self.declare_parameter('stop_cooldown_s', 15.0)    # s after a traffic stop in which a new STOP read is ignored (drive past the sign; was 150 ticks)
         self.declare_parameter('max_signal_dist_m', 3.0)
         self.declare_parameter('red_reread_block_s', 20.0)   # after a RED/AMBER hold ended by signal_hold_max_s (no GREEN), RED/AMBER reads are ignored this long (a false lamp read must not re-latch the hold for ever); <= 0 = off
@@ -384,7 +384,7 @@ class TaskStateMachineNode(Node):
         # Traffic rule compliance
         self.traffic_stop = False
         self.traffic_stop_timer = 0
-        self.stop_sign_hold = False   # the active traffic_stop is a STOP sign hold: only its 3 s timer ends it, never a GREEN light
+        self.stop_sign_hold = False   # the active traffic_stop is a STOP sign hold: only its stop_hold_s timer ends it, never a GREEN light
         self.stop_cooldown = 0
         self._stop_seen = None        # (time s, read range m, odom x, odom y) of the last confirmed STOP read that was still out of range
         self.amber_slow_timer = 0
@@ -667,13 +667,14 @@ class TaskStateMachineNode(Node):
 
     def _halt_for_stop(self, tag: str, dist_m: float):
         if not self.traffic_stop and self.stop_cooldown <= 0:
+            hold_s = float(self.get_parameter('stop_hold_s').value)
             self.traffic_stop = True
             self.stop_sign_hold = True
-            self.traffic_stop_timer = max(1, int(round(10.0 * float(self.get_parameter('stop_hold_s').value))))   # ticks of the 10 Hz loop
+            self.traffic_stop_timer = max(1, int(round(10.0 * hold_s)))   # ticks of the 10 Hz loop
             self._stop_seen = None
             self._publish_hold_waypoint()
             self.cmd_pub.publish(Twist())
-            self.get_logger().warn(f'Traffic Compliance: {tag} detected at {dist_m:.2f}m! Halting rover for 3.0s.')
+            self.get_logger().warn(f'Traffic Compliance: {tag} detected at {dist_m:.2f}m! Halting rover for {hold_s:.1f}s.')
 
     def _stop_extrapolate(self):
         """STOP sign confirmed but still too far, then no more reads (the sign left the field of view): halt once the range left, from the

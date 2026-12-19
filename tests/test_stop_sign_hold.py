@@ -1,4 +1,4 @@
-"""STOP sign: fixed 3 s hold that GREEN cannot shorten. RED/AMBER: held until a confirmed GREEN, safety limit 60 s."""
+"""STOP sign: fixed 5 s hold that GREEN cannot shorten. RED/AMBER: held until a confirmed GREEN, safety limit 60 s."""
 import os
 import sys
 
@@ -37,9 +37,9 @@ def reset(n):
 def test_green_does_not_end_stop_sign_hold(node):
     reset(node)
     read(node, 'STOP_SIGN', 0.70)
-    assert node.traffic_stop and node.stop_sign_hold and node.traffic_stop_timer == 30
+    assert node.traffic_stop and node.stop_sign_hold and node.traffic_stop_timer == 50
     read(node, 'TRAFFIC_LIGHT_GREEN', 1.5)
-    assert node.traffic_stop and node.traffic_stop_timer == 30
+    assert node.traffic_stop and node.traffic_stop_timer == 50
 
 
 def test_green_ends_red_hold(node):
@@ -72,10 +72,10 @@ def test_red_hold_safety_limit_60s(node):
     assert not node.traffic_stop
 
 
-def test_stop_sign_hold_ends_after_3s(node):
+def test_stop_sign_hold_ends_after_5s(node):
     reset(node)
     read(node, 'STOP_SIGN', 0.70)
-    for _ in range(30):
+    for _ in range(50):
         node.fsm_tick()
     assert not node.traffic_stop and not node.stop_sign_hold and node.stop_cooldown > 0
 

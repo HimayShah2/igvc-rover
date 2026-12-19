@@ -135,13 +135,18 @@ def generate_launch_description():
     # The TOP camera (STOP sign, traffic light, QR) was not passed to sensors.launch.py, so a top_camera_usb:= given here was not declared
     # by this file (code audit 2026-12-18; the 2026-12-17 runs started only the bottom camera). Declared and passed on explicitly now.
     top_camera_usb_arg = DeclareLaunchArgument(
-        'top_camera_usb', default_value='false',
-        description='true = start the TOP USB webcam driver (/camera/image_raw: STOP sign, traffic light, QR). Needed for the PoC sign task')
+        'top_camera_usb', default_value='true',
+        description='true = start the TOP USB webcam driver (/camera/image_raw: STOP sign, traffic light, QR). Default true (matches rover_env.sh)')
     top_camera_device_arg = DeclareLaunchArgument(
         'top_camera_device', default_value='/dev/video_top', description='device of the top USB webcam (udev alias)')
-    # zone_detect:=true or axis_fixes:=true also starts the bottom camera (zone edges only; with lane_enabled false it never feeds a lane or a wall)
-    down_eff = PythonExpression(["'true' if '", LaunchConfiguration('down_camera'), "' == 'true' or '", LaunchConfiguration('zone_detect'), "' == 'true' or '", LaunchConfiguration('axis_fixes'), "' == 'true' else 'false'"])
-    zone_eff = PythonExpression(["'true' if '", LaunchConfiguration('zone_detect'), "' == 'true' or '", LaunchConfiguration('axis_fixes'), "' == 'true' else 'false'"])
+    # axis_fixes:=true only pulls in the bottom camera and zone_edge_node when a real map_file is provided (none/empty has no edges).
+    # zone_detect:=true or axis_fixes:=true with a map never feeds a lane or a wall while lane_enabled is false.
+    _axis_with_map = ["('", LaunchConfiguration('axis_fixes'), "' == 'true' and '", LaunchConfiguration('map_file'),
+                      "'.strip().lower() not in ('', 'none', 'off', 'false', '0'))"]
+    down_eff = PythonExpression(["'true' if '", LaunchConfiguration('down_camera'), "' == 'true' or '",
+                                 LaunchConfiguration('zone_detect'), "' == 'true' or ", *_axis_with_map, " else 'false'"])
+    zone_eff = PythonExpression(["'true' if '", LaunchConfiguration('zone_detect'), "' == 'true' or ",
+                                 *_axis_with_map, " else 'false'"])
     down_on = ParameterValue(down_eff, **{'value_type': bool})
     lane_on = ParameterValue(LaunchConfiguration('lane_enabled'), **{'value_type': bool})
 

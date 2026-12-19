@@ -424,6 +424,15 @@ class CameraPerceptionNode(Node):
                             (int(pts_2d[0][0]), max(int(pts_2d[0][1]) - 10, 20)),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
 
+        # 2.5 ARMED Payload Check runs on EVERY frame, independent of sign throttling or enable_sign_detection
+        payload_armed = self.arm_enabled and payload_mode(self.planner_paused) == 'ARMED'
+        armed_payload_res = None
+        if payload_armed:
+            try:
+                armed_payload_res = self._payload_branch(proc_bgr, width, height, annotated)
+            except Exception as e:  # noqa: BLE001
+                self._warn_sign_error(e)
+
         # 3. Multi-Aspect Traffic Sign, Signal, Zebra, Parking, & Payload Recognition
         # Runs also when a QR board is in view: a decision/checkpoint board beside the lamp must not hide the light
         # (S9 e00: the rover held at RED for 60 s because two QR boards blocked every GREEN read at the stop pose).
@@ -434,7 +443,7 @@ class CameraPerceptionNode(Node):
             # Nothing tracked: only 1 frame in sign_idle_every_n is searched (the whole detection is cheap but not free on the Pi).
             self._sign_frame_n += 1
             idle_n = max(1, int(self.get_parameter('sign_idle_every_n').value))
-            busy = bool(self._tracked_dets) or self.sign_tracker.tracks
+            busy = bool(self._tracked_dets) or self.sign_tracker.tracks or (armed_payload_res is not None)
             run_signs = busy or idle_n <= 1 or (self._sign_frame_n % idle_n == 0)
             sign_dets = []
             if run_signs:
@@ -445,7 +454,8 @@ class CameraPerceptionNode(Node):
                     sign_dets = []
                 self._tracked_dets = [(d, 0) for d in sign_dets] + [(d, a + 1) for d, a in self._tracked_dets if a < int(self.get_parameter('sign_track_expire').value)
                                                                     and not any(n.kind == d.kind and abs(n.cx - d.cx) < 60 for n in sign_dets)]
-                other_tag, other_x, other_y = self._detect_other_features(sign_bgr, sign_gray, annotated)
+                other_tag, other_x, other_y = self._detect_other_features(
+                    sign_bgr, sign_gray, annotated, armed_payload_res=armed_payload_res, payload_already_ran=payload_armed)
                 if other_tag:
                     od = sign_detect.Det(other_tag, 'OTHER', 0.0, 0.0, 0.0, 0.0, 1.0, other_x, other_y)
                     od.anywhere = True                 # no image position: one track per tag
@@ -462,6 +472,8 @@ class CameraPerceptionNode(Node):
                 self.publish_detection(msg.header, d.tag, d.dist_m, d.lat_m)
         else:
             self.sign_tracker.update([])
+            if armed_payload_res is not None:
+                self.publish_detection(msg.header, armed_payload_res[0], armed_payload_res[1], armed_payload_res[2])
 
         # 3.5 Robust Ground Plane Lane & Line Following Detection
         if self.lane_enabled:
@@ -507,10 +519,9 @@ class CameraPerceptionNode(Node):
         # Severe Under-Exposure (Dark Tunnel / Underpass: mean_l < 65)
         if mean_l < 65.0:
             illum_status = "TUNNEL_DARK"
-            # Adaptive gamma expansion
+            # Adaptive gamma expansion: gamma < 1 lifts dark pixels toward mid-grey ((L/255)^gamma = 0.5)
             gamma = max(0.35, math.log(0.5) / math.log(max(mean_l, 10.0) / 255.0))
-            inv_gamma = 1.0 / gamma
-            table = np.array([((i / 255.0) ** inv_gamma) * 255 for i in np.arange(0, 256)]).astype("uint8")
+            table = np.array([round(((i / 255.0) ** gamma) * 255.0) for i in range(256)], dtype=np.uint8)
             l_boost = cv2.LUT(l_chan, table)
             if self.clahe is not None:
                 l_boost = self.clahe.apply(l_boost)
@@ -552,7 +563,7 @@ class CameraPerceptionNode(Node):
             return None, 0.0, 0.0, None
         return hits[0]
 
-    def decode_qr_all_multi_tier(self, gray, width: int, height: int, bgr_raw=None):
+    def decode_qr_all_multi_tier(self, gray, width: int, height: int, bgr_raw=None, is_crop: bool = False):
         """
         Multi-tier QR & AprilTag decoding pipeline (returns all unique decoded tags):
         Tier 1: Fast raw grayscale pyzbar.
@@ -613,7 +624,7 @@ class CameraPerceptionNode(Node):
         if self.qr_detector is not None:
             try:
                 data, bbox, _ = self.qr_detector.detectAndDecode(gray)
-                if not data and height >= 200:
+                if not data and height >= 200 and not is_crop:
                     data, bbox, _ = self.qr_detector.detectAndDecode(gray[0:self._ground_row(width, height, 1.09), :])
                 if data and bbox is not None:
                     pts = bbox.reshape(-1, 2)
@@ -635,8 +646,8 @@ class CameraPerceptionNode(Node):
 
         # Tier 5: Multi-Scale Upper-Center Pyramid for distant/oblique tags
         if height >= 200 and width >= 200:
-            roi_y1, roi_y2 = 0, self._ground_row(width, height, 0.78)
-            roi_x1, roi_x2 = width // 12, 11 * width // 12
+            roi_y1, roi_y2 = 0, height if is_crop else self._ground_row(width, height, 0.78)
+            roi_x1, roi_x2 = (0, width) if is_crop else (width // 12, 11 * width // 12)
             roi = gray[roi_y1:roi_y2, roi_x1:roi_x2]
             upscaled = cv2.resize(roi, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
             harvest_pyzbar(upscaled, scale_factor=0.5, offset_x=roi_x1, offset_y=roi_y1)
@@ -679,7 +690,7 @@ class CameraPerceptionNode(Node):
                     continue
                 self._qr_stats[2] += cw * ch / float(width * height)
                 crop_bgr = bgr_raw[y0:y1, x0:x1] if bgr_raw is not None else None
-                for tag, nx, ny, pts in self.decode_qr_all_multi_tier(gray[y0:y1, x0:x1], cw, ch, crop_bgr):
+                for tag, nx, ny, pts in self.decode_qr_all_multi_tier(gray[y0:y1, x0:x1], cw, ch, crop_bgr, is_crop=True):
                     px = nx * cw / 2.0 + cw / 2.0 + x0
                     py = ny * ch / 2.0 + ch / 2.0 + y0
                     if pts is not None:
@@ -694,6 +705,8 @@ class CameraPerceptionNode(Node):
         Finds perspective-distorted quadrilateral regions (e.g. tilted at 45°-60° angles)
         and warps them to canonical square coordinate frame before decoding.
         """
+        if not PYZBAR_AVAILABLE or pyzbar is None:
+            return None
         try:
             edges = cv2.Canny(gray, 50, 150)
             cnts, _ = cv2.findContours(edges, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
@@ -822,7 +835,7 @@ class CameraPerceptionNode(Node):
             self._sign_err_warned = now
             self.get_logger().warn(f'sign detection raised {type(e).__name__}: {e} (this frame gives no sign events)')
 
-    def _detect_other_features(self, bgr_image, gray_image, annotated=None):
+    def _detect_other_features(self, bgr_image, gray_image, annotated=None, armed_payload_res=None, payload_already_ran=False):
         """
         Comprehensive multi-aspect traffic sign, signal, marker, & hazard detection:
         1. Directional Turn Arrows (ARROW_LEFT, ARROW_RIGHT) on Blue/Yellow/White boards
@@ -839,10 +852,13 @@ class CameraPerceptionNode(Node):
             height, width = bgr_image.shape[:2]
             # ARMED payload check runs FIRST, on every frame: it sits at the end of this chain, and any earlier return (a false STOP /
             # ZEBRA / lamp read) skipped it, which starved the lock to 1-3 frames/s with several objects in view (S4b 2 objects, 2026-12-02).
-            payload_first = None
             payload_armed = self.arm_enabled and payload_mode(self.planner_paused) == 'ARMED'
-            if payload_armed:
+            if payload_already_ran:
+                payload_first = armed_payload_res
+            elif payload_armed:
                 payload_first = self._payload_branch(bgr_image, width, height, annotated)
+            else:
+                payload_first = None
 
             # ---------------------------------------------------------
             # 1. Directional Turn Arrows (Turn Left / Turn Right)
@@ -863,6 +879,7 @@ class CameraPerceptionNode(Node):
             pitch_s = float(self.get_parameter('camera_pitch_rad').value)
             cam_z_s = float(self.get_parameter('camera_z_m').value)
             max_obj_h = float(self.get_parameter('sign_ground_obj_max_h_m').value)
+            pole_blue_cnts = []
             for cnt in cnts_blue:
                 area = cv2.contourArea(cnt)
                 if area < 450:
@@ -874,6 +891,9 @@ class CameraPerceptionNode(Node):
                 below = pitch_s + math.atan((y + h - height / 2.0) / fx_s)      # ray to the blob bottom, rad below horizontal
                 if below > 1e-3 and h * (cam_z_s / math.tan(below)) / fx_s <= max_obj_h:
                     continue
+                pole_blue_cnts.append((cnt, area, x, y, w, h, aspect_ratio))
+
+            for cnt, area, x, y, w, h, aspect_ratio in pole_blue_cnts:
                 norm_x = (x + w / 2.0 - width / 2.0) / (width / 2.0)
                 norm_y = (y + h / 2.0 - height / 2.0) / (height / 2.0)
 
@@ -945,11 +965,8 @@ class CameraPerceptionNode(Node):
             # ---------------------------------------------------------
             # 4. Parking Zone Sign ('P' Blue Square or Bay Lines)
             # ---------------------------------------------------------
-            for cnt in cnts_blue:
-                area = cv2.contourArea(cnt)
+            for cnt, area, x, y, w, h, aspect_ratio in pole_blue_cnts:
                 if 2500 < area < 25000:
-                    x, y, w, h = cv2.boundingRect(cnt)
-                    aspect_ratio = float(w) / float(h)
                     if 0.75 <= aspect_ratio <= 1.30:
                         # Check internal white letter 'P'
                         roi_gray = gray_image[y:y + h, x:x + w]
@@ -1483,7 +1500,8 @@ def main(args=None):
         pass
     finally:
         node.destroy_node()
-        rclpy.shutdown()
+        if rclpy.ok():
+            rclpy.shutdown()
 
 
 if __name__ == '__main__':
