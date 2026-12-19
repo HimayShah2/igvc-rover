@@ -116,6 +116,7 @@
     lane_soft_cap_m: 0.25            # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 11)
     scan_tilt_gate_deg: 3.0          # ASSUMED (2026-12-15): scan ignored while |pitch| or |roll| from /imu/data is above this (ramp ends, 30 mm uneven blocks). The ramp itself is only about 2.7 deg (150 mm over 3.2 m): do not set it below that or the rover is blind on the ramp. 0 = off
     tilt_zero_at_start: true         # owner 2026-12-19: IMU level taken at start (the first tilt_zero_s = 1 s of roll / pitch count as level; tilt_zero.py). Read by local_planner_node, checkpoint_correction_node, pose_estimator_node, pose_fix_node; yaw untouched
+    avoid_side_preference: left      # owner 2026-12-19: around a static obstacle try the LEFT side first (grid path, detour, reverse-commit, escape leg); the right only when the left is too narrow (default none)
     max_decel: 1.0                   # m/s^2, local_planner_node stop check (default 1.2). Real rover 2026-12-17: the Mega slows at MOTOR_DECEL_SLEW_PER_S 2.0 duty/s = about 1.13 m/s^2, so the planner must not count on more
     heading_min_w: 0.4               # rad/s, lowest turn-on-the-spot rate at a heading waypoint (node default 0.25 = sim). ASSUMED 2026-12-17: 0.25 rad/s = about 0.08 m/s per side (duty about 0.11), likely below the skid-steer pivot breakaway; set from the pivot breakaway calibration (docs/real_rover/CALIBRATION_PLAN_2026-12-18.md)
     pivot_enabled: false             # owner 2026-12-18: turning on the spot stalls on high-grip floor (heavy torque); all turns are forward arcs
@@ -128,9 +129,9 @@
     flow_baud: 115200
     enable_flow_vo: true             # publish /vo_speed from the MTF-02P
     # Pi-tested values (2026-12-15, same as the code that ran on the Pi): MSP/MicoLink is auto-detected by the parser, no height offset, no axis swap, signs +1, sensor at base_link origin.
-    flow_msp_rad_per_count: 0.002
+    flow_msp_rad_per_count: 0.00478   # MEASURED 2026-12-19: 0.3 m/s 14.6 s straight, tape 4.75 m, flow 1.989 m at 0.002 (x2.39)
+    flow_swap_axes: true             # MEASURED 2026-12-19: forward motion appears on the sensor y axis
     flow_height_offset_m: 0.0
-    flow_swap_axes: false
     flow_sign_x: 1.0
     flow_sign_y: 1.0
     flow_pos_x: 0.0
