@@ -50,8 +50,27 @@ def rev_commit_tick(moved, dist, elapsed, t_max, rear_ok):
     return 'go'
 
 
-def choose_side(free_left, free_right, tie=1.0, min_diff=0.1):
-    """+1 left / -1 right: the side with the larger legal gap (tape and obstacles counted by the caller). Within min_diff: tie."""
+def pref_value(name):
+    """avoid_side_preference 'none' | 'left' | 'right' -> 0.0 / +1.0 / -1.0."""
+    return {'left': 1.0, 'right': -1.0}.get(str(name).strip().lower(), 0.0)
+
+
+def pref_side(pref, free_left, free_right, min_gap):
+    """Owner 2026-12-19: try the LEFT side first. pref = +1 / -1 / 0. The preferred side when BOTH gaps are passable (>= min_gap =
+    body width + 2 * margin); else None (the caller keeps its own rule: the wider gap, so the right is taken only when the left is too narrow)."""
+    if pref == 0.0 or free_left < min_gap or free_right < min_gap:
+        return None
+    return pref
+
+
+def choose_side(free_left, free_right, tie=1.0, min_diff=0.1, pref=0.0, min_gap=0.0):
+    """+1 left / -1 right: the side with the larger legal gap (tape and obstacles counted by the caller). Within min_diff: tie.
+    pref (+1 / -1) with min_gap: the preferred side when both gaps are at least min_gap (pref_side)."""
+    ps = pref_side(pref, free_left, free_right, min_gap)
+    if ps is not None:
+        return ps
+    if pref != 0.0 and abs(free_left - free_right) <= min_diff:
+        tie = pref                                  # equal gaps: the owner's preferred side
     if abs(free_left - free_right) > min_diff:
         return 1.0 if free_left > free_right else -1.0
     return 1.0 if tie >= 0.0 else -1.0

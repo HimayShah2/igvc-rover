@@ -6,7 +6,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src', 'igvc_planning'))
 from igvc_planning.approach_limits import turn_speed_cap
-from igvc_planning.detour_recovery import (SideLock, choose_side, nose_gap_ahead, rev_commit_tick, reverse_needed,
+from igvc_planning.detour_recovery import (SideLock, choose_side, pref_side, pref_value, nose_gap_ahead, rev_commit_tick, reverse_needed,
                                            side_commit_extend)
 
 HL, HW = 0.477, 0.367
@@ -145,3 +145,14 @@ def test_node_tries_are_bounded():
         if p._rev_commit_step(0.0, 0.0, 0.0, obs, 5.0, t, False, False) is not None:
             starts += 1
     assert starts == 3                                                                # rev_commit_max_tries
+
+
+def test_side_preference_left_only_when_both_gaps_pass():
+    need = 2 * HW + 0.14
+    assert pref_value('left') == 1.0 and pref_value('right') == -1.0 and pref_value('none') == 0.0
+    assert pref_side(1.0, 0.95, 1.40, need) == 1.0                       # both passable: left although the right is wider
+    assert pref_side(1.0, 0.60, 1.40, need) is None                      # left too narrow: the caller takes the right
+    assert choose_side(0.95, 1.40, pref=1.0, min_gap=need) == 1.0
+    assert choose_side(0.60, 1.40, pref=1.0, min_gap=need) == -1.0
+    assert choose_side(0.30, 0.32, tie=-1.0, pref=1.0, min_gap=need) == 1.0     # equal gaps: preference beats the tie
+    assert choose_side(0.12, 0.40) == -1.0                               # default unchanged

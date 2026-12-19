@@ -29,14 +29,33 @@ def _inflate(occ, r_cells):
     return out
 
 
-def plan(obs, goal_b, half_w, margin, res=0.1, half_size=4.0, lookahead=1.2):
+def plan(obs, goal_b, half_w, margin, res=0.1, half_size=4.0, lookahead=1.2, prefer='none'):
     """A* from the rover (origin, base_link) to goal_b over the obstacles.
 
     obs: (N, >=2) array of obstacle points x, y (+ optional radius in column 2) in base_link.
-    Returns (waypoint (x, y) in base_link, path length m) or None when no free route exists inside the grid.
+    Returns (waypoint (x, y) in base_link, path length m, side) or None when no free route exists inside the grid.
+    prefer 'left' / 'right' (owner 2026-12-19: try the left side first): the search first runs with the OTHER half-plane blocked (cells
+    ahead of the rover, x > 0, beyond half_w + margin on that side); if that finds no route it runs again without the block.
+    side = 'left' / 'right' (the preferred side was searched and used) or 'right (left blocked)' / 'left (right blocked)' (fallback);
+    'none' when no preference was given.
     A goal outside the grid is clipped onto its edge along the bearing. The rover's own cell is always free
     (the rover is where it is; a cell blocked by inflation must not stop the search from starting).
     """
+    if prefer in ('left', 'right'):
+        other = 'right' if prefer == 'left' else 'left'
+        lim_y = half_w + margin
+        goal_on_other = goal_b[0] > 0.0 and ((goal_b[1] < -lim_y) if prefer == 'left' else (goal_b[1] > lim_y))
+        r = None if goal_on_other else _plan(obs, goal_b, half_w, margin, res, half_size, lookahead, other)
+        if r is not None:
+            return r[0], r[1], prefer
+        r = _plan(obs, goal_b, half_w, margin, res, half_size, lookahead, None)
+        return None if r is None else (r[0], r[1], f'{other} ({prefer} blocked)')
+    r = _plan(obs, goal_b, half_w, margin, res, half_size, lookahead, None)
+    return None if r is None else (r[0], r[1], 'none')
+
+
+def _plan(obs, goal_b, half_w, margin, res, half_size, lookahead, block):
+    """One A* search; block = 'left' / 'right' / None: that half-plane ahead of the rover (x > 0, beyond half_w + margin) is occupied."""
     n = int(round(2 * half_size / res))
     occ = np.zeros((n, n), dtype=bool)
     if obs is not None and len(obs):
@@ -49,6 +68,11 @@ def plan(obs, goal_b, half_w, margin, res=0.1, half_size=4.0, lookahead=1.2):
     else:
         extra = 0.0
     occ = _inflate(occ, int(math.ceil((half_w + margin + extra) / res)))
+    if block is not None:
+        c = (np.arange(n) + 0.5) * res - half_size                  # cell centre coordinate (same for x and y)
+        yy, xx = c[:, None], c[None, :]
+        lim_y = half_w + margin
+        occ |= ((yy < -lim_y) if block == 'right' else (yy > lim_y)) & (xx > 0.0)
 
     gx, gy = float(goal_b[0]), float(goal_b[1])
     d = math.hypot(gx, gy)

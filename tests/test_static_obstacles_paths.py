@@ -50,3 +50,19 @@ def test_static_obstacle_case(group, name, xfail):
     assert len(res) == 1, name
     r = res[0]
     assert r['passed'], f"{name}: reached={r['reached']} contact={r['contact_s']:.1f}s lane_out={r['lane_out']:.2f} t={r['time']:.0f}s"
+
+
+def test_avoid_side_preference_left_centred_pole():
+    """Closed loop (owner 2026-12-19): both sides pass a pole near the lane centre; avoid_side_preference 'left' takes the left (+ d = left)."""
+    import numpy as np
+    np.random.seed(0)
+    sim = course_sim.Sim(0, only='straight cone centred', params=['avoid_side_preference:="left"'], group='static_pref')
+    sim.plan.margin = 0.05            # the thin pole leaves 0.84 m each side: legal for 0.733 + 2 x 0.05 (the default margin 0.07 needs 0.873 m)
+    try:
+        res = [r for r in sim.run() if r['section'] == 'straight cone centred']
+    finally:
+        sim.close()
+    r = res[0]
+    assert r['passed'], r
+    assert r['d_max'] > 0.25, r                  # went out to the left of the lane centre
+    assert r['d_min'] > -0.25, r                 # and not to the right

@@ -176,6 +176,10 @@ def static_sections(rng, kind):
         for R, ang, tag in ((1.5, math.pi, 'sharp U R1.5'), (2.5, math.pi / 2, 'sharp R2.5'), (3.0, math.pi / 2, 'sharp R3')):
             out += turn_cases(rng, tag, R, ang)
         return out
+    if kind == 'static_pref':
+        # owner 2026-12-19, avoid_side_preference: a thin pole centred on a straight lane (true d -0.10: the pole is sensed near the lane centre, the lane cue carries about +0.1 m of offset). Both sides are equal (0.84 m each; legal with safety_margin 0.05: 0.733 + 0.10 = 0.833 m; the default keep-out
+        # is 0.873 m), so the preferred side decides.
+        return [('straight cone centred', [('S', 12.0)], [(6.0, -0.10, 0.04)], [], 70, 0.2)]
     if kind == 'static_gentle':
         return turn_cases(rng, 'gentle R6', 6.0, math.pi / 2, seq=True)
     if kind == 'static_medium':
@@ -515,6 +519,9 @@ class Sim:
                     res['contact_s'] += DT
                 out = max(abs(self.course.project(cx, cy, self.s)[1]) for cx, cy in foot_corners(self.x, self.y, self.h)) - HALF_LANE
                 res['lane_out'] = max(res['lane_out'], out)
+                if step % 10 == 0:
+                    dd_ = self.course.project(self.x, self.y, self.s)[1]
+                    res['d_min'], res['d_max'] = min(res.get('d_min', 9.0), dd_), max(res.get('d_max', -9.0), dd_)   # side the rover passed on (+ = left)
                 if self.trace and step % 250 == 0:
                     ss, dd, _ = self.course.project(self.x, self.y, self.s)
                     print(f"    t={ts:5.1f} s={ss - sc['s0']:5.2f} d={dd:+.2f} v={self.v:.2f} cmd=({self.cmd[0]:.2f},{self.cmd[1]:+.2f}) gap={gap:.2f}", flush=True)

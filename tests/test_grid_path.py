@@ -16,14 +16,14 @@ def _line(x0, y0, x1, y1, step=0.05):
 
 
 def test_clear_way_goes_straight():
-    wp, _ = grid_path.plan(np.zeros((0, 2)), (3.0, 0.0), HW, M)
+    wp, _, _ = grid_path.plan(np.zeros((0, 2)), (3.0, 0.0), HW, M)
     assert wp[0] > 1.0 and abs(wp[1]) < 0.15
 
 
 def test_wall_left_box_ahead_goes_right():
     wall = _line(-1.0, 0.45, 4.0, 0.45)                  # wall 7 cm beside the left body side
     box = _line(0.6, -0.2, 0.6, 0.45)                    # box ahead, touching the wall
-    wp, _ = grid_path.plan(np.vstack([wall, box]), (3.0, 0.0), HW, M)
+    wp, _, _ = grid_path.plan(np.vstack([wall, box]), (3.0, 0.0), HW, M)
     assert wp[1] < -0.3                                  # the open side is right
 
 
@@ -35,7 +35,7 @@ def test_gap_too_narrow_on_both_sides_returns_none():
 
 
 def test_far_goal_is_clipped_to_the_grid():
-    wp, _ = grid_path.plan(np.zeros((0, 2)), (20.0, 0.0), HW, M)
+    wp, _, _ = grid_path.plan(np.zeros((0, 2)), (20.0, 0.0), HW, M)
     assert wp[0] > 1.0
 
 
@@ -48,3 +48,25 @@ def test_corridor_of_the_l_route():
     assert abs(left[0][2] - 7.5) < 1e-9 and abs(left[0][3] - 0.5) < 1e-9            # outer corner at (7.5, 0.5)
     assert abs(right[0][2] - 6.5) < 1e-9 and abs(right[0][3] + 0.5) < 1e-9          # inner corner at (6.5, -0.5)
     assert abs(left[1][2] - 7.5) < 1e-9 and abs(left[1][3] + 2.5) < 1e-9            # leg 2 outer wall at x = 7.5
+
+
+# ---- avoid_side_preference (owner 2026-12-19: try the left side first) ----------------------------------------------------------
+def test_centred_obstacle_prefers_left():
+    box = _line(1.2, -0.3, 1.2, 0.3)                       # centred: both sides are open
+    wp, _, side = grid_path.plan(box, (3.0, 0.0), HW, M, prefer='left')
+    assert side == 'left' and wp[1] > 0.0
+    wp, _, side = grid_path.plan(box, (3.0, 0.0), HW, M, prefer='right')
+    assert side == 'right' and wp[1] < 0.0
+    assert grid_path.plan(box, (3.0, 0.0), HW, M)[2] == 'none'
+
+
+def test_left_blocked_by_a_wall_goes_right():
+    wall = _line(-1.0, 0.45, 4.0, 0.45)                    # wall beside the left body side
+    box = _line(0.6, -0.2, 0.6, 0.45)
+    wp, _, side = grid_path.plan(np.vstack([wall, box]), (3.0, 0.0), HW, M, prefer='left')
+    assert side == 'right (left blocked)' and wp[1] < -0.3
+
+
+def test_preference_does_not_hide_a_goal_on_the_other_side():
+    wp, _, side = grid_path.plan(np.zeros((0, 2)), (2.0, -2.0), HW, M, prefer='left')     # goal right: the blocked search fails, the open one works
+    assert side == 'right (left blocked)' and wp[1] < 0.0
