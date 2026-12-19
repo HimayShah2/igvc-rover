@@ -1,5 +1,7 @@
 /**:
   ros__parameters:
+    turn_cap_w_free: 0.3             # field 2026-12-19 PoC run: the 2nd U-turn was too wide (skid steer on concrete turns at ~half the commanded rate, yaw_gain 0.5);
+    turn_cap_v: 0.1                  #   slow to 0.1 m/s in sharp turns -> about half the turn radius
     scan_min_intensity: 6.0          # field 2026-12-19: rover body tilts ~5-7 deg nose-down (structure, not adjustable); the LiDAR beam grazes the ground ~0.5-1 m ahead with weak returns (intensity 2-5) -> dropped
     # ----------------------------------------------------
     # Chassis & Drive Geometry (Rocker-Bogie 6-Wheel Drive)
@@ -115,7 +117,7 @@
     # local_planner_node
     lane_half_width: 0.88            # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 9; value is the SIM arena tape spacing, set the real lane)
     lane_soft_cap_m: 0.25            # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 11)
-    scan_tilt_gate_deg: 3.0          # ASSUMED (2026-12-15): scan ignored while |pitch| or |roll| from /imu/data is above this (ramp ends, 30 mm uneven blocks). The ramp itself is only about 2.7 deg (150 mm over 3.2 m): do not set it below that or the rover is blind on the ramp. 0 = off
+    scan_tilt_gate_deg: 8.0          # field 2026-12-19 PoC run: on the return leg the floor slope (relative to the start level) passed 3 deg and EVERY scan was ignored for 35 s; the weak ground graze is now dropped by scan_min_intensity
     tilt_zero_at_start: true         # owner 2026-12-19: IMU level taken at start (the first tilt_zero_s = 1 s of roll / pitch count as level; tilt_zero.py). Read by local_planner_node, checkpoint_correction_node, pose_estimator_node, pose_fix_node; yaw untouched
     avoid_side_preference: left      # owner 2026-12-19: around a static obstacle try the LEFT side first (grid path, detour, reverse-commit, escape leg); the right only when the left is too narrow (default none)
     max_decel: 1.0                   # m/s^2, local_planner_node stop check (default 1.2). Real rover 2026-12-17: the Mega slows at MOTOR_DECEL_SLEW_PER_S 2.0 duty/s = about 1.13 m/s^2, so the planner must not count on more
