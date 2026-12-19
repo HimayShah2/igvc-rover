@@ -64,6 +64,11 @@ class SignConfig:
     sign_track_match_px: float = 60.0
     sign_track_expire: int = 3
     sign_annotate_rejects: bool = True
+    # detector switches (camera_node params detect_speed_signs / detect_traffic_lights). False = that class is not searched at all.
+    # Default True here keeps the simulator and the tests unchanged; the real rover turns them off in rover_params.yaml.
+    detect_stop_sign: bool = True
+    detect_speed_signs: bool = True
+    detect_traffic_lights: bool = True
 
 
 @dataclass
@@ -579,6 +584,10 @@ def detect_red_signs(bgr, hsv, gray, cfg, fx, pitch, cam_z, red_cut_row, lamps, 
                 cand = 'SPEED'
         elif stop is not None and stop[0] >= cfg.stop_min_score:
             cand = 'STOP'
+        if cand == 'SPEED' and not cfg.detect_speed_signs:
+            continue                                  # speed-limit signs switched off: no range, no digit templates, no detection
+        if cand == 'STOP' and not cfg.detect_stop_sign:
+            continue
         if cand is None:
             rej('shape')
             continue
@@ -665,7 +674,7 @@ def stage1_boxes(bgr, cfg, red_cut_row, light_cut_row, search=None):
     cut = max(1, int(light_cut_row * sc))
     up = hsv[:cut]
     lm = None
-    for ranges in _LIGHT_HUES.values():
+    for ranges in (_LIGHT_HUES.values() if cfg.detect_traffic_lights else ()):     # lights off: no lamp hue masks, no lamp boxes
         for lo, hi in ranges:
             mm = cv2.inRange(up, np.array([lo, cfg.light_min_sat, cfg.light_min_val]), np.array([hi, 255, 255]))
             lm = mm if lm is None else (lm | mm)
@@ -696,7 +705,8 @@ def detect_signs_and_lights(bgr, cfg, fx, pitch, cam_z, red_cut_row, light_cut_r
     reds, lamps_b = stage1_boxes(bgr, cfg, red_cut_row, light_cut_row, search)
     if hints:
         reds = _merge_boxes(reds + [b for k, b in hints if k != 'LIGHT'])
-        lamps_b = _merge_boxes(lamps_b + [(b[0], b[1], b[2], min(b[3], light_cut_row)) for k, b in hints if k == 'LIGHT'])
+        if cfg.detect_traffic_lights:
+            lamps_b = _merge_boxes(lamps_b + [(b[0], b[1], b[2], min(b[3], light_cut_row)) for k, b in hints if k == 'LIGHT'])
     rejects, lamps = [], []
     px = 0
     for x0, y0, x1, y1 in lamps_b:

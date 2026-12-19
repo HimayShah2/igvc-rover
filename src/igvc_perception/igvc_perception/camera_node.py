@@ -269,6 +269,13 @@ class CameraPerceptionNode(Node):
         # lane_enabled false (launch argument down_camera true): this camera does signs, traffic light and QR only; the lane / tape comes from the
         # downward camera (lane_estimator_node). No /lane_offset is computed or published and no lane is drawn.
         self.lane_enabled = bool(self.declare_parameter('lane_enabled', True).value)
+        # Detector switches (owner request 2026-12-19). Code default True = simulator and tests unchanged; the real rover sets them in
+        # rover_params.yaml (STOP sign only). A False switch skips that detector's compute and publish. Read every frame (live tuning).
+        for _sw in self._DETECT_SWITCHES:
+            self.declare_parameter(_sw, True)
+        # STOP confidence = the detector's own score in [0, 1] (octagon shape, red fill, letters, solidity; NOT pixel size or range).
+        # QRDetection has no confidence field (frozen contract), so a STOP below this is not published at all.
+        self.declare_parameter('stop_min_confidence', 0.6)
         self.arm_enabled = bool(self.declare_parameter('arm_enabled', False).value)   # False (PoC round): no arm in view, no arm mask, no payload check
         self.arm_joints = None                                  # last /arm_feedback joint_positions
         self._arm_hist = collections.deque(maxlen=40)          # (monotonic t, rounded joints) of recent /arm_feedback, for the sign arm mask
@@ -323,6 +330,12 @@ class CameraPerceptionNode(Node):
         self.get_logger().info(
             'CameraPerceptionNode initialized: Ultra-robust multi-stage perception engine active.'
         )
+
+    _DETECT_SWITCHES = ('detect_stop_sign', 'detect_turn_signs', 'detect_speed_signs', 'detect_traffic_lights',
+                        'detect_zebra', 'detect_cones', 'detect_qr', 'detect_payload')
+
+    def _sw(self, name):
+        return bool(self.get_parameter(name).value)
 
     def pause_cb(self, msg: Bool):
         mode_before = payload_mode(self.planner_paused)
@@ -402,7 +415,7 @@ class CameraPerceptionNode(Node):
         # 2. Multi-Stage QR & AprilTag Decoding with Homography Unwarping
         # No QR decoding while the vision grasp drives the rover (/planner_pause): a checkpoint reset would move the odom frame under the tracked
         # payload, and the multi-tier decode costs ~130 ms per frame, which starved the payload detector (1-3 frames/s with 2-3 objects in view).
-        qr_hits = [] if (self.planner_paused and self.skip_qr_while_paused) else self._decode_qr_roi(
+        qr_hits = [] if (not self._sw('detect_qr') or (self.planner_paused and self.skip_qr_while_paused)) else self._decode_qr_roi(
             proc_gray, width, height, cv_image if self.enable_homography else None
         )
         for tag_str, norm_x, norm_y, bbox_pts in qr_hits:
@@ -425,7 +438,7 @@ class CameraPerceptionNode(Node):
                             cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
 
         # 2.5 ARMED Payload Check runs on EVERY frame, independent of sign throttling or enable_sign_detection
-        payload_armed = self.arm_enabled and payload_mode(self.planner_paused) == 'ARMED'
+        payload_armed = self.arm_enabled and self._sw('detect_payload') and payload_mode(self.planner_paused) == 'ARMED'
         armed_payload_res = None
         if payload_armed:
             try:
@@ -448,14 +461,17 @@ class CameraPerceptionNode(Node):
             sign_dets = []
             if run_signs:
                 try:
-                    sign_dets = self.detect_signs_and_lights(sign_bgr, sign_gray, annotated)
+                    if self._sw('detect_stop_sign') or self._sw('detect_speed_signs') or self._sw('detect_traffic_lights'):
+                        sign_dets = self.detect_signs_and_lights(sign_bgr, sign_gray, annotated)
                 except Exception as e:  # noqa: BLE001
                     self._warn_sign_error(e)
                     sign_dets = []
                 self._tracked_dets = [(d, 0) for d in sign_dets] + [(d, a + 1) for d, a in self._tracked_dets if a < int(self.get_parameter('sign_track_expire').value)
                                                                     and not any(n.kind == d.kind and abs(n.cx - d.cx) < 60 for n in sign_dets)]
-                other_tag, other_x, other_y = self._detect_other_features(
-                    sign_bgr, sign_gray, annotated, armed_payload_res=armed_payload_res, payload_already_ran=payload_armed)
+                other_tag, other_x, other_y = None, 0.0, 0.0
+                if any(self._sw(n) for n in ('detect_turn_signs', 'detect_zebra', 'detect_cones', 'detect_payload')):
+                    other_tag, other_x, other_y = self._detect_other_features(
+                        sign_bgr, sign_gray, annotated, armed_payload_res=armed_payload_res, payload_already_ran=payload_armed)
                 if other_tag:
                     od = sign_detect.Det(other_tag, 'OTHER', 0.0, 0.0, 0.0, 0.0, 1.0, other_x, other_y)
                     od.anywhere = True                 # no image position: one track per tag
@@ -468,7 +484,10 @@ class CameraPerceptionNode(Node):
                 confirmed = self.sign_tracker.update(sign_dets)
             else:
                 confirmed = sign_dets
+            stop_conf = float(self.get_parameter('stop_min_confidence').value)
             for d in confirmed:
+                if d.tag == 'STOP_SIGN' and d.score < stop_conf:
+                    continue
                 self.publish_detection(msg.header, d.tag, d.dist_m, d.lat_m)
         else:
             self.sign_tracker.update([])
@@ -755,6 +774,9 @@ class CameraPerceptionNode(Node):
             sign_height_min_m=gp('sign_height_min_m').value,
             sign_height_max_m=gp('sign_height_max_m').value,
             sign_range_basis_m=gp('sign_range_basis_m').value,
+            detect_stop_sign=self._sw('detect_stop_sign'),
+            detect_speed_signs=self._sw('detect_speed_signs'),
+            detect_traffic_lights=self._sw('detect_traffic_lights'),
             stop_size_m=gp('stop_size_m').value,
             stop_min_score=gp('stop_min_score').value,
             stop_min_solidity=gp('stop_min_solidity').value,
@@ -852,7 +874,8 @@ class CameraPerceptionNode(Node):
             height, width = bgr_image.shape[:2]
             # ARMED payload check runs FIRST, on every frame: it sits at the end of this chain, and any earlier return (a false STOP /
             # ZEBRA / lamp read) skipped it, which starved the lock to 1-3 frames/s with several objects in view (S4b 2 objects, 2026-12-02).
-            payload_armed = self.arm_enabled and payload_mode(self.planner_paused) == 'ARMED'
+            payload_on = self.arm_enabled and self._sw('detect_payload')
+            payload_armed = payload_on and payload_mode(self.planner_paused) == 'ARMED'
             if payload_already_ran:
                 payload_first = armed_payload_res
             elif payload_armed:
@@ -866,10 +889,14 @@ class CameraPerceptionNode(Node):
             # Blue signboards
             lower_blue = np.array([95, 100, 60])
             upper_blue = np.array([140, 255, 255])
-            mask_blue = cv2.inRange(hsv, lower_blue, upper_blue)
-            mask_blue[self._ground_row(width, height, 1.39):, :] = 0
-
-            cnts_blue, _ = cv2.findContours(mask_blue, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            # Turn signs are KEPT but OFF on the real rover (detect_turn_signs false). To use them: detect_turn_signs: true in rover_params.yaml.
+            # The 'P' parking sign shares this blue-board pass, so it follows the same switch.
+            if self._sw('detect_turn_signs'):
+                mask_blue = cv2.inRange(hsv, lower_blue, upper_blue)
+                mask_blue[self._ground_row(width, height, 1.39):, :] = 0
+                cnts_blue, _ = cv2.findContours(mask_blue, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            else:
+                cnts_blue = []
             cnts_blue = sorted(cnts_blue, key=cv2.contourArea, reverse=True)
             # A ground-standing blue object (barrel_1: phantom ARROW in S9 e00 2026-12-01, the rover left the carpet) is not a sign.
             # If the blob bottom is below the horizon, the ground range of that row gives the height an object standing there
@@ -985,9 +1012,11 @@ class CameraPerceptionNode(Node):
             # 5. Zebra Pedestrian Crossing (Alternating Stripes in Lower ROI)
             # ---------------------------------------------------------
             ground_y = int(height * 0.60)
-            ground_gray = gray_image[ground_y:, :]
-            _, ground_bin = cv2.threshold(ground_gray, 175, 255, cv2.THRESH_BINARY)
-            cnts_ground, _ = cv2.findContours(ground_bin, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            cnts_ground = []
+            if self._sw('detect_zebra'):
+                ground_gray = gray_image[ground_y:, :]
+                _, ground_bin = cv2.threshold(ground_gray, 175, 255, cv2.THRESH_BINARY)
+                cnts_ground, _ = cv2.findContours(ground_bin, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
             stripe_count = 0
             for cnt in cnts_ground:
                 area = cv2.contourArea(cnt)
@@ -1005,7 +1034,7 @@ class CameraPerceptionNode(Node):
             # ---------------------------------------------------------
             # 7. Grasping Payload Target Object (IDLE: coarse and cheap, ARMED: full pipeline; see _payload_branch)
             # ---------------------------------------------------------
-            res_payload = payload_first if payload_armed else (self._payload_branch(bgr_image, width, height, annotated) if self.arm_enabled else None)
+            res_payload = payload_first if payload_armed else (self._payload_branch(bgr_image, width, height, annotated) if payload_on else None)
             if res_payload is not None:
                 return res_payload
 
@@ -1014,8 +1043,10 @@ class CameraPerceptionNode(Node):
             # ---------------------------------------------------------
             lower_orange = np.array([6, 140, 100])
             upper_orange = np.array([24, 255, 255])
-            mask_cone = cv2.inRange(hsv, lower_orange, upper_orange)
-            cnts_cone, _ = cv2.findContours(mask_cone, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            cnts_cone = []
+            if self._sw('detect_cones'):
+                mask_cone = cv2.inRange(hsv, lower_orange, upper_orange)
+                cnts_cone, _ = cv2.findContours(mask_cone, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
             for cnt in cnts_cone:
                 area = cv2.contourArea(cnt)
                 if 1500 < area < 20000:

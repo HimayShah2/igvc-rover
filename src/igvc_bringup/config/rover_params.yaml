@@ -140,6 +140,19 @@
     flow_pos_x: 0.0
     flow_pos_y: 0.0
     # camera_node
+    # Perception switches (owner 2026-12-19): STOP sign only. Everything else stays in the code but is OFF.
+    # Turn signs (LEFT/RIGHT, and the blue-board parking sign) are kept but off: set detect_turn_signs: true to use them.
+    # Traffic lights are off after the false TRAFFIC_LIGHT_AMBER halt of 60 s at the ramp on 2026-12-19.
+    detect_stop_sign: true
+    detect_turn_signs: false
+    detect_speed_signs: false
+    detect_traffic_lights: false
+    detect_zebra: false
+    detect_cones: false
+    detect_qr: false
+    detect_payload: false
+    stop_min_confidence: 0.6         # STOP sign score floor (0..1) before /qr_detection is published; no size or range in it
+    stop_pole_fusion: true           # confident STOP + LiDAR pole 1.2-1.8 m on the same side = halt (task_state_machine_node)
     qr_code_side_m: 0.221            # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 9; value is the sim board texture, measure the printed code)
     sign_range_basis_m: 0.18         # field 2026-12-19: printed STOP sign is 180 mm (tools/make_traffic_signs.py --size-mm 180); the 0.35 default read every range ~1.9x too far, so the 0.75 m halt never fired
     # NOT set here, still Gazebo values (UNMEASURED: fitted in Gazebo, calibrate on the rover, REAL_ROVER_TUNING_GUIDE step 9):

@@ -21,6 +21,7 @@ from igvc_planning.grasp_plan import (PayloadTrack, PoseHistory, range_sigma_m, 
                                       choose_approach, PEDESTAL_R, lidar_to_world, ObstacleMemory)
 from igvc_perception.arm_view import payload_visibility
 from igvc_planning.qr_route import parse_route, route_applies
+from igvc_planning.stop_pole import match_stop_pole
 from igvc_planning.waypoint_clear import StuckTracker, resolve_waypoint
 from igvc_planning.grasp_plan import geo, ARM_BASE_X, ARM_DOF, WRIST_FIXED   # robot_geometry.yaml loader (falls back to the default without igvc_description)
 
@@ -121,7 +122,7 @@ class TaskStateMachineNode(Node):
         self.declare_parameter('max_stop_dist_m', 0.75)
         self.declare_parameter('stop_tolerance_m', 0.10)   # m: arrival tolerance at a stop point (last waypoint, dwell=); pass-through points keep 0.35 (PoC task 1, 2026-12-18)
         self.declare_parameter('stop_hold_s', 5.0)         # s standing still at a STOP sign (was a fixed 30 ticks / 3.0 s at 10 Hz)
-        self.declare_parameter('stop_cooldown_s', 15.0)    # s after a traffic stop in which a new STOP read is ignored (drive past the sign; was 150 ticks)
+        self.declare_parameter('stop_cooldown_s', 10.0)    # s after a traffic stop in which a new STOP read is ignored (drive past the sign; was 150 ticks)
         self.declare_parameter('max_signal_dist_m', 3.0)
         self.declare_parameter('red_reread_block_s', 20.0)   # after a RED/AMBER hold ended by signal_hold_max_s (no GREEN), RED/AMBER reads are ignored this long (a false lamp read must not re-latch the hold for ever); <= 0 = off
         self.declare_parameter('signal_hold_max_s', 60.0)   # RED/AMBER hold safety limit if GREEN is never read (<= 0 = wait for GREEN only); not used for STOP signs
@@ -131,6 +132,15 @@ class TaskStateMachineNode(Node):
         # A STOP sign can leave the (narrow) camera view before the rover is inside max_stop_dist_m: it is then still acted on, from the last
         # confirmed range minus the distance driven since (odometry), for this many seconds after the last read. 0 = off.
         self.declare_parameter('stop_extrapolate_s', 8.0)   # was 2.5: a sign 1.25 m to the side leaves the view 1.5-2.5 m out, and 1.1-1.8 m at 0.2-0.4 m/s takes 4-8 s (poc_bench 2026-12-05: 0 halts on 6 maps)
+        # STOP sign + LiDAR pole fusion: a confident STOP read (camera_node gates it with stop_min_confidence) and a pole (small cluster, range
+        # stop_pole_min_m..stop_pole_max_m (1.2..1.8), same bearing / lateral as the sign) in /obstacle_list within stop_pole_window_s = halt now.
+        self.declare_parameter('stop_pole_fusion', True)
+        self.declare_parameter('stop_pole_max_width_m', 0.25)
+        self.declare_parameter('stop_pole_min_m', 1.2)
+        self.declare_parameter('stop_pole_max_m', 1.8)
+        self.declare_parameter('stop_pole_bearing_tol_rad', 0.5)
+        self.declare_parameter('stop_pole_lat_tol_m', 0.6)
+        self.declare_parameter('stop_pole_window_s', 0.5)
         self.declare_parameter('sign_confirm_count', 2)
         self.declare_parameter('sign_confirm_window_s', 0.8)
         # GREEN is read only about every 2-4 s (small lamp, far), so two reads inside 0.8 s almost never happen and the resume came ~7 s late: GREEN gets a longer window. STOP/RED/AMBER keep the short one.
@@ -489,6 +499,7 @@ class TaskStateMachineNode(Node):
 
     def obs_cb(self, msg: ObstacleList):
         """Keep-out circles for the approach side (pick-all): the LiDAR clusters of the station, in odom, while the grasp runs."""
+        self._pole_obs = (self.get_clock().now().nanoseconds * 1e-9, [(float(o.x), float(o.y), float(o.radius)) for o in msg.obstacles])
         if self.current_pose is None:
             return
         if self.get_parameter('wp_clear_enabled').value and self.state == CompetitionState.NAVIGATE:
@@ -680,6 +691,20 @@ class TaskStateMachineNode(Node):
         self._last_sign_time = now_s
         return self._sign_streak >= self.sign_confirm_count
 
+    def _stop_pole_hit(self, dist_m: float, lat_m: float) -> bool:
+        """Confident STOP read + a matching LiDAR pole from the last stop_pole_window_s (NAVIGATE only). Falls back to the range path otherwise."""
+        if not self.get_parameter('stop_pole_fusion').value or self.state != CompetitionState.NAVIGATE:
+            return False
+        if self.traffic_stop or self.stop_cooldown > 0:
+            return False
+        t, obs = getattr(self, '_pole_obs', (-1e9, []))
+        if self.get_clock().now().nanoseconds * 1e-9 - t > float(self.get_parameter('stop_pole_window_s').value):
+            return False
+        gp = self.get_parameter
+        return match_stop_pole(obs, dist_m, lat_m, float(gp('lidar_x').value), float(gp('stop_pole_max_width_m').value),
+                               float(gp('stop_pole_min_m').value), float(gp('stop_pole_max_m').value),
+                               float(gp('stop_pole_bearing_tol_rad').value), float(gp('stop_pole_lat_tol_m').value))
+
     def _halt_for_stop(self, tag: str, dist_m: float):
         if not self.traffic_stop and self.stop_cooldown <= 0:
             hold_s = float(self.get_parameter('stop_hold_s').value)
@@ -772,6 +797,10 @@ class TaskStateMachineNode(Node):
             # First RED read: park the planner goal on the rover NOW (before the confirmation read). An unconfirmed read costs <= 0.5 s: the
             # NAVIGATE tick re-publishes the real waypoint every 5 ticks while no hold is latched. Cuts the creep during the confirm delay.
             self._publish_hold_waypoint()
+
+        if t_stop and self._stop_pole_hit(dist_m, float(msg.y)):
+            self._halt_for_stop('STOP_SIGN (pole)', dist_m)
+            return
 
         if not self._confirm_sign_streak(tag):
             return
