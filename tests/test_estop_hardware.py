@@ -203,6 +203,9 @@ def test_state_machine_pauses_and_resumes_with_shifted_timers(tmp_path):
         cmds = []
         tester.create_subscription(Twist, '/cmd_vel', lambda m: cmds.append(m), 10)
         pub = tester.create_publisher(Bool, '/estop', 10)
+        from sensor_msgs.msg import Imu
+        imu_pub = tester.create_publisher(Imu, '/imu/data', 10)
+        tester.create_timer(0.02, lambda: imu_pub.publish(Imu()))     # fake live IMU: the FSM does not run without one (require_imu)
         ex = SingleThreadedExecutor()
         ex.add_node(n)
         ex.add_node(tester)

@@ -7,7 +7,9 @@ import rclpy
 from rclpy.node import Node
 from rcl_interfaces.msg import Parameter, ParameterType, ParameterValue
 from rcl_interfaces.srv import SetParameters
-from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy
+from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy, qos_profile_sensor_data
+from sensor_msgs.msg import Imu
+from igvc_planning.imu_gate import ImuGate
 from enum import Enum
 from geometry_msgs.msg import Point, PointStamped, PoseStamped, Twist
 from std_msgs.msg import Bool, Float32, String
@@ -408,6 +410,15 @@ class TaskStateMachineNode(Node):
         self.cmd_pub = self.create_publisher(Twist, '/cmd_vel', 10)
         self.arm_pub = self.create_publisher(ArmCommand, '/arm_cmd', 10)
         # latched: a planner that starts (or finishes discovery) after the sign was read still gets the active cap
+        # /imu/data gate (2026-12-19): no wheel encoders, the IMU is the only heading source. No IMU = no driving (see _imu_gate).
+        self.declare_parameter('require_imu', True)
+        self.declare_parameter('imu_timeout_s', 0.5)
+        self.declare_parameter('imu_resume_s', 1.0)
+        self._imu_last_t = None
+        self._imu_gate = ImuGate(float(self.get_parameter('imu_timeout_s').value), float(self.get_parameter('imu_resume_s').value))
+        self._imu_stopped_t0 = None          # clock time the rover was stopped for a lost IMU (None = not stopped)
+        self._pause_req = False              # the pause the FSM wants; /planner_pause is forced True while the IMU is lost
+        self.create_subscription(Imu, '/imu/data', self.imu_cb, qos_profile_sensor_data)
         limit_qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.speed_limit_pub = self.create_publisher(Float32, '/speed_limit', limit_qos)
         self.pause_pub = self.create_publisher(Bool, '/planner_pause', limit_qos)
@@ -592,8 +603,12 @@ class TaskStateMachineNode(Node):
     def arm_status_cb(self, msg: String):
         self.arm_status = msg.data
 
+    def imu_cb(self, msg: Imu):
+        self._imu_last_t = self.get_clock().now().nanoseconds * 1e-9
+
     def _set_planner_pause(self, paused: bool):
-        m = Bool(); m.data = bool(paused)
+        self._pause_req = bool(paused)
+        m = Bool(); m.data = bool(paused) or self._imu_stopped_t0 is not None
         self.pause_pub.publish(m)
 
     def _publish_speed_limit(self, limit_mps: float):
@@ -910,6 +925,28 @@ class TaskStateMachineNode(Node):
         if ss is not None:
             self._stop_seen = (ss[0] + dt,) + tuple(ss[1:])
 
+    def _imu_gate_ok(self, now_s) -> bool:
+        """True = the IMU is live (or not required) and the FSM may run. False = the rover is held: zero /cmd_vel, planner paused,
+        no state change. On resume the FSM timers are shifted like after the E-stop pause (the stop is not progress)."""
+        if not bool(self.get_parameter('require_imu').value):
+            return True
+        if self._imu_gate.update(self._imu_last_t, now_s):
+            if self._imu_stopped_t0 is not None:
+                self._shift_timers(now_s - self._imu_stopped_t0)
+                self._imu_stopped_t0 = None
+                self._set_planner_pause(self._pause_req)
+                self.get_logger().info('IMU back: resuming')
+            return True
+        self.cmd_pub.publish(Twist())
+        if self.state == CompetitionState.INIT:
+            self.get_logger().warn('waiting for /imu/data: rover will not drive without the IMU', throttle_duration_sec=2.0)
+        else:
+            if self._imu_stopped_t0 is None:
+                self._imu_stopped_t0 = now_s
+                self.get_logger().error('IMU lost: rover stopped')
+            self._set_planner_pause(self._pause_req)     # publishes True while stopped
+        return False
+
     def fsm_tick(self):
         if self.estop:
             self.cmd_pub.publish(Twist())          # zero command; the planner also holds (the Mega already zeroes the motors)
@@ -925,6 +962,8 @@ class TaskStateMachineNode(Node):
         if self.state == CompetitionState.IDLE:
             self.cmd_pub.publish(Twist())
             self.get_logger().error('IDLE: no route given: set route_file; refusing the built-in simulator course', throttle_duration_sec=10.0)
+            return
+        if not self._imu_gate_ok(now_s):
             return
         if self.dynamic_active and now_s - self._dyn_last_t > 1.0:
             self.dynamic_active = False          # /dynamic_obstacles (published per /obstacle_list) went silent: do not latch the stop

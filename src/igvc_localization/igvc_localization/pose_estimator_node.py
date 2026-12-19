@@ -136,6 +136,8 @@ class PoseEstimatorNode(Node):
         )
 
         # Subscribers
+        self.declare_parameter('imu_timeout_s', 0.5)
+        self._imu_last_t = None
         self.imu_sub = self.create_subscription(
             Imu, '/imu/data', self.imu_callback, sensor_qos)
         if self.speed_source == 'flow':
@@ -181,6 +183,7 @@ class PoseEstimatorNode(Node):
         return math.atan2(math.sin(y), math.cos(y))
 
     def imu_callback(self, msg: Imu):
+        self._imu_last_t = self.get_clock().now().nanoseconds * 1e-9
         # Heading is taken directly from fused BNO085 orientation (aligned once to the start heading, see yaw_tare_at_start)
         self.yaw = self._aligned_yaw(quaternion_to_yaw(msg.orientation))
         self.angular_velocity = msg.angular_velocity.z
@@ -285,6 +288,8 @@ class PoseEstimatorNode(Node):
 
     def timer_callback(self):
         now = self.get_clock().now()
+        if self._imu_last_t is None or now.nanoseconds * 1e-9 - self._imu_last_t > float(self.get_parameter('imu_timeout_s').value):
+            self.get_logger().error('no IMU: heading frozen', throttle_duration_sec=2.0)
         self._fused_step()
 
         # Publish PoseStamped

@@ -21,6 +21,8 @@ def node():
 
 
 def reset(n):
+    from sensor_msgs.msg import Imu
+    n.imu_cb(Imu())                   # fake live IMU: the FSM does not run without one (require_imu)
     n.state = CompetitionState.NAVIGATE
     n.traffic_stop, n.traffic_stop_timer, n.stop_sign_hold, n.stop_cooldown = False, 0, False, 0
     n._last_sign_tag, n._sign_streak, n._stop_seen = None, 0, None
