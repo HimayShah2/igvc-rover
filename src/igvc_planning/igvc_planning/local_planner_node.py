@@ -3716,11 +3716,12 @@ class LocalPlannerNode(Node):
         # Closing reflex (2026-12-04, S3 patrol 0.4 m/s: rover stood 0.6 m from a patrol it never measured and was hit 2600 times):
         # the rover is still and the nearest obstacle comes >= 0.15 m closer within 1 s while within 0.7 m -> back off 1.2 s, if
         # the rear is clear. Generic: it needs no track, velocity or mover model.
+        # field 2026-12-19: an obstacle first SEEN (nothing -> 0.01 m, 'approached 8.99 m') is not one closing in: start must be < 1.5 m
         near_ = self._nearest(obs) if obs.shape[0] else 9.0
         hist_ = [q for q in getattr(self, 'near_hist', []) if now - q[0] <= 1.0] + [(now, near_, abs(self.meas_speed) < 0.05)]
         self.near_hist = hist_
         if (nar is None and hist_[0][2] and all(q[2] for q in hist_) and now - hist_[0][0] >= 0.6 and hist_[0][1] - near_ >= 0.15
-                and near_ < 0.7 and not self._rear_unsafe((rx, ry, yaw), now)):
+                and hist_[0][1] < 1.5 and near_ < 0.7 and not self._rear_unsafe((rx, ry, yaw), now)):
             self.closing_until = now + 1.2
             self.get_logger().info(f'closing: obstacle approached {hist_[0][1] - near_:.2f} m in {now - hist_[0][0]:.1f} s while still: backing off')
         if nar is None and now < getattr(self, 'closing_until', -1.0):
