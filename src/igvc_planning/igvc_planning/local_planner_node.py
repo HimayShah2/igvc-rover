@@ -828,6 +828,7 @@ class LocalPlannerNode(Node):
         self.create_subscription(PointCloud2, '/lane_tape_points', self.tape_cb, 10)
         self.create_subscription(PoseStamped, '/target_waypoint', self.wp_cb, 10)
         self.create_subscription(ObstacleList, '/obstacle_list', self.obs_cb, 10)
+        self.declare_parameter('scan_min_intensity', 0.0)   # 0 = off; returns weaker than this are dropped (ground graze of a tilted LiDAR)
         self.create_subscription(LaserScan, '/scan', self.scan_cb, qos_profile_sensor_data)
         for nm, topic in zip(ULTRASONIC_NAMES, list(self.get_parameter('ultrasonic_topics').value)):
             self.create_subscription(Range, topic, lambda m, n=nm: self.ultrasonic_cb(n, m), qos_profile_sensor_data)
@@ -1864,6 +1865,9 @@ class LocalPlannerNode(Node):
                                    '(ramp end, or an IMU mount offset: a level rover must read about 0 deg)', throttle_duration_sec=2.0)
             return
         r = np.asarray(msg.ranges, dtype=float)
+        thr_i = float(self.get_parameter('scan_min_intensity').value)
+        if thr_i > 0.0 and len(msg.intensities) == r.size:   # field 2026-12-19: the tilted LiDAR beam grazes the ground ~0.5-1 m ahead (weak returns,
+            r = r.copy(); r[np.asarray(msg.intensities, dtype=float) < thr_i] = np.inf   # intensity 2-5) = phantom obstacle; treated as no return
         self.scan_raw = (float(msg.angle_min), float(msg.angle_increment), r)
         ang = msg.angle_min + msg.angle_increment * np.arange(r.size)
         ok = np.isfinite(r) & (r > max(msg.range_min, 0.05)) & (r < min(msg.range_max, 5.0, self.gate_r))

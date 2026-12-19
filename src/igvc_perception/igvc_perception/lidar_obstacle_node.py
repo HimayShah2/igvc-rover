@@ -134,8 +134,13 @@ class LidarObstacleNode(Node):
     def scan_callback(self, msg: LaserScan):
         pts = []
         angle = msg.angle_min
+        ranges = list(msg.ranges)
+        if not hasattr(self, '_min_int'):
+            self._min_int = float(self.declare_parameter('scan_min_intensity', 0.0).value)   # 0 = off (field 2026-12-19: ground graze)
+        if self._min_int > 0.0 and len(msg.intensities) == len(ranges):
+            ranges = [r if i >= self._min_int else float('inf') for r, i in zip(ranges, msg.intensities)]
 
-        for r in msg.ranges:
+        for r in ranges:
             # Normalize angle to [-pi, pi]
             norm_angle = math.atan2(math.sin(angle), math.cos(angle))
 
