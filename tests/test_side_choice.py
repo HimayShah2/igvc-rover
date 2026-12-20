@@ -44,3 +44,14 @@ def test_side_stays_committed_while_passing_and_is_released_after():
     assert not side_commit_valid(commit, 3.0 + HL_BODY + 0.4, 0.0, 0.0, 10.0, HL_BODY)    # passed
     assert not side_commit_valid(commit, 0.5, 0.0, 0.0, 101.0, HL_BODY)                  # hold time over
     assert not side_commit_valid(None, 0.5, 0.0, 0.0, 10.0, HL_BODY)
+
+
+def test_equal_room_keeps_the_previous_side_then_the_side_nearer_the_centre():
+    # two equal gaps either side of a centred cube (lat 0, r 0.1): rooms equal
+    kw = dict(half_lane=1.2, half_w=HW, margin=MARGIN, edge_margin=EDGE)
+    assert side_choice([0.0], [0.1], 0.0, tie=0.0, prev=-1.0, **kw)[0] == -1.0
+    assert side_choice([0.0], [0.1], 0.0, tie=0.0, prev=1.0, **kw)[0] == 1.0
+    assert side_choice([0.0], [0.1], 0.0, tie=-1.0, **kw)[0] == -1.0          # no history: away from the blocker (tie), not a fixed left
+    assert side_choice([0.0], [0.1], 0.0, tie=1.0, **kw)[0] == 1.0
+    assert side_choice([0.0], [0.1], 0.0, tie=1.0, pref=-1.0, **kw)[0] == -1.0 # an explicit preference still wins
+    assert side_choice([0.0], [0.1], 0.0, tie=1.0, prev=-1.0, **kw)[0] == -1.0 # history beats the away rule

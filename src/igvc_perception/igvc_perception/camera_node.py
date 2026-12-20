@@ -2,13 +2,14 @@ import collections
 import math
 import os
 import time
+import cv2
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data, QoSProfile, ReliabilityPolicy, DurabilityPolicy
 from std_msgs.msg import Bool
 from sensor_msgs.msg import Image
 from geometry_msgs.msg import PointStamped, Vector3
-from igvc_msgs.msg import QRDetection, ArmFeedback
+from igvc_msgs.msg import QRDetection, ArmFeedback, ObstacleList, Obstacle
 from cv_bridge import CvBridge
 from igvc_perception.arm_view import (arm_points_base, project_base_point, arm_mask_polygon, point_in_polygon,  # noqa: F401
                                        rect_touches_polys, payload_visibility)
@@ -302,6 +303,25 @@ class CameraPerceptionNode(Node):
             Image, '/camera/image_raw', self.image_callback, qos_profile_sensor_data)
         self.qr_pub = self.create_publisher(
             QRDetection, '/qr_detection', 10)
+        # Grey 20 cm concrete blocks (owner 2026-12-20): the LiDAR plane is above them, so the LOWER camera finds them (block_detector.py: edges + ground
+        # projection + height test, no colour). Off by default; /camera/obstacles = igvc_msgs/ObstacleList in base_link (x forward, y left, radius m).
+        self.detect_blocks = bool(self.declare_parameter('detect_blocks', False).value)
+        self.block_topic = str(self.declare_parameter('block_image_topic', '/camera_down/image_raw').value)
+        self.block_every = int(self.declare_parameter('block_every_n', 2).value)        # every 2nd frame: Pi CPU
+        self.block_scale = float(self.declare_parameter('block_scale', 0.5).value)       # half resolution
+        self.block_pub = None
+        if self.detect_blocks:
+            from igvc_perception.block_detector import BlockConfirmer
+            from igvc_perception.lane_geometry import GroundProjector
+            from igvc_description.geometry import geo
+            self.block_proj = GroundProjector(int(geo('camera_down_width_px', 640)), int(geo('camera_down_height_px', 360)), float(geo('camera_down_hfov', 1.4)),
+                                              float(geo('camera_down_x', 0.24)), float(geo('camera_down_y', 0.145)), float(geo('camera_down_z', 0.30)),
+                                              float(geo('camera_down_pitch', 0.611)))
+            self.block_conf = BlockConfirmer(3, 2, 0.25)
+            self.block_n = 0
+            self.block_pub = self.create_publisher(ObstacleList, '/camera/obstacles', 10)
+            self.block_sub = self.create_subscription(Image, self.block_topic, self.block_cb, qos_profile_sensor_data)
+            self.get_logger().info(f'block detector ON: {self.block_topic} -> /camera/obstacles (grey 20 cm blocks, lower camera, no colour)')
         self.lane_pub = self.create_publisher(
             Vector3, '/lane_offset', 10) if self.lane_enabled else None
         # grasp target in the arm_base_link frame (x forward, y left, z up): input of /arm/target_pose
@@ -370,6 +390,31 @@ class CameraPerceptionNode(Node):
         self._tm = {'IDLE': [0.0, 0], 'ARMED': [0.0, 0]}
         self._tm_frames = {'IDLE': 0, 'ARMED': 0}
         self._tm_t0 = time.monotonic()
+
+    def block_cb(self, msg: Image):
+        """Lower camera frame -> grey block detections -> /camera/obstacles (confirmed over 2 of 3 processed frames)."""
+        self.block_n += 1
+        if self.block_n % max(1, self.block_every):
+            return
+        from igvc_perception.block_detector import detect_blocks
+        try:
+            gray = self.bridge.imgmsg_to_cv2(msg, desired_encoding='mono8')
+        except Exception as err:  # noqa: BLE001
+            self.get_logger().warn(f'block detector: image conversion failed: {err}', throttle_duration_sec=5.0)
+            return
+        if gray.shape[1] != self.block_proj.w or gray.shape[0] != self.block_proj.h:
+            gray = cv2.resize(gray, (self.block_proj.w, self.block_proj.h))
+        conf = self.block_conf.update(detect_blocks(gray, self.block_proj, self.block_scale))
+        out = ObstacleList()
+        out.header = msg.header
+        out.header.frame_id = 'base_link'
+        for d in conf:
+            o = Obstacle()
+            o.x, o.y, o.radius = float(d['x']), float(d['y']), float(d['r'])
+            out.obstacles.append(o)
+        self.block_pub.publish(out)
+        if conf:
+            self.get_logger().info('blocks: ' + ' '.join(f"({d['x']:.2f},{d['y']:.2f})" for d in conf), throttle_duration_sec=2.0)
 
     def image_callback(self, msg: Image):
         """Times the WHOLE frame callback (all branches) and the gap between frames; both go into the 10 s timing log."""

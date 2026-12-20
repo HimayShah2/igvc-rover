@@ -33,7 +33,8 @@ except ImportError:
 from igvc_planning.crossing_wait import CrossingWait, Decision as CwDecision
 from igvc_planning.ultrasonic_avoidance import ULTRASONIC_NAMES, UltrasonicMemory, compute_sensor_poses, range_to_base_point
 from igvc_planning.approach_limits import turn_speed_cap, parking_speed_cap
-from igvc_planning.detour_recovery import SideLock, choose_side, pref_side, pref_value, nose_gap_ahead, rev_commit_tick, reverse_needed, side_commit_extend
+from igvc_planning.ramp_boost import ramp_boost_v
+from igvc_planning.detour_recovery import SideLock, choose_side, tie_side, pref_side, pref_value, nose_gap_ahead, rev_commit_tick, reverse_needed, side_commit_extend
 from igvc_planning.sensor_use import SensorUse, arc_cut_source
 from igvc_planning.tilt_gate import TiltGate, quat_roll_pitch
 from igvc_planning.tilt_zero import TiltZero
@@ -253,11 +254,11 @@ def lane_widest_gap(lat, rad, half_lane):
     return max(best, half_lane - edge)
 
 
-def side_choice(lat, rad, ref_lat, half_lane, half_w, margin, edge_margin, tie=1.0, pref=0.0):
+def side_choice(lat, rad, ref_lat, half_lane, half_w, margin, edge_margin, tie=1.0, pref=0.0, prev=0.0):
     """Ordered side choice for a static obstacle that blocks the path (old rpi stage-2 logic: look at both sides, take the freer one; here
     inside the lane FIRST, outside the tape second). lat/rad = obstacle discs of the cross-section (lane frame, + = left); ref_lat = lateral
     offset of the blocker. Free stretches across the lane (tape centre lines at +-half_lane) have room = width - (body width + margins).
-    Returns (side, kind, room, cross); tie = side taken when both rooms are equal within 2 cm. kind 'inside' = the footprint fits (side with more room, ties left; cross 0); kind 'outside' = neither
+    Returns (side, kind, room, cross); equal rooms (within 2 cm): prev (the earlier choice, +-1), else the side whose free gap is nearer the lane centre, else tie (+-1, away from the blocker); no left default (owner 2026-12-20). kind 'inside' = the footprint fits (side with more room; cross 0); kind 'outside' = neither
     side fits, side with the SMALLER tape crossing (cross m = -room, the soft pass then crosses by about that much)."""
     need = 2.0 * half_w + margin + edge_margin
     iv = sorted((max(float(d) - float(r), -half_lane), min(float(d) + float(r), half_lane)) for d, r in zip(lat, rad)
@@ -275,7 +276,12 @@ def side_choice(lat, rad, ref_lat, half_lane, half_w, margin, edge_margin, tie=1
             best[sd] = (room, 0.5 * (a_ + b_))
     rl = best[1.0][0] if best[1.0] else -need
     rr = best[-1.0][0] if best[-1.0] else -need
-    side = (pref or tie) if abs(rl - rr) <= 0.02 else (1.0 if rl > rr else -1.0)      # equal room: the owner's preferred side, else away from the blocker (tie)
+    if abs(rl - rr) <= 0.02:                         # equal room: the owner's preferred side, else previous choice, else nearer the lane centre, else away from the blocker
+        ml_, mr_ = (best[1.0][1] if best[1.0] else 0.0), (best[-1.0][1] if best[-1.0] else 0.0)
+        near_ = 0.0 if abs(abs(ml_) - abs(mr_)) <= 0.02 else (1.0 if abs(ml_) < abs(mr_) else -1.0)
+        side = pref or tie_side(prev, away=tie if tie else 0.0, centre=near_)
+    else:
+        side = 1.0 if rl > rr else -1.0
     if pref != 0.0 and rl >= 0.0 and rr >= 0.0:
         side = pref                                  # both sides fit the body: the owner's preferred side (avoid_side_preference)
     room = rl if side > 0 else rr
@@ -828,11 +834,19 @@ class LocalPlannerNode(Node):
         self.create_subscription(PointCloud2, '/lane_tape_points', self.tape_cb, 10)
         self.create_subscription(PoseStamped, '/target_waypoint', self.wp_cb, 10)
         self.create_subscription(ObstacleList, '/obstacle_list', self.obs_cb, 10)
+        # grey 20 cm blocks seen by the LOWER camera (camera_node detect_blocks), base_link frame; the LiDAR plane is above them. Short memory (owner 2026-12-20).
+        self.declare_parameter('camera_obs_memory_s', 1.5)
+        self.cam_blocks = []            # (world x, world y, radius, time)
+        self.create_subscription(ObstacleList, '/camera/obstacles', self.cam_obs_cb, 10)
         self.declare_parameter('grid_side_hold_s', 8.0)   # s: a grid path side, once chosen, is kept this long (refreshed while used)
         self.declare_parameter('scan_min_intensity', 0.0)   # 0 = off; returns weaker than this are dropped (ground graze of a tilted LiDAR)
         self.create_subscription(LaserScan, '/scan', self.scan_cb, qos_profile_sensor_data)
         for nm, topic in zip(ULTRASONIC_NAMES, list(self.get_parameter('ultrasonic_topics').value)):
             self.create_subscription(Range, topic, lambda m, n=nm: self.ultrasonic_cb(n, m), qos_profile_sensor_data)
+        self.declare_parameter('ramp_boost_enabled', True)    # owner 2026-12-20: on a ramp the forward command is raised to ramp_min_v (ramp_boost.py)
+        self.declare_parameter('ramp_boost_pitch_deg', 6.0)   # deg nose-UP (tilt-zeroed IMU pitch) above which the boost is on
+        self.declare_parameter('ramp_min_v', 0.30)            # m/s: lowest forward command while the boost is on (capped by max_v and an active /speed_limit)
+        self.declare_parameter('ramp_boost_clear_m', 0.6)     # m: no boost while any obstacle is nearer than this
         self.declare_parameter('pitch_gate_deg', 1.0)      # (was 4.0: at 3.9 deg the 0.15 m-high scan plane meets the floor 2.2 m ahead, S1 ramp exit phantoms) nose down by more than this: ignore LiDAR returns beyond pitch_range_gate (floor hits); 0 = off
         self.pitch_gate_deg = float(self.get_parameter('pitch_gate_deg').value)
         self.lidar_h = geo('wheel_radius', 0.09) + 0.05    # scan plane height above the support plane (URDF lidar_joint)
@@ -1170,6 +1184,20 @@ class LocalPlannerNode(Node):
 
     def obs_cb(self, msg):
         self.obstacles = msg.obstacles
+
+    def cam_obs_cb(self, msg):
+        cp = self.current_pose
+        if cp is None:
+            return
+        q = cp.pose.orientation
+        yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+        c, s_ = math.cos(yaw), math.sin(yaw)
+        now = self.get_clock().now().nanoseconds * 1e-9
+        for o in msg.obstacles:
+            wx = cp.pose.position.x + c * o.x - s_ * o.y
+            wy = cp.pose.position.y + s_ * o.x + c * o.y
+            self.cam_blocks = [b for b in self.cam_blocks if math.hypot(b[0] - wx, b[1] - wy) > 0.2]
+            self.cam_blocks.append((wx, wy, float(o.radius), now))
 
     def dyn_cb(self, msg):
         if not self.get_parameter('movers_enabled').value:
@@ -1976,6 +2004,12 @@ class LocalPlannerNode(Node):
                 bx, by = dx * c + dy * s, -dx * s + dy * c
                 sel = np.hypot(bx, by) < 3.5                       # rollouts reach ~2.3 m + footprint
                 lidar_obs = np.stack([bx[sel], by[sel], np.full(sel.sum(), self.PT_R)], axis=1)
+        mem_ = float(self.get_parameter('camera_obs_memory_s').value)
+        self.cam_blocks = [b for b in self.cam_blocks if now - b[3] <= mem_]
+        if self.cam_blocks:
+            cc, ss = math.cos(yaw), math.sin(yaw)
+            cam_obs = np.array([[(b[0] - rx) * cc + (b[1] - ry) * ss, -(b[0] - rx) * ss + (b[1] - ry) * cc, b[2]] for b in self.cam_blocks])
+            us_obs = np.vstack([us_obs, cam_obs]) if us_obs.shape[0] else cam_obs
         if lidar_obs.shape[0] and us_obs.shape[0]:
             return np.vstack([lidar_obs, us_obs])
         return lidar_obs if lidar_obs.shape[0] else us_obs
@@ -2533,8 +2567,9 @@ class LocalPlannerNode(Node):
         why = 'held'
         if side == 0.0:
             fs = self._free_sides(blk_, obs, rx, ry, yaw)
-            side = (choose_side(fs[0], fs[1], tie=-1.0 if float(np.mean(blk_[:, 1])) > 0.0 else 1.0, pref=self.side_pref,
-                                min_gap=2.0 * self.HALF_W + 2.0 * self.margin) if fs is not None else (self.side_pref or 1.0))
+            side = (choose_side(fs[0], fs[1], tie=self._away(blk_), pref=self.side_pref, prev=self._prev_side(now),
+                                min_gap=2.0 * self.HALF_W + 2.0 * self.margin) if fs is not None
+                    else (self.side_pref or tie_side(self._prev_side(now), away=self._away(blk_), centre=self._centre_side(pose))))
             if self.side_commit is not None and now <= self.side_commit['until']:
                 side, why = self.side_commit['side'], 'obstacle side commitment'
             else:
@@ -2560,11 +2595,38 @@ class LocalPlannerNode(Node):
             return False
         return bool(np.any((obs[:, 0] > 0.0) & (obs[:, 0] < self.HALF_L + self.BOXED_IN_GAP) & (np.abs(obs[:, 1]) < self.HALF_W + 0.1)))
 
+    @staticmethod
+    def _away(blk):
+        """Side (+1 / -1) away from the blocking points (base_link, mean lateral offset); 0.0 when the blocker is within 2 cm of the nose line."""
+        if blk is None or not len(blk):
+            return 0.0
+        m_ = float(np.mean(blk[:, 1]))
+        return 0.0 if abs(m_) <= 0.02 else (-1.0 if m_ > 0.0 else 1.0)
+
+    def _prev_side(self, now):
+        """The side chosen earlier for the current obstacle (+1 / -1), 0.0 when there is none: side lock, side commitment, running detour."""
+        sl_ = self.side_lock.get(now)
+        if sl_:
+            return sl_
+        if self.side_commit is not None and now <= self.side_commit['until']:
+            return self.side_commit['side']
+        if self.detour is not None and now <= self.detour[1] and self.detour[0]:
+            return 1.0 if self.detour[0] > 0.0 else -1.0
+        return 0.0
+
+    def _centre_side(self, pose):
+        """Side (+1 / -1) that moves toward the lane centre from `pose` (rover left of the centre -> right); 0.0 with no lane or on the centre."""
+        if self.lane_line is None or pose is None:
+            return 0.0
+        lat_, _ = lane_lat_along([pose[0]], [pose[1]], self.lane_line[:4])
+        lat_ = float(lat_[0])
+        return 0.0 if abs(lat_) <= 0.02 else (-1.0 if lat_ > 0.0 else 1.0)
+
     DETOUR_MIN_FREE_M = 0.6
 
     def _detour_side(self, goal_b, obs, pose=None):
         """Side (+1 left, -1 right) to pass the obstacle that blocks the goal line: the side with more free sweep (clear of obstacles
-        AND inside the taped path), ties to the left. None when neither side has DETOUR_MIN_FREE_M of free sweep (a corridor, a
+        AND inside the taped path); equal sweep: the earlier choice, else toward the lane centre. None when neither side has DETOUR_MIN_FREE_M of free sweep (a corridor, a
         tunnel, a narrow lane): a detour there only drives into the wall or out of the path."""
         best, best_n = None, int(round(self.DETOUR_MIN_FREE_M / 0.1)) - 1
         min_n = best_n
@@ -2582,6 +2644,8 @@ class LocalPlannerNode(Node):
             n_by[side] = n_ok
             if n_ok > best_n:
                 best, best_n = side, n_ok
+            elif n_ok == best_n and best is not None:        # equal free sweep: no left default (owner 2026-12-20)
+                best = tie_side(self._prev_side(self.get_clock().now().nanoseconds * 1e-9), centre=self._centre_side(pose))
         if self.side_pref != 0.0 and n_by.get(self.side_pref, 0) > min_n:
             return self.side_pref                   # owner 2026-12-19: the preferred side whenever it is passable
         return best
@@ -2626,7 +2690,8 @@ class LocalPlannerNode(Node):
         grp = (np.abs(alg - balg) < 2.0 * self.HALF_L + ahead[:, 2] + float(b[2])) & (np.abs(lat) < hl + ahead[:, 2])
         side, kind, room, cross = side_choice(lat[grp], ahead[grp, 2], blat, hl, self.HALF_W, self.margin,
                                               float(self.get_parameter('lane_edge_margin_m').value),
-                                              tie=-1.0 if float(np.mean(blk[:, 1])) > 0.0 else 1.0, pref=self.side_pref)
+                                              tie=self._away(blk), pref=self.side_pref,
+                                              prev=self.side_commit['side'] if self.side_commit is not None and now <= self.side_commit['until'] else 0.0)
         born_ = now
         if prev_out_ is not None:
             born_ = prev_out_.get('born', now)
@@ -3333,7 +3398,8 @@ class LocalPlannerNode(Node):
             # a random side made runs unrepeatable and sometimes turned the rover into the blockage
             near = obs[(np.abs(obs[:, 0]) < 2.0) & (np.abs(obs[:, 1]) < 2.0)] if obs.shape[0] else obs
             n_left = int(np.sum(near[:, 1] > 0.0)) if near.shape[0] else 0
-            sign = -1.0 if n_left > near.shape[0] - n_left else 1.0
+            n_right = near.shape[0] - n_left
+            sign = -1.0 if n_left > n_right else 1.0 if n_right > n_left else tie_side(self._prev_side(now), centre=self._centre_side((rx, ry, yaw)))
             if self.side_pref != 0.0:
                 sign = self.side_pref                # owner 2026-12-19: the preferred side first; the loop alternates when its leg is blocked
             base = math.atan2(gy - ry, gx - rx)
@@ -3374,6 +3440,8 @@ class LocalPlannerNode(Node):
             if gp_res_ is not None:
                 self.grid_wp = gp_res_[0]
                 side_ = 'left' if gp_res_[2].startswith('left') else 'right' if gp_res_[2].startswith('right') else None
+                if side_ is None and gp_res_[2] == 'none':       # no preference: lock the side the SHORTEST route took (no flip-flop)
+                    side_ = grid_path.route_side(self._to_base(gx, gy, rx, ry, yaw), gp_res_[0])
                 if side_ is not None:          # field 2026-12-19: keep the side once chosen (it flipped left/right every 2 s at a box)
                     self.grid_side_lock = (side_, now + float(self.get_parameter('grid_side_hold_s').value), gx, gy)
                 if self.detour is not None:
@@ -3407,7 +3475,7 @@ class LocalPlannerNode(Node):
                 # = 0.52 rad). _detour_side tests a 74 deg leg for 0.6 m inside the lane: in a 1.76 m lane it never finds one.
                 blk = obs[(obs[:, 0] > 0.0) & (obs[:, 0] < self.HALF_L + 3.0) & (np.abs(obs[:, 1]) < self.HALF_W + 0.6)] if obs.shape[0] else obs
                 my = float(np.mean(blk[:, 1])) if blk.shape[0] else 0.0
-                side = (-0.4 if my > 0.0 else 0.4)
+                side = 0.4 * (self._away(blk) or tie_side(self._prev_side(now), centre=self._centre_side((rx, ry, yaw))))   # away from the blocker; centred blocker: earlier side, else toward the lane centre
                 fs = self._free_sides(blk, obs, rx, ry, yaw)
                 if fs is not None and abs(fs[0] - fs[1]) > 0.1:
                     side = 0.4 if fs[0] > fs[1] else -0.4      # the side with the wider gap (tape and other obstacles counted)
@@ -3636,7 +3704,8 @@ class LocalPlannerNode(Node):
                     ry + math.sin(yaw) * float(np.mean(blk_[:, 0])) + math.cos(yaw) * my_ - self.side_commit['wy']) < 0.8
                 if self.detour[0] * my_ > 0.08 and not held_ and not self.side_lock.active(now):      # the committed obstacle itself never flips the side
                     fs_ = self._free_sides(blk_, obs, rx, ry, yaw)
-                    new_ = (0.4 if fs_[0] > fs_[1] else -0.4) if fs_ is not None and abs(fs_[0] - fs_[1]) > 0.1 else (-0.4 if my_ > 0.0 else 0.4)
+                    new_ = (0.4 if fs_[0] > fs_[1] else -0.4) if fs_ is not None and abs(fs_[0] - fs_[1]) > 0.1 else 0.4 * (self._away(blk_) or tie_side(
+                        0.0, centre=self._centre_side((rx, ry, yaw))))
                     if self.side_pref != 0.0 and (fs_ is None or abs(fs_[0] - fs_[1]) <= 0.1 or self._pref_from_gaps(fs_) is not None):
                         new_ = 0.4 * self.side_pref
                     if new_ != self.detour[0]:
@@ -3780,6 +3849,11 @@ class LocalPlannerNode(Node):
             if (self._clearance(xm, ym, thm, obs).min() >= self.margin
                     and bool(np.all(self._lane_ok(*self._arc_world(xm, ym, thm, (rx, ry, yaw)), (rx, ry, yaw))))):
                 v = mdv
+        if v > 0.0 and self.pitch_hist:
+            v = ramp_boost_v(v, self.pitch_hist[-1], float(self.get_parameter('ramp_boost_pitch_deg').value),
+                             float(self.get_parameter('ramp_min_v').value), self.max_v, self._nearest(obs) if obs.shape[0] else 9.0,
+                             float(self.get_parameter('ramp_boost_clear_m').value), self.speed_limit,
+                             bool(self.get_parameter('ramp_boost_enabled').value))
         self.prev_v, self.prev_v_t = float(v), t_now
         v, w = self._no_pivot(v, w)
         cmd.linear.x = float(v)

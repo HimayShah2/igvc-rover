@@ -180,6 +180,13 @@ def static_sections(rng, kind):
         # owner 2026-12-19, avoid_side_preference: a thin pole centred on a straight lane (true d -0.10: the pole is sensed near the lane centre, the lane cue carries about +0.1 m of offset). Both sides are equal (0.84 m each; legal with safety_margin 0.05: 0.733 + 0.10 = 0.833 m; the default keep-out
         # is 0.873 m), so the preferred side decides.
         return [('straight cone centred', [('S', 12.0)], [(6.0, -0.10, 0.04)], [], 70, 0.2)]
+    if kind == 'static_cubes':
+        # owner 2026-12-20, mirror S course: THREE 20 x 20 x 20 cm cubes in the 1.76 m lane (circle r 0.14 = half diagonal, conservative).
+        # Same side: the open side gap is 0.88 + (0.25 - 0.14) = 0.99 m for a rover that needs 0.873 m. Alternating at 1.0 m spacing: keep-out along
+        # the lane per cube = 0.14 + 0.07 + 0.477 = 0.69 m, so 1.0 m leaves 0.3 m of travel for a 0.5 m lateral shift (probably a physical limit).
+        S = [('S', 12.0)]
+        return [('three cubes same side 0.8 m apart', S, [(4.0 + j(0.1), 0.25, 0.14), (4.8 + j(0.1), 0.25, 0.14), (5.6 + j(0.1), 0.30, 0.14)], [], 80, 0.0),
+                ('three cubes alternating 1.0 m apart', S, [(4.0 + j(0.1), 0.25, 0.14), (5.0 + j(0.1), -0.25, 0.14), (6.0 + j(0.1), 0.25, 0.14)], [], 90, 0.0)]
     if kind == 'static_gentle':
         return turn_cases(rng, 'gentle R6', 6.0, math.pi / 2, seq=True)
     if kind == 'static_medium':
