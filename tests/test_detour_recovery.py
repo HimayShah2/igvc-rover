@@ -156,20 +156,3 @@ def test_side_preference_left_only_when_both_gaps_pass():
     assert choose_side(0.60, 1.40, pref=1.0, min_gap=need) == -1.0
     assert choose_side(0.30, 0.32, tie=-1.0, pref=1.0, min_gap=need) == 1.0     # equal gaps: preference beats the tie
     assert choose_side(0.12, 0.40) == -1.0                               # default unchanged
-
-
-def test_tie_side_no_hidden_left_default():
-    from igvc_planning.detour_recovery import tie_side
-    assert tie_side(prev=-1.0, away=1.0, centre=1.0) == -1.0      # the earlier choice wins
-    assert tie_side(prev=0.0, away=1.0, centre=-1.0) == -1.0      # else the side nearer the lane centre
-    assert tie_side(prev=0.0, away=-1.0, centre=0.0) == -1.0      # else away from the blocker
-    assert tie_side() == 1.0                                       # only a perfectly symmetric scene with no history
-
-
-def test_choose_side_equal_gaps_keep_the_previous_side():
-    assert choose_side(0.30, 0.32, tie=1.0, prev=-1.0) == -1.0
-    assert choose_side(0.30, 0.32, tie=-1.0, prev=1.0) == 1.0
-    assert choose_side(0.30, 0.32, tie=0.0, prev=-1.0) == -1.0
-    assert choose_side(0.30, 0.32, tie=0.0, prev=0.0) == 1.0       # symmetric, no history, no blocker offset
-    assert choose_side(0.12, 0.40, prev=1.0) == -1.0               # a clear difference beats the history
-    assert choose_side(0.30, 0.32, tie=-1.0, pref=1.0, min_gap=0.0) == 1.0   # 'left' preference still wins when set

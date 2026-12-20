@@ -34,7 +34,6 @@ def plan(obs, goal_b, half_w, margin, res=0.1, half_size=4.0, lookahead=1.2, pre
 
     obs: (N, >=2) array of obstacle points x, y (+ optional radius in column 2) in base_link.
     Returns (waypoint (x, y) in base_link, path length m, side) or None when no free route exists inside the grid.
-    prefer 'none' (default, owner 2026-12-20): no side is preferred, the shortest free route wins (no block, no bias).
     prefer 'left' / 'right' (owner 2026-12-19: try the left side first): the search first runs with the OTHER half-plane blocked (cells
     ahead of the rover, x > 0, beyond half_w + margin on that side); if that finds no route it runs again without the block.
     side = 'left' / 'right' (the preferred side was searched and used) or 'right (left blocked)' / 'left (right blocked)' (fallback);
@@ -57,14 +56,6 @@ def plan(obs, goal_b, half_w, margin, res=0.1, half_size=4.0, lookahead=1.2, pre
         return None if r is None else (r[0], r[1], 'none')
     r = _plan(obs, goal_b, half_w, margin, res, half_size, lookahead, None)
     return None if r is None else (r[0], r[1], 'none')
-
-
-def route_side(goal_b, wp, min_lat=0.15):
-    """Side of the rover->goal line on which the route waypoint wp lies: 'left' / 'right', None when it is within min_lat of the line
-    (a straight route). Used to lock the side the shorter route took when no side preference is set (owner 2026-12-20)."""
-    gd = math.hypot(goal_b[0], goal_b[1]) or 1.0
-    lat = (goal_b[0] * wp[1] - goal_b[1] * wp[0]) / gd
-    return None if abs(lat) < min_lat else ('left' if lat > 0.0 else 'right')
 
 
 def _plan(obs, goal_b, half_w, margin, res, half_size, lookahead, block):

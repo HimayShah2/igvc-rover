@@ -63,29 +63,17 @@ def pref_side(pref, free_left, free_right, min_gap):
     return pref
 
 
-def tie_side(prev=0.0, away=0.0, centre=0.0):
-    """Side (+1 left / -1 right) for an EXACT tie, with no hidden left default (owner 2026-12-20).
-    Order: the previous choice (prev, +-1) -> the side nearer the lane centre (centre, +-1: the side whose free gap centre is nearer the
-    lane centre, or away from an off-centre blocker) -> away (+-1, away from the blocker). Only when all three are 0 (a perfectly
-    symmetric scene with no history) the result is +1.0: both sides are then physically identical."""
-    for v in (prev, centre, away):
-        if v:
-            return 1.0 if v > 0.0 else -1.0
-    return 1.0
-
-
-def choose_side(free_left, free_right, tie=1.0, min_diff=0.1, pref=0.0, min_gap=0.0, prev=0.0):
+def choose_side(free_left, free_right, tie=1.0, min_diff=0.1, pref=0.0, min_gap=0.0):
     """+1 left / -1 right: the side with the larger legal gap (tape and obstacles counted by the caller). Within min_diff: tie.
-    pref (+1 / -1) with min_gap: the preferred side when both gaps are at least min_gap (pref_side).
-    prev (+-1, 0 = none): the previous choice; it wins an equal-gap tie over `tie` (owner 2026-12-20: keep the earlier choice, no flip-flop)."""
+    pref (+1 / -1) with min_gap: the preferred side when both gaps are at least min_gap (pref_side)."""
     ps = pref_side(pref, free_left, free_right, min_gap)
     if ps is not None:
         return ps
+    if pref != 0.0 and abs(free_left - free_right) <= min_diff:
+        tie = pref                                  # equal gaps: the owner's preferred side
     if abs(free_left - free_right) > min_diff:
         return 1.0 if free_left > free_right else -1.0
-    if pref != 0.0:
-        return pref                                 # equal gaps: the owner's preferred side
-    return tie_side(prev, away=tie if tie else 0.0)
+    return 1.0 if tie >= 0.0 else -1.0
 
 
 class SideLock:
