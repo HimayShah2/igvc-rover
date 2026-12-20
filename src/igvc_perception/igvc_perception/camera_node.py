@@ -313,7 +313,6 @@ class CameraPerceptionNode(Node):
         if self.detect_blocks:
             from igvc_perception.block_detector import BlockConfirmer
             from igvc_perception.lane_geometry import GroundProjector
-            from igvc_description.geometry import geo
             self.block_proj = GroundProjector(int(geo('camera_down_width_px', 640)), int(geo('camera_down_height_px', 360)), float(geo('camera_down_hfov', 1.4)),
                                               float(geo('camera_down_x', 0.24)), float(geo('camera_down_y', 0.145)), float(geo('camera_down_z', 0.30)),
                                               float(geo('camera_down_pitch', 0.611)))
