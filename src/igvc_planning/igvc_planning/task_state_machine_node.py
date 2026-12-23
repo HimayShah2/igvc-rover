@@ -24,7 +24,8 @@ from igvc_planning.qr_route import parse_route, route_applies
 from igvc_planning.decision_zone import DecisionVoter, parse_tag_routes, apriltag_id, sign_side, QR, APRILTAG, SIGN
 from igvc_planning.traffic_rules import RULE_DEFAULTS, SIGNAL, Confirmer, Rule, CLASSES, param_key, classify, match_pole_detail, read_bearing, speed_cap_mps, to_world, tracked_pole_range, parking_slot
 from igvc_planning.waypoint_clear import StuckTracker, resolve_waypoint
-from igvc_planning.grasp_plan import geo, ARM_BASE_X, ARM_DOF, WRIST_FIXED   # robot_geometry.yaml loader (falls back to the default without igvc_description)
+from igvc_planning import arm_waypoint_grasp as awg      # fixed-pose waypoint grab (owner decisions 2026-12-23)
+from igvc_planning.grasp_plan import geo, ARM_BASE_X, ARM_BASE_Z, ARM_DOF, WRIST_FIXED   # robot_geometry.yaml loader (falls back to the default without igvc_description)
 
 
 def crossed_waypoint(prev_xy, wp_xy, rover_xy, lateral_max, radius):
@@ -391,6 +392,13 @@ class TaskStateMachineNode(Node):
         self.declare_parameter('payload_more_wait_s', 8.0)
         self.declare_parameter('grasp_more_back_v', 0.12)       # m/s of the straight back-up before the wait for a next payload (was 0.08)
         self.declare_parameter('payload_max_count', 4)
+        # Fixed-pose waypoint grab (owner 2026-12-23): 'waypoint' = fixed joint poses from the nominal spot, no per-pick IK, no camera while
+        # the arm moves; also replaces the blind LEGACY sequence. 'ik' = the old per-pick IK reach.
+        self.declare_parameter('grasp_mode', 'waypoint')
+        self.declare_parameter('payload_slots_xy', [float(v) for xy in awg.DEFAULT_SLOTS for v in xy])   # payload-area slots (arm_base_link x, y), one object each
+        self.declare_parameter('regrip_max', 1)                 # re-grips after a failed grip check or a slip (owner: 1 by default)
+        self.declare_parameter('grip_slip_a', 0.15)             # carrying with less current than this for grip_slip_ticks = slip (sensor only)
+        self.declare_parameter('grip_slip_ticks', 5)
         self.declare_parameter('payload_reject_radius_m', 0.10)   # a target this close (odom) to an object already tried is ignored
         # Approach side (S4b 2026-12-02): the empty pedestal of an object already picked stands 0.25..0.40 m beside the next one and blocks the
         # rover footprint on a straight approach; /pose then runs ahead of the truth and the arm closes on air. choose_approach() picks a clear side.
@@ -539,6 +547,7 @@ class TaskStateMachineNode(Node):
                 self.get_logger().warn(f'Traction loss on ramp! Terrain speed cap {self.terrain_speed_mps:.2f} m/s.')
 
     def arm_cb(self, msg: ArmFeedback):
+        self.arm_fb = msg
         if len(msg.joint_positions) >= 4:
             self.arm_q = [float(q) for q in msg.joint_positions[:4]]
         self.arm_grip = bool(msg.gripper_state)
@@ -1572,6 +1581,7 @@ class TaskStateMachineNode(Node):
         self.vg_enter_t = self.get_clock().now().nanoseconds * 1e-9
         self.track.clear()
         self.arm_status = ''
+        self.vg_blind = False
         self.payload_hits.clear()
         gp = self.get_parameter
         self.ledger = PickLedger(float(gp('payload_reject_radius_m').value), int(gp('payload_max_count').value))
@@ -1585,14 +1595,46 @@ class TaskStateMachineNode(Node):
         leaves PAYLOAD_GRASP. LEGACY (payload never seen) never loops."""
         self.cmd_pub.publish(Twist())
         est = self.track.estimate()
+        if getattr(self, 'vg_blind', False):
+            est = None                            # blind grab: the payload was never seen, nothing to record or loop over
         if est is not None and self.vg_stage != 'LEGACY':
             self.get_logger().info(self.ledger.add(est, ok, why))
+            n_slots = len(awg.slots_from_flat(self.get_parameter('payload_slots_xy').value))
+            if str(self.get_parameter('grasp_mode').value) == 'waypoint' and awg.area_full(self.ledger.secured, n_slots):
+                self.get_logger().info(f'Payload area full ({self.ledger.secured} of {n_slots} slots); carrying them to the end.')
+                self._leave_payload_grasp(ok, why)
+                return
             if self.ledger.may_try_more():
                 self.get_logger().info(('Payload secured!' if ok else f'Payload NOT secured ({why}).') + ' Looking for the next payload.')
                 self._restart_find()
                 return
             self.get_logger().info(f'Payload count limit {self.ledger.max_count} reached.')
         self._leave_payload_grasp(ok, why)
+
+    def _start_waypoint_grab(self, blind=False):
+        """Fixed-pose waypoint grab for the next object: poses from the NOMINAL spot (not the camera estimate) and the next free slot."""
+        gp = self.get_parameter
+        target = awg.nominal_target(gp('grasp_arm_x_m').value, gp('payload_base_z_m').value, gp('grasp_object_height_m').value, ARM_BASE_Z)
+        hold = {'x': 0.0, 'y': 0.0, 'phi': float(gp('holding_phi').value), 'clear_m': float(gp('holding_clear_m').value),
+                'radius_m': float(gp('payload_radius_m').value), 'height_m': float(gp('grasp_object_height_m').value)}
+        slots = awg.slots_from_flat(gp('payload_slots_xy').value)
+        k = self.ledger.secured if hasattr(self, 'ledger') else 0
+        self.vg_blind = bool(blind)
+        if k >= len(slots):
+            self.vg_fail, self.vg_stage, self.vg_ticks = 'payload area full', 'RECOVER', 0
+            return
+        qs, bad = awg.fixed_poses(target, slots[k], grasp_dz=float(gp('grasp_dz_m').value), pre_dz=float(gp('grasp_pre_dz_m').value),
+                                  lift_dz=float(gp('grasp_lift_dz_m').value), phi=float(gp('grasp_phi').value), holding=hold)
+        if qs is None:
+            self.get_logger().error(f'Waypoint grab: pose {bad} out of reach for slot {k} {slots[k]}.')
+            self.vg_fail, self.vg_stage, self.vg_ticks = f'{bad} out of reach', 'RECOVER', 0
+            return
+        self.vg_runner = awg.WaypointGraspRunner(awg.waypoint_stages(qs), grip_min_a=float(gp('grip_min_current_a').value),
+                                                 slip_a=float(gp('grip_slip_a').value), slip_ticks=int(gp('grip_slip_ticks').value),
+                                                 regrip_max=int(gp('regrip_max').value))
+        self.vg_stage, self.vg_ticks = 'REACH', 0
+        self.get_logger().info(f'Waypoint grab: fixed poses for the nominal spot ({target[0]:.2f}, {target[1]:.2f}, {target[2]:.2f}), '
+                               f'slot {k + 1} of {len(slots)} at ({slots[k][0]:.2f}, {slots[k][1]:.2f}); reaching.')
 
     def _fwd_dist(self):
         """Signed distance (m) the rover has moved along its heading since FIND started (negative = backed up)."""
@@ -1684,6 +1726,10 @@ class TaskStateMachineNode(Node):
         want_x = float(gp('grasp_arm_x_m').value)
 
         def to_legacy(why):
+            if str(gp('grasp_mode').value) == 'waypoint':
+                self.get_logger().warn(f'Vision grasp: {why}; blind fixed-pose waypoint grab at the nominal spot.')
+                self._start_waypoint_grab(blind=True)
+                return
             self.get_logger().warn(f'Vision grasp: {why}; falling back to the fixed-pose sequence.')
             self.vg_stage = 'LEGACY'
             self.grasp_substep = 0
@@ -1831,6 +1877,9 @@ class TaskStateMachineNode(Node):
                     'height_m': float(gp('grasp_object_height_m').value)}
             poses = reach_poses((tx + float(gp('grasp_tool_dx_m').value), ty, tz), grasp_dz=float(gp('grasp_dz_m').value), pre_dz=float(gp('grasp_pre_dz_m').value),
                                 lift_dz=float(gp('grasp_lift_dz_m').value), phi=float(gp('grasp_phi').value), holding=hold)
+            if str(gp('grasp_mode').value) == 'waypoint':
+                self._start_waypoint_grab()
+                return
             if not self.ik_client.service_is_ready():
                 to_legacy('/solve_ik not available')
                 return
@@ -1862,7 +1911,13 @@ class TaskStateMachineNode(Node):
             self.cmd_pub.publish(Twist())
             run = self.vg_runner
             prev = run.stage.name
-            q, close, status, name = run.step(self.arm_q if self.arm_q is not None else STOW, self.arm_grip, self.arm_grip_a)
+            if isinstance(run, awg.WaypointGraspRunner):
+                fb = getattr(self, 'arm_fb', None)
+                q, close, status, name = run.step(awg.Feedback.from_msg(fb) if fb is not None else awg.Feedback(STOW, estimate_valid=False))
+                while run.events:
+                    self.get_logger().warn('Waypoint grab: ' + run.events.pop(0))
+            else:
+                q, close, status, name = run.step(self.arm_q if self.arm_q is not None else STOW, self.arm_grip, self.arm_grip_a)
             self._arm_send(q, close)
             if name != prev:
                 self.get_logger().info(f'Vision grasp: arm stage {prev} done -> {name}.')
@@ -1871,8 +1926,8 @@ class TaskStateMachineNode(Node):
                 self._finish_grasp()
             elif status.startswith('FAILED'):
                 recover(status)
-            elif self.vg_ticks > 900:
-                recover('reach sequence timed out (90 s)')
+            elif self.vg_ticks > 900 + 300 * int(gp('regrip_max').value):
+                recover('reach sequence timed out')
 
         elif self.vg_stage == 'RECOVER':
             # real failure: open the gripper, fold the arm up and back to the stow pose, then carry on with the mission
