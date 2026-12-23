@@ -360,8 +360,10 @@ class Sim:
             if not self.verbose:
                 n.get_logger().set_level(40)
         # the 2D course sim exists to test movers: switch the mover logic on (movers_enabled defaults to false; a movers_enabled:= entry in params wins)
+        # IGVC_MOVERS_ENABLED=false runs the same course with the mover logic off (regression check movers on vs off, Block 2 2026-12-23)
+        mv_on = os.environ.get('IGVC_MOVERS_ENABLED', 'true').strip().lower() != 'false'
         for n_ in (self.dyn, self.plan):
-            n_.set_parameters([Parameter('movers_enabled', value=True)])
+            n_.set_parameters([Parameter('movers_enabled', value=mv_on)])
         ov = []
         for p in params:
             k, v = p.split(':=', 1)

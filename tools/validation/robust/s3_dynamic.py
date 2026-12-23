@@ -54,6 +54,12 @@ CASES = [
  ('avoid: parked left (static)',    [('dynamic_obstacle', [(7, 0.55)], 0.4)],                      (0, 0, 0), (14, 0), 120),
  # --- stress: back-and-forth patrols, judged on faults only ---
  ('stress: patrol 0.4 m/s (3.4 m leg)', [('dynamic_obstacle', [(6, 2.0), (6, -1.4)], 0.4)],     (0, 0, 0), (14, 0), 150),
+ # --- segment (Block 2, 2026-12-23): route with ONE tagged "Dynamic zone" leg (tools/real/routes/block2_dynamic_segment.yaml). The goal is
+ # the route's waypoint list; the planner gets the route as mover_zone_route_file, so movers are handled only on the leg to (12, 0).
+ # A crossing patrol at x 7 (wait-and-dash) and a head-on mover along the lane near the right tape (yield / pass as a static obstacle).
+ ('segment: plain lane, no movers (false-stop check)', [], (0, 0, 0), 'block2_dynamic_segment.yaml', 120),
+ ('segment: crossing patrol + head-on mover', [('dynamic_obstacle', [(7, 1.8), (7, -1.8)], 0.35), ('dynamic_obstacle_2', [(16, -0.5), (9.5, -0.5)], 0.3, False)],
+                                                                                              (0, 0, 0), 'block2_dynamic_segment.yaml', 220),
  # 'stress: patrol 0.8 m/s' removed (user decision 2026-12-04): a mover faster than the rover's 0.6 m/s top speed is out of scope
 ]
 
@@ -135,7 +141,21 @@ class Mover:
         self.running = False
 
 
+ROUTES = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'real', 'routes')
+
+
 def run_case(name, patrols, start, goal, timeout_s, idx=0):
+    # goal = (x, y), or the file name of a route in tools/real/routes: its waypoints are driven in order; with S3_ZONES=1 the planner also
+    # gets the file as mover_zone_route_file (movers only on the "Dynamic zone" legs; default: movers everywhere, the rover default)
+    route = None
+    if isinstance(goal, str):
+        import yaml
+        route = os.path.abspath(os.path.join(ROUTES, goal))
+        with open(route) as f_:
+            goals = [(float(w[0]), float(w[1])) for w in yaml.safe_load(f_)['waypoints']]
+    else:
+        goals = [goal]
+    goal = goals[-1]
     world = make_world(patrols, name)
     log_dir = os.environ.get('S3_LOGS')
     if log_dir:
@@ -144,7 +164,8 @@ def run_case(name, patrols, start, goal, timeout_s, idx=0):
     sim = Sim(stack=True, log_dir=log_dir, world_file=world, extra_nodes=[('igvc_perception', 'lane_estimator_node')],
               # obstacle suite: the estimator starts calibrated to the sim flow sensor (sim_flow_sensor_node flow_scale_err 0.03), so a
               # miss is avoidance, not the deliberate sensor error (user 2026-12-03). Test-only: the rover config is unchanged.
-              node_params={'pose_estimator_node': ['flow_scale_init:=1.03']})
+              node_params=dict({'pose_estimator_node': ['flow_scale_init:=1.03']},
+                               **({'local_planner_node': ['mover_zone_route_file:=' + route]} if route and os.environ.get('S3_ZONES') == '1' else {})))
     res = None
     try:
         rclpy.init()
@@ -152,7 +173,8 @@ def run_case(name, patrols, start, goal, timeout_s, idx=0):
         n = Rc(sim.gt, world=world); n.spin_for(2)
         names = [p[0] for p in patrols]
         n.teleport(*start); n.wait_sim(2.0)
-        wp = PoseStamped(); wp.header.frame_id = 'odom'; wp.pose.position.x, wp.pose.position.y = float(goal[0]), float(goal[1])
+        gi = 0
+        wp = PoseStamped(); wp.header.frame_id = 'odom'; wp.pose.position.x, wp.pose.position.y = float(goals[0][0]), float(goals[0][1])
         mover = Mover(patrols); mover.start()
         tr = []; t0 = n.sim_now(); w0 = time.time(); reached = False
         while n.sim_now() - t0 < timeout_s and time.time() - w0 < timeout_s * 6 + 10:
@@ -167,7 +189,10 @@ def run_case(name, patrols, start, goal, timeout_s, idx=0):
             cy_, sy_ = math.cos(p[3]), math.sin(p[3])
             lane_out = max(abs(p[1] + ax * ROVER_HX * sy_ + ay * ROVER_HY * cy_) for ax in (-1, 1) for ay in (-1, 1)) - LANE_HALF
             tr.append(dict(lane_out=lane_out, cyl=[round(circles[0][1][0],2), round(circles[0][1][1],2)] if circles else None, t=n.sim_now() - t0, x=p[0], y=p[1], clr=cl, who=who, roll=roll, dmin=dmin))
-            if math.hypot(goal[0] - p[0], goal[1] - p[1]) < 0.45: reached = True; break
+            if gi < len(goals) - 1 and math.hypot(goals[gi][0] - p[0], goals[gi][1] - p[1]) < 0.45:
+                gi += 1; wp.pose.position.x, wp.pose.position.y = float(goals[gi][0]), float(goals[gi][1])
+                print(f'[{n.sim_now() - t0:.1f}s] waypoint {gi}: {goals[gi]}', flush=True)
+            if gi == len(goals) - 1 and math.hypot(goal[0] - p[0], goal[1] - p[1]) < 0.45: reached = True; break
         mover.stop()
         _e = n.est.pose.position if getattr(n, 'est', None) is not None else None
         _g = n.rover()
@@ -187,12 +212,20 @@ def run_case(name, patrols, start, goal, timeout_s, idx=0):
             v = math.hypot(tr[i]['x'] - tr[j]['x'], tr[i]['y'] - tr[j]['y']) / dtw if dtw > 0.2 else 1.0
             if v < 0.05 and tr[i]['dmin'] < 3.0:
                 waited += dt; last_wait_t = tr[i]['t']
+        # stops: time the rover stood (< 0.05 m/s over 0.5 s) after its first 3 s, anywhere (a false stop on a lane with no movers shows here)
+        stops = 0.0
+        for i in range(1, len(tr)):
+            j = i
+            while j > 0 and tr[i]['t'] - tr[j]['t'] < 0.5: j -= 1
+            dtw = tr[i]['t'] - tr[j]['t']
+            if tr[i]['t'] > 3.0 and dtw > 0.2 and math.hypot(tr[i]['x'] - tr[j]['x'], tr[i]['y'] - tr[j]['y']) / dtw < 0.05:
+                stops += tr[i]['t'] - tr[i - 1]['t']
         moved_after = bool(reached and tr and last_wait_t is not None and tr[-1]['t'] - last_wait_t > 0.5)
         last = tr[-1] if tr else None
         res = dict(est_err=est_err, case=name, reached=reached, final_err=math.hypot(goal[0] - last['x'], goal[1] - last['y']) if last else -1,
                    min_clearance=min(q['clr'] for q in tr) if tr else -1, clr_obstacle=min(tr, key=lambda q: q['clr'])['who'] if tr else None,
                    max_abs_roll_deg=math.degrees(max(abs(q['roll']) for q in tr)) if tr else 0,
-                   waited_s=waited, resumed=bool(moved_after) if last_wait_t is not None else None,
+                   waited_s=waited, stopped_s=stops, resumed=bool(moved_after) if last_wait_t is not None else None,
                    duration_sim_s=last['t'] if last else 0,
                    lane_out=max([q['lane_out'] for q in tr] + [0.0]) if tr else 0.0)
         if tr:
@@ -213,7 +246,8 @@ def run_case(name, patrols, start, goal, timeout_s, idx=0):
             res['passed'] = bool(reached and faults == 0 and res['max_abs_roll_deg'] < 25 and res['lane_out'] <= 0.0)
         else:
             res['passed'] = bool(reached and res['min_clearance'] >= MIN_CLR and res['max_abs_roll_deg'] < 25 and res['lane_out'] <= 0.0
-                                 and not ('static' in name and waited > STATIC_MAX_WAIT_S))
+                                 and not ('static' in name and waited > STATIC_MAX_WAIT_S)
+                                 and not ('no movers' in name and stops > 1.0))
         n.destroy_node()
     finally:
         try: rclpy.shutdown()
@@ -231,10 +265,10 @@ def main():
         r = run_case(name, patrols, start, goal, tmo, idx)
         out.append(r)
         print(f"[{'PASS' if r['passed'] else 'FAIL'}] {name}: reached={r['reached']} err={r['final_err']:.2f} "
-              f"clr={r['min_clearance']:.2f}({r['clr_obstacle']}) waited={r['waited_s']:.1f}s resumed={r['resumed']} "
+              f"clr={r['min_clearance']:.2f}({r['clr_obstacle']}) waited={r['waited_s']:.1f}s stopped={r['stopped_s']:.1f}s resumed={r['resumed']} "
               f"est_err={r['est_err']:.2f} lane_out={r['lane_out']:.2f} faults={r['faults']} rammed={r['rammed']} roll={r['max_abs_roll_deg']:.1f} t={r['duration_sim_s']:.0f}s", flush=True)
     write_result(os.path.join(os.environ.get('ROBUST_RESULTS', os.path.join(os.path.dirname(__file__), 'results')), 's3_dynamic.json'), out)
-    for fam in ('yield', 'avoid', 'stress'):
+    for fam in ('yield', 'avoid', 'stress', 'segment'):
         rr = [r for r in out if r['case'].startswith(fam)]
         if rr: print(f"S3 {fam}: {sum(r['passed'] for r in rr)}/{len(rr)} passed", flush=True)
     print(f"S3: {sum(r['passed'] for r in out)}/{len(out)} passed")

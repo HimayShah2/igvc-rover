@@ -41,6 +41,9 @@ from igvc_planning.soft_map import corridor_segments, load_optional_map, soft_ma
 from igvc_planning.narrow_staging import NarrowStaging, Out
 from igvc_planning.narrow_centre import BackoffGuard, LineShift, guard_hit, measure_offset, shift_from_measure, shift_line
 from igvc_planning.mover_definition import MoverLimits, judge, place_ok
+from igvc_planning.mover_zone import MoverZoneGate, load_route_waypoints, tagged_points
+from igvc_planning.mover_relevance import planned_path, relevance, on_map_wall
+from igvc_planning.mover_definition import classify_direction
 from igvc_planning.mover_model import Mover, motion_from_history, on_straight_wall, ray_state, door_open, timed_clearance, band_clearance, MOVER_KEEP_S, CROSS_COS_MAX
 
 
@@ -657,6 +660,7 @@ class LocalPlannerNode(Node):
         self._cmd_moving = False
         self.side_pref = pref_value(self.get_parameter('avoid_side_preference').value)
         segs, bnd = load_optional_map(self.get_parameter('soft_map_file').value)     # '' = off; a bad file stops the node at start on purpose
+        self.map_segs = segs               # venue-map walls only (NOT the virtual route corridor): known static structure for the mover veto
         if segs is not None:
             self.soft_segs = segs
             if self.boundary is None and bnd:
@@ -745,6 +749,20 @@ class LocalPlannerNode(Node):
         self.declare_parameter('mover_unsure_speed_cap', 0.25)    # m/s: speed cap while an unsure mover is within mover_unsure_range_m
         self.declare_parameter('mover_unsure_range_m', 3.0)       # m
         self.declare_parameter('mover_unsure_hold_s', 20.0)       # s: an unsure mover that stays unsure this long becomes a static obstacle
+        # Mover zones (mover_zone.py, Block 2 2026-12-23): with movers_enabled true and route waypoints whose name holds mover_zone_tag,
+        # the mover stack runs only on the legs to those waypoints; elsewhere the planner is exactly the movers-off PoC planner.
+        self.declare_parameter('mover_path_horizon_s', 4.0)       # s: a mover is relevant when its predicted track meets the planned path within this
+        self.declare_parameter('mover_path_look_m', 6.0)          # m: length of the planned path (command arc on a curve) the movers are checked against
+        self.declare_parameter('mover_zone_tag', 'dynamic zone')  # case-insensitive substring of a route waypoint name; '' = no zones
+        self.declare_parameter('mover_zone_route_file', '')       # route yaml with the tags; '' = corridor_route_file (rover_bringup: route_file)
+        self.declare_parameter('mover_zone_match_m', 0.25)        # m: /target_waypoint within this of a tagged waypoint = in the zone
+        rfz_ = str(self.get_parameter('mover_zone_route_file').value) or str(self.get_parameter('corridor_route_file').value)
+        zpts_ = tagged_points(load_route_waypoints(rfz_), str(self.get_parameter('mover_zone_tag').value))
+        self.mover_gate = MoverZoneGate(zpts_, float(self.get_parameter('mover_zone_match_m').value))
+        self.movers_active = False         # per tick: the mover stack runs (movers_enabled and, with zones, in a zone)
+        if zpts_:
+            self.get_logger().info(f'Mover zones: {len(zpts_)} tagged waypoints in {rfz_} ({zpts_}); movers run only on the legs to them'
+                                   + ('' if self.get_parameter('movers_enabled').value else ' (movers_enabled is false: zones have no effect)'))
 
         self.dt = 0.15
         self.steps = int(round(self.T / self.dt))
@@ -1172,7 +1190,7 @@ class LocalPlannerNode(Node):
         self.obstacles = msg.obstacles
 
     def dyn_cb(self, msg):
-        if not self.get_parameter('movers_enabled').value:
+        if not self.movers_active:
             self.dyn_pending = None
             return                       # movers off: /dynamic_obstacles is not used
         cur = [(float(o.x), float(o.y), float(o.radius)) for o in msg.obstacles]
@@ -1212,9 +1230,21 @@ class LocalPlannerNode(Node):
             self.yaw_rate_hist.append((now, abs(math.atan2(math.sin(yaw - self.last_yaw[0]), math.cos(yaw - self.last_yaw[0]))) / (now - self.last_yaw[1])))
         while self.yaw_rate_hist and now - self.yaw_rate_hist[0][0] > 4.0:
             self.yaw_rate_hist.pop(0)
-        if not self.get_parameter('movers_enabled').value:
+        tw_ = self.target_waypoint
+        act_, chg_ = self.mover_gate.update(bool(self.get_parameter('movers_enabled').value),
+                                            None if tw_ is None else (tw_.pose.position.x, tw_.pose.position.y), busy=self.cw.active)
+        self.movers_active = act_
+        if chg_ is not None and self.mover_gate.has_zones:
+            self.get_logger().info(f'Mover zone {chg_}: mover stack ' + ('ON (dynamic section)' if act_ else 'OFF (PoC planner)'))
+        if not act_:
             if self.dyn_tracks or self.movers:
-                self.dyn_tracks, self.movers = [], []
+                self.dyn_tracks, self.movers = [], []      # as the movers-off PoC planner (the closing probe adds its tracks after this)
+            if chg_ == 'EXIT':
+                # a stale WATCH / WAIT decision would keep publishing v = 0 after the zone ends: reset crossing_wait completely
+                self.cw = CrossingWait(self.HALF_L, self.HALF_W, self.dyn_pad, self.margin, self.max_v, self.a_acc)
+                self.cw_dec = CwDecision()
+                self.unsure_near = False
+                self.dyn_pending = None
             return
         self.mover_lim = self._mover_limits()
         c, s = math.cos(yaw), math.sin(yaw)
@@ -1353,10 +1383,29 @@ class LocalPlannerNode(Node):
                     tr['stat'] = True
                     if verdict is not None:
                         self.get_logger().info(f'mover: rejected at ({tr["x"]:.2f},{tr["y"]:.2f}): {verdict.reason}', throttle_duration_sec=2.0)
-                elif verdict.cls == 'static':
-                    measured = False         # head-on or same way: treated as a static obstacle (LiDAR memory)
+                elif on_map_wall(tr['x'], tr['y'], tr.get('r0', 0.1), self.map_segs):
+                    measured = False         # on a wall of the venue map: known static structure, not a mover
                     tr['stat'] = True
-                    self.get_logger().info(f'mover: at ({tr["x"]:.2f},{tr["y"]:.2f}) moves along the heading: treated as a static obstacle', throttle_duration_sec=2.0)
+                    self.get_logger().info(f'mover: rejected at ({tr["x"]:.2f},{tr["y"]:.2f}): on a venue-map wall', throttle_duration_sec=2.0)
+                else:
+                    # geometry against the PLANNED path (mover_relevance.py, owner 2026-12-23): the arc of the command on a curve
+                    tw_ = self.target_waypoint
+                    path_ = planned_path(rx, ry, yaw, self.last_cmd[0], self.last_cmd[1],
+                                         None if tw_ is None else (tw_.pose.position.x, tw_.pose.position.y),
+                                         float(self.get_parameter('mover_path_look_m').value))
+                    rel_, pyaw_ = relevance(tr['x'], tr['y'], tr['vx'], tr['vy'], path_, self.HALF_W, tr['r'], self.dyn_pad,
+                                            float(self.get_parameter('mover_path_horizon_s').value))
+                    if rel_ == 'ignore':
+                        measured = False     # moving away / parallel outside the corridor: not a mover (LiDAR memory keeps its points)
+                        self.get_logger().info(f'mover: ignored at ({tr["x"]:.2f},{tr["y"]:.2f}): does not meet the planned path', throttle_duration_sec=2.0)
+                    elif rel_ == 'along' or (verdict.cls == 'static' and classify_direction(tr['vx'], tr['vy'], pyaw_, self.mover_lim) == 'static'):
+                        measured = False     # head-on or same way along the path: treated as a static obstacle (LiDAR memory)
+                        tr['stat'] = True
+                        self.get_logger().info(f'mover: at ({tr["x"]:.2f},{tr["y"]:.2f}) moves along the path: treated as a static obstacle', throttle_duration_sec=2.0)
+                    elif classify_direction(tr['vx'], tr['vy'], pyaw_, self.mover_lim) == 'unsure':
+                        verdict.cls = 'unsure'
+                    else:
+                        verdict.cls = 'crossing'
             if m is None and measured:
                 m = Mover(now, tr['x'], tr['y'], tr['vx'], tr['vy'], tr['r'])
                 m.unsure = verdict is not None and verdict.cls == 'unsure'
