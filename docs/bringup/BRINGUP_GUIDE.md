@@ -1009,7 +1009,7 @@ Exit 0 = pass, 1 = fail, 2 = inconclusive. A pass applies only to the property c
 | `MOTOR_ACCEL_SLEW_PER_S` / `MOTOR_DECEL_SLEW_PER_S` | `config.h` | 1.0 / 2.0 | set 2026-12-17 (smooth starts and stops) | |
 | `MICOLINK_BAUD` | `config.h` | 115200 | **ASSUMED** | |
 | `IMU_USE_GAME_ROTATION_VECTOR` | `config.h` | 0 | choice | |
-| `GRIP_AMPS_PER_VOLT` | `config.h` | 2.0 | UNVERIFIED (arm off) | |
+| `grip_sensor_v_per_a` | `robot_geometry.yaml` (geometry_gen.h) | 0.185 V/A, zero measured at boot | UNVERIFIED (arm off) | |
 | `motor_gain` | `pose_estimator_node` | 1.0 | UNMEASURED | |
 | `motor_tau` | same | 0.25 s | UNMEASURED | |
 | `motor_turn_k` | same | 0.0 | UNMEASURED | |

@@ -293,6 +293,8 @@ def check_uart_serial_bridge():
         return
 
     text = bridge_py.read_text()
+    codec_py = bridge_py.parent / 'arm_codec.py'
+    arm_codec = codec_py.read_text() if codec_py.exists() else ''
     if not re.search(r'START_BYTE\s*=\s*0xAA', text):
         error("serial_bridge_node.py: missing START_BYTE = 0xAA")
     if "msg_id ^ length" not in text:
@@ -300,11 +302,13 @@ def check_uart_serial_bridge():
 
     checks = [
         ("0x01 EncoderState (29B RX)", bool(re.search(r'msg_id\s*==\s*0x01\s+and\s+length\s*==\s*29', text))),
-        ("0x02 ArmFeedback (21B RX)", bool(re.search(r'msg_id\s*==\s*0x02\s+and\s+length\s*==\s*21', text))),
+        ("0x02 ArmFeedback (21B v1 / 34B v2 RX)", bool(re.search(r'msg_id\s*==\s*0x02\s+and\s+length\s+in\s+ARM_FB_LENGTHS', text))
+         and "ARM_FB_LENGTHS = (ARM_FB_LEN_V1, ARM_FB_LEN_V2)" in arm_codec and "ARM_FB_LEN_V1 = 21" in arm_codec and "ARM_FB_LEN_V2 = 34" in arm_codec),
         ("0x05 Ultrasonic (10B RX)", bool(re.search(r'msg_id\s*==\s*0x05\s+and\s+length\s*==\s*10', text))),
         ("0x20 IMUData (40B RX)", bool(re.search(r'msg_id\s*==\s*0x20\s+and\s+length\s*==\s*40', text))),
         ("0x10 CmdVel (<ff TX)", "'<ff'" in text and "0x10" in text),
-        ("0x11 ArmCommand (<ffffB TX)", "'<ffffB'" in text and "0x11" in text),
+        ("0x11 ArmCommand (<4fB TX)", "'<4fB'" in arm_codec and "MSG_ARM_CMD = 0x11" in arm_codec and "encode_arm_cmd" in text),
+        ("0x13 ArmConfig (<4HHBBB TX)", "'<4HHBBB'" in arm_codec and "MSG_ARM_CONFIG = 0x13" in arm_codec and "MSG_ARM_CONFIG" in text),
     ]
     for label, passed in checks:
         if passed:

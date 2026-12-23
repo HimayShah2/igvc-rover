@@ -18,6 +18,8 @@ try:
 except ImportError:
     def geo(name, default, logger=None):
         return default
+from igvc_control.arm_codec import (ARM_FB_LENGTHS, MSG_ARM_CMD, MSG_ARM_CONFIG, decode_arm_feedback, encode_arm_cmd,
+                                    encode_arm_config)
 from igvc_control.micolink_flow import (DEFAULT_MSP_RAD_PER_COUNT, MSG_FLOW, FLOW_PAYLOAD_LEN, FlowConfig, FlowGeometry, FlowPipeline, FlowSample,
                                         MtfSerialParser, decode_flow_payload, roll_pitch_from_quat)
 
@@ -117,6 +119,25 @@ class SerialBridgeNode(Node):
         self.enc_pub = self.create_publisher(EncoderState, '/encoder_state', 10)
         self.arm_enabled = bool(self.declare_parameter('arm_enabled', False).value)   # False (PoC round): no ArmCmd frames sent, 0x02 frames ignored
         self.arm_fb_pub = self.create_publisher(ArmFeedback, '/arm_feedback', 10)
+        # 0x13 ArmConfig: ramp rates and gripper squeeze (defaults = robot_geometry.yaml, the same numbers the firmware is built with).
+        # Sent after every Mega boot and every arm_config_period_s (idempotent). The last 0x11 is repeated at 5 Hz: the Mega freezes
+        # the arm when neither 0x10 nor 0x11 arrives for 500 ms (link watchdog) and ignores a repeat of the pose it already has.
+        self.arm_rates = [float(v) for v in self.declare_parameter('arm_ramp_rad_s', [float(v) for v in geo('arm_ramp_rad_s', [1.2, 1.0, 1.0, 1.0])]).value]
+        self.grip_open_us = int(geo('gripper_open_us', 1000))
+        self.grip_close_us = int(geo('gripper_close_us', 2200))
+        self.arm_cfg_payload = None
+        if self.arm_enabled:
+            try:
+                self.arm_cfg_payload = encode_arm_config(
+                    self.arm_rates, int(self.declare_parameter('gripper_rate_us_s', int(geo('gripper_rate_us_s', 1200))).value),
+                    int(self.declare_parameter('gripper_backoff_us', int(geo('gripper_backoff_us', 60))).value),
+                    float(self.declare_parameter('gripper_stall_a', float(geo('gripper_stall_a', 0.6))).value),
+                    float(self.declare_parameter('gripper_dwell_ms', float(geo('gripper_dwell_ms', 300))).value))
+            except ValueError as e:
+                self.get_logger().error(f'ArmConfig not sent: {e}')
+        self.last_arm_payload = None
+        self.arm_cfg_period_s = float(self.declare_parameter('arm_config_period_s', 5.0).value)
+        self._arm_cfg_t = 0.0
         self.imu_pub = (
             self.create_publisher(Imu, '/imu/data', qos_profile_sensor_data)
             if self.enable_imu_serial else None
@@ -192,6 +213,7 @@ class SerialBridgeNode(Node):
         self.poll_timer = self.create_timer(0.01, self.read_serial)
         self.reopen_timer = self.create_timer(REOPEN_PERIOD_S, self._reopen_timer_cb)
         self.estop_timer = self.create_timer(ESTOP_RESEND_PERIOD_S, self._send_estop)
+        self.arm_timer = self.create_timer(0.2, self._arm_keepalive) if self.arm_enabled else None
         self.estop_clear_timer = self.create_timer(ESTOP_CLEAR_REPEAT_S, self._send_estop_clear_repeat)
 
         self.main_rx_buffer = bytearray()
@@ -241,6 +263,7 @@ class SerialBridgeNode(Node):
             self._link_failed(e)
             return False
         self.main_rx_buffer.clear()
+        self._arm_cfg_t = 0.0                 # the reset dropped the ArmConfig: re-send it on the next keep-alive
         if self.estop_state is True:
             self._write_estop(1)              # the reset cleared the Mega's software latch: assert it again at once
         return True
@@ -314,10 +337,20 @@ class SerialBridgeNode(Node):
     def arm_cmd_callback(self, msg: ArmCommand):
         if not self.arm_enabled:
             return
-        payload = struct.pack('<ffffB', msg.joint_angles[0], msg.joint_angles[1],
-                              msg.joint_angles[2], msg.joint_angles[3],
-                              1 if msg.gripper_close else 0)
-        self._write(self._pack(0x11, payload))
+        payload = encode_arm_cmd(msg.joint_angles, msg.gripper_close)
+        self.last_arm_payload = payload
+        self._write(self._pack(MSG_ARM_CMD, payload))
+
+    def _arm_keepalive(self):
+        """5 Hz: repeat the last 0x11 (the Mega ignores a repeat, it only feeds its link watchdog) and send 0x13 periodically."""
+        if self.ser_main is None or self.main_booting:
+            return
+        now = time.monotonic()
+        if self.arm_cfg_payload is not None and now - self._arm_cfg_t >= self.arm_cfg_period_s:
+            self._arm_cfg_t = now
+            self._write(self._pack(MSG_ARM_CONFIG, self.arm_cfg_payload))
+        if self.last_arm_payload is not None:
+            self._write(self._pack(MSG_ARM_CMD, self.last_arm_payload))
 
     def _publish_estop(self, value: bool):
         self._estop_echo = [e for e in self._estop_echo if time.monotonic() - e[1] < ESTOP_ECHO_EXPIRE_S]
@@ -424,12 +457,16 @@ class SerialBridgeNode(Node):
         return frames
 
     def _handle_arm_feedback(self, payload: bytes):
-        joints = struct.unpack('<4f', payload[0:16])
-        gripper_state, current = struct.unpack('<Bf', payload[16:21])
+        d = decode_arm_feedback(payload, self.grip_open_us, self.grip_close_us)
+        if d is None:
+            return
         arm_fb = ArmFeedback()
-        arm_fb.joint_positions = list(joints)
-        arm_fb.gripper_state = bool(gripper_state)
-        arm_fb.grip_current = float(current)
+        arm_fb.joint_positions = [float(v) for v in d['joint_positions']]
+        arm_fb.gripper_state = d['gripper_state']
+        arm_fb.grip_current = d['grip_current']
+        for k in ('estimate_valid', 'gripper_position', 'moving', 'frozen', 'grip_contact', 'grip_held', 'current_valid',
+                  'queue_pending', 'waypoints_reached', 'mega_ms'):
+            setattr(arm_fb, k, d[k])
         self.arm_fb_pub.publish(arm_fb)
 
     def _handle_encoder(self, payload: bytes):
@@ -499,7 +536,7 @@ class SerialBridgeNode(Node):
         """Route one valid frame by MSG_ID and exact length. Unknown ids / lengths are dropped."""
         if msg_id == 0x01 and length == 29:
             self._handle_encoder(payload)
-        elif msg_id == 0x02 and length == 21:
+        elif msg_id == 0x02 and length in ARM_FB_LENGTHS:       # 21 B = old firmware, 34 B = v2 (estimate, flags, timestamp)
             if self.arm_enabled:
                 self._handle_arm_feedback(payload)
         elif msg_id == 0x03 and length == 4:

@@ -193,3 +193,36 @@ def test_port_loss_does_not_crash_and_reopens(rig):
     spin(0.5)                                    # must not raise
     spin(2.5)                                    # the reopen timer brings the link back
     assert bridge.ser_main is not None and bridge.ser_main.is_open
+
+
+def test_arm_feedback_v2_frame(rig):
+    """0x02 v2 (34 B, 2026-12-23): the Mega estimate plus gripper pulse, raw ADC, flags, queue, waypoint count and timestamp."""
+    m, spin, got = rig['master'], rig['spin'], rig['got']
+    spin(1.0)
+    flags = 0x01 | 0x10 | 0x80                                      # moving, grip held, config received; no current sensor
+    v2 = struct.pack('<4fBf', 0.1, 1.2, -1.5, -1.0472, 1, float('nan')) + struct.pack('<HHHBBBI', 2140, 3, 0, flags, 2, 7, 123456)
+    assert len(v2) == 34
+    os.write(m, frame(0x02, v2))
+    os.write(m, frame(0x02, v2[:33]))                               # 33 B: neither length -> dropped
+    spin(1.0)
+    assert len(got['arm']) == 1
+    a = got['arm'][0]
+    assert a.estimate_valid and a.moving and a.grip_held and not a.frozen and not a.current_valid and math.isnan(a.grip_current)
+    assert a.queue_pending == 2 and a.waypoints_reached == 7 and a.mega_ms == 123456
+    assert abs(a.gripper_position - (2140 - 1000) / 1200.0) < 1e-5 and abs(a.joint_positions[1] - 1.2) < 1e-6
+
+
+def test_arm_config_and_command_repeat(rig):
+    """The bridge sends 0x13 ArmConfig (13 B) and repeats the last 0x11 at 5 Hz (feeds the Mega's arm link watchdog)."""
+    m, spin = rig['master'], rig['spin']
+    spin(0.5)
+    ac = ArmCommand(); ac.joint_angles = [0.0, 0.5, -0.7, -1.0472]; ac.gripper_close = False
+    rig['arm_pub'].publish(ac)
+    spin(1.2)
+    frames = read_frames(m, 0.1)
+    cfg = [p for i, p in frames if i == 0x13]
+    arm = [p for i, p in frames if i == 0x11]
+    assert len(cfg) >= 1 and len(cfg[0]) == 13
+    rates = struct.unpack('<4H', cfg[0][:8])
+    assert rates == (1200, 1000, 1000, 1000)
+    assert len(arm) >= 4 and all(p == arm[0] for p in arm), 'the last 0x11 is repeated unchanged'

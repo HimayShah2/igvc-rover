@@ -377,14 +377,19 @@ def clearance_to_cylinder(q, axis_xy, z_lo, z_hi, radius, steps=12):
     return best
 
 
-def slew_path(q_from, q_to, step=0.15):
-    """Joint angles every 0.1 s when each joint moves at up to `step` rad per tick toward its target (the simulated bridge)."""
+ARM_RAMP_RAD_S = tuple(geo('arm_ramp_rad_s', [1.2, 1.0, 1.0, 1.0]))   # the Mega ramp (and the sim mirror): rad/s per joint
+
+
+def slew_path(q_from, q_to, step=None):
+    """Joint angles every 0.1 s when each joint moves at its Mega ramp rate (ARM_RAMP_RAD_S x 0.1 s per tick, or `step` rad for every
+    joint) toward its target."""
+    steps = [0.1 * r for r in ARM_RAMP_RAD_S] if step is None else [float(step)] * 4
     q = list(q_from)
     out = [list(q)]
     for _ in range(400):
         if max(abs(a - b) for a, b in zip(q, q_to)) < 1e-6:
             break
-        q = [b if abs(b - a) <= step else a + math.copysign(step, b - a) for a, b in zip(q, q_to)]
+        q = [b if abs(b - a) <= st else a + math.copysign(st, b - a) for a, b, st in zip(q, q_to, steps)]
         out.append(list(q))
     return out
 

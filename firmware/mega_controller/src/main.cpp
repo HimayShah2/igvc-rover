@@ -15,6 +15,7 @@
 #include "config.h"
 #include "protocol.h"
 #include "micolink.h"
+#include "arm_ramp.h"
 
 // Optional AVR hardware watchdog (recovers from a firmware lock-up). OFF by default: some Mega
 // bootloaders do not clear the watchdog after a reset and then boot-loop. Enable only after checking yours.
@@ -34,11 +35,10 @@ static uint32_t seq_counter = 0;
 
 static Servo servo_joint[4];
 static Servo servo_gripper;
-static float arm_target[4]  = {0.0f, 1.20f, -1.30f, 0.10f};   // home / stowed
-static float arm_current[4] = {0.0f, 1.20f, -1.30f, 0.10f};
-static bool grip_target = false;
-static bool grip_current_closed = false;
-static uint32_t last_arm_cmd_ms = 0;
+static arm::Ramp arm_ramp;              // ramp + waypoint queue + position estimate (include/arm_ramp.h), ~150 B
+static uint32_t last_link_ms = 0;       // last valid 0x10 or 0x11: the arm freezes when the Pi link is silent for 500 ms
+static uint16_t grip_adc_raw = 0, grip_adc_zero = 0;
+static bool grip_sensor_ok = false;
 
 #if MICOLINK_ENABLE
 static micolink::Parser flow_parser;      // ~75 bytes of SRAM, no allocation
@@ -64,10 +64,13 @@ static bool sendFrame(uint8_t id, const void* payload, uint8_t len) {
 }
 
 struct __attribute__((packed)) EncoderStatePacket { int32_t tick_delta[6]; uint32_t sequence; uint8_t estop_active; };
-struct __attribute__((packed)) ArmFeedbackPacket  { float joint_angles[4]; uint8_t gripper_state; float current_amps; };
+// 0x02 v2 (34 B): the first 21 bytes are the old layout (the bridge accepts both lengths). joint_angles = the Mega ESTIMATE (ramp state).
+struct __attribute__((packed)) ArmFeedbackPacket  { float joint_angles[4]; uint8_t gripper_state; float current_amps;
+                                                    uint16_t gripper_us; uint16_t grip_adc_raw; uint16_t grip_adc_zero;
+                                                    uint8_t flags; uint8_t queue_pending; uint8_t waypoints_reached; uint32_t mega_ms; };
 struct __attribute__((packed)) ImuPacket          { float q_w, q_x, q_y, q_z, gx, gy, gz, ax, ay, az; };
 static_assert(sizeof(EncoderStatePacket) == 29, "0x01 payload must be 29 bytes");
-static_assert(sizeof(ArmFeedbackPacket) == 21, "0x02 payload must be 21 bytes");
+static_assert(sizeof(ArmFeedbackPacket) == 34, "0x02 payload must be 34 bytes");
 struct __attribute__((packed)) UltrasonicPacket   { uint16_t range_mm[5]; };
 static_assert(sizeof(ImuPacket) == 40, "0x20 payload must be 40 bytes");
 static_assert(sizeof(UltrasonicPacket) == 10, "0x05 payload must be 10 bytes");
@@ -142,31 +145,37 @@ static float slewToward(float cur, float target, float dt) {
 }
 
 // ================= ARM =================
-static int angleToMicroseconds(float angle, float lo, float hi) {
-    float norm = (angle - lo) / (hi - lo);
-    if (norm < 0.0f) norm = 0.0f;
-    if (norm > 1.0f) norm = 1.0f;
-    return SERVO_MIN_US + (int)(norm * (SERVO_MAX_US - SERVO_MIN_US));
-}
-
+// Pulse per joint from the ESTIMATE: zero pulse + direction * angle * 636.6 us/rad (180 deg servo over 500..2500 us), per-joint
+// calibration in geometry_gen.h. (The old map scaled the elbow -2..2 rad = 229 deg onto the servo's 180 deg: the elbow turned 0.79x.)
 static void armWriteServos() {
-    servo_joint[0].writeMicroseconds(angleToMicroseconds(arm_current[0], -PI / 2, PI / 2));
-    servo_joint[1].writeMicroseconds(angleToMicroseconds(arm_current[1], -PI / 2, PI / 2));
-    servo_joint[2].writeMicroseconds(angleToMicroseconds(arm_current[2], -2.0f, 2.0f));
-#if ARM_HAS_WRIST
-    servo_joint[3].writeMicroseconds(angleToMicroseconds(arm_current[3], -PI / 2, PI / 2));
-#endif
-    servo_gripper.writeMicroseconds(grip_current_closed ? 2200 : 1000);
+    for (uint8_t i = 0; i < (ARM_HAS_WRIST ? 4 : 3); i++)
+        servo_joint[i].writeMicroseconds(arm::Ramp::pulse(arm_ramp.pos[i], ARM_SERVO_ZERO_US[i], ARM_SERVO_DIR[i], ARM_SERVO_US_PER_RAD,
+                                                          SERVO_MIN_US, SERVO_MAX_US));
+    servo_gripper.writeMicroseconds(arm_ramp.grip_us);
 }
 
-static void armStep() {   // called every 20 ms: slew-limited motion (prevents gear stripping)
-    const float max_step = 0.04f;
-    for (uint8_t i = 0; i < 4; i++) {
-        float diff = arm_target[i] - arm_current[i];
-        if (fabsf(diff) > max_step) arm_current[i] += (diff > 0.0f) ? max_step : -max_step;
-        else arm_current[i] = arm_target[i];
+static void gripSensorCalibrate() {      // at boot, gripper idle: zero offset and presence of the current sensor
+    uint32_t sum = 0;
+    uint16_t lo = 1023, hi = 0;
+    for (uint8_t i = 0; i < 64; i++) {
+        uint16_t v = analogRead(PIN_GRIP_CURRENT_ADC);
+        sum += v; if (v < lo) lo = v; if (v > hi) hi = v;
+        delay(1);
     }
-    grip_current_closed = grip_target;
+    grip_adc_zero = (uint16_t)(sum / 64);
+    grip_sensor_ok = grip_adc_zero >= GRIP_ZERO_MIN_COUNTS && grip_adc_zero <= GRIP_ZERO_MAX_COUNTS && (hi - lo) <= GRIP_ZERO_MAX_SPREAD;
+}
+
+static float readGripAmps() {           // NaN without a sensor
+    grip_adc_raw = analogRead(PIN_GRIP_CURRENT_ADC);
+    if (!grip_sensor_ok) return NAN;
+    return fabsf(((int16_t)grip_adc_raw - (int16_t)grip_adc_zero) * (5.0f / 1023.0f) / GRIP_SENSOR_V_PER_A);
+}
+
+static void armStep(uint16_t dt_ms) {
+    float a = readGripAmps();
+    int16_t ca = isnan(a) ? -1 : (int16_t)(a * 20.0f + 0.5f);
+    arm_ramp.step(dt_ms, ca);
     armWriteServos();
 }
 
@@ -181,15 +190,17 @@ static void handleFrame(uint8_t id, uint8_t len, const uint8_t* p) {
         if (!finite(v) || !finite(w)) return;       // a corrupt-but-checksum-valid frame must not drive the motors
         target_v = v; target_w = w;
         last_cmd_ms = millis();
+        last_link_ms = last_cmd_ms;
         have_cmd = true;
     } else if (id == MSG_ARM_CMD && len == 17) {
-        if (estop_active) return;                   // arm is frozen while the E-stop is latched
         float a[4];
         memcpy(a, p, 16);
         for (uint8_t i = 0; i < 4; i++) if (!finite(a[i])) return;
-        for (uint8_t i = 0; i < 4; i++) arm_target[i] = a[i];
-        grip_target = (p[16] != 0);
-        last_arm_cmd_ms = millis();
+        last_link_ms = millis();
+        if (estop_active) return;                   // arm is frozen while the E-stop is latched
+        arm_ramp.command(a, p[16] != 0);            // a new pose = a waypoint; a repeat of the last pose is ignored
+    } else if (id == MSG_ARM_CONFIG && len == 13) {
+        arm_ramp.configure(p);                      // out-of-range values: the whole frame is ignored
     } else if (id == MSG_ESTOP_SW && len == 1) {
         if (p[0] == 1) { sw_estop_request = true; estop_clear_request = false; }
         else if (p[0] == 0) { estop_clear_request = true; }
@@ -199,7 +210,7 @@ static void handleFrame(uint8_t id, uint8_t len, const uint8_t* p) {
 
 // proto::Parser resynchronises on noise (drops one byte and rescans), so a good frame behind garbage or a stray 0xAA is never lost.
 static void parseSerial() {
-    static proto::Parser<24> parser;                // largest inbound payload is 17 bytes (0x11)
+    static proto::Parser<24> parser;                // largest inbound payload is 17 bytes (0x11); 0x13 is 13
     while (Serial.available() > 0) {
         if (parser.feed((uint8_t)Serial.read())) handleFrame(parser.id(), parser.len(), parser.payload());
     }
@@ -239,9 +250,6 @@ static float readBatteryVolts() {
     return (sum / 8.0f / 1023.0f) * 5.0f * BATTERY_DIVIDER_RATIO;
 }
 
-static float readGripAmps() {
-    return (analogRead(PIN_GRIP_CURRENT_ADC) / 1023.0f) * 5.0f * GRIP_AMPS_PER_VOLT;
-}
 
 #if IMU_ENABLE
 static bool imuStart() {
@@ -282,11 +290,16 @@ void setup() {
 #endif
 
     // 3-DOF arm: waist, shoulder, elbow (+ the gripper below). The wrist slot of 0x11 / 0x02 stays in the frame (fixed gripper mount
-    // angle, echoed back as commanded) so the UART protocol is unchanged.
+    // angle; no servo is attached, its estimate ramps like the others) so the UART layout keeps 4 joints.
     for (uint8_t i = 0; i < (ARM_HAS_WRIST ? 4 : 3); i++) servo_joint[i].attach(i == 0 ? PIN_SERVO_WAIST : i == 1 ? PIN_SERVO_SHOULDER :
                                                            i == 2 ? PIN_SERVO_ELBOW : PIN_SERVO_WRIST, SERVO_MIN_US, SERVO_MAX_US);
     servo_gripper.attach(PIN_SERVO_GRIPPER, SERVO_MIN_US, SERVO_MAX_US);
+    arm::Config ac;
+    for (uint8_t i = 0; i < 4; i++) ac.rate_mrad_s[i] = ARM_RAMP_MRAD_S[i];
+    ac.grip_rate_us_s = GRIP_RATE_US_S; ac.grip_backoff_us = GRIP_BACKOFF_US; ac.grip_stall_ca = GRIP_STALL_CA; ac.grip_dwell_10ms = GRIP_DWELL_10MS;
+    arm_ramp.init(ARM_STOW_Q4, ARM_JOINT_MIN_Q4, ARM_JOINT_MAX_Q4, ac, GRIP_OPEN_US, GRIP_CLOSE_US);   // powers up at the stow pose, gripper closed
     armWriteServos();
+    gripSensorCalibrate();
 
 #if IMU_ENABLE
     imu_ok = imuStart();                             // if false: no 0x20 frames are sent, the Pi sees the IMU missing
@@ -294,7 +307,7 @@ void setup() {
 
     uint32_t now = millis();
     last_cmd_ms = now;
-    last_arm_cmd_ms = now;
+    last_link_ms = now;
 #if USE_HW_WDT
     wdt_enable(WDTO_250MS);
 #endif
@@ -357,12 +370,12 @@ void loop() {
         setMotors(applyDeadband(duty_l), applyDeadband(duty_r));
     }
 
-    // 3. Arm: frozen in place (servos keep holding the last pose) on E-stop or if the 0x11 stream stops for 500 ms; slew-limit at 50 Hz.
-    if (estop_active || (uint32_t)(now - last_arm_cmd_ms) > WATCHDOG_TIMEOUT_MS) {
-        for (uint8_t i = 0; i < 4; i++) arm_target[i] = arm_current[i];
-        grip_target = grip_current_closed;
-    }
-    if ((uint32_t)(now - t_arm) >= 20) { t_arm = now; armStep(); }
+    // 3. Arm: frozen at the current estimate (servos hold it, the gripper keeps its state) on E-stop or when neither 0x10 nor 0x11 arrived
+    //    for 500 ms (Pi link lost; the bridge repeats the last 0x11 at 5 Hz). The ramp uses the MEASURED dt: the ultrasonic pulseIn() can
+    //    stall a pass by up to 15 ms, the carried remainder keeps the average rate exact (the estimate is the ramp, so it stays exact).
+    bool link_stale = (uint32_t)(now - last_link_ms) > WATCHDOG_TIMEOUT_MS;
+    arm_ramp.setFrozen(estop_active || link_stale);
+    if ((uint32_t)(now - t_arm) >= ARM_STEP_MS) { armStep((uint16_t)(now - t_arm)); t_arm = now; }
 
 #if IMU_ENABLE      // the BNO085 is on the Pi I2C (2026-12-15): the Mega does not touch it and sends no 0x20 frames
     // 4. IMU: drain sensor hub reports every pass, send the latest sample at 100 Hz.
@@ -416,12 +429,20 @@ void loop() {
         if (sendFrame(MSG_ENCODER_STATE, &p, sizeof(p))) { t_enc = now; seq_counter++; }
     }
 
-    // 6. ArmFeedback at 10 Hz.
-    if ((uint32_t)(now - t_fb) >= 100) {
+    // 6. ArmFeedback (v2, 34 B) at 20 Hz: the ESTIMATE (ramp state), not the command.
+    if ((uint32_t)(now - t_fb) >= ARM_FEEDBACK_MS) {
         ArmFeedbackPacket p;
-        for (uint8_t i = 0; i < 4; i++) p.joint_angles[i] = arm_current[i];
-        p.gripper_state = grip_current_closed ? 1 : 0;
-        p.current_amps = readGripAmps();
+        for (uint8_t i = 0; i < 4; i++) p.joint_angles[i] = arm_ramp.pos[i] * 1e-4f;
+        p.gripper_state = arm_ramp.gripClosedState() ? 1 : 0;
+        p.current_amps = grip_sensor_ok ? fabsf(((int16_t)grip_adc_raw - (int16_t)grip_adc_zero) * (5.0f / 1023.0f) / GRIP_SENSOR_V_PER_A) : NAN;
+        p.gripper_us = (uint16_t)arm_ramp.grip_us;
+        p.grip_adc_raw = grip_adc_raw; p.grip_adc_zero = grip_adc_zero;
+        p.flags = (arm_ramp.moving() ? arm::F_MOVING : 0) | (link_stale ? arm::F_FROZEN_LINK : 0) | (estop_active ? arm::F_FROZEN_ESTOP : 0)
+                | (arm_ramp.grip_contact ? arm::F_GRIP_CONTACT : 0) | (arm_ramp.gripClosedState() ? arm::F_GRIP_HELD : 0)
+                | (grip_sensor_ok ? arm::F_CURRENT_VALID : 0) | (arm_ramp.overflow ? arm::F_QUEUE_OVERFLOW : 0) | (arm_ramp.config_rx ? arm::F_CONFIG_RX : 0);
+        p.queue_pending = arm_ramp.pending();
+        p.waypoints_reached = arm_ramp.wp_seq;
+        p.mega_ms = now;
         if (sendFrame(MSG_ARM_FEEDBACK, &p, sizeof(p))) t_fb = now;
     }
 

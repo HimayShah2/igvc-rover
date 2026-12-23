@@ -39,16 +39,29 @@ Frame name kept from the ESP32 era. The rover has NO wheel encoders: the Mega se
   ```
 * **E-stop byte use (2026-12-08).** `estop_active` is 1 when the hardware pin 30 is open OR a software latch (frame `0x12 = 1`) is held. `serial_bridge_node` publishes `/estop` True on the rising edge and again every 0.5 s while it stays 1. It publishes False only when the byte is 0 and no software True is in force. `local_planner_node` and `task_state_machine_node` pause on `/estop` True (see `docs/bringup/BRINGUP_GUIDE.md` section 5.4). Tested with a pseudo-terminal (`tests/test_estop_hardware.py`), never on a wired board. `/encoder_state` itself is still read only by the dashboard.
 
-### 2.2 `0x02`: ArmFeedback (Mega $\to$ RPi 5 @ 10 Hz)
-Emits current angular positions of the 4 arm joints (radians), gripper state, and measured gripper current.
+### 2.2 `0x02`: ArmFeedback (Mega $\to$ RPi 5 @ 20 Hz, v2 since 2026-12-23)
+The joint angles are the Mega's **position ESTIMATE**: the state of its rate-limited ramp between the commanded waypoints (the servos
+have no feedback; owner decision 2026-12-23: the ramp and the estimate run on the Mega only). The estimate is right only while the
+ramp rate (`arm_ramp_rad_s`, `robot_geometry.yaml`) is below the loaded servo speed (owner measurement). Before v2 the frame echoed
+the slewed command at 10 Hz and the gripper state jumped with the command.
 
-* **Payload Length**: 21 Bytes (`<4fBf`)
+* **Payload Length**: 34 Bytes (`<4fBfHHHBBBI`). The first 21 bytes are the old v1 layout (`<4fBf`); `serial_bridge_node` accepts
+  both 21 and 34 during the transition (v1 leaves the new `ArmFeedback` fields at their defaults, `estimate_valid` false).
 * **Binary Layout**:
   ```c
   struct __attribute__((packed)) ArmFeedbackPacket {
-      float   joint_angles[4]; // Joint 1 to 4 angles in radians (IEEE-754 float32)
-      uint8_t gripper_state;   // 0 = Open, 1 = Closed / Gripping
-      float   current_amps;    // Gripper motor current in Amps (IEEE-754 float32)
+      float    joint_angles[4];   // ESTIMATE, rad [waist, shoulder, elbow, wrist slot] (1e-4 rad fixed point inside the Mega)
+      uint8_t  gripper_state;     // 1 = closed AND backed off (held), 0 = otherwise (opening, open, closing, dwell)
+      float    current_amps;      // grip current, A, |ADC - zero| * 5 / 1023 / V_per_A; NaN when no sensor is detected at boot
+      uint16_t gripper_us;        // gripper pulse estimate, us (open 1000 .. closed 2200, ASSUMED)
+      uint16_t grip_adc_raw;      // A0 counts, last sample
+      uint16_t grip_adc_zero;     // A0 counts at boot with the gripper idle (the ACS712 0 A offset, about 512)
+      uint8_t  flags;             // bit0 moving, bit1 frozen (link lost), bit2 frozen (E-stop), bit3 grip contact (current stall),
+                                  // bit4 grip held (backed off), bit5 current sensor valid, bit6 queue overflow (sticky),
+                                  // bit7 0x13 ArmConfig received since boot
+      uint8_t  queue_pending;     // waypoints queued behind the active one (0..3)
+      uint8_t  waypoints_reached; // waypoints reached since boot (mod 256)
+      uint32_t mega_ms;           // Mega millis() at the sample
   };
   ```
 
@@ -64,17 +77,36 @@ Dispatches commanded forward linear and angular velocity to the open-loop motor 
   };
   ```
 
-### 2.4 `0x11`: ArmCommand Target (RPi 5 $\to$ Mega, Event-Triggered)
-Dispatches target joint angles (radians) and gripper state to the manipulator servos.
+### 2.4 `0x11`: ArmCommand Target (RPi 5 $\to$ Mega, Event-Triggered; layout unchanged)
+Target joint angles (radians) and gripper state. **Each new pose is a waypoint** (`include/arm_ramp.h`): the Mega queues it (1 active +
+3 pending, fixed array) and ramps every joint toward the active waypoint at its rate. A waypoint is reached when every joint is at
+its target AND the gripper has settled (open, or closed and backed off); then the next queued pose becomes active. A repeat of the last
+received pose is ignored, so the Pi can stream its command (`serial_bridge_node` repeats the last 0x11 at 5 Hz). A full queue: the
+newest pose replaces the last pending one (flag bit6). Angles are clamped to the joint limits (`robot_geometry.yaml`).
 
 * **Payload Length**: 17 Bytes (`<4fB`)
 * **Binary Layout**:
   ```c
   struct __attribute__((packed)) ArmCommandPacket {
-      float   target_joints[4]; // Target angles in radians (IEEE-754 float32)
-      uint8_t target_gripper;   // 0 = Full Open, 1 = Full Close
+      float   target_joints[4]; // Target angles in radians (IEEE-754 float32); the wrist slot carries the fixed mount angle (3-DOF)
+      uint8_t target_gripper;   // 0 = open, 1 = close (ramped; stops on a current stall or after the dwell, then backs off)
   };
   ```
+* **Servo pulse**: `us = zero_us[i] + dir[i] * angle * 636.6 us/rad` (180 deg over 500..2500 us), per-joint `arm_servo_zero_us` /
+  `arm_servo_dir` (owner measurement). The old map scaled the elbow -2..2 rad (229 deg) onto 180 deg: it turned 0.79x the command.
+
+### 2.6 `0x13`: ArmConfig (RPi 5 $\to$ Mega, after each Mega boot and every 5 s)
+* **Payload Length**: 13 Bytes (`<4HHBBB`)
+  ```c
+  struct __attribute__((packed)) ArmConfigPacket {
+      uint16_t rate_mrad_s[4];   // ramp rate per joint, mrad/s, 50..6000 (default 1200, 1000, 1000, 1000)
+      uint16_t grip_rate_us_s;   // gripper ramp, us/s, 100..10000 (default 1200)
+      uint8_t  grip_backoff_us;  // back-off after the close, us (default 60): relieves the stall squeeze
+      uint8_t  grip_stall_ca;    // contact current, 0.05 A units (default 12 = 0.6 A); used only with a sensor
+      uint8_t  grip_dwell_10ms;  // stall time / dwell at the closed pulse before the back-off, 10 ms units (default 30)
+  };
+  ```
+* An out-of-range rate refuses the whole frame. The firmware is built with the same defaults (`geometry_gen.h`), so a lost 0x13 is harmless.
 
 ### 2.5 `0x20`: IMUData (Mega $\to$ RPi 5 @ 100 Hz) - NOT SENT since 2026-12-15
 **The BNO085 is wired to the Raspberry Pi I2C (owner 2026-12-15).** The firmware has `IMU_ENABLE 0` (default): the Mega does not start the sensor and sends no `0x20` frame, so `/imu/data` has exactly one publisher (`bno08x_driver` on the Pi, game rotation vector). `serial_bridge_node` still decodes `0x20` when `imu_source:=serial`; that needs firmware built with `-DIMU_ENABLE=1`. The text below describes that optional mode.
@@ -97,7 +129,7 @@ The default in `firmware/mega_controller/include/config.h` is `IMU_USE_GAME_ROTA
 
 1. **500 ms Watchdog Timer**:
    The Mega enforces a 500 ms command watchdog on `0x10` (`/cmd_vel`) and on `0x11` (`/arm_cmd`).
-   * If no valid `0x10` packet arrives within **500 milliseconds**, the Mega drives all motor PWM outputs to 0% duty cycle (neutral electronic brake). If `0x11` stops for 500 ms the arm servos hold their last pose (frozen, `main.cpp`); they are not driven to 0.
+   * If no valid `0x10` packet arrives within **500 milliseconds**, the Mega drives all motor PWM outputs to 0% duty cycle (neutral electronic brake). If neither `0x10` nor `0x11` arrives for 500 ms (Pi link lost) the arm FREEZES: the servos hold the current estimate, the waypoint queue is cleared and the gripper keeps its state (a held payload is not dropped; only a pending gripper back-off still runs). The same freeze applies while the E-stop is latched. After the freeze the next new 0x11 pose is accepted.
 2. **Normally-Closed Hardware E-Stop**:
    The physical Emergency Stop switch is wired normally-closed from Mega pin 30 to GND (internal pull-up). Healthy = switch closed = pin LOW. An open circuit (pressed, cut wire) reads HIGH (`ESTOP_ACTIVE_LEVEL HIGH` in `config.h`) and latches the E-stop.
    * Then the Mega zeroes all motor PWM outputs, freezes the arm and sends `estop_active = 1` in `0x01`.
@@ -112,13 +144,14 @@ One Arduino Mega 2560 provides motor PWM, arm servos, the BNO085 IMU and the bat
 | Direction | MSG_ID | Frame | Rate | Payload bytes | Bytes on the wire |
 |---|---|---|---|---|---|
 | Mega -> Pi | `0x01` | EncoderState (no encoders: ticks 0; `seq` and the E-stop byte are the point) | 50 Hz | 29 | 33 |
-| Mega -> Pi | `0x02` | ArmFeedback | 10 Hz | 21 | 25 |
+| Mega -> Pi | `0x02` | ArmFeedback v2 (estimate, flags, timestamp; v1 = 21 B accepted) | 20 Hz | 34 | 38 |
 | Mega -> Pi | `0x20` | IMUData (BNO085), NOT SENT with `IMU_ENABLE 0` (default) | 100 Hz | 40 | 44 |
 | Mega -> Pi | `0x03` | BatteryVoltage | 5 Hz | 4 | 8 |
 | Mega -> Pi | `0x04` | FlowSample (MTF-02P), NOT SENT with `MICOLINK_ENABLE 0` (default; the sensor is on the Pi UART) | at most 25 Hz | 12 | 16 |
 | Mega -> Pi | `0x05` | Ultrasonic (5x top-plate: FL, FR, RL, RR, REAR) | ~6 Hz (one sensor every 33 ms) | 10 | 14 |
 | Pi -> Mega | `0x10` | CmdVel | 10-20 Hz | 8 | 12 |
-| Pi -> Mega | `0x11` | ArmCommand | event | 17 | 21 |
+| Pi -> Mega | `0x11` | ArmCommand (waypoint) | event + 5 Hz repeat | 17 | 21 |
+| Pi -> Mega | `0x13` | ArmConfig | each boot + every 5 s | 13 | 17 |
 | Pi -> Mega | `0x12` | SoftEstop | on change, and 2 Hz once `/estop` was seen | 1 | 5 |
 
 ### 4.1 `0x03`: BatteryVoltage (Mega -> Pi @ 5 Hz)
@@ -135,7 +168,7 @@ One Arduino Mega 2560 provides motor PWM, arm servos, the BNO085 IMU and the bat
 * **Payload Length**: 1 Byte: `1` = latch the software E-stop, `0` = clear. `serial_bridge_node` sends it on every `/estop` change and again at 2 Hz once `/estop` has been seen. The Mega latches on a `1` or on an open hardware circuit (pin 30), and clears only on a `0` frame while the pin reads healthy. To clear it from a terminal publish `true`, then `false` (a true to false edge is needed). Not bench-tested.
 
 ### 4.2 Link budget
-Mega -> Pi: 50 x 33 + 10 x 25 + 100 x 44 + 5 x 8 = 6,340 B/s against 11,520 B/s available at 115200 8N1 (55 %); with the flow frame (25 x 16 = 400 B/s) 6,740 B/s (58 %). Pi -> Mega: about 20 x 12 + a few arm commands = about 300 B/s. The two directions do not compete (full duplex). If the IMU rate is raised, move the link to 230400 baud on both ends.
+Mega -> Pi: 50 x 33 + 20 x 38 + 100 x 44 + 5 x 8 = 6,850 B/s (0x02 v2 at 20 Hz; 6,340 B/s with v1) against 11,520 B/s available at 115200 8N1 (55 %); with the flow frame (25 x 16 = 400 B/s) 6,740 B/s (58 %). Pi -> Mega: about 20 x 12 + a few arm commands = about 300 B/s. The two directions do not compete (full duplex). If the IMU rate is raised, move the link to 230400 baud on both ends.
 
 ### 4.3 Receive rules (verified by `tests/test_serial_bridge_single_port.py`)
 The bridge drops, without publishing and without losing the next good frame: bytes before a start byte, a frame with a bad checksum, an unknown MSG_ID, a known MSG_ID with the wrong length, and it reassembles a frame split across reads.
