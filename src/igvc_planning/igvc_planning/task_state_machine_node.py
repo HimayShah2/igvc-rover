@@ -24,7 +24,8 @@ from igvc_planning.qr_route import parse_route, route_applies
 from igvc_planning.decision_zone import DecisionVoter, parse_tag_routes, apriltag_id, sign_side, QR, APRILTAG, SIGN
 from igvc_planning.traffic_rules import RULE_DEFAULTS, SIGNAL, Confirmer, Rule, CLASSES, param_key, classify, match_pole_detail, read_bearing, speed_cap_mps, to_world, tracked_pole_range, parking_slot
 from igvc_planning.waypoint_clear import StuckTracker, resolve_waypoint
-from igvc_planning import arm_waypoint_grasp as awg      # fixed-pose waypoint grab (owner decisions 2026-12-23)
+from igvc_planning import arm_waypoint_grasp as awg
+from igvc_planning import payload_lidar as pl      # payload range from the LiDAR, camera bearing only (owner 2026-12-23)      # fixed-pose waypoint grab (owner decisions 2026-12-23)
 from igvc_planning.grasp_plan import geo, ARM_BASE_X, ARM_BASE_Z, ARM_DOF, WRIST_FIXED   # robot_geometry.yaml loader (falls back to the default without igvc_description)
 
 
@@ -397,6 +398,20 @@ class TaskStateMachineNode(Node):
         self.declare_parameter('grasp_mode', 'waypoint')
         self.declare_parameter('payload_slots_xy', [float(v) for xy in awg.DEFAULT_SLOTS for v in xy])   # payload-area slots (arm_base_link x, y), one object each
         self.declare_parameter('regrip_max', 1)                 # re-grips after a failed grip check or a slip (owner: 1 by default)
+        # Payload position from the LiDAR (owner 2026-12-23): camera = bearing only, the pedestal cluster on that bearing = range/position.
+        self.declare_parameter('payload_lidar_enabled', True)
+        self.declare_parameter('payload_lidar_window_s', 0.5)            # /obstacle_list at most this old
+        self.declare_parameter('payload_cluster_max_width_m', pl.CLUSTER_MAX_WIDTH_M)   # pedestal 0.10 m ASSUMED -> cluster ~0.20 m
+        self.declare_parameter('payload_lidar_max_m', 3.0)
+        self.declare_parameter('payload_bearing_tol_rad', 0.30)          # cap of the range-dependent tolerance
+        self.declare_parameter('payload_bearing_base_tol_rad', 0.06)     # camera calibration part of the tolerance
+        self.declare_parameter('payload_lat_unc_m', 0.06)                # lateral uncertainty (payload vs pedestal, mount) -> angle at range
+        self.declare_parameter('payload_ambiguity_rad', 0.05)            # second cluster this close in bearing = ambiguous = no update
+        self.declare_parameter('payload_lidar_centre_offset_m', pl.PAYLOAD_CENTRE_OFFSET_M)  # near-face centroid -> pedestal axis (ASSUMED)
+        self.declare_parameter('payload_range_gate_m', 0.6)              # image ground-plane range vs LiDAR range: sanity gate only (0 = off)
+        self.declare_parameter('payload_follow_match_m', 0.12)           # close range: the tracked cluster is followed within this (odom)
+        self.declare_parameter('payload_lidar_sigma_m', 0.02)            # 1-sigma of a LiDAR position sample in the track
+        self.declare_parameter('station_max_failed_picks', 1)            # leave rule: this many failed picks (re-grips used) = skip the station
         self.declare_parameter('grip_slip_a', 0.15)             # carrying with less current than this for grip_slip_ticks = slip (sensor only)
         self.declare_parameter('grip_slip_ticks', 5)
         self.declare_parameter('payload_reject_radius_m', 0.10)   # a target this close (odom) to an object already tried is ignored
@@ -529,6 +544,23 @@ class TaskStateMachineNode(Node):
         circles = lidar_to_world(self._rover_xyyaw(), [(float(o.x), float(o.y), float(o.radius)) for o in msg.obstacles],
                                  float(self.get_parameter('lidar_x').value), float(self.get_parameter('pedestal_radius_m').value))
         self.obs_mem.add(self.get_clock().now().nanoseconds * 1e-9, circles)
+        self._follow_payload_cluster(self._pole_obs[1])
+
+    def _follow_payload_cluster(self, obstacles):
+        """Close range / object out of the image: keep the locked payload on its LiDAR cluster in odom, no camera needed."""
+        gp = self.get_parameter
+        if not gp('payload_lidar_enabled').value or getattr(self, 'vg_stage', '') not in ('APPROACH', 'SETTLE') or self.track.count == 0:
+            return
+        est = self.track.estimate()
+        if est is None:
+            return
+        rover = self._rover_xyyaw()
+        w = pl.follow_cluster(rover, est, obstacles, float(gp('lidar_x').value), float(gp('payload_cluster_max_width_m').value),
+                              float(gp('payload_follow_match_m').value), float(gp('payload_lidar_centre_offset_m').value))
+        if w is not None:
+            sg = float(gp('payload_lidar_sigma_m').value)
+            cam_w = arm_to_world(rover, (float(gp('camera_x_m').value) - ARM_BASE_X, float(gp('camera_y_m').value)))
+            self.track.add(self.get_clock().now().nanoseconds * 1e-9, w, cam_w, sg, sg)
 
     def dyn_cb(self, msg: ObstacleList):
         self.dynamic_active = (self.enable_dynamic_stop and bool(self.get_parameter('movers_enabled').value)
@@ -573,6 +605,13 @@ class TaskStateMachineNode(Node):
                 return
             p = (msg.point.x, msg.point.y)
             world = arm_to_world(rover, p)
+            lidar_sample = None
+            if gp('payload_lidar_enabled').value:
+                lidar_sample = self._payload_from_lidar(p, rover)
+                if lidar_sample is None:
+                    return                                   # no unambiguous LiDAR cluster on the bearing: no update (owner rule)
+                world = lidar_sample
+                p = world_to_arm(self._rover_xyyaw(), world)
             ok_more, why_more = self.ledger.gate(world, p)
             if not ok_more:
                 self.get_logger().info(f'Vision grasp: target skipped ({why_more}).', throttle_duration_sec=2.0)
@@ -582,8 +621,41 @@ class TaskStateMachineNode(Node):
             depth = math.hypot(p[0] + ARM_BASE_X - float(gp('camera_x_m').value), p[1] - cam_y)
             fx = float(gp('camera_focal_px').value)
             dz = float(gp('camera_z_m').value) - float(gp('payload_base_z_m').value)
-            if self.track.add(now, world, cam_w, range_sigma_m(depth, fx, dz), max(0.005, depth / fx)):
+            if lidar_sample is not None:
+                sg = float(gp('payload_lidar_sigma_m').value)
+                cam_w = arm_to_world(self._rover_xyyaw(), (float(gp('camera_x_m').value) - ARM_BASE_X, cam_y))
+                if self.track.add(now, world, cam_w, sg, sg):
+                    self.vg_est_z = float(msg.point.z)
+            elif self.track.add(now, world, cam_w, range_sigma_m(depth, fx, dz), max(0.005, depth / fx)):
                 self.vg_est_z = float(msg.point.z)
+
+    def _payload_from_lidar(self, p_arm, rover_img):
+        """World (odom) xy of the pedestal under the camera read p_arm (arm frame, image-time rover pose rover_img), from the LiDAR cluster
+        on the camera bearing; None when there is no recent scan, no cluster, an ambiguous pair, or the image range disagrees (sanity gate)."""
+        gp = self.get_parameter
+        t, obs = getattr(self, '_pole_obs', (-1e9, []))
+        if self.get_clock().now().nanoseconds * 1e-9 - t > float(gp('payload_lidar_window_s').value):
+            self.get_logger().info('Vision grasp: payload read skipped (no recent /obstacle_list).', throttle_duration_sec=2.0)
+            return None
+        cam_x, cam_y = float(gp('camera_x_m').value), float(gp('camera_y_m').value)
+        rover_now = self._rover_xyyaw()
+        b_img = pl.camera_bearing(p_arm, ARM_BASE_X, cam_x, cam_y)
+        b_now = b_img + math.atan2(math.sin(rover_img[2] - rover_now[2]), math.cos(rover_img[2] - rover_now[2]))   # rotation since the image
+        lidar_x = float(gp('lidar_x').value)
+        xy, why = pl.match_payload(obs, b_now, lidar_x, cam_x, cam_y, float(gp('scan_fov_deg').value),
+                                   float(gp('payload_cluster_max_width_m').value), 0.15, float(gp('payload_lidar_max_m').value),
+                                   float(gp('payload_bearing_tol_rad').value), float(gp('payload_ambiguity_rad').value),
+                                   float(gp('payload_bearing_base_tol_rad').value), float(gp('payload_lat_unc_m').value),
+                                   float(gp('payload_lidar_centre_offset_m').value))
+        if xy is None:
+            self.get_logger().info(f'Vision grasp: payload read skipped ({why}).', throttle_duration_sec=2.0)
+            return None
+        img_rng = math.hypot(p_arm[0] + ARM_BASE_X - cam_x, p_arm[1] - cam_y)
+        lid_rng = math.hypot(xy[0] - cam_x, xy[1] - cam_y)
+        if not pl.range_sane(img_rng, lid_rng, float(gp('payload_range_gate_m').value)):
+            self.get_logger().info(f'Vision grasp: payload read skipped (image range {img_rng:.2f} m vs LiDAR {lid_rng:.2f} m).', throttle_duration_sec=2.0)
+            return None
+        return to_world(rover_now, xy)
 
     def _rover_xyyaw(self):
         p = self.current_pose.pose.position
@@ -1601,6 +1673,14 @@ class TaskStateMachineNode(Node):
             est = None                            # blind grab: the payload was never seen, nothing to record or loop over
         if est is not None and self.vg_stage != 'LEGACY':
             self.get_logger().info(self.ledger.add(est, ok, why))
+            run = getattr(self, 'vg_runner', None)
+            failed = self.ledger.count - self.ledger.secured
+            leave, reason = pl.station_leave(getattr(run, 'regrips', 0), int(self.get_parameter('regrip_max').value), failed, True,
+                                             int(self.get_parameter('station_max_failed_picks').value))
+            if not ok and leave:
+                self.get_logger().warn(f'Payload station skipped: {reason}; continuing the route.')
+                self._leave_payload_grasp(ok, why)
+                return
             n_slots = len(awg.slots_from_flat(self.get_parameter('payload_slots_xy').value))
             if str(self.get_parameter('grasp_mode').value) == 'waypoint' and awg.area_full(self.ledger.secured, n_slots):
                 self.get_logger().info(f'Payload area full ({self.ledger.secured} of {n_slots} slots); carrying them to the end.')
@@ -1729,6 +1809,11 @@ class TaskStateMachineNode(Node):
 
         def to_legacy(why):
             if str(gp('grasp_mode').value) == 'waypoint':
+                leave, reason = pl.station_leave(0, 0, 0, self.ledger.count > 0)
+                if leave:
+                    self.get_logger().warn(f'Payload station skipped: {reason} ({why}); continuing the route.')
+                    self._leave_payload_grasp(report_result=False)
+                    return
                 self.get_logger().warn(f'Vision grasp: {why}; blind fixed-pose waypoint grab at the nominal spot.')
                 self._start_waypoint_grab(blind=True)
                 return
