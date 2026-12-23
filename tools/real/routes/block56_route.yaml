@@ -1,0 +1,24 @@
+# Block 5 / 6 test route (tools/sim/block56_world.py, ASSUMED layout). Route frame = odom, rover start (0, 0) facing +x.
+# alternates: an alternate replaces main waypoints (alt_for / replaces) and rejoins the main route at `rejoin` (default: the next main waypoint).
+# finish_zone: rect [x0, y0, x1, y1] (or corners), target [x, y(, yaw_deg)], via = return route (none = grid route over the map).
+waypoints:
+  - [2.0, 0.0, "Main 1"]
+  - [5.0, 0.0, "Main 2"]
+  - [10.0, 0.0, "Main 3"]
+  - [11.2, 0.0, "Task end dwell=2"]
+alternates:
+  - name: North bypass
+    alt_for: "Main 2"
+    rejoin: "Main 3"
+    waypoints:
+      - [2.3, 0.0, "Alt N0 back to the gap"]
+      - [2.3, 2.5, "Alt N1"]
+      - [6.0, 2.5, "Alt N2"]
+      - [9.7, 2.5, "Alt N3"]
+finish_zone:
+  rect: [-0.6, -3.3, 1.2, -1.7]
+  target: [0.3, -2.5]
+  via:
+    - [11.4, -1.4, "Return 1"]
+    - [9.0, -2.5, "Return 2"]
+    - [4.0, -2.5, "Return 3"]

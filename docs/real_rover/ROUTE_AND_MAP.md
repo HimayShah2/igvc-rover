@@ -119,3 +119,43 @@ Optional zone-edge stop (default OFF, NEEDS OWNER OK because of the new topics `
 * Measure on site (values in `rover_params.yaml`): `flow_scale_init` (Gazebo 1.03, NOT copied; file value 1.0), `ramp_lead_m` (Gazebo 0.05, NOT copied; file value 0.0). Yellow HSV `zone_hsv_low/high`, `zone_row_fraction`, `zone_min_rows` are sim-tuned: retune on site.
 * Planner scan watchdog: a tilt-gated scan still counts as alive, so the rover drives on the ramp with the LiDAR ignored and the ultrasonics still active.
 * Blocked waypoint (`waypoint_clear.py`): ONLY when the rover is stuck (< `wp_stuck_m` 0.15 m progress to the current waypoint for `wp_stuck_s` 5 s), the CURRENT waypoint, if inside the clearance zone of a live LiDAR cluster slides along the route to the nearest free point (`wp_slide_max_m` 1.0), or a via point is skipped. NAV STOP / dwell / PARK / payload / decision-zone / entry targets and the last waypoint are never moved: the node logs and holds. Ultrasonic hits are not on a topic, so only LiDAR clusters count.
+
+## Blocked route, alternate branch and finish zone (Blocks 5 / 6, 2026-12-23, branch dev-block56)
+
+Two optional top-level keys of the route YAML. The `waypoints:` list is unchanged (the planner corridor, mover zones and the benches still
+read only that list). A route without these keys behaves exactly as before.
+
+```yaml
+waypoints:
+  - [2.0, 0.0, "Main 1"]
+  - [5.0, 0.0, "Main 2"]
+  - [10.0, 0.0, "Main 3"]
+  - [11.2, 0.0, "Task end dwell=2"]
+alternates:                       # Block 5: used only after a CONFIRMED block
+  - name: North bypass
+    alt_for: "Main 2"             # or replaces: ["Main 2", ...]  (main waypoints the branch replaces)
+    rejoin: "Main 3"              # optional, default = the main waypoint after the last replaced one (the same destination)
+    waypoints:
+      - [2.3, 0.0, "Alt N0 back to the gap"]
+      - [2.3, 2.5, "Alt N1"]
+      - [6.0, 2.5, "Alt N2"]
+      - [9.7, 2.5, "Alt N3"]
+finish_zone:                      # Block 6: appended after the last waypoint
+  rect: [-0.6, -3.3, 1.2, -1.7]   # or corners: [[x, y] x 4] (convex)
+  target: [0.3, -2.5]             # stop point (optional third number = yaw deg, logged only); default = zone centre
+  via:                            # optional return route; none = grid route over the map (route_block_map_file) + LiDAR memory
+    - [11.4, -1.4, "Return 1"]
+```
+
+* A block is CONFIRMED when the LiDAR corridor check (`igvc_planning/route_block.py`) finds no legal gap for the footprint (width from
+  robot_geometry.yaml + 2 x 0.07 m) inside `route_block_corridor_half_m` of the leg to the current target, for `route_block_persist_s` (3 s)
+  over `route_block_min_scans` (5) scans, with the barrier point static within `route_block_static_m` (a mover crossing never confirms;
+  /dynamic_obstacles tracks are removed first). Suspected = speed cap `route_block_suspect_speed_mps`.
+* Then the alternate whose segment contains the blocked leg is spliced in; with none, a grid route (`grid_path.plan_route`, horizon up to
+  `route_block_grid_max_half_m`) over the LiDAR memory and the venue-map walls is inserted (`Grid detour k`). Every decision is logged by
+  task_state_machine_node: `ROUTE BLOCKED`, `ALTERNATE`, `GRID FALLBACK`.
+* Finish: the rover slows (`finish_speed_mps`) inside `finish_slow_radius_m` and stops when every footprint corner (estimated pose) is
+  `finish_margin_m` inside the zone and the target is at most `finish_stop_tol_m` ahead (`igvc_planning/finish_zone.py`); log line `FINISH`.
+* Names in `alternates` / `via` must not contain the reserved words `yaw=`, `dwell=`, `Home`, `Branch`, `Entry`, `Payload`, `Decision`,
+  `Parking`, `Bridge`, `Tunnel` (the loader refuses them).
+* Test field: `tools/sim/block56_world.py`, bench `tools/validation/robust/block56_bench.py barrier open`.

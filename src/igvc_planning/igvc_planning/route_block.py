@@ -95,16 +95,19 @@ def _path_len(pts):
 
 def select_branch(waypoints, idx, alternates, rover_xy, used=()):
     """Alternate for a block on the leg that ends at waypoints[idx], or None. Candidates: not in `used` (names), the target waypoint is one
-    of the replaced ones and the rejoin waypoint is still ahead in the list. Several: the shortest rover -> branch -> rejoin."""
+    of the replaced ones or the rejoin waypoint itself (the block is on the last leg of the replaced segment), and the rejoin waypoint is
+    at or after idx. Several: the shortest rover -> branch -> rejoin."""
     if not (0 <= idx < len(waypoints)):
         return None
     target = str(waypoints[idx][2])
     names = [str(w[2]) for w in waypoints]
     best, best_len = None, float('inf')
     for a in alternates:
-        if a.name in used or target not in a.replaces or a.rejoin not in names[idx + 1:]:
+        if a.name in used or (target not in a.replaces and target != a.rejoin) or a.rejoin not in names[idx:]:
             continue
-        j = idx + 1 + names[idx + 1:].index(a.rejoin)
+        if target == a.rejoin and not (idx > 0 and names[idx - 1] in a.replaces):
+            continue                       # the leg into the rejoin waypoint must come from the replaced segment
+        j = idx + names[idx:].index(a.rejoin)
         L = _path_len([tuple(rover_xy)] + [w[:2] for w in a.waypoints] + [waypoints[j][:2]])
         if L < best_len:
             best, best_len = a, L
@@ -115,7 +118,7 @@ def splice_branch(waypoints, idx, alt):
     """New waypoint list: waypoints before idx, the branch, then the rejoin waypoint and the rest (waypoints idx .. rejoin-1 dropped).
     The current index stays idx (it now points at the first branch waypoint)."""
     names = [str(w[2]) for w in waypoints]
-    j = idx + 1 + names[idx + 1:].index(alt.rejoin)
+    j = idx + names[idx:].index(alt.rejoin)
     return list(waypoints[:idx]) + list(alt.waypoints) + list(waypoints[j:])
 
 
@@ -203,14 +206,15 @@ def corridor_check(poly, circles, corridor_half_m=0.88, half_w=HALF_W, margin=MA
         frontier = nxt
     reach = float(s[seen].max())
     blocked = not np.any(seen & (s >= length - end_band_m))
-    barrier = None
+    barrier, barrier_pts = None, []
     if blocked and inside:
         # obstacles at the search frontier: their station (arc length of the centre) within 0.6 m past the reach
         _, so = _seg_dist_s(np.array([o[0] for o in inside]), np.array([o[1] for o in inside]), poly)
         near = [o for o, si in zip(inside, so) if reach - 0.3 <= si <= reach + grow + 0.6]
         if near:
             barrier = (float(np.mean([o[0] for o in near])), float(np.mean([o[1] for o in near])))
-    return dict(blocked=blocked, barrier=barrier, reach_s=reach, length=length)
+            barrier_pts = [(float(o[0]), float(o[1])) for o in near]
+    return dict(blocked=blocked, barrier=barrier, barrier_pts=barrier_pts, reach_s=reach, length=length)
 
 
 def exclude_movers(circles, movers, excl_m=0.5):
@@ -249,8 +253,10 @@ class BlockMemory:
 class BlockMonitor:
     """Persistence + static gate. update(t, result) with result = corridor_check(...) output (None = unknown) and new_scan = True when a new
     LiDAR scan was added since the last call. Returns 'clear', 'suspect' or 'confirmed'.
-      confirmed: blocked for >= persist_s, over >= min_scans scans, barrier point within static_m of the first one.
-      a barrier point that moves more than static_m restarts the window (a mover); more than miss_max open results in a row = clear."""
+      confirmed: blocked for >= persist_s, over >= min_scans scans, and the barrier static: at least half of the frontier obstacles
+      (result['barrier_pts']) lie within static_m of a frontier obstacle seen when the window opened (the centroid alone jumps when the
+      view of a wide barrier changes; a crossing mover's points are all new). Without barrier_pts the centroid is compared.
+      not static = the window restarts (a mover); more than miss_max open results in a row = clear."""
 
     def __init__(self, persist_s=3.0, min_scans=5, static_m=0.4, miss_max=3):
         self.persist_s, self.min_scans, self.static_m, self.miss_max = float(persist_s), int(min_scans), float(static_m), int(miss_max)
@@ -259,9 +265,16 @@ class BlockMonitor:
     def reset(self):
         self.since = None
         self.xy0 = None
+        self.pts0 = []
         self.scans = 0
         self.misses = 0
         self.restarts = 0
+
+    def _moved(self, xy, pts):
+        if pts and self.pts0:
+            kept = sum(1 for p in pts if any(math.hypot(p[0] - q[0], p[1] - q[1]) <= self.static_m for q in self.pts0))
+            return kept < 0.5 * len(pts)
+        return xy is not None and self.xy0 is not None and math.hypot(xy[0] - self.xy0[0], xy[1] - self.xy0[1]) > self.static_m
 
     def update(self, t, result, new_scan=True):
         if result is None:
@@ -273,11 +286,12 @@ class BlockMonitor:
             return 'suspect' if self.since is not None else 'clear'
         self.misses = 0
         xy = result.get('barrier')
+        pts = list(result.get('barrier_pts') or [])
         if self.since is None:
-            self.since, self.xy0, self.scans = t, xy, (1 if new_scan else 0)
+            self.since, self.xy0, self.pts0, self.scans = t, xy, pts, (1 if new_scan else 0)
             return 'suspect'
-        if xy is not None and self.xy0 is not None and math.hypot(xy[0] - self.xy0[0], xy[1] - self.xy0[1]) > self.static_m:
-            self.since, self.xy0, self.scans = t, xy, (1 if new_scan else 0)       # the barrier moved: a mover, not a closed route
+        if self._moved(xy, pts):
+            self.since, self.xy0, self.pts0, self.scans = t, xy, pts, (1 if new_scan else 0)       # the barrier moved: a mover, not a closed route
             self.restarts += 1
             return 'suspect'
         if self.xy0 is None:

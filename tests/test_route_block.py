@@ -144,7 +144,11 @@ def test_select_branch_takes_shortest_unused_and_splices():
     b = RB.select_branch(ROUTE_WPS, 1, alts, (4.0, 0.0), used={'North bypass'})
     assert b.name == 'Long way'
     assert [w[2] for w in RB.splice_branch(ROUTE_WPS, 1, b)] == ['Main 1', 'Far 1', 'Far 2', 'Task end dwell=2']
-    assert RB.select_branch(ROUTE_WPS, 2, alts, (4.0, 0.0)) is None         # no alternate replaces Main 3
+    # the block is on the leg Main 2 -> Main 3 (Main 2 already reached): the same branch, inserted before the rejoin waypoint
+    c = RB.select_branch(ROUTE_WPS, 2, alts, (4.7, 0.0))
+    assert c.name == 'North bypass'
+    assert [w[2] for w in RB.splice_branch(ROUTE_WPS, 2, c)] == ['Main 1', 'Main 2', 'Alt N1', 'Alt N2', 'Alt N3', 'Main 3', 'Task end dwell=2']
+    assert RB.select_branch(ROUTE_WPS, 3, alts, (10.5, 0.0)) is None       # leg Main 3 -> Task end: no alternate covers it
 
 
 def test_grid_route_goes_round_a_closed_lane_through_the_map():
@@ -166,3 +170,24 @@ def test_plan_route_keeps_plan_behaviour():
     assert a is not None and r is not None
     pts, L = r
     assert pts[-1] == pytest.approx((3.05, 0.05), abs=0.11) and L == pytest.approx(a[1])
+
+
+def test_monitor_point_set_gate_wide_barrier_view_changes_still_confirms():
+    """A wide barrier: the frontier clusters change with the view (centroid jumps 0.5 m) but half of them stay put: confirmed."""
+    m = RB.BlockMonitor(persist_s=3.0, min_scans=5, static_m=0.4)
+    a = [(6.0, -0.8), (6.0, -0.4), (6.0, 0.0), (6.0, 0.4)]
+    b = [(6.0, -0.4), (6.0, 0.0), (6.0, 0.4), (6.0, 0.8)]
+    st = None
+    for k in range(40):
+        pts = a if k % 2 == 0 else b[2:]
+        cx = sum(p[1] for p in pts) / len(pts)
+        st = m.update(0.1 * k, dict(blocked=True, barrier=(6.0, cx), barrier_pts=pts, reach_s=1.0, length=4.0), True)
+    assert st == 'confirmed'
+
+
+def test_monitor_point_set_gate_rejects_a_crossing_mover():
+    m = RB.BlockMonitor(persist_s=3.0, min_scans=5, static_m=0.4)
+    for k in range(80):
+        y = -1.5 + 0.04 * k
+        pts = [(2.0, y - 0.1), (2.0, y + 0.1)]
+        assert m.update(0.1 * k, dict(blocked=True, barrier=(2.0, y), barrier_pts=pts, reach_s=1.0, length=4.0), True) != 'confirmed'
