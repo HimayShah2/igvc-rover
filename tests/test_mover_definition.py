@@ -75,7 +75,7 @@ def test_id_swap_in_a_slalom_is_rejected():
 
 def test_wall_like_slide_is_not_accepted_when_it_is_too_fast_or_too_big():
     assert not verdict(walk(0.0, 0.9)).ok                         # 0.9 m/s: faster than the rover, out of scope
-    assert not verdict(walk(0.0, 0.1)).ok                         # 0.1 m/s: below 0.15
+    assert not verdict(walk(0.0, 0.08)).ok                        # 0.08 m/s: below 0.10 (Block 2b: was 0.15)
     assert not verdict(walk(0.0, 0.3), diameter=1.5).ok           # a wall piece, not a compact cluster
     assert not verdict(walk(0.0, 0.3), diameter=0.05).ok          # noise
     assert not verdict(walk(0.0, 0.3, secs=0.7)).ok               # seen for less than 1 s
@@ -88,7 +88,8 @@ def test_curved_path_and_direction_spread_are_rejected():
 
 
 def test_view_and_place_limits():
-    assert not verdict(walk(0.0, 0.3), bearing=1.3).ok            # at the edge of the field of view
+    assert not verdict(walk(0.0, 0.3), bearing=1.9).ok            # at the edge of the field of view (+-115 deg LiDAR, gate 1.807 rad)
+    assert verdict(walk(0.0, 0.3), bearing=1.3).ok                # 75 deg: inside the 230 deg view (it was the edge of the old 160 deg view)
     assert not verdict(walk(0.0, 0.3), rng=6.5).ok                # beyond the range
     assert in_view(0.0, 3.0, LIM) and not in_view(0.0, 0.0, LIM)
     assert not verdict(walk(0.0, 0.3), place=False).ok

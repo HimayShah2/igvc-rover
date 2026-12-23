@@ -35,6 +35,8 @@ robot_geometry:
   lidar_roll: 0.0           # rad
   lidar_pitch: 0.0          # rad
   lidar_yaw: 0.0            # rad
+  lidar_fov_deg: 230.0     # deg, horizontal view of the mounted LiDAR (owner 2026-12-23: +-115 deg; was 160). ONE source: URDF gpu_lidar range, planner memory
+                            # forget-when-visible, mover view gates (local_planner_node, dynamic_obstacle_node). lidar_obstacle_node keeps its own scan_fov_deg (rover_params.yaml): set both
   lidar_self_margin: 0.03   # LiDAR returns inside the footprint grown by this are the rover itself (wheels, rocker/bogie rods): dropped
   imu_x: 0.0                # imu_link (BNO085) position
   imu_y: 0.0

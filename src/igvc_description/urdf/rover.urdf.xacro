@@ -184,7 +184,7 @@
     <origin xyz="0.0 0.0 ${chassis_height + wheel_radius + 0.02}" rpy="0 0 0"/>
   </joint>
 
-  <!-- RPLIDAR C1/M1/R2: lower plate, lateral center, overhanging 5 cm past the front face (partial FoV, +-80 deg: the front wheels, x up to 0.477, block the rest) -->
+  <!-- RPLIDAR C1/M1/R2: lower plate, lateral center, overhanging 5 cm past the front face (partial FoV, +-115 deg per the owner 2026-12-23: robot_geometry lidar_fov_deg) -->
   <link name="lidar_link">
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0"/>
@@ -458,7 +458,7 @@
 
   <!-- ================= GAZEBO HARMONIC SENSORS & PLUGINS ================= -->
 
-  <!-- RPLIDAR 2D SENSOR (Physical Spec: 10 Hz, 160 deg partial FoV (front-wheel-limited), 0.15-12m, 1.5cm Gaussian noise) -->
+  <!-- RPLIDAR 2D SENSOR (Physical Spec: 10 Hz, 230 deg partial FoV (owner 2026-12-23, robot_geometry lidar_fov_deg), 0.15-12m, 1.5cm Gaussian noise) -->
   <gazebo reference="lidar_link">
     <sensor name="lidar" type="gpu_lidar">
       <always_on>true</always_on>
@@ -468,10 +468,10 @@
       <ray>
         <scan>
           <horizontal>
-            <samples>178</samples>  <!-- 0.9 deg: 80 % of the RPLIDAR C1M1-R2 0.72 deg (5 kHz at 10 Hz, 500 points per turn) -->
+            <samples>${int(round(geo['lidar_fov_deg'] / 0.9)) + 1}</samples>  <!-- 0.9 deg: 80 % of the RPLIDAR C1M1-R2 0.72 deg (5 kHz at 10 Hz, 500 points per turn) -->
             <resolution>1</resolution>
-            <min_angle>-1.39626</min_angle>
-            <max_angle>1.39626</max_angle>
+            <min_angle>${-radians(geo['lidar_fov_deg'] / 2.0)}</min_angle>   <!-- robot_geometry lidar_fov_deg (230 deg = +-115 deg, owner 2026-12-23) -->
+            <max_angle>${radians(geo['lidar_fov_deg'] / 2.0)}</max_angle>
           </horizontal>
         </scan>
         <range>

@@ -219,7 +219,7 @@ def test_config_baseline_wildcard_and_node_override(tmp_path):
 
 def test_real_config_file_parses_and_has_lidar_values():
     b = P.config_baseline(P.CONFIG_FILE, {'lidar_obstacle_node'})
-    assert b['lidar_obstacle_node']['scan_fov_deg'] == 160.0
+    assert b['lidar_obstacle_node']['scan_fov_deg'] == 230.0          # owner 2026-12-23: the LiDAR sees +-115 deg
 
 
 def test_export_to_config_keeps_old_text_and_is_idempotent():
