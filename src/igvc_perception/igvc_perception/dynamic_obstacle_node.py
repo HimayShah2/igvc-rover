@@ -84,6 +84,11 @@ class DynamicObstacleNode(Node):
         pose = pose_at(self.pose_hist, t)
         idx = self.tracker.update(t, [(float(o.x), float(o.y), float(o.radius)) for o in msg.obstacles], pose)
         moving_obstacles = [msg.obstacles[i] for i in idx]
+        if msg.obstacles:
+            from collections import Counter
+            why = Counter(r.split(' ')[0] + (' ' + r.split(' ')[1] if len(r.split(' ')) > 1 else '') for r in self.tracker.last_reasons)
+            self.get_logger().info(f'tracker: {len(msg.obstacles)} clusters, pose {"ok" if pose else "MISSING"}, '
+                                   f'reasons {dict(why)}, movers {len(idx)}', throttle_duration_sec=2.0)
 
         dynamic_list = ObstacleList()
         dynamic_list.header = msg.header

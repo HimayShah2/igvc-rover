@@ -214,3 +214,19 @@ def test_pose_at_interpolates_and_wraps():
     assert abs(x - 0.5) < 1e-9 and abs(y - 1.0) < 1e-9
     assert abs(math.atan2(math.sin(a), math.cos(a))) > 3.1
     assert pose_at([], 1.0) is None
+
+
+def test_wide_barrel_cut_in_two_pieces_is_one_mover():
+    """A 0.6 m barrel close ahead is cut by the 0.45 m span limit of lidar_obstacle_node into touching pieces: they are merged, and the
+    barrel crossing at 0.35 m/s is found while the rover drives at 0.6 m/s (Gazebo segment run 2026-12-23: it was missed before)."""
+    mover = lambda t: (4.0, 1.6 - 0.35 * t)
+    walls = _cat(*[wall_pts(-1.0, 2.2, 12.0, 2.2), wall_pts(-1.0, -2.2, 12.0, -2.2)])
+    pose = lambda t: (min(0.6 * t, 1.5), 0.0, 0.0)
+    assert len(scan(cyl_pts(4.0, 0.0, 0.3), (1.5, 0.0, 0.0))) >= 2          # the barrel alone comes as two pieces
+    _, hits, _ = run(6.0, pose, lambda t, p: _cat(walls, cyl_pts(*mover(t), 0.3)), pose_lag=0.05)
+    assert first_hit(hits) is not None
+
+
+def test_merge_chains_joins_touching_pieces_only():
+    g = MoverTracker.merge_chains([(2.0, 0.0, 0.27), (2.0, 0.45, 0.27), (2.0, 2.0, 0.15)], 0.2)
+    assert sorted(len(m) for _, m in g) == [1, 2]

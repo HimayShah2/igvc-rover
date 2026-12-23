@@ -5,7 +5,8 @@ AT THAT TIME (the node interpolates its /pose history to the scan stamp, so pose
 A cluster is a mover candidate only when its track passes, for N CONSECUTIVE frames (consecutive_frames_req):
   view      the cluster lies inside the LiDAR view minus a margin (view_half_angle_rad, view_max_range_m): at the edge of the view the
             visible part of a wall or a big object changes from frame to frame, so its centroid slides.
-  chain     the cluster does not touch another cluster (chain_gap_m): a wall comes as a chain of <= 0.45 m pieces.
+  chain     touching clusters (chain_gap_m) are merged first: a wall comes as a chain of <= 0.45 m pieces (then too big for the size
+            gate), a 0.5 m barrel as two pieces (then one detection).
   size      diameter (2 x radius) within [min_diameter_m, max_diameter_m].
   turn      the rover yaw rate is below max_rover_turn_rad_s (a turning scan sweeps static things; the pose and the scan are never exactly
             in step). A faster turn resets the count of every track.
@@ -120,7 +121,54 @@ class MoverTracker:
         return abs(math.atan2(oy, ox)) + half <= self.p.view_half_angle_rad and 0.0 < rng + ext <= self.p.view_max_range_m
 
     # ---------------------------------------------------------------- main step
+    @staticmethod
+    def merge_chains(detections, gap):
+        """lidar_obstacle_node cuts every cluster at 0.45 m span, so one object wider than that (a 0.5 m barrel seen from the side) and a
+        wall both come as a chain of touching pieces whose cut points slide as the view changes. Pieces whose edges are within `gap` are
+        merged into one detection: -> [((x, y, radius), [member indices])]. A long chain (wall) becomes one big detection: the size gate
+        rejects it."""
+        n = len(detections)
+        parent = list(range(n))
+
+        def root(i):
+            while parent[i] != i:
+                parent[i] = parent[parent[i]]
+                i = parent[i]
+            return i
+        for i in range(n):
+            xi, yi, ri = detections[i]
+            for j in range(i + 1, n):
+                xj, yj, rj = detections[j]
+                if math.hypot(xi - xj, yi - yj) - (ri - 0.05) - (rj - 0.05) < gap:
+                    parent[root(i)] = root(j)
+        groups = {}
+        for i in range(n):
+            groups.setdefault(root(i), []).append(i)
+        out = []
+        for mem in groups.values():
+            if len(mem) == 1:
+                out.append((tuple(detections[mem[0]]), mem))
+                continue
+            w = [max(detections[i][2] - 0.05, 0.01) for i in mem]
+            cx = sum(detections[i][0] * wi for i, wi in zip(mem, w)) / sum(w)
+            cy = sum(detections[i][1] * wi for i, wi in zip(mem, w)) / sum(w)
+            r = max(math.hypot(detections[i][0] - cx, detections[i][1] - cy) + detections[i][2] - 0.05 for i in mem) + 0.05
+            out.append(((cx, cy, r), mem))
+        return out
+
     def update(self, t, detections, pose):
+        """detections: [(x, y, radius)] in the LiDAR frame (lidar_obstacle_node clusters); touching pieces are merged first (merge_chains).
+        -> list of indices into `detections` that belong to confirmed mover candidates this frame."""
+        groups = self.merge_chains(list(detections), self.p.chain_gap_m)
+        idx = self._update_merged(t, [g[0] for g in groups], pose)
+        reasons = [''] * len(detections)
+        for g, why in zip(groups, self.last_reasons):
+            for i in g[1]:
+                reasons[i] = why
+        self.last_reasons = reasons
+        return sorted(i for k in idx for i in groups[k][1])
+
+    def _update_merged(self, t, detections, pose):
         """detections: [(x, y, radius)] in the LiDAR frame; pose: (x, y, yaw) at time t, or None (no pose: nothing is a mover).
         -> list of indices into `detections` that are confirmed mover candidates this frame."""
         p = self.p
@@ -155,14 +203,6 @@ class MoverTracker:
             det_tr[i] = j
             used.add(j)
 
-        # chained clusters: lidar_obstacle_node cuts every cluster at 0.45 m, so a wall is a chain of touching pieces whose cut points
-        # slide as the view changes. A piece with another cluster edge within chain_gap_m is part of a longer structure.
-        chained = [False] * len(detections)
-        for i, (xi, yi, ri) in enumerate(detections):
-            for j, (xj, yj, rj) in enumerate(detections):
-                if i != j and math.hypot(xi - xj, yi - yj) - (ri - 0.05) - (rj - 0.05) < p.chain_gap_m:
-                    chained[i] = True
-                    break
         new_tracks, out = [], []
         for i, (ox, oy, rad) in enumerate(detections):
             wx, wy = world[i]
@@ -194,8 +234,6 @@ class MoverTracker:
                     why = 'edge of the LiDAR view'
                 elif not d_ok:
                     why = f'cluster size {2.0 * rad:.2f} m'
-                elif chained[i]:
-                    why = 'piece of a longer structure (touches another cluster)'
                 elif turning:
                     why = f'rover turning {yaw_rate:.2f} rad/s'
                 elif not p.speed_threshold <= sp <= p.max_speed:
