@@ -35,7 +35,7 @@ CLASSES = {
 # <key>_pole_bearing_tol_rad, <key>_cooldown_s). Pole ranges are from base_link. The two turn classes share the 'turn' parameters.
 RULE_DEFAULTS = {
     #          confirm window  pole_min pole_max  bearing_tol cooldown
-    'stop':   (1,      0.8,    1.2,     1.8,      0.5,        10.0),   # = the field-proven pole fusion (2026-12-19): 1 confident read + pole
+    'stop':   (1,      0.8,    1.2,     1.8,      0.35,       10.0),   # field 2026-12-19 pole fusion window; the read goes to the pole closest in bearing (sim 2026-12-23: a far STOP read was given to a near speed-sign pole)
     'red':    (2,      0.8,    1.0,     2.5,      0.35,       20.0),   # cooldown applies after a hold that ended by its time limit
     'amber':  (4,      1.0,    1.0,     2.5,      0.35,       15.0),   # 4 reads: a single false amber blob no longer halts (field 2026-12-19)
     'green':  (2,      5.0,    0.5,     4.0,      0.35,       0.0),    # GREEN is read sparsely (small lamp): long window
@@ -117,24 +117,78 @@ def read_bearing(x, y):
     return math.atan2(y, x)
 
 
-def match_pole(obstacles, bearing_rad, lidar_x=0.0, camera_x=0.0, max_width_m=0.25, min_m=1.2, max_m=1.8, bearing_tol_rad=0.5):
-    """Range (m, from base_link) of the LiDAR pole that carries the sign / signal seen on `bearing_rad`, or None.
-    obstacles = /obstacle_list (x, y, radius) in the LiDAR frame (x forward, y left); lidar_x / camera_x = forward offsets from base_link.
-    A pole is a small cluster (2 * radius <= max_width_m), its base_link range in [min_m, max_m], and its bearing SEEN FROM THE CAMERA
-    within bearing_tol_rad of the read. Of several, the one closest in bearing wins."""
-    best, best_diff = None, None
+def pole_candidates(obstacles, lidar_x=0.0, camera_x=0.0, max_width_m=0.25, max_range_m=8.0, with_xy=False):
+    """[(range from base_link, bearing seen from the CAMERA)] of every pole-sized LiDAR cluster up to max_range_m. The bearing is taken
+    from the camera position (parallax between camera_x and lidar_x is removed), so it compares directly with the read bearing.
+    with_xy: (range, bearing, (x, y) in base_link)."""
+    out = []
     for x, y, r in obstacles:
         if 2.0 * float(r) > max_width_m:
             continue
         px = float(x) + lidar_x
         rng = math.hypot(px, float(y))
-        if not (min_m <= rng <= max_m):
-            continue
-        b = math.atan2(float(y), px - camera_x)
+        if rng <= max_range_m:
+            b = math.atan2(float(y), px - camera_x)
+            out.append((rng, b, (px, float(y))) if with_xy else (rng, b))
+    return out
+
+
+def match_pole_why(obstacles, bearing_rad, lidar_x=0.0, camera_x=0.0, max_width_m=0.25, min_m=1.2, max_m=1.8, bearing_tol_rad=0.35,
+                   ambiguity_rad=0.06, max_range_m=8.0, base_tol_rad=0.10, lat_unc_m=0.15):
+    """(range m or None, reason). The read belongs to the pole CLOSEST in bearing among ALL poles up to max_range_m (not only those in the
+    window): a STOP sign 7 m ahead is not given to a speed-sign pole 2.4 m ahead. Action only if that pole is inside [min_m, max_m].
+    Two poles within the tolerance whose bearing errors differ by less than ambiguity_rad = ambiguous = no action."""
+    r, why, _ = match_pole_detail(obstacles, bearing_rad, lidar_x, camera_x, max_width_m, min_m, max_m, bearing_tol_rad, ambiguity_rad,
+                                  max_range_m, base_tol_rad, lat_unc_m)
+    return r, why
+
+
+def match_pole_detail(obstacles, bearing_rad, lidar_x=0.0, camera_x=0.0, max_width_m=0.25, min_m=1.2, max_m=1.8, bearing_tol_rad=0.35,
+                      ambiguity_rad=0.06, max_range_m=8.0, base_tol_rad=0.10, lat_unc_m=0.15):
+    """match_pole_why plus the base_link (x, y) of the pole the read belongs to (also when it is outside the window), or None."""
+    cands = []
+    for rng, b, xy in pole_candidates(obstacles, lidar_x, camera_x, max_width_m, max(max_range_m, max_m), with_xy=True):
         diff = abs(math.atan2(math.sin(b - bearing_rad), math.cos(b - bearing_rad)))
-        if diff <= bearing_tol_rad and (best_diff is None or diff < best_diff):
-            best, best_diff = rng, diff
-    return best
+        # tolerance shrinks with range: base_tol (camera calibration) + the angle of lat_unc_m (sign face vs pole, mount offsets) at that
+        # range, capped at bearing_tol_rad. Sim 2026-12-23: a RED lamp 12 m away (-3 deg, its mast beyond the LiDAR obstacle range) was
+        # given to the STOP pole at 2.2 m (-17 deg) with a flat 0.35 rad tolerance.
+        tol = min(bearing_tol_rad, base_tol_rad + math.atan2(lat_unc_m, max(rng, 0.1)))
+        if diff <= tol:
+            cands.append((diff, rng, xy))
+    if not cands:
+        return None, 'no pole on the bearing', None
+    cands.sort(key=lambda c: c[0])
+    if len(cands) > 1 and cands[1][0] - cands[0][0] < ambiguity_rad:
+        return None, f'ambiguous: poles at {cands[0][1]:.1f} m and {cands[1][1]:.1f} m on nearly the same bearing', None
+    rng, xy = cands[0][1], cands[0][2]
+    if not (min_m <= rng <= max_m):
+        return None, f'its pole is at {rng:.2f} m, outside {min_m:.1f}-{max_m:.1f} m', xy
+    return rng, 'ok', xy
+
+
+def match_pole(obstacles, bearing_rad, lidar_x=0.0, camera_x=0.0, max_width_m=0.25, min_m=1.2, max_m=1.8, bearing_tol_rad=0.35,
+               ambiguity_rad=0.06, max_range_m=8.0, base_tol_rad=0.10, lat_unc_m=0.15):
+    """Range (m, from base_link) of the LiDAR pole that carries the sign / signal seen on `bearing_rad`, or None (see match_pole_why).
+    obstacles = /obstacle_list (x, y, radius) in the LiDAR frame (x forward, y left); lidar_x / camera_x = forward offsets from base_link."""
+    return match_pole_why(obstacles, bearing_rad, lidar_x, camera_x, max_width_m, min_m, max_m, bearing_tol_rad, ambiguity_rad, max_range_m, base_tol_rad, lat_unc_m)[0]
+
+
+def to_world(rover_xyyaw, xy):
+    x, y, yaw = rover_xyyaw
+    c, s_ = math.cos(yaw), math.sin(yaw)
+    return x + c * xy[0] - s_ * xy[1], y + s_ * xy[0] + c * xy[1]
+
+
+def tracked_pole_range(rover_xyyaw, pole_world, obstacles, lidar_x=0.0, max_width_m=0.25, match_m=0.3):
+    """Range (m, base_link) of a pole remembered in odom when the LiDAR STILL sees a pole-sized cluster within match_m of it, else None.
+    Used when a confirmed sign has left the camera view before its pole entered the window: the distance is still LiDAR only."""
+    for x, y, r in obstacles:
+        if 2.0 * float(r) > max_width_m:
+            continue
+        wx, wy = to_world(rover_xyyaw, (float(x) + lidar_x, float(y)))
+        if math.hypot(wx - pole_world[0], wy - pole_world[1]) <= match_m:
+            return math.hypot(float(x) + lidar_x, float(y))
+    return None
 
 
 @dataclass

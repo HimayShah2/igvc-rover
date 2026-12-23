@@ -152,7 +152,15 @@
     detect_qr: false
     detect_payload: false
     stop_min_confidence: 0.6         # STOP sign score floor (0..1) before /qr_detection is published; no size or range in it
-    stop_pole_fusion: true           # confident STOP + LiDAR pole 1.2-1.8 m on the same side = halt (task_state_machine_node)
+    # task_state_machine_node, Block 1 (2026-12-23): EVERY sign / signal class acts only on a confident camera read AND a LiDAR pole on
+    # the read bearing (camera gives the bearing only, the LiDAR the range; no image-size range). No pole = no action: a sign whose plate
+    # hangs in the LiDAR plane (0.30 m) shows as a wide cluster, not a pole, and is ignored. Node defaults (traffic_rules.RULE_DEFAULTS):
+    #   stop: 1 read, pole 1.2-1.8 m, hold stop_hold_s 5 s, stop_cooldown_s 10 s      red: 2 reads, pole 1.0-2.5 m, hold until GREEN or 60 s
+    #   amber: 4 reads, pole 1.0-2.5 m, slow 1 s, hold only if still seen, amber_hold_max_s 6 s, then resume   green: 2 reads in 5 s
+    #   speed: cap until the next checkpoint   turn / parking: stored as route hints (turn_sign_mode hint; 'inject' = old side waypoint)
+    #   bearing tolerance = min(<class>_pole_bearing_tol_rad 0.35, sign_bearing_base_tol_rad 0.10 + atan(sign_pole_lateral_unc_m 0.15 / range))
+    # Traffic lights stay OFF here (detect_traffic_lights false) until the owner turns them on after a field test:
+    #   detect_traffic_lights: true  (camera_node) - the state machine rules for red / amber / green are always loaded.
     qr_code_side_m: 0.221            # UNMEASURED: fitted in Gazebo, calibrate on the rover (REAL_ROVER_TUNING_GUIDE step 9; value is the sim board texture, measure the printed code)
     sign_range_basis_m: 0.18         # field 2026-12-19: printed STOP sign is 180 mm (tools/make_traffic_signs.py --size-mm 180); the 0.35 default read every range ~1.9x too far, so the 0.75 m halt never fired
     # NOT set here, still Gazebo values (UNMEASURED: fitted in Gazebo, calibrate on the rover, REAL_ROVER_TUNING_GUIDE step 9):

@@ -1928,14 +1928,6 @@ True (real rover): no route_file / waypoints_json = ERROR and IDLE, the rover st
 2. **How to find it.** Test: start the stack with True and no route_file; the log says "IDLE: no route given" and /cmd_vel stays zero (BRINGUP_GUIDE step l0).
 3. **How to set it.** Restart needed. task_state_machine_node reads this value once, at start. Set it, then restart task_state_machine_node (a live Set is stored but not used). True or False. Order: Set True in the params copy of the real rover before any floor run. Needs a node restart.
 
-#### `max_stop_dist_m`
-
-Camera range of a STOP sign at which the rover halts. Default `0.75` m. Restart needed.
-
-1. **What it does.** Camera range of a STOP sign at which the rover halts. The camera is ahead of base_link, so the stop distance from the sign is larger.
-2. **How to find it.** Try a STOP sign: the rover must halt within 1 m of the sign (TG 13.4). The sim value 0.75 gave 1.3 to 1.4 m from the sign.
-3. **How to set it.** Restart needed. task_state_machine_node reads this value once, at start. Set it, then restart task_state_machine_node (a live Set is stored but not used). Editor range 0.2 to 5 m (not a hard node limit). Change by steps of 0.05 m.
-
 #### `stop_hold_s`
 
 Seconds standing still at a STOP sign. Default `5` s. Live.
@@ -1944,93 +1936,37 @@ Seconds standing still at a STOP sign. Default `5` s. Live.
 2. **How to find it.** No documented method. Keep 5.0 s (competition STOP sign hold).
 3. **How to set it.** Live. Press Set: task_state_machine_node uses the new value on its next cycle. Editor range 0.5 to 30 s (not a hard node limit). Change by steps of 0.5 s.
 
-#### `max_signal_dist_m`
-
-Range at which a traffic signal is acted on. Default `3` m. Restart needed.
-
-1. **What it does.** Range at which a traffic signal is acted on.
-2. **How to find it.** No documented method. Keep 3.0 m.
-3. **How to set it.** Restart needed. task_state_machine_node reads this value once, at start. Set it, then restart task_state_machine_node (a live Set is stored but not used). Editor range 0.5 to 8 m (not a hard node limit). Change by steps of 0.1 m.
-
 #### `signal_hold_max_s`
 
-Longest RED / AMBER hold if GREEN is never read. 0 = wait for GREEN only. Default `60` s. Restart needed.
+Longest RED hold if GREEN is never read. 0 = wait for GREEN only. Default `60` s. Live.
 
 1. **What it does.** Longest RED/AMBER hold when GREEN is never read. 0 = wait for GREEN only.
 2. **How to find it.** No documented method. Keep 60 s.
-3. **How to set it.** Restart needed. task_state_machine_node reads this value once, at start. Set it, then restart task_state_machine_node (a live Set is stored but not used). Editor range 0 to 300 s (not a hard node limit). Change by steps of 1 s.
+3. **How to set it.** Live. Press Set: task_state_machine_node uses the new value on its next cycle. Editor range 0 to 300 s (not a hard node limit). Change by steps of 1 s.
 
-#### `red_reread_block_s`
+#### `amber_slow_s`
 
-After a RED hold ended by its time limit, RED / AMBER reads are ignored this long. 0 = off. Default `20` s. Live.
+AMBER: slow phase before the hold decision. Default `1` s. Live.
 
-1. **What it does.** When a RED hold ends because signal_hold_max_s ran out (no GREEN read), new RED / AMBER reads are ignored for this long, so one false or far lamp read cannot latch the hold again for ever.
-2. **How to find it.** Set it to the time the rover needs to drive past the place of the false read: about 20 s at 0.3 m/s covers 6 m. 0 turns it off. Default 20 s.
-3. **How to set it.** Live. Press Set: task_state_machine_node uses the new value on its next cycle. Editor range 0 to 120 s (not a hard node limit). Change by steps of 1 s. Order: With signal_hold_max_s.
+1. **What it does.** AMBER slow phase before the hold decision. Every sign / signal class acts only on a confident camera read AND a LiDAR pole on the read bearing inside the class window <class>_pole_min_m .. <class>_pole_max_m (classes stop, red, amber, green, speed, turn, parking; also _confirm_count, _confirm_window_s, _pole_bearing_tol_rad, _cooldown_s). No pole = no action.
+2. **How to find it.** No documented method. Keep 1 s (sim value, Block 1 2026-12-23).
+3. **How to set it.** Live. Press Set: task_state_machine_node uses the new value on its next cycle. Editor range 0 to 10 s (not a hard node limit). Change by steps of 0.1 s. Order: The per-class pole parameters are declared in a loop (traffic_rules.RULE_DEFAULTS) and are not in this catalogue.
 
-#### `max_arrow_dist_m`
+#### `amber_hold_max_s`
 
-Range at which an arrow sign is acted on. Default `2` m. Restart needed.
+AMBER: longest hold, then the rover resumes. Default `6` s. Live.
 
-1. **What it does.** Range at which an arrow sign is acted on.
-2. **How to find it.** No documented method. Keep 2.0 m.
-3. **How to set it.** Restart needed. task_state_machine_node reads this value once, at start. Set it, then restart task_state_machine_node (a live Set is stored but not used). Editor range 0.5 to 8 m (not a hard node limit). Change by steps of 0.1 m.
+1. **What it does.** Longest AMBER hold; the rover then resumes (a real amber turns RED, and RED has its own rule).
+2. **How to find it.** No documented method. Keep 6 s (sim value, Block 1 2026-12-23).
+3. **How to set it.** Live. Press Set: task_state_machine_node uses the new value on its next cycle. Editor range 0.5 to 60 s (not a hard node limit). Change by steps of 0.5 s.
 
-#### `max_speed_dist_m`
+#### `amber_lost_s`
 
-Range at which a speed-limit sign is acted on. Default `2.5` m. Restart needed.
+AMBER: no AMBER / RED read for this long ends the slow phase or the hold. Default `2` s. Live.
 
-1. **What it does.** Range at which a speed-limit sign is acted on.
-2. **How to find it.** No documented method. Keep 2.5 m.
-3. **How to set it.** Restart needed. task_state_machine_node reads this value once, at start. Set it, then restart task_state_machine_node (a live Set is stored but not used). Editor range 0.5 to 8 m (not a hard node limit). Change by steps of 0.1 m.
-
-#### `min_sign_dist_m`
-
-Closer sign reads are ignored. Default `0.35` m. Restart needed.
-
-1. **What it does.** Sign reads closer than this are ignored.
-2. **How to find it.** No documented method. Keep 0.35 m.
-3. **How to set it.** Restart needed. task_state_machine_node reads this value once, at start. Set it, then restart task_state_machine_node (a live Set is stored but not used). Editor range 0 to 2 m (not a hard node limit). Change by steps of 0.05 m.
-
-#### `stop_extrapolate_s`
-
-A STOP sign that left the view is acted on this long from its last range. 0 = off. Default `8` s. Live.
-
-1. **What it does.** A STOP sign that left the (narrow) view is still acted on this long (plus 5 s per metre of range still to drive), from its last range minus the distance driven. 0 = off.
-2. **How to find it.** No documented method. Keep 8 s (sim result, poc_bench 2026-12-05).
-3. **How to set it.** Live. Press Set: task_state_machine_node uses the new value on its next cycle. Editor range 0 to 30 s (not a hard node limit). Change by steps of 0.5 s.
-
-#### `sign_confirm_count`
-
-Reads needed to confirm a sign. Default `2` reads. Restart needed.
-
-1. **What it does.** Reads needed to confirm a sign.
-2. **How to find it.** No documented method. Keep 2.
-3. **How to set it.** Restart needed. task_state_machine_node reads this value once, at start. Set it, then restart task_state_machine_node (a live Set is stored but not used). Editor range 1 to 10 reads (not a hard node limit). Change by steps of 1 reads. Order: With sign_confirm_window_s.
-
-#### `sign_confirm_window_s`
-
-Time window for those reads (STOP, RED, AMBER). Default `0.8` s. Restart needed.
-
-1. **What it does.** Time window for those reads (STOP, RED, AMBER).
-2. **How to find it.** No documented method. Keep 0.8 s.
-3. **How to set it.** Restart needed. task_state_machine_node reads this value once, at start. Set it, then restart task_state_machine_node (a live Set is stored but not used). Editor range 0.1 to 10 s (not a hard node limit). Change by steps of 0.1 s. Order: With sign_confirm_count.
-
-#### `sign_confirm_window_green_s`
-
-Time window for GREEN (it is read less often). Default `5` s. Restart needed.
-
-1. **What it does.** Time window for GREEN, which is read only every 2 to 4 s.
-2. **How to find it.** No documented method. Keep 5 s.
-3. **How to set it.** Restart needed. task_state_machine_node reads this value once, at start. Set it, then restart task_state_machine_node (a live Set is stored but not used). Editor range 0.1 to 20 s (not a hard node limit). Change by steps of 0.5 s.
-
-#### `amber_slow_ticks`
-
-Ticks of slow driving after AMBER. Default `10` ticks. Restart needed.
-
-1. **What it does.** Ticks of slow driving after AMBER.
-2. **How to find it.** No documented method. Keep 10.
-3. **How to set it.** Restart needed. task_state_machine_node reads this value once, at start. Set it, then restart task_state_machine_node (a live Set is stored but not used). Editor range 0 to 100 ticks (not a hard node limit). Change by steps of 1 ticks.
+1. **What it does.** No AMBER / RED read for this long ends the AMBER slow phase or hold.
+2. **How to find it.** No documented method. Keep 2 s (sim value, Block 1 2026-12-23).
+3. **How to set it.** Live. Press Set: task_state_machine_node uses the new value on its next cycle. Editor range 0.2 to 10 s (not a hard node limit). Change by steps of 0.1 s.
 
 #### `amber_slow_speed_mps`
 
@@ -2284,9 +2220,9 @@ Highest height of a sign centre above the ground. Default `2.2` m. Live.
 
 #### `sign_range_basis_m`
 
-Sign size used for the published distance (state machine gates on it). Default `0.35` m. Live.
+Sign size for the published (x, y) ray. The state machine uses only atan2(y, x), the bearing: no range decision comes from it. Default `0.35` m. Live.
 
-1. **What it does.** Size used for the distance in the sign event (distance = size x focal / height in pixels). The state machine halts on this number, so change it only together with max_stop_dist_m. It is not the size gate.
+1. **What it does.** Scale of the (x, y) ray in the sign event. Since Block 1 (2026-12-23) the state machine reads only the bearing atan2(y, x); the distance comes from the LiDAR pole.
 2. **How to find it.** Keep 0.35 m. It reproduces the old output.
 3. **How to set it.** Live. Press Set: camera_node uses the new value on its next cycle. Editor range 0.1 to 1 m (not a hard node limit). Change by steps of 0.01 m. Order: Part of the shape-first sign detector (sign_detect.py).
 

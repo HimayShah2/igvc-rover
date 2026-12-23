@@ -191,3 +191,36 @@ def test_no_image_size_range_in_the_fsm():
     src = pathlib.Path(__file__).resolve().parents[1].joinpath('src/igvc_planning/igvc_planning/task_state_machine_node.py').read_text()
     for gone in ('max_stop_dist_m', 'stop_extrapolate', 'max_signal_dist_m', '_in_action_range'):
         assert gone not in src, gone
+
+
+def _pose_at(n, x):
+    from geometry_msgs.msg import PoseStamped
+    p = PoseStamped(); p.pose.position.x = float(x); p.pose.orientation.w = 1.0
+    n.current_pose = p
+
+
+def test_stop_sign_leaves_view_pole_tracked_by_lidar_halts(node):
+    """Sim 2026-12-23: the rover turned and the STOP sign left the camera view at a pole range of 1.9 m (window 1.2-1.8 m). The read's
+    pole is remembered in odom; the halt comes when the LiDAR sees that pole inside the window (no camera read, no image-size range)."""
+    reset(node)
+    _pose_at(node, 0.0)
+    pole(node, 2.4, lat=-0.5)
+    read(node, 'STOP_SIGN', x=1.0, y=-0.5 / 2.1)        # bearing of that pole from the camera, roughly
+    assert not node.traffic_stop and 'stop' in node._pending_pole
+    _pose_at(node, 0.8)
+    pole(node, 1.65, lat=-0.5)                           # same world point seen from 0.8 m further on
+    node.fsm_tick()
+    assert node.traffic_stop and node.stop_sign_hold
+
+
+def test_tracked_stop_pole_not_seen_by_lidar_does_nothing(node):
+    reset(node)
+    _pose_at(node, 0.0)
+    pole(node, 2.4, lat=-0.5)
+    read(node, 'STOP_SIGN', x=1.0, y=-0.5 / 2.1)
+    _pose_at(node, 0.8)
+    pole(node, None)
+    for _ in range(5):
+        node.fsm_tick()
+    assert not node.traffic_stop
+    node.current_pose = None
