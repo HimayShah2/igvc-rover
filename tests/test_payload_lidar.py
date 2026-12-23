@@ -95,3 +95,43 @@ def test_world_round_trip():
     c, s = math.cos(-0.5), math.sin(-0.5)
     dx, dy = w[0] - 1.0, w[1] - 2.0
     assert (c * dx - s * dy, s * dx + c * dy) == pytest.approx(xy)
+
+
+# ------------------------------------------------------------------ re-find between picks (owner 2026-12-23: rim + re-find fix)
+def test_picked_pedestal_is_excluded_so_the_bearing_finds_the_next_one():
+    rover = (1.9, 0.2, 0.24)
+    c, s = math.cos(-rover[2]), math.sin(-rover[2])
+
+    def base(wx, wy):
+        dx, dy = wx - rover[0], wy - rover[1]
+        return c * dx - s * dy, s * dx + c * dy
+    empty, nxt = base(2.5, 0.30), base(2.5, 0.0)
+    obs = [cluster(*empty), cluster(*nxt)]
+    kept = pl.exclude_picked(obs, rover, [(2.5, 0.30)], LIDAR_X)
+    assert len(kept) == 1
+    b = pl.camera_bearing(cam_read(*nxt), ARM_X, CAM_X, CAM_Y)
+    xy, why = pl.match_payload(kept, b, LIDAR_X, CAM_X, CAM_Y)
+    assert why == 'ok' and to_world(rover, xy) == pytest.approx((2.5, 0.0), abs=1e-6)
+
+
+def test_backup_distance_clears_the_self_mask():
+    hl, hw, m = 0.49, 0.355, 0.03
+    need = pl.backup_distance([(0.51, -0.33)], hl, hw, m)              # comp4: the cylinder pedestal inside the mask at the pick pose
+    assert need == pytest.approx(hl + m + 0.05 + 0.05 - 0.51)
+    x_after = 0.51 + need
+    assert x_after - 0.05 >= hl + m                                     # near face now outside footprint + margin
+    assert pl.backup_distance([(0.51, 0.60)], hl, hw, m) == 0.0          # beside the footprint: visible already
+    assert pl.backup_distance([(1.5, 0.0)], hl, hw, m) == 0.0            # far ahead
+    assert pl.backup_distance([], hl, hw, m) == 0.0
+
+
+def test_lock_release_pulses_planner_pause():
+    sent = []
+    pl.release_camera_lock(sent.append)
+    assert sent == [False, True]                                        # camera_node resets its lock on each mode change
+
+
+def test_merge_points_keeps_one_entry_per_pedestal():
+    k = pl.merge_points([], [(2.5, 0.0), (2.5, 0.30)])
+    k = pl.merge_points(k, [(2.52, 0.01), (2.49, 0.31)])
+    assert len(k) == 2 and k[0] == pytest.approx((2.51, 0.005))

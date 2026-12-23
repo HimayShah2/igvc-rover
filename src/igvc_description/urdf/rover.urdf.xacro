@@ -5,6 +5,8 @@
   <xacro:arg name="with_arm" default="true"/>
   <!-- with_down_camera:=false removes the downward-looking front camera (camera_down_link, tape / lane only; default true) -->
   <xacro:arg name="with_down_camera" default="true"/>
+  <!-- with_rim:=false removes the payload-area retaining rim on the deck (owner 2026-12-23: a rim is PLANNED on the real rover; ASSUMED 3 cm x 5 mm, robot_geometry.yaml deck_rim_*) -->
+  <xacro:arg name="with_rim" default="true"/>
 
   <!-- ================= PROPERTIES ================= -->
   <!-- geometry numbers live in ../config/robot_geometry.yaml (single source; edit there) -->
@@ -276,6 +278,37 @@
     <child link="camera_down_link"/>
     <origin xyz="${geo['camera_down_x']} ${geo['camera_down_y']} ${geo['camera_down_z']}" rpy="0 ${geo['camera_down_pitch']} 0"/>
   </joint>
+  </xacro:if>
+
+  <!-- PAYLOAD-AREA RETAINING RIM (owner 2026-12-23: planned on the real rover; ASSUMED deck_rim_height x deck_rim_thickness).
+       Per side a U open toward the rover centre: an outer wall along the deck edge from deck_rim_x_min to deck_rim_x_max, and a cross wall at
+       each end from |y| = deck_rim_y_inner to the edge. The arm's place / lift poses clear it (arm_waypoint_grasp.rim_clearance). -->
+  <xacro:if value="$(arg with_rim)">
+  <xacro:property name="rim_h" value="${geo['deck_rim_height']}"/>
+  <xacro:property name="rim_t" value="${geo['deck_rim_thickness']}"/>
+  <xacro:property name="rim_x0" value="${geo['deck_rim_x_min']}"/>
+  <xacro:property name="rim_x1" value="${geo['deck_rim_x_max']}"/>
+  <xacro:property name="rim_yi" value="${geo['deck_rim_y_inner']}"/>
+  <xacro:property name="rim_ye" value="${geo['chassis_width'] / 2.0}"/>
+  <xacro:property name="rim_z" value="${geo['arm_base_z'] + geo['deck_rim_height'] / 2.0}"/>
+  <xacro:macro name="rim_box" params="name x y sx sy">
+    <link name="deck_rim_${name}_link">
+      <visual><geometry><box size="${sx} ${sy} ${rim_h}"/></geometry><material name="rim_grey"><color rgba="0.55 0.55 0.6 1.0"/></material></visual>
+      <collision><geometry><box size="${sx} ${sy} ${rim_h}"/></geometry></collision>
+      <inertial><mass value="0.02"/><inertia ixx="1e-5" ixy="0" ixz="0" iyy="1e-5" iyz="0" izz="1e-5"/></inertial>
+    </link>
+    <joint name="deck_rim_${name}_joint" type="fixed">
+      <parent link="base_link"/><child link="deck_rim_${name}_link"/>
+      <origin xyz="${x} ${y} ${rim_z}" rpy="0 0 0"/>
+    </joint>
+  </xacro:macro>
+  <xacro:macro name="rim_side" params="side s">
+    <xacro:rim_box name="${side}_outer" x="${(rim_x0 + rim_x1) / 2.0}" y="${s * (rim_ye - rim_t / 2.0)}" sx="${rim_x1 - rim_x0}" sy="${rim_t}"/>
+    <xacro:rim_box name="${side}_rear" x="${rim_x0 + rim_t / 2.0}" y="${s * (rim_yi + rim_ye) / 2.0}" sx="${rim_t}" sy="${rim_ye - rim_yi}"/>
+    <xacro:rim_box name="${side}_front" x="${rim_x1 - rim_t / 2.0}" y="${s * (rim_yi + rim_ye) / 2.0}" sx="${rim_t}" sy="${rim_ye - rim_yi}"/>
+  </xacro:macro>
+  <xacro:rim_side side="left" s="1"/>
+  <xacro:rim_side side="right" s="-1"/>
   </xacro:if>
 
   <xacro:if value="$(arg with_arm)">

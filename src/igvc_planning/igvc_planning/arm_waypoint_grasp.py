@@ -13,12 +13,66 @@ A failed grip or a slip re-grips from PRE, at most regrip_max times (default 1);
 """
 import math
 
-from igvc_planning.grasp_plan import (ARM_RAMP_RAD_S, HOLDING_AREA, STOW, Stage, holding_on_deck, ik_solve, reach_poses)
+from igvc_planning.grasp_plan import (ARM_BASE_X, ARM_RAMP_RAD_S, HOLDING_AREA, STOW, Stage, geo, gripper_segments, holding_on_deck, ik_solve,
+                                      reach_poses, slew_path)
 
 # Default payload-area slots, (x, y) of the payload centre in arm_base_link. With the ASSUMED link lengths (0.15 / 0.14 / 0.08 m) and
 # the -60 deg gripper mount only two deck spots far enough apart for a 7 cm payload are reachable: left (the old holding area) and the
 # mirror spot on the right (tests/test_arm_waypoint_grasp.py checks the reach). Re-check with the real rod lengths.
-DEFAULT_SLOTS = ((HOLDING_AREA['x'], HOLDING_AREA['y']), (HOLDING_AREA['x'], -HOLDING_AREA['y']))
+# 2026-12-23 (owner: rim): the rim's outer wall stands on the deck edge (|y| 0.2175..0.2225 m), so the old (0.02, 0.19) slot put the 7 cm
+# payload edge (0.225) into the wall; (0.04, 0.17) keeps 1.5 cm to the wall, is reachable and clears the rim by about 2 cm.
+DEFAULT_SLOTS = ((0.04, 0.17), (0.04, -0.17))
+# Payload-area rim (robot_geometry.yaml deck_rim_*, ASSUMED owner-planned rim), boxes (x0, x1, y0, y1, z0, z1) in arm_base_link.
+RIM_ON = bool(geo('deck_rim_enabled', True))
+RIM_H, RIM_T = geo('deck_rim_height', 0.03), geo('deck_rim_thickness', 0.005)
+RIM_X0, RIM_X1, RIM_YI = geo('deck_rim_x_min', 0.255), geo('deck_rim_x_max', 0.375), geo('deck_rim_y_inner', 0.11)
+DECK_HALF_W = geo('chassis_width', 0.45) / 2.0
+
+
+def rim_boxes():
+    if not RIM_ON:
+        return []
+    out = []
+    x0, x1 = RIM_X0 - ARM_BASE_X, RIM_X1 - ARM_BASE_X
+    for s in (1.0, -1.0):
+        ys = sorted((s * (DECK_HALF_W - RIM_T), s * DECK_HALF_W))
+        out.append((x0, x1, ys[0], ys[1], 0.0, RIM_H))
+        yc = sorted((s * RIM_YI, s * DECK_HALF_W))
+        out.append((x0, x0 + RIM_T, yc[0], yc[1], 0.0, RIM_H))
+        out.append((x1 - RIM_T, x1, yc[0], yc[1], 0.0, RIM_H))
+    return out
+
+
+def _point_box(p, b):
+    dx = max(b[0] - p[0], 0.0, p[0] - b[1])
+    dy = max(b[2] - p[1], 0.0, p[1] - b[3])
+    dz = max(b[4] - p[2], 0.0, p[2] - b[5])
+    return math.sqrt(dx * dx + dy * dy + dz * dz)
+
+
+def rim_clearance(q, boxes=None, steps=20):
+    """Smallest gap (m) between the arm / gripper capsules (grasp_plan.gripper_segments) and the rim boxes. 9.9 = no rim."""
+    boxes = rim_boxes() if boxes is None else boxes
+    best = 9.9
+    for p0, p1, r in gripper_segments(q):
+        for k in range(steps + 1):
+            t = k / steps
+            p = [p0[i] + t * (p1[i] - p0[i]) for i in range(3)]
+            for b in boxes:
+                best = min(best, _point_box(p, b) - r)
+    return best
+
+
+def path_rim_clearance(qs):
+    """Smallest rim gap along the slewed carry and place path (lift -> transit -> hold_pre -> place -> retreat -> swing)."""
+    transit = [qs['hold_pre'][0]] + list(qs['lift'][1:])
+    swing = [0.0] + list(qs['retreat'][1:])
+    seq = [qs['lift'], transit, qs['hold_pre'], qs['place'], qs['retreat'], swing]
+    best = 9.9
+    for a, b in zip(seq, seq[1:]):
+        for q in slew_path(a, b):
+            best = min(best, rim_clearance(q))
+    return best
 CARRY_STAGES = ('LIFT', 'TRANSIT', 'HOLD_PRE', 'PLACE')
 
 
@@ -45,6 +99,8 @@ def fixed_poses(target, slot_xy, grasp_dz=0.04, pre_dz=0.10, lift_dz=0.15, phi=-
         if q is None:
             return None, name
         qs[name] = [float(v) for v in q]
+    if RIM_ON and path_rim_clearance(qs) < 0.005:
+        return None, 'rim'
     return qs, ''
 
 
@@ -53,7 +109,8 @@ def usable_slots(target, slots, **kw):
     out = []
     for s in slots:
         qs, _ = fixed_poses(target, s, **kw)
-        if qs is not None and holding_on_deck(s[0], s[1]):
+        fits = not RIM_ON or abs(s[1]) + HOLDING_AREA['radius_m'] <= DECK_HALF_W - RIM_T - 0.005   # payload clear of the rim's outer wall
+        if qs is not None and holding_on_deck(s[0], s[1]) and fits:
             out.append(tuple(s))
     return out
 

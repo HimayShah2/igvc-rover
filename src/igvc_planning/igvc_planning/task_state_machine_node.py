@@ -16,7 +16,7 @@ from std_msgs.msg import Bool, Float32, String
 from std_srvs.srv import Trigger
 from igvc_msgs.msg import ObstacleList, SlipRatio, ArmCommand, ArmFeedback, QRDetection
 from igvc_msgs.srv import SolveIK
-from igvc_planning.grasp_plan import (PayloadTrack, PoseHistory, range_sigma_m, approach_command, arm_to_world, world_to_arm, reach_poses,
+from igvc_planning.grasp_plan import (world_to_rover, PayloadTrack, PoseHistory, range_sigma_m, approach_command, arm_to_world, world_to_arm, reach_poses,
                                       build_stages, ReachRunner, payload_gone, STOW, HOLDING_AREA, PickLedger, wait_for_more, more_search_command, YawRate,
                                       choose_approach, PEDESTAL_R, lidar_to_world, ObstacleMemory)
 from igvc_perception.arm_view import payload_visibility
@@ -544,6 +544,9 @@ class TaskStateMachineNode(Node):
         circles = lidar_to_world(self._rover_xyyaw(), [(float(o.x), float(o.y), float(o.radius)) for o in msg.obstacles],
                                  float(self.get_parameter('lidar_x').value), float(self.get_parameter('pedestal_radius_m').value))
         self.obs_mem.add(self.get_clock().now().nanoseconds * 1e-9, circles)
+        self.station_peds = pl.merge_points(getattr(self, 'station_peds', []), pl.pedestal_world(
+            self._rover_xyyaw(), self._pole_obs[1], float(self.get_parameter('lidar_x').value),
+            float(self.get_parameter('payload_cluster_max_width_m').value), float(self.get_parameter('payload_lidar_centre_offset_m').value)))
         self._follow_payload_cluster(self._pole_obs[1])
 
     def _follow_payload_cluster(self, obstacles):
@@ -639,6 +642,10 @@ class TaskStateMachineNode(Node):
             return None
         cam_x, cam_y = float(gp('camera_x_m').value), float(gp('camera_y_m').value)
         rover_now = self._rover_xyyaw()
+        lidar_x0 = float(gp('lidar_x').value)
+        tried = [e[1] for e in self.ledger.entries] if hasattr(self, 'ledger') else []
+        obs = pl.exclude_picked(obs, rover_now, tried, lidar_x0, float(gp('payload_reject_radius_m').value) + 0.02,
+                                float(gp('payload_lidar_centre_offset_m').value))     # an empty pedestal never takes the bearing
         b_img = pl.camera_bearing(p_arm, ARM_BASE_X, cam_x, cam_y)
         b_now = b_img + math.atan2(math.sin(rover_img[2] - rover_now[2]), math.cos(rover_img[2] - rover_now[2]))   # rotation since the image
         lidar_x = float(gp('lidar_x').value)
@@ -1656,6 +1663,8 @@ class TaskStateMachineNode(Node):
         self.track.clear()
         self.arm_status = ''
         self.vg_blind = False
+        self.station_peds, self.vg_back_m = [], None
+        self.vg_back_m = float(self.get_parameter('grasp_back_m').value)
         self.payload_hits.clear()
         gp = self.get_parameter
         self.ledger = PickLedger(float(gp('payload_reject_radius_m').value), int(gp('payload_max_count').value))
@@ -1735,6 +1744,17 @@ class TaskStateMachineNode(Node):
         self.vg_more_t0 = 0
         self.track.clear()
         self.payload_hits.clear()
+        # re-find (2026-12-23): drop camera_node's lock on the old object, and back up until the remaining pedestals leave the LiDAR self-mask
+        pl.release_camera_lock(self._set_planner_pause)
+        gp = self.get_parameter
+        tried = [e[1] for e in self.ledger.entries]
+        rest = [p for p in getattr(self, 'station_peds', []) if all(math.hypot(p[0] - t[0], p[1] - t[1]) > float(gp('payload_reject_radius_m').value) for t in tried)]
+        rover = self._rover_xyyaw()
+        need = pl.backup_distance([world_to_rover(rover, p) for p in rest], 0.5 * float(geo('footprint_length', 0.98)), 0.5 * float(geo('footprint_width', 0.71)),
+                                  float(geo('lidar_self_margin', 0.03)))
+        self.vg_back_m = max(float(gp('grasp_back_m').value), need)
+        self.get_logger().info(f'Re-find: camera lock released; {len(rest)} pedestal(s) left at the station, backing up {self.vg_back_m:.2f} m '
+                               f'(self-mask clear needs {need:.2f} m).')
 
     def _leave_payload_grasp(self, ok: bool = True, why: str = '', report_result: bool = True):
         self.backoff_ticks = 40              # planner stays paused: back straight off the pedestal 0.6 m first (the planner cannot reverse)
@@ -1868,7 +1888,7 @@ class TaskStateMachineNode(Node):
                 if self.vg_staged:                  # at the staging point (about 1 m from the object): stand and lock, backing up would leave the detection range
                     cmd_more, backed = Twist(), True
                 else:
-                    cmd_more, backed = more_search_command(self._fwd_dist(), float(gp('grasp_back_m').value), float(gp('grasp_more_back_v').value))
+                    cmd_more, backed = more_search_command(self._fwd_dist(), getattr(self, 'vg_back_m', float(gp('grasp_back_m').value)), float(gp('grasp_more_back_v').value))
                 self.cmd_pub.publish(cmd_more)
                 if not backed:
                     self.vg_more_t0 = self.vg_ticks

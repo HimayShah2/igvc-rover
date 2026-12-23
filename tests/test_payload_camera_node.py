@@ -72,3 +72,13 @@ def test_red_tape_only_publishes_nothing(node):
     assert node._payload_run('IDLE', noisy(img), 640, 480, None) is None
     assert node._payload_run('ARMED', noisy(img), 640, 480, None) is None
     assert got == []
+
+
+def test_planner_pause_pulse_releases_the_payload_lock(node):
+    """Re-find between picks: the state machine pulses /planner_pause False -> True; camera_node drops its lock on the old object."""
+    from std_msgs.msg import Bool
+    node.pause_cb(Bool(data=True))
+    node.grasp_lock = ((0.44, 0.05, 0.04), 1.0)
+    node.pause_cb(Bool(data=False))
+    node.pause_cb(Bool(data=True))
+    assert node.grasp_lock is None and node.planner_paused

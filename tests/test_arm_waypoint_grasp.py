@@ -143,3 +143,24 @@ def test_stage_timeouts_cover_the_ramp_time():
 
 def test_area_full():
     assert awg.area_full(2, 2) and not awg.area_full(1, 2)
+
+
+def test_rim_is_cleared_on_the_whole_carry_and_place_path():
+    """Owner 2026-12-23: payload-area rim (ASSUMED 3 cm x 5 mm). Every default slot is reachable and the arm path clears the rim."""
+    assert awg.RIM_ON and len(awg.rim_boxes()) == 6
+    for slot in awg.DEFAULT_SLOTS:
+        qs, bad = awg.fixed_poses(TARGET, slot)
+        assert qs is not None, bad
+        assert awg.path_rim_clearance(qs) >= 0.005
+
+
+def test_old_edge_slot_does_not_fit_inside_the_rim():
+    """(0.02, 0.19): the 7 cm payload edge reaches 0.225 m = the deck edge, inside the rim's outer wall: not a usable slot."""
+    assert awg.usable_slots(TARGET, [(0.02, 0.19)]) == []
+
+
+def test_station_gap_threshold():
+    sys.path.insert(0, os.path.join(ROOT, 'src', 'igvc_perception'))
+    lon = pytest.importorskip('igvc_perception.lidar_obstacle_node')
+    assert lon.station_gap(0.25, 0.12, True) == 0.12 and lon.station_gap(0.25, 0.12, False) == 0.25
+    assert lon.station_gap(0.25, 0.0, True) == 0.25

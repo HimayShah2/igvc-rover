@@ -146,6 +146,16 @@ robot_geometry:
   gripper_finger_max: 0.6
   gripper_finger_effort_nm: 1.0
 
+  # ---------------------------------------------------------------- payload-area retaining rim (owner 2026-12-23: PLANNED on the real rover)
+  # ASSUMED 3 cm high, 5 mm thick. base_link frame. Per side a U open toward the centre: outer wall along the deck edge from x_min to x_max,
+  # cross walls at both ends from |y| = y_inner to the edge. Slots (arm_waypoint_grasp.DEFAULT_SLOTS) sit inside: (0.04, +-0.17) in
+  # arm_base_link = base x 0.315. URDF arg with_rim (default true).
+  deck_rim_enabled: true
+  deck_rim_height: 0.03
+  deck_rim_thickness: 0.005
+  deck_rim_x_min: 0.255
+  deck_rim_x_max: 0.375
+  deck_rim_y_inner: 0.11
   # ---------------------------------------------------------------- holding area on the deck (ASSUMED, in arm_base_link, z 0 = deck top)
   holding_x: 0.02           # payload centre (3-DOF arm, mount -60 deg: one of the few deck spots it reaches; recheck with the real lengths)
   holding_y: 0.19
