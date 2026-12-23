@@ -189,7 +189,7 @@ class CameraPerceptionNode(Node):
         self.declare_parameter('payload_ground_thr', 16.0)            # Lab distance from the ground palette that makes a pixel an object
         self.declare_parameter('payload_min_score', 0.30)
         self.declare_parameter('camera_x_m', geo('camera_x', 0.24))            # camera_link x in base_link (tape-measured 2026-12-17)
-        self.declare_parameter('camera_y_m', geo('camera_y', 0.0))              # camera_link y in base_link (+ = left; the URDF mounts it here)
+        self.declare_parameter('camera_y_m', geo('camera_y', 0.145))              # camera_link y in base_link (+ = left; the URDF mounts it here)
         self.declare_parameter('camera_yaw_rad', geo('camera_yaw', 0.0))        # camera_link yaw in base_link
         self.declare_parameter('camera_z_m', geo('camera_z', 0.40))             # camera_link z in base_link
         self.declare_parameter('camera_pitch_rad', geo('camera_pitch', 0.0))       # nose-down pitch
