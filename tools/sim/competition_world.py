@@ -107,9 +107,11 @@ def sign_model():
     dz = SIGN['face_z'] - z0
     return (f'    <model name="stop_sign_1"><static>true</static><pose>{sx:.4f} {sy:.4f} {z0:.4f} 0 0 {SIGN_YAW:.5f}</pose>\n'
             f'      <link name="post">\n'
-            f'        <collision name="c"><geometry><cylinder><radius>0.03</radius><length>{SIGN["pole_h"]}</length></cylinder></geometry></collision>\n'
-            f'        <visual name="v"><geometry><cylinder><radius>0.03</radius><length>{SIGN["pole_h"]}</length></cylinder></geometry><material><diffuse>0.7 0.7 0.7 1</diffuse></material></visual>\n'
-            f'        <visual name="face"><pose>-0.04 0 {dz:.3f} 0 1.57 0</pose><geometry><box><size>{SIGN["size"]} {SIGN["size"]} 0.02</size></box></geometry>\n'
+            f'        <collision name="c"><geometry><cylinder><radius>0.045</radius><length>{SIGN["pole_h"]}</length></cylinder></geometry></collision>\n'
+            f'        <collision name="base_c"><pose>0 0 {-z0 + 0.015:.3f} 0 0 0</pose><geometry><box><size>0.35 0.35 0.03</size></box></geometry></collision>\n'
+            f'        <visual name="base_v"><pose>0 0 {-z0 + 0.015:.3f} 0 0 0</pose><geometry><box><size>0.35 0.35 0.03</size></box></geometry><material><diffuse>0.25 0.25 0.25 1</diffuse></material></visual>\n'
+            f'        <visual name="v"><geometry><cylinder><radius>0.045</radius><length>{SIGN["pole_h"]}</length></cylinder></geometry><material><diffuse>0.7 0.7 0.7 1</diffuse></material></visual>\n'
+            f'        <visual name="face"><pose>-0.06 0 {dz:.3f} 0 1.57 0</pose><geometry><box><size>{SIGN["size"]} {SIGN["size"]} 0.02</size></box></geometry>\n'
             f'          <material><diffuse>1 1 1 1</diffuse><pbr><metal><albedo_map>../textures/sign_stop.png</albedo_map></metal></pbr></material></visual>\n'
             f'      </link></model>\n')
 

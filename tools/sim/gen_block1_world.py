@@ -44,24 +44,30 @@ def world(light):
     </model>
     <model name="speed_limit_sign_1"><static>true</static><pose>{SPEED_X:.3f} {SIDE_Y:.3f} 0.6 0 0 0</pose>
       <link name="post">
-        <collision name="c"><geometry><cylinder><radius>0.025</radius><length>1.2</length></cylinder></geometry></collision>
-        <visual name="v"><geometry><cylinder><radius>0.025</radius><length>1.2</length></cylinder></geometry><material><diffuse>0.7 0.7 0.7 1</diffuse></material></visual>
-        <visual name="sign_face"><pose>-0.03 0 0.30 0 1.57 0</pose><geometry><box><size>0.35 0.35 0.02</size></box></geometry>
+        <collision name="c"><geometry><cylinder><radius>0.045</radius><length>1.2</length></cylinder></geometry></collision>
+        <collision name="base_c"><pose>0 0 -0.585 0 0 0</pose><geometry><box><size>0.35 0.35 0.03</size></box></geometry></collision>
+        <visual name="base_v"><pose>0 0 -0.585 0 0 0</pose><geometry><box><size>0.35 0.35 0.03</size></box></geometry><material><diffuse>0.25 0.25 0.25 1</diffuse></material></visual>
+        <visual name="v"><geometry><cylinder><radius>0.045</radius><length>1.2</length></cylinder></geometry><material><diffuse>0.7 0.7 0.7 1</diffuse></material></visual>
+        <visual name="sign_face"><pose>-0.06 0 0.30 0 1.57 0</pose><geometry><box><size>0.35 0.35 0.02</size></box></geometry>
           <material><diffuse>1 1 1 1</diffuse><pbr><metal><albedo_map>../textures/sign_speed_30.png</albedo_map></metal></pbr></material></visual>
       </link>
     </model>
     <model name="stop_sign_1"><static>true</static><pose>{STOP_X:.3f} {SIDE_Y:.3f} 0.75 0 0 0</pose>
       <link name="post">
-        <collision name="c"><geometry><cylinder><radius>0.03</radius><length>1.5</length></cylinder></geometry></collision>
-        <visual name="v"><geometry><cylinder><radius>0.03</radius><length>1.5</length></cylinder></geometry><material><diffuse>0.7 0.7 0.7 1</diffuse></material></visual>
-        <visual name="face"><pose>-0.04 0 -0.10 0 1.57 0</pose><geometry><box><size>0.45 0.45 0.02</size></box></geometry>
+        <collision name="c"><geometry><cylinder><radius>0.045</radius><length>1.5</length></cylinder></geometry></collision>
+        <collision name="base_c"><pose>0 0 -0.735 0 0 0</pose><geometry><box><size>0.35 0.35 0.03</size></box></geometry></collision>
+        <visual name="base_v"><pose>0 0 -0.735 0 0 0</pose><geometry><box><size>0.35 0.35 0.03</size></box></geometry><material><diffuse>0.25 0.25 0.25 1</diffuse></material></visual>
+        <visual name="v"><geometry><cylinder><radius>0.045</radius><length>1.5</length></cylinder></geometry><material><diffuse>0.7 0.7 0.7 1</diffuse></material></visual>
+        <visual name="face"><pose>-0.06 0 -0.10 0 1.57 0</pose><geometry><box><size>0.45 0.45 0.02</size></box></geometry>
           <material><diffuse>1 1 1 1</diffuse><pbr><metal><albedo_map>../textures/sign_stop.png</albedo_map></metal></pbr></material></visual>
       </link>
     </model>
     <model name="traffic_signal"><static>true</static><pose>{sx:.3f} {sy:.3f} 1.0 0 0 0</pose>
       <link name="mast">
-        <collision name="c"><geometry><cylinder><radius>0.04</radius><length>2.0</length></cylinder></geometry></collision>
-        <visual name="v"><geometry><cylinder><radius>0.04</radius><length>2.0</length></cylinder></geometry><material><diffuse>0.2 0.2 0.2 1</diffuse></material></visual>
+        <collision name="c"><geometry><cylinder><radius>0.045</radius><length>2.0</length></cylinder></geometry></collision>
+        <collision name="base_c"><pose>0 0 -0.985 0 0 0</pose><geometry><box><size>0.35 0.35 0.03</size></box></geometry></collision>
+        <visual name="base_v"><pose>0 0 -0.985 0 0 0</pose><geometry><box><size>0.35 0.35 0.03</size></box></geometry><material><diffuse>0.25 0.25 0.25 1</diffuse></material></visual>
+        <visual name="v"><geometry><cylinder><radius>0.045</radius><length>2.0</length></cylinder></geometry><material><diffuse>0.2 0.2 0.2 1</diffuse></material></visual>
         <visual name="housing"><pose>0 0 -0.32 0 0 0</pose><geometry><box><size>0.22 0.24 0.56</size></box></geometry><material><diffuse>0.08 0.08 0.08 1</diffuse></material></visual>
         <visual name="red_lens_off"><pose>-0.105 0 -0.16 0 1.5708 0</pose><geometry><cylinder><radius>0.075</radius><length>0.02</length></cylinder></geometry><material><diffuse>0.12 0.12 0.12 1</diffuse></material></visual>
         <visual name="amber_lens_off"><pose>-0.105 0 -0.32 0 1.5708 0</pose><geometry><cylinder><radius>0.075</radius><length>0.02</length></cylinder></geometry><material><diffuse>0.12 0.12 0.12 1</diffuse></material></visual>

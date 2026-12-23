@@ -76,9 +76,11 @@ def world(light):
     </model>
     <model name="parking_sign"><static>true</static><pose>{POLE[0]:.3f} {POLE[1]:.3f} 0.5 0 0 0</pose>
       <link name="post">
-        <collision name="c"><geometry><cylinder><radius>0.03</radius><length>1.0</length></cylinder></geometry></collision>
-        <visual name="v"><geometry><cylinder><radius>0.03</radius><length>1.0</length></cylinder></geometry><material><diffuse>0.7 0.7 0.7 1</diffuse></material></visual>
-        <visual name="face"><pose>-0.04 0 0.15 0 1.57 0</pose><geometry><box><size>0.35 0.35 0.02</size></box></geometry>
+        <collision name="c"><geometry><cylinder><radius>0.045</radius><length>1.0</length></cylinder></geometry></collision>
+        <collision name="base_c"><pose>0 0 -0.485 0 0 0</pose><geometry><box><size>0.35 0.35 0.03</size></box></geometry></collision>
+        <visual name="base_v"><pose>0 0 -0.485 0 0 0</pose><geometry><box><size>0.35 0.35 0.03</size></box></geometry><material><diffuse>0.25 0.25 0.25 1</diffuse></material></visual>
+        <visual name="v"><geometry><cylinder><radius>0.045</radius><length>1.0</length></cylinder></geometry><material><diffuse>0.7 0.7 0.7 1</diffuse></material></visual>
+        <visual name="face"><pose>-0.06 0 0.15 0 1.57 0</pose><geometry><box><size>0.35 0.35 0.02</size></box></geometry>
           <material><diffuse>1 1 1 1</diffuse><pbr><metal><albedo_map>../textures/b4_sign_parking.png</albedo_map></metal></pbr></material></visual>
       </link>
     </model>
