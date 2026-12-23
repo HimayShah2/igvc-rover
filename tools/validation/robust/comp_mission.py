@@ -68,7 +68,8 @@ def main():
            'camera_node': ['stop_size_m:=0.675', 'sign_range_basis_m:=0.525'],      # sign face box 0.675 m = 1.5 x the 0.45 m default: size and published-range basis scale with it
            'task_state_machine_node': [f'route_file:={ROUTE}', 'require_route:=true', 'zone_detect:=true', 'planner_traversable_zones:=[0.0,0.0,0.0,0.0]'],
            'zone_edge_node': ['always_armed:=true', f'zone_hsv_low:={zl}', f'zone_hsv_high:={zh}', 'zone_row_fraction:=0.3', 'zone_min_rows:=2'],
-           'pose_fix_node': [f'fix_map_file:={MAP}', f'side_fix_enabled:={"true" if setup == "zry" else "false"}']}
+           'pose_fix_node': [f'fix_map_file:={MAP}', f'side_fix_enabled:={"true" if setup == "zry" else "false"}']
+                             + [v for v in os.environ.get('COMP_POSE_FIX_PARAMS', '').split() if v]}   # COMP_POSE_FIX_PARAMS: extra name:=value for pose_fix_node (test option)
     extra = [('igvc_planning', 'task_state_machine_node'), ('igvc_perception', 'zone_edge_node'), ('igvc_localization', 'slip_detector_node')]
     if fixes:
         extra.append(('igvc_localization', 'pose_fix_node'))
