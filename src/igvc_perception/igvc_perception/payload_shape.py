@@ -237,14 +237,15 @@ def _clipped_range(cam, prm, comp, h):
     return max(depth_c - prm.radius_m, 0.0)
 
 
-def _analyse(cam, prm, comp, x, y, w, h, img_w, img_h, clipped=False):
+def _analyse(cam, prm, comp, x, y, w, h, img_w, img_h, clipped=False, clip_x_max=1.3):
     """Geometry of one component (bool mask over its bounding box). Returns a candidate dict or None.
-    clipped: the component runs off the bottom of the image (see _clipped_range): range from the payload width, no shadow trim."""
+    clipped: the component runs off the bottom of the image (see _clipped_range): range from the payload width, no shadow trim.
+    clip_x_max: farthest range (m) accepted for a clipped component (1.3 at the image bottom; the whole range when the cut is the rover's own body)."""
     h_full = h
     X = None
     if clipped:
         X = _clipped_range(cam, prm, comp, h)
-        if X is None or X > 1.3:
+        if X is None or X > clip_x_max:
             return None
     else:
         h = _trim_shadow(cam, prm, comp, y, h)
@@ -406,17 +407,34 @@ def _payload_part_inside(cam, prm, comp, y, h, w, side_touch, margin=3):
     return not ((side_touch[0] and strong[0] < margin) or (side_touch[1] and strong[-1] > w - 1 - margin))
 
 
-def detect_payloads(bgr, cam, prm, roi=None, exclude_polys=None):
+SELF_TOUCH_PX = 3        # a component ends within this many rows above the own-body mask: it continues behind the body
+
+
+def _touches_self(self_mask, comp, gx, gy):
+    """True when at least half of the pixels in the lowest row of the component (bool mask, top-left at global gx, gy) have an own-body
+    pixel within SELF_TOUCH_PX rows below them."""
+    cols = np.nonzero(comp[-1])[0]
+    if cols.size == 0:
+        return False
+    r = gy + comp.shape[0] - 1
+    below = self_mask[r + 1:r + 1 + SELF_TOUCH_PX, gx + cols]
+    return float(below.any(axis=0).mean()) >= 0.5
+
+
+def detect_payloads(bgr, cam, prm, roi=None, exclude_polys=None, self_polys=None):
     """3x3 opening first; when that finds nothing, again with 5x5. A lane tape line 3-5 px thick that touches a pedestal foot joins
     the object to the whole ground-line network in one component (S4b 2 objects, second box 1 m ahead: never seen); the larger opening cuts it."""
-    out = _detect_payloads(bgr, cam, prm, roi, exclude_polys, 3)
-    return out or _detect_payloads(bgr, cam, prm, roi, exclude_polys, 5)
+    out = _detect_payloads(bgr, cam, prm, roi, exclude_polys, 3, self_polys)
+    return out or _detect_payloads(bgr, cam, prm, roi, exclude_polys, 5, self_polys)
 
 
-def _detect_payloads(bgr, cam, prm, roi, exclude_polys, open_px):
+def _detect_payloads(bgr, cam, prm, roi, exclude_polys, open_px, self_polys=None):
     """All payload-like objects in a BGR image, best first (list of dicts, see _analyse; boxes in working-image pixels).
     roi = (x0, y0, x1, y1): only that window is segmented (the ground model still uses the whole image); components that touch the
-    window edge are cut off and ignored. exclude_polys: polygons (Nx2, working-image px) to ignore, e.g. the predicted arm."""
+    window edge are cut off and ignored. exclude_polys: polygons (Nx2, working-image px) to ignore, e.g. the predicted arm.
+    self_polys: polygons of the rover's own static body in the image (deck edge, rim walls; arm_view.body_self_polygons). Those pixels are
+    removed too, and a component whose lowest rows end at such a polygon (<= SELF_TOUCH_PX above it) is cut off by the body, like one cut
+    by the image bottom: range from the payload width, no foot range. None = no own-body input (behaviour unchanged)."""
     h, w = bgr.shape[:2]
     x0, y0, x1, y1 = (0, 0, w, h) if roi is None else (max(0, roi[0]), max(0, roi[1]), min(w, roi[2]), min(h, roi[3]))
     if x1 - x0 < 8 or y1 - y0 < 8:
@@ -428,6 +446,13 @@ def _detect_payloads(bgr, cam, prm, roi, exclude_polys, open_px):
             cv2.fillPoly(ex, [np.round(np.asarray(pl)).astype(np.int32)], 255)
         fg &= ex[y0:y1, x0:x1] == 0
     # a colour step between two ground colours (horizon, carpet edge) leaves a 1-2 px line of mixed colour: opening removes it
+    self_mask = None
+    if self_polys:
+        self_mask = np.zeros((h, w), dtype=np.uint8)
+        for pl in self_polys:
+            cv2.fillPoly(self_mask, [np.round(np.asarray(pl)).astype(np.int32)], 255)
+        self_mask = self_mask > 0
+        fg &= ~self_mask[y0:y1, x0:x1]
     fg_u8 = cv2.morphologyEx(fg.astype(np.uint8) * 255, cv2.MORPH_OPEN, np.ones((open_px, open_px), np.uint8))
     n, lab, stats, _ = cv2.connectedComponentsWithStats(fg_u8, connectivity=8)
     n = _merge_fragments(lab, stats, n, prm)
@@ -445,10 +470,14 @@ def _detect_payloads(bgr, cam, prm, roi, exclude_polys, open_px):
         if clipped and y1 < h:
             continue                         # cut by the search window, not by the image: truly cut off
         comp = lab[y:y + bh, x:x + bw] == i
+        body_cut = False
+        if not clipped and self_mask is not None:
+            body_cut = _touches_self(self_mask, comp, x + x0, y + y0)
+            clipped = body_cut
         if (x == 0 or x + bw >= x1 - x0) and (clipped or not _payload_part_inside(cam, prm, comp, y, bh, bw, side_touch=(x == 0, x + bw >= x1 - x0))):
             continue
         for (sc, sx, sy, sw, sh) in ([(comp, x, y, bw, bh)] if clipped else _split_by_width(cam, prm, comp, x, y, bw, bh)):
-            c = _analyse(cam, prm, sc, sx + x0, sy + y0, sw, sh, w, h, clipped=clipped)
+            c = _analyse(cam, prm, sc, sx + x0, sy + y0, sw, sh, w, h, clipped=clipped, clip_x_max=(prm.x_range_m[1] if body_cut else 1.3))
             if c is None:
                 continue
             if prm.colour_weight > 0.0 and prm.hue_ranges:

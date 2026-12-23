@@ -1855,7 +1855,7 @@ class TaskStateMachineNode(Node):
             if self.vg_start is None and self.current_pose is not None:
                 self.vg_start = (self.current_pose.pose.position.x, self.current_pose.pose.position.y)
                 self.vg_phase = 'BACK'              # search order: stand, back up grasp_back_m (a payload closer than the detector's range), then creep forward
-                if self.ledger.count == 0 and abs(self._yaw_err_to(self._approach_yaw('Payload Station'))) > 0.2:
+                if self.ledger.count == 0 and abs(self._yaw_err_to(self._station_yaw())) > 0.2:
                     self.vg_phase = 'TURN'          # S9 run 12: the planner could not turn to west at the station (tape): face the bay first
             settle = 10.0 * float(gp('payload_arm_settle_s').value)
             if self.vg_ticks <= settle or not (self._arm_at(STOW) or self.vg_ticks > 60):
@@ -1904,7 +1904,7 @@ class TaskStateMachineNode(Node):
             cmd = Twist()
             fwd = self._fwd_dist()
             if self.vg_phase == 'TURN':
-                err = self._yaw_err_to(self._approach_yaw('Payload Station'))
+                err = self._yaw_err_to(self._station_yaw())
                 if abs(err) < 0.1 or self.vg_ticks > 300:
                     self.vg_phase = 'BACK'
                     self.vg_ticks = int(settle) + 1  # the 5 s stand of the BACK phase starts now (a lock while turning returns above)
@@ -2086,6 +2086,18 @@ class TaskStateMachineNode(Node):
     def _yaw_err_to(self, want: float) -> float:
         y = self._pose_yaw()
         return math.atan2(math.sin(want - y), math.cos(want - y))
+
+    def _station_yaw(self) -> float:
+        """Heading wanted at the payload station: the description of the station waypoint that started PAYLOAD_GRASP (a 'yaw=<deg>' in it
+        wins), else the first 'Payload Station' waypoint from the current one on; pi (old west bay map) when no description carries yaw=."""
+        wps = getattr(self, 'waypoints', None) or []
+        idx = getattr(self, 'current_waypoint_idx', 0)
+        descs = [str(wps[i][2]) for i in ([idx] if 0 <= idx < len(wps) else [])]
+        descs += [str(w[2]) for w in wps[max(idx, 0):] if 'Payload Station' in str(w[2])]
+        for d in descs:
+            if 'Payload Station' in d:
+                return self._approach_yaw(d)
+        return self._approach_yaw('Payload Station')
 
     @staticmethod
     def _approach_yaw(desc: str) -> float:
