@@ -1642,15 +1642,15 @@ Highest scan angle used. Default `180` deg. Restart needed.
 
 #### `speed_threshold`
 
-A track faster than this is a mover. Default `0.18` m/s. Restart needed.
+Slowest mover speed (mover_tracker.py; owner 2026-12-23: about 0.1). Default `0.1` m/s. Restart needed.
 
-1. **What it does.** A tracked obstacle faster than this is a mover. Too low: wall jitter looks like a mover. Too high: slow movers are missed.
-2. **How to find it.** No documented method. Keep 0.18 m/s.
+1. **What it does.** Slowest mover speed. Too low: wall jitter looks like a mover. Too high: slow movers are missed.
+2. **How to find it.** Owner 2026-12-23: about 0.1 m/s. The ray-cast sweep (tests/test_mover_tracker.py) finds 0.12 m/s movers only part of the time.
 3. **How to set it.** Restart needed. dynamic_obstacle_node reads this value once, at start. Set it, then restart dynamic_obstacle_node (a live Set is stored but not used). Editor range 0.02 to 2 m/s (not a hard node limit). Change by steps of 0.01 m/s.
 
 #### `match_dist_limit`
 
-Largest distance to match a cluster to a track. Default `0.6` m. Restart needed.
+Largest distance from a track's predicted position to match a cluster. Default `0.6` m. Restart needed.
 
 1. **What it does.** Largest distance to match a cluster to a track between two frames.
 2. **How to find it.** No documented method. Keep 0.6 m.
@@ -1658,7 +1658,7 @@ Largest distance to match a cluster to a track. Default `0.6` m. Restart needed.
 
 #### `consecutive_frames_req`
 
-Frames of motion needed to confirm a mover. Default `4` frames. Restart needed.
+Consecutive frames of consistent motion needed to confirm a mover candidate. Default `4` frames. Restart needed.
 
 1. **What it does.** Frames of motion needed to confirm a mover.
 2. **How to find it.** No documented method. Keep 4.
@@ -1666,7 +1666,7 @@ Frames of motion needed to confirm a mover. Default `4` frames. Restart needed.
 
 #### `confirm_clear_frames`
 
-Clear frames before the mover lock is released. Default `15` frames. Restart needed.
+Frames the last confirmed list is re-sent. Default `15` frames. Restart needed.
 
 1. **What it does.** Clear frames before the mover lock is released (15 frames = about 1.5 s).
 2. **How to find it.** No documented method. Keep 15.
@@ -1674,35 +1674,91 @@ Clear frames before the mover lock is released. Default `15` frames. Restart nee
 
 #### `movers_enabled`
 
-Treat moving obstacles as movers. Off (PoC): this node publishes nothing as a mover. Default `False`. Live.
+Treat moving obstacles as movers. Off: this node publishes nothing as a mover. The rover launch sets it (default true since 2026-12-23). Default `False`. Live.
 
 1. **What it does.** Treat moving obstacles as movers. Off: this node publishes no /dynamic_obstacles, so nothing is a mover.
-2. **How to find it.** Keep False for the PoC (user decision 2026-12-06). The launch argument movers_enabled sets it and also does not start the node when false.
+2. **How to find it.** Rover launch default true since 2026-12-23 (owner: movers can appear anywhere); false = PoC. The launch argument movers_enabled sets it and also does not start the node when false.
 3. **How to set it.** Live. Press Set: dynamic_obstacle_node uses the new value on its next cycle. True or False. Order: Set the same value on local_planner_node and task_state_machine_node.
 
 #### `mover_min_diameter_m`
 
-Smallest cluster size of a mover. Default `0.1` m. Live.
+Smallest cluster size of a mover. Default `0.1` m. Restart needed.
 
 1. **What it does.** Smallest cluster diameter (2 x radius) that can be a mover. Smaller: LiDAR noise.
 2. **How to find it.** No documented method. Keep 0.1 m.
-3. **How to set it.** Live. Press Set: dynamic_obstacle_node uses the new value on its next cycle. Editor range 0.02 to 1 m (not a hard node limit). Change by steps of 0.01 m. Order: The planner checks the same limit.
+3. **How to set it.** Restart needed. dynamic_obstacle_node reads this value once, at start. Set it, then restart dynamic_obstacle_node (a live Set is stored but not used). Editor range 0.02 to 1 m (not a hard node limit). Change by steps of 0.01 m. Order: The planner checks the same limit.
 
 #### `mover_max_diameter_m`
 
-Largest cluster size of a mover. Default `0.8` m. Live.
+Largest cluster size of a mover (merged touching pieces). Default `0.8` m. Restart needed.
 
 1. **What it does.** Largest cluster diameter that can be a mover. Larger: a wall or a big fixed object.
 2. **How to find it.** No documented method. Keep 0.8 m.
-3. **How to set it.** Live. Press Set: dynamic_obstacle_node uses the new value on its next cycle. Editor range 0.1 to 2 m (not a hard node limit). Change by steps of 0.05 m. Order: The planner checks the same limit.
+3. **How to set it.** Restart needed. dynamic_obstacle_node reads this value once, at start. Set it, then restart dynamic_obstacle_node (a live Set is stored but not used). Editor range 0.1 to 2 m (not a hard node limit). Change by steps of 0.05 m. Order: The planner checks the same limit.
 
 #### `mover_max_speed`
 
-A track faster than this is not a mover. Default `0.6` m/s. Live.
+A track faster than this is not a mover. Default `0.6` m/s. Restart needed.
 
 1. **What it does.** A track faster than this is not a mover (a cluster that jumps to another object).
 2. **How to find it.** No documented method. Keep 0.6 m/s (the rover top speed).
-3. **How to set it.** Live. Press Set: dynamic_obstacle_node uses the new value on its next cycle. Editor range 0.1 to 2 m/s (not a hard node limit). Change by steps of 0.05 m/s.
+3. **How to set it.** Restart needed. dynamic_obstacle_node reads this value once, at start. Set it, then restart dynamic_obstacle_node (a live Set is stored but not used). Editor range 0.1 to 2 m/s (not a hard node limit). Change by steps of 0.05 m/s.
+
+#### `mover_view_half_angle_rad`
+
+The whole cluster must lie within this bearing (edge of the view = sliding centroid). Default `1.2` rad. Restart needed.
+
+1. **What it does.** The WHOLE cluster (bearing plus its half width) must lie within this bearing. At the edge of the view only part of an object is seen and its centroid slides.
+2. **How to find it.** A little less than the half field of view of the mount (160 deg = 1.4 rad): 1.2 rad.
+3. **How to set it.** Restart needed. dynamic_obstacle_node reads this value once, at start. Set it, then restart dynamic_obstacle_node (a live Set is stored but not used). Editor range 0.3 to 1.6 rad (not a hard node limit). Change by steps of 0.05 rad. Order: The planner has its own mover_view_half_angle_rad.
+
+#### `mover_view_max_range_m`
+
+The whole cluster must lie within this range. Default `5.8` m. Restart needed.
+
+1. **What it does.** The whole cluster (range plus its extent) must lie within this range: a piece cut by the range limit slides.
+2. **How to find it.** No documented method. Keep 5.8 m (below the 8 m obstacle range).
+3. **How to set it.** Restart needed. dynamic_obstacle_node reads this value once, at start. Set it, then restart dynamic_obstacle_node (a live Set is stored but not used). Editor range 1 to 12 m (not a hard node limit). Change by steps of 0.1 m.
+
+#### `mover_max_rover_turn_rad_s`
+
+Rover turning faster than this: no motion counted, every track reset. Default `0.15` rad/s. Restart needed.
+
+1. **What it does.** While the rover turns faster than this no motion is counted and every track is reset (the scan sweeps static things; pose and scan are never exactly in step).
+2. **How to find it.** Ray-cast sweep 2026-12-23: 0.15 rad/s. Higher: wall pieces become movers during turns. Lower: no detection on curves.
+3. **How to set it.** Restart needed. dynamic_obstacle_node reads this value once, at start. Set it, then restart dynamic_obstacle_node (a live Set is stored but not used). Editor range 0.05 to 1.5 rad/s (not a hard node limit). Change by steps of 0.01 rad/s.
+
+#### `mover_dir_tol_deg`
+
+Largest frame-to-frame change of the velocity direction. Default `35` deg. Restart needed.
+
+1. **What it does.** Largest change of the velocity direction between two frames for the motion to count as consistent.
+2. **How to find it.** No documented method. Keep 35 deg.
+3. **How to set it.** Restart needed. dynamic_obstacle_node reads this value once, at start. Set it, then restart dynamic_obstacle_node (a live Set is stored but not used). Editor range 5 to 90 deg (not a hard node limit). Change by steps of 1 deg.
+
+#### `mover_ego_min_rel_speed`
+
+A cluster moving with the rover (less than this relative speed) is a view artefact. Default `0.12` m/s. Restart needed.
+
+1. **What it does.** A cluster whose world velocity is within this of the rover velocity keeps its place in the rover frame: a view artefact (the visible end of a wall), not a mover.
+2. **How to find it.** No documented method. Keep 0.12 m/s.
+3. **How to set it.** Restart needed. dynamic_obstacle_node reads this value once, at start. Set it, then restart dynamic_obstacle_node (a live Set is stored but not used). Editor range 0 to 1 m/s (not a hard node limit). Change by steps of 0.01 m/s.
+
+#### `mover_chain_gap_m`
+
+Clusters whose edges are this close are merged (a wall = long chain, a wide barrel = two pieces). Default `0.2` m. Restart needed.
+
+1. **What it does.** Clusters whose edges are closer than this are merged first: a wall comes as a chain of 0.45 m pieces (then too big), a 0.5 m barrel as two pieces (then one).
+2. **How to find it.** No documented method. Keep 0.2 m.
+3. **How to set it.** Restart needed. dynamic_obstacle_node reads this value once, at start. Set it, then restart dynamic_obstacle_node (a live Set is stored but not used). Editor range 0 to 1 m (not a hard node limit). Change by steps of 0.01 m. Order: Below gap_threshold of lidar_obstacle_node.
+
+#### `mover_min_net_m`
+
+Net world displacement over the 2.5 s track history needed. Default `0.2` m. Restart needed.
+
+1. **What it does.** Net world displacement over the 2.5 s track history needed. The cut point of a 0.45 m piece slides a few cm along a short wall; a mover goes farther.
+2. **How to find it.** No documented method. Keep 0.2 m.
+3. **How to set it.** Restart needed. dynamic_obstacle_node reads this value once, at start. Set it, then restart dynamic_obstacle_node (a live Set is stored but not used). Editor range 0 to 1 m (not a hard node limit). Change by steps of 0.01 m.
 
 ### local_planner_node
 
@@ -1865,6 +1921,46 @@ An unsure mover that stays unsure this long becomes a static obstacle. Default `
 1. **What it does.** An unsure mover that stays unsure this long becomes a static obstacle (the rover must not wait for ever).
 2. **How to find it.** No documented method. Keep 20 s.
 3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 2 to 120 s (not a hard node limit). Change by steps of 1 s.
+
+#### `mover_path_horizon_s`
+
+A mover matters when its predicted track meets the planned path within this time. Default `4` s. Live.
+
+1. **What it does.** A measured mover matters only when its track, predicted at constant velocity, meets the planned path corridor within this time (mover_relevance.py).
+2. **How to find it.** No documented method. Keep 4 s.
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 1 to 10 s (not a hard node limit). Change by steps of 0.5 s.
+
+#### `mover_path_look_m`
+
+Length of the planned path (command arc on a curve) the movers are checked against. Default `6` m. Live.
+
+1. **What it does.** Length of the planned path (the arc of the command on a curve, else the line to the goal) the movers are checked against.
+2. **How to find it.** No documented method. Keep 6 m (about the LiDAR range used).
+3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 1 to 12 m (not a hard node limit). Change by steps of 0.5 m.
+
+#### `mover_zone_tag`
+
+Optional: with route waypoints whose name holds this, movers run only on the legs to them. Default `'dynamic zone'`. Restart needed.
+
+1. **What it does.** Optional: when route waypoints have names holding this text, the mover stack runs only on the legs to those waypoints. No such waypoint = movers everywhere.
+2. **How to find it.** Default "dynamic zone". Leave the route untagged for movers everywhere (owner 2026-12-23).
+3. **How to set it.** Restart needed. local_planner_node reads this value once, at start. Set it, then restart local_planner_node (a live Set is stored but not used). Text. Order: With mover_zone_route_file.
+
+#### `mover_zone_route_file`
+
+Route yaml with the zone tags; empty = corridor_route_file. Default `''`. Restart needed.
+
+1. **What it does.** Route yaml read for the zone tags; empty = corridor_route_file (rover_bringup passes route_file).
+2. **How to find it.** No documented method. Keep empty.
+3. **How to set it.** Restart needed. local_planner_node reads this value once, at start. Set it, then restart local_planner_node (a live Set is stored but not used). Text.
+
+#### `mover_zone_match_m`
+
+The target within this of a tagged waypoint = in the zone. Default `0.25` m. Restart needed.
+
+1. **What it does.** The current target within this distance of a tagged waypoint = inside the zone.
+2. **How to find it.** No documented method. Keep 0.25 m.
+3. **How to set it.** Restart needed. local_planner_node reads this value once, at start. Set it, then restart local_planner_node (a live Set is stored but not used). Editor range 0.05 to 2 m (not a hard node limit). Change by steps of 0.05 m.
 
 #### `evade_hold_s`
 
