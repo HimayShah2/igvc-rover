@@ -6,7 +6,8 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src', 'igvc_planning'))
 from igvc_planning.mover_relevance import planned_path, relevance, on_map_wall  # noqa: E402
 
-HW, R = 0.3665, 0.25
+from igvc_description.geometry import geo
+HW, R = geo('footprint_width', 0.71) / 2.0, 0.25     # robot_geometry.yaml (Block 2b)
 
 
 def test_straight_crossing_is_crossing():

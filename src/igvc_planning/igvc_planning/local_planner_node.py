@@ -721,7 +721,7 @@ class LocalPlannerNode(Node):
         self.movers = []                   # mover_model.Mover: band (where it has been seen) + bounce prediction, kept 25 s
         self.in_band = False               # rover footprint inside a mover band this tick
         # crossing_wait.py (user design 2026-12-05): watch a mover that crosses the path from a stop, learn its period, dash through the band
-        self.cw = CrossingWait(self.HALF_L, self.HALF_W, self.dyn_pad, self.margin, self.max_v, self.a_acc)
+        self.cw = self._new_cw()
         self.cw_dec = CwDecision()
         self.cw_static = []                # (x, y) of movers found static at rest: not made movers again
         self.yaw_rate_hist = []            # (t, |yaw rate| rad/s) of the last 4 s: no mover is measured while the rover turns
@@ -1200,6 +1200,18 @@ class LocalPlannerNode(Node):
         self.dyn_last_raw = cur
         self.dyn_pending = cur
 
+    def _new_cw(self):
+        """crossing_wait with the rover footprint, the LiDAR view (robot_geometry lidar_fov_deg) and the LiDAR offset."""
+        return CrossingWait(self.HALF_L, self.HALF_W, self.dyn_pad, self.margin, self.max_v, self.a_acc,
+                            fov_half=math.radians(geo('lidar_fov_deg', 230.0) / 2.0), lidar_x=self.LIDAR_X)
+
+    def _planned_path(self, rx, ry, yaw):
+        """mover_relevance.planned_path of the last command (the arc on a curve, else the line to the target waypoint)."""
+        tw_ = self.target_waypoint
+        return planned_path(rx, ry, yaw, self.last_cmd[0], self.last_cmd[1],
+                            None if tw_ is None else (tw_.pose.position.x, tw_.pose.position.y),
+                            float(self.get_parameter('mover_path_look_m').value))
+
     def _mover_limits(self):
         g = lambda n: float(self.get_parameter(n).value)      # noqa: E731
         return MoverLimits(min_diameter_m=g('mover_min_diameter_m'), max_diameter_m=g('mover_max_diameter_m'),
@@ -1242,7 +1254,7 @@ class LocalPlannerNode(Node):
                 self.dyn_tracks, self.movers = [], []      # as the movers-off PoC planner (the closing probe adds its tracks after this)
             if chg_ == 'EXIT':
                 # a stale WATCH / WAIT decision would keep publishing v = 0 after the zone ends: reset crossing_wait completely
-                self.cw = CrossingWait(self.HALF_L, self.HALF_W, self.dyn_pad, self.margin, self.max_v, self.a_acc)
+                self.cw = self._new_cw()
                 self.cw_dec = CwDecision()
                 self.unsure_near = False
                 self.dyn_pending = None
@@ -1392,10 +1404,7 @@ class LocalPlannerNode(Node):
                     self.get_logger().info(f'mover: rejected at ({tr["x"]:.2f},{tr["y"]:.2f}): on a venue-map wall', throttle_duration_sec=2.0)
                 else:
                     # geometry against the PLANNED path (mover_relevance.py, owner 2026-12-23): the arc of the command on a curve
-                    tw_ = self.target_waypoint
-                    path_ = planned_path(rx, ry, yaw, self.last_cmd[0], self.last_cmd[1],
-                                         None if tw_ is None else (tw_.pose.position.x, tw_.pose.position.y),
-                                         float(self.get_parameter('mover_path_look_m').value))
+                    path_ = self._planned_path(rx, ry, yaw)
                     rel_, pyaw_ = relevance(tr['x'], tr['y'], tr['vx'], tr['vy'], path_, self.HALF_W, tr['r'], self.dyn_pad,
                                             float(self.get_parameter('mover_path_horizon_s').value))
                     if rel_ == 'ignore':
@@ -1440,7 +1449,8 @@ class LocalPlannerNode(Node):
                     tr['mover'], tr['stat'] = None, True
         rng_u = float(self.get_parameter('mover_unsure_range_m').value)
         self.unsure_near = any(getattr(m, 'unsure', False) and math.hypot(m.x - rx, m.y - ry) < rng_u for m in self.movers)
-        self.cw_dec = self.cw.step(now, rx, ry, yaw, abs(self.prev_v), self.movers)
+        # Block 2b: crossing geometry along the planned path (the command arc on a curve)
+        self.cw_dec = self.cw.step(now, rx, ry, yaw, abs(self.prev_v), self.movers, path=self._planned_path(rx, ry, yaw))
         for msg in self.cw_dec.logs:
             self.get_logger().info(msg)
         for m in self.cw_dec.drop:
@@ -2113,9 +2123,10 @@ class LocalPlannerNode(Node):
             cands = [c for c in cands if c[0] > 1e-6 or abs(c[1]) < 1e-6]      # no turn on the spot: arcs and the stop only
         if v_cap < self.v_samples[-1]:
             cands += [(float(min(v_cap, acap(float(w)))), float(w)) for w in self.w_samples]
-        if dash is not None:               # straight through at the highest reachable speed
+        if dash is not None:               # through at the highest reachable speed, along the frozen path (straight, or its arc: Block 2b)
             top = max(v for v, _ in cands)
-            cd = [(v, w) for v, w in cands if v >= top - 1e-6 and abs(w) <= 0.3]
+            w_path = top * float(getattr(self.cw_dec, 'dash_k', 0.0))
+            cd = [(v, w) for v, w in cands if v >= top - 1e-6 and abs(w - w_path) <= 0.3]
             cands = cd or cands
         backing = pose is not None and now < self.backout_until
         movers = [m_ for m_ in self.movers if m_ is not dash] if pose is not None else []

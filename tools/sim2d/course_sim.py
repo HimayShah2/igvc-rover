@@ -3,8 +3,8 @@
 
 Runs the REAL nodes in one process, called directly (no spinning, no DDS traffic between them):
   lidar_obstacle_node -> dynamic_obstacle_node -> local_planner_node  (+ planner's own /scan, /pose, /imu, lane cue, tape points)
-with a fake clock, a unicycle rover (acceleration limited like the Gazebo drive), a 2D ray-cast LiDAR (160 deg, 178 rays, like the
-URDF sensor), round obstacles and movers, two tape lines 1.76 m apart, a lane cue and tape points from the camera view.
+with a fake clock, a unicycle rover (acceleration limited like the Gazebo drive), a 2D ray-cast LiDAR (robot_geometry lidar_fov_deg, 0.9 deg rays,
+like the URDF sensor), round obstacles and movers, two tape lines 1.76 m apart, a lane cue and tape points from the camera view.
 
 What it is NOT: no camera image (the lane cue and tape points are computed from the geometry, with occlusion by obstacles), no wheel
 slip, no localization error unless --drift is given (the planner gets the true pose). Use Gazebo for the final check.
@@ -34,10 +34,13 @@ import time
 import numpy as np
 
 HALF_LANE = 0.88          # tape centre lines from the lane centre (planner lane_half_width)
-FOOT_L, FOOT_W = 0.954, 0.733
-LIDAR_X = 0.425
-LIDAR_FOV = 1.39626       # +- rad (URDF)
-LIDAR_N = 178
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from scan2d import geometry as _geometry  # noqa: E402
+_G = _geometry()            # robot_geometry.yaml of this source tree (Block 2b: every rover dimension from it)
+FOOT_L, FOOT_W = float(_G.get('footprint_length', 0.98)), float(_G.get('footprint_width', 0.71))
+LIDAR_X = float(_G.get('lidar_x', 0.28))
+LIDAR_FOV = math.radians(float(_G.get('lidar_fov_deg', 230.0)) / 2.0)     # +- rad (URDF: robot_geometry lidar_fov_deg)
+LIDAR_N = int(round(math.degrees(2.0 * LIDAR_FOV) / 0.9)) + 1             # 0.9 deg beams, as the URDF gpu_lidar
 LIDAR_MAX = 12.0
 CAM_X = (0.5, 2.6)        # m ahead of base_link where the camera sees tape (default suite)
 CAM_X_REAL = (1.15, 2.41)  # group runs: the real camera ground window (only the outer tape of a R1.5 bend is inside it)

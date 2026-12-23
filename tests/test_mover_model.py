@@ -3,7 +3,9 @@ import math
 import numpy as np
 from igvc_planning.mover_model import Mover, door_open, reflect, footprint_dist
 
-HL, HW, PAD, MARGIN, DT = 0.477, 0.3665, 0.20, 0.07, 0.15
+from igvc_description.geometry import geo
+HL, HW = geo('footprint_length', 0.98) / 2.0, geo('footprint_width', 0.71) / 2.0     # robot_geometry.yaml (Block 2b)
+PAD, MARGIN, DT = 0.20, 0.07, 0.15
 
 
 def patrol_y(t, y0=0.3, lo=-1.4, hi=2.0, v=0.4):

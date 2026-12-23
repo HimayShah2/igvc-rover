@@ -18,6 +18,9 @@ A cluster is a mover candidate only when its track passes, for N CONSECUTIVE fra
   size      a track merged from pieces (merge_chains) keeps its radius within max(SIZE_JUMP_M, SIZE_JUMP_F x median) over NET_WIN_S: when
             a piece of a board or box drops in and out of the scan, the merged centroid jumps by the piece, along the structure. (A single
             cluster partly hidden behind a pole changes size too, but is not merged: not gated.)
+  one end   an unconfirmed track whose radius changes by about as much as it moves keeps one end in place: the far end of a board cut
+            at the 0.45 m span limit, while the cut slides (both ends of a mover move). A confirmed track is not checked (a mover coming
+            out from behind a pole looks the same).
   speed     world-frame speed from a >= BASE_S baseline within [speed_threshold + ego margin, max_speed]. A slow track (less than
             BASE_DISP_M over BASE_S) takes a longer baseline, up to SLOW_BASE_S, so 3 cm of centroid noise does not read as 0.1 m/s.
   direction the velocity direction stays within dir_tol_deg of the previous frame's direction.
@@ -71,6 +74,8 @@ WALL_EXT_M = 0.35   # m: the remembered wall line is extended this far past its 
 WALL_TOL_M = 0.12   # m: a detection centre this close to a remembered wall line (beyond its half width) is a piece of it
 SIZE_JUMP_M = 0.10  # m: cluster radius range over NET_WIN_S above max(this, SIZE_JUMP_F x median) = the visible part of a structure
 SIZE_JUMP_F = 0.35  #    changes (a piece of a board drops in and out), so its centroid jumps: not a mover
+END_FIXED_M = 0.04  # m: an unconfirmed track whose radius changes by more than max(this, END_FIXED_F x its net move over NET_WIN_S) has
+END_FIXED_F = 0.5   #    one end fixed: a cut piece of a longer structure sliding with the view
 NET_WIN_S = 1.0     # s: window of the net-displacement check
 MISS_S = 0.5        # s: a track not seen this long is dropped
 CENTRE_K = 0.7     # centroid -> centre shift along the line of sight, in cluster radii (near half of a cylinder)
@@ -78,6 +83,7 @@ RECENT_S = 0.15    # s: span of the recent-motion check
 KEEP_FRAMES = 5    # frames a CONFIRMED track may fail a soft check (speed dips below the gate, net move, direction, no recent motion)
                    # before it loses the confirmation; any hard check (view, size, turn, wall, too fast, ego lock, jump) drops it at once
 SOFT_REASONS = ('speed', 'net move', 'direction changed', 'no recent motion', 'baseline too short')
+REACQ_S = 1.0      # s after a confirmed track is found again behind an occlusion: a too-high speed is soft too (twice KEEP_FRAMES)
 HIST_S = 2.5        # s: history kept per track (a 0.1 m/s mover covers min_net_m in 2 s)
 
 
@@ -128,6 +134,7 @@ class Track:
     vy: float = 0.0
     confirmed: bool = False
     soft_fails: int = 0                         # consecutive soft-failed frames of a confirmed track (hysteresis)
+    reacq_t: float = -1e9                       # time it was found again after a gap > 0.25 s (occlusion)
 
 
 class MoverTracker:
@@ -281,6 +288,7 @@ class MoverTracker:
             tr = self.tracks[det_tr[i]]
             gap = t - tr.t
             if gap > 0.25:      # found again after a dropout: the step is measured against the prediction, not the last sighting
+                tr.reacq_t = t
                 step = math.hypot(wx - tr.x - tr.vx * gap, wy - tr.y - tr.vy * gap) / gap + math.hypot(tr.vx, tr.vy)
             else:
                 step = math.hypot(wx - tr.x, wy - tr.y) / max(gap, 1e-3)
@@ -333,6 +341,10 @@ class MoverTracker:
                     why = 'piece of a wall chain seen in the last 2 s'
                 elif multi_ and max(rr_) - min(rr_) > max(SIZE_JUMP_M, SIZE_JUMP_F * sorted(rr_)[len(rr_) // 2]):
                     why = f'cluster size unstable ({min(rr_):.2f}-{max(rr_):.2f} m radius)'
+                elif not tr.confirmed and len(rr_) >= 6 and abs(sorted(rr_[-3:])[1] - sorted(rr_[:3])[1]) > max(END_FIXED_M, END_FIXED_F * net):
+                    # the radius changes by about as much as the centroid moves: one end of the cluster stays put (the far end of a board
+                    # or wall cut at the 0.45 m span limit) while the cut end slides. Both ends of a real mover move.
+                    why = f'one end fixed (radius {sorted(rr_[:3])[1]:.2f} -> {sorted(rr_[-3:])[1]:.2f} m while it moved {net:.2f} m)'
                 elif not thr <= sp <= p.max_speed:
                     why = f'speed {sp:.2f} m/s (gate {thr:.2f})'
                     sp_low = sp < thr
@@ -357,8 +369,10 @@ class MoverTracker:
                     tr.vdir = math.atan2(vy, vx) if thr <= sp <= p.max_speed else None
                 else:
                     tr.vdir = math.atan2(vy, vx)
-            soft = why.startswith(SOFT_REASONS) and not why.startswith('speed') or (why.startswith('speed') and sp_low)
-            if why and tr.confirmed and soft and tr.soft_fails < KEEP_FRAMES:
+            emerging = t - tr.reacq_t < REACQ_S         # coming out from behind something: its centroid is biased until fully seen
+            soft = (why.startswith(SOFT_REASONS) and not why.startswith('speed') or (why.startswith('speed') and sp_low)
+                    or (emerging and why.startswith('speed')))
+            if why and tr.confirmed and soft and tr.soft_fails < (2 * KEEP_FRAMES if emerging else KEEP_FRAMES):
                 tr.soft_fails += 1          # hysteresis: a confirmed slow mover whose speed / net move dips for a few frames stays confirmed
             elif why:
                 tr.count = 0

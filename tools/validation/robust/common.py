@@ -11,8 +11,19 @@ from std_srvs.srv import Trigger
 from igvc_msgs.msg import ObstacleList, QRDetection, CheckpointCorrection
 
 SDF = os.path.join(os.path.dirname(__file__), '..', '..', '..', 'src', 'igvc_simulation', 'worlds', 'igvc_arena.sdf')
-# Rover footprint in base_footprint frame (wheel extents; LiDAR overhang is inside this)
-ROVER_HX, ROVER_HY = 0.477, 0.3665
+# Rover footprint in base_footprint frame (wheel extents; LiDAR overhang is inside this): half of robot_geometry.yaml footprint_length /
+# footprint_width (Block 2b; was 0.477 / 0.3665 = the old 0.954 x 0.733 m document footprint)
+def _geo_half():
+    try:
+        import yaml
+        with open(os.path.join(os.path.dirname(__file__), '..', '..', '..', 'src', 'igvc_description', 'config', 'robot_geometry.yaml')) as f:
+            g = yaml.safe_load(f)['robot_geometry']
+        return float(g['footprint_length']) / 2.0, float(g['footprint_width']) / 2.0
+    except Exception:
+        return 0.49, 0.355
+
+
+ROVER_HX, ROVER_HY = _geo_half()
 OBSTACLE_RE = re.compile(r'^(cone_|barrel_|crate_|tunnel_wall|decision_signpost|branch_divider|stop_sign|traffic_signal|'
                          r'speed_limit_sign|sign_turn|parking_pylon|start_gate|payload_pedestal|underpass|bridge_curb|narrow_bridge)')
 

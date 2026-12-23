@@ -32,7 +32,9 @@ class DynamicObstacleNode(Node):
         self.declare_parameter('mover_max_speed', 0.6)        # m/s: a track faster than this is not a mover (cluster jumps, not an obstacle)
         self.declare_parameter('mover_view_half_angle_rad', math.radians(geo('lidar_fov_deg', 230.0) / 2.0) - 0.2)   # rad: outside this bearing a cluster is at the view edge (half the LiDAR view minus 0.2 rad; robot_geometry lidar_fov_deg)
         self.declare_parameter('mover_view_max_range_m', 5.8)      # m
-        self.declare_parameter('mover_max_rover_turn_rad_s', 0.15) # rad/s: faster rover turn = no motion counted (resets every track)
+        self.declare_parameter('mover_max_rover_turn_rad_s', 0.35) # rad/s: faster rover turn = no motion counted (resets every track); slower turns are compensated (Block 2b: was 0.15)
+        self.declare_parameter('mover_ego_sigma_s', 0.03)          # s: pose / scan timing error left after the stamp interpolation (ego margin of the speed gate in turns)
+        self.declare_parameter('mover_coast_s', 1.5)               # s: a confirmed track is held this long through an occlusion / dropout (prediction)
         self.declare_parameter('mover_dir_tol_deg', 35.0)          # deg: frame-to-frame change of the velocity direction allowed
         self.declare_parameter('mover_ego_min_rel_speed', 0.12)    # m/s: a cluster moving with the rover (less than this relative) is a view artefact
         self.declare_parameter('mover_chain_gap_m', 0.20)          # m: a cluster this close to another one is a piece of a longer structure (wall)
@@ -46,7 +48,8 @@ class DynamicObstacleNode(Node):
             view_half_angle_rad=float(g('mover_view_half_angle_rad')), view_max_range_m=float(g('mover_view_max_range_m')),
             max_rover_turn_rad_s=float(g('mover_max_rover_turn_rad_s')), dir_tol_deg=float(g('mover_dir_tol_deg')),
             ego_min_rel_speed=float(g('mover_ego_min_rel_speed')), lidar_x=float(g('lidar_x')),
-            chain_gap_m=float(g('mover_chain_gap_m')), min_net_m=float(g('mover_min_net_m'))))
+            chain_gap_m=float(g('mover_chain_gap_m')), min_net_m=float(g('mover_min_net_m')),
+            ego_sigma_s=float(g('mover_ego_sigma_s')), coast_s=float(g('mover_coast_s'))))
         self.clear_frames_req = int(g('confirm_clear_frames'))
         self.declare_parameter('debug_dump_file', '')         # debug: jsonl of (stamp, clusters, pose at stamp) per frame; '' = off
         self.dump = open(str(g('debug_dump_file')), 'w') if str(g('debug_dump_file')) else None
@@ -58,7 +61,8 @@ class DynamicObstacleNode(Node):
         self.obs_sub = self.create_subscription(ObstacleList, '/obstacle_list', self.obs_callback, 10)
         self.dyn_pub = self.create_publisher(ObstacleList, '/dynamic_obstacles', 10)
 
-        self.get_logger().info('DynamicObstacleNode initialized (mover_tracker: pose at scan stamp, N-frame consistent velocity, ego-lock check).')
+        self.get_logger().info('DynamicObstacleNode initialized (mover_tracker: pose at scan stamp, N-frame consistent velocity, ego-lock check, '
+                               f'view +-{math.degrees(self.tracker.p.view_half_angle_rad):.0f} deg gate).')
 
     @staticmethod
     def _stamp(h):
