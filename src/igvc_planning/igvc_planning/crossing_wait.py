@@ -549,16 +549,24 @@ class CrossingWait:
                 self.cur = None
                 dec.hold, dec.state = False, 'IDLE'
                 return dec
-            f, l = path_frame(m.x, m.y, rx, ry, yaw, ref)
             edge = corridor_edge(hw, m.r, pad)
-            side = 0 if abs(float(l)) < edge else (1 if float(l) > 0 else -1)
             ux, uy = m.axis()
-            hy = yaw if ref is None else ref.heading_at(m.x, m.y)
-            lv = -ux * math.sin(hy) + uy * math.cos(hy)         # lateral speed direction of the mover (against the path there)
+            leaving, sides = True, []
+            # on a curve the frozen command arc is only one guess of where the rover will drive (Gazebo curve case 2026-12-23: against a
+            # too-tight arc the mover looked as if it was leaving while it walked into the lane): the pass must hold against the arc AND
+            # the straight heading line
+            for rf in ([ref, None] if ref is not None and not ref.straight else [ref]):
+                f, l = path_frame(m.x, m.y, rx, ry, yaw, rf)
+                sd_ = 0 if abs(float(l)) < edge else (1 if float(l) > 0 else -1)
+                hy = yaw if rf is None else rf.heading_at(m.x, m.y)
+                lv_ = -ux * math.sin(hy) + uy * math.cos(hy)    # lateral speed direction of the mover (against that path there)
+                sides.append(sd_)
+                leaving = leaving and sd_ != 0 and lv_ * sd_ > 0.0
+            side = sides[0] if all(q == sides[0] for q in sides) else 0
             seen = (now - m.t) < FRESH_S
             if side == 0:
                 rec.side = 0
-            elif rec.side == 0 and seen and lv * side > 0.0:
+            elif rec.side == 0 and seen and leaving:
                 rec.t_exit = now                                 # it just left the path corridor, moving away
                 dec.logs.append(f'crossing_wait: WAIT mover passed the path at t={now:.1f}'
                                 + (f', period {rec.patrol.period:.1f} s' if rec.patrol else ''))
@@ -569,6 +577,8 @@ class CrossingWait:
             if rec.t_exit is not None and now - rec.t_exit >= DASH_DELAY_S:
                 if now - rec.t_exit <= 1.2:
                     ok, td = dash_clear(m, rec.patrol, now, rx, ry, yaw, hl, hw, pad, self.margin, self.max_v, self.accel, ref=ref)
+                    if ok and ref is not None and not ref.straight:   # curve: the dash must also be clear on the straight line
+                        ok = dash_clear(m, rec.patrol, now, rx, ry, yaw, hl, hw, pad, self.margin, self.max_v, self.accel)[0]
                     other = None
                     for mm in movers:                            # the dash must be clear of EVERY tracked mover
                         if mm is m or not ok:

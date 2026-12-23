@@ -280,3 +280,19 @@ def test_mover_driver_dwell_and_leg_speed():
     x, _ = position_at(w, 0.4, 11.0)
     assert abs(x - 1.0) < 1e-9                                                         # 4 s back at 0.25 m/s
     assert position_at(w, 0.4, 15.0 + 2.0) == (1.0, 0.0)                               # next cycle (15 s)
+
+
+def test_curve_pass_needs_the_arc_and_the_straight_line_to_agree():
+    """Gazebo curve case 2026-12-23: against a too-tight frozen command arc the mover looked as if it was leaving while it walked into
+    the lane, and the rover dashed into it. The pass (t_exit) now needs the arc AND the heading line to agree."""
+    path = planned_path(0.0, 0.0, 0.0, 0.4, 0.4, None, 6.0)            # R 1 m left arc
+    m = Mover(0.0, 2.2, 1.2, 0.3, -0.3, 0.25)          # right of the arc and leaving it; left of the heading line and coming in
+    m.hist = [(1.7, 1.7), (2.2, 1.2)]
+    assert CW.path_frame(2.2, 1.2, 0.0, 0.0, 0.0, CW.PathRef(0.0, 0.0, 0.0, path))[1] < -(HW + 0.25 + PAD)
+    cw = CW.CrossingWait(HL, HW, PAD, MARGIN, 0.6, 0.8)
+    cw.step(0.0, 0.0, 0.0, 0.0, 0.0, [m], path=path)
+    rec = cw.recs[m]
+    cw.cur, rec.state, rec.side, rec.ref = m, 'WAIT', 0, CW.PathRef(0.0, 0.0, 0.0, path)
+    m.t = 0.1
+    cw.step(0.1, 0.0, 0.0, 0.0, 0.0, [m], path=path)
+    assert rec.t_exit is None, 'a mover walking into the straight corridor was taken as leaving'
