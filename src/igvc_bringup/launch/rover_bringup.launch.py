@@ -137,6 +137,8 @@ def generate_launch_description():
     top_camera_usb_arg = DeclareLaunchArgument(
         'top_camera_usb', default_value='true',
         description='true = start the TOP USB webcam driver (/camera/image_raw: STOP sign, traffic light, QR). Default true (matches rover_env.sh)')
+    lock_camera_arg = DeclareLaunchArgument(
+        'lock_camera', default_value='true', description='true = freeze the top webcam auto exposure / white balance after the start calibration (sensors.launch.py)')
     top_camera_device_arg = DeclareLaunchArgument(
         'top_camera_device', default_value='/dev/video_top', description='device of the top USB webcam (udev alias)')
     # axis_fixes:=true only pulls in the bottom camera and zone_edge_node when a real map_file is provided (none/empty has no edges).
@@ -200,6 +202,7 @@ def generate_launch_description():
             'lane_enabled': LaunchConfiguration('lane_enabled'),
             'top_camera_usb': LaunchConfiguration('top_camera_usb'),
             'top_camera_device': LaunchConfiguration('top_camera_device'),
+            'lock_camera': LaunchConfiguration('lock_camera'),
         }.items()
     )
 
@@ -346,6 +349,7 @@ def generate_launch_description():
         down_camera_arg,
         top_camera_usb_arg,
         top_camera_device_arg,
+        lock_camera_arg,
         lane_enabled_arg,
         map_file_arg,
         zone_detect_arg,

@@ -56,6 +56,11 @@ def generate_launch_description():
         description='true = the TOP camera (signs / lights / QR) is a USB webcam: start v4l2_camera on /camera/image_raw instead of camera_ros (CSI). '
                     'Use it together with enable_camera_driver:=false. Needs ros-jazzy-v4l2-camera. Never run on hardware (2026-12-08)'
     )
+    lock_camera_arg = DeclareLaunchArgument(
+        'lock_camera', default_value='true',
+        description='true = after its start-of-run calibration (camera_calib_s) camera_node freezes the TOP USB webcam auto exposure and auto '
+                    'white balance at their settled values (v4l2-ctl auto_exposure=1, white_balance_automatic=0, exposure_time_absolute, '
+                    'white_balance_temperature; control names UNVERIFIED on the Pi webcams). Only with top_camera_usb:=true')
     top_camera_device_arg = DeclareLaunchArgument(
         'top_camera_device', default_value='/dev/video_top',
         description='Device node of the top USB camera (udev alias per webcam: see docs/real_rover/DEPLOY.md section 3b)'
@@ -233,7 +238,8 @@ def generate_launch_description():
         name='camera_node',
         output='screen',
         parameters=[LaunchConfiguration('params_file'), {'arm_enabled': PythonExpression(["'", LaunchConfiguration('arm_enabled'), "' == 'true'"]),
-                                                                   'lane_enabled': PythonExpression(["'", LaunchConfiguration('lane_enabled'), "' == 'true' and '", LaunchConfiguration('down_camera'), "' != 'true'"])}],
+                                                                   'lane_enabled': PythonExpression(["'", LaunchConfiguration('lane_enabled'), "' == 'true' and '", LaunchConfiguration('down_camera'), "' != 'true'"]),
+                                                                   'lock_camera_device': PythonExpression(["'", LaunchConfiguration('top_camera_device'), "' if '", LaunchConfiguration('lock_camera'), "' == 'true' and '", LaunchConfiguration('top_camera_usb'), "' == 'true' else ''"])}],
         respawn=True,
         respawn_delay=2.0
     )
@@ -279,6 +285,7 @@ def generate_launch_description():
         enable_camera_driver_arg,
         top_camera_usb_arg,
         top_camera_device_arg,
+        lock_camera_arg,
         lane_enabled_arg,
         compress_camera_arg,
         jpeg_quality_arg,

@@ -14,6 +14,7 @@ from igvc_perception.arm_view import (arm_points_base, project_base_point, arm_m
                                        rect_touches_polys, payload_visibility)
 from igvc_perception.payload_shape import CameraModel, PayloadParams, detect_payloads
 from igvc_perception import sign_detect
+from igvc_perception import camera_exposure_calib as expcal
 try:
     from igvc_description.geometry import geo
 except ImportError:  # geometry yaml package not installed: keep the built-in defaults
@@ -290,6 +291,19 @@ class CameraPerceptionNode(Node):
         self.grasp_lock = None      # (position, time) of the last object that passed the gates
         self.grasp_tracker = StabilityTracker(int(self.get_parameter('grasp_stable_frames').value),
                                               float(self.get_parameter('grasp_stable_tol_m').value))
+        # Start-of-run exposure / colour calibration of the TOP camera for sign and signal detection (camera_exposure_calib.py, Block 1
+        # 2026-12-23, owner OK): the first camera_calib_s of frames -> a fixed gain + white balance for the run (white / grey card in the centre
+        # = exact reference), then a mild per-frame correction. lock_camera_device (set by sensors.launch.py lock_camera:=true): after the
+        # calibration the webcam's auto exposure and auto white balance are frozen at their settled values with v4l2-ctl.
+        self.declare_parameter('camera_calib_at_start', True)
+        self.declare_parameter('camera_calib_s', 1.0)
+        self.declare_parameter('camera_calib_target_luma', 110.0)
+        self.declare_parameter('camera_calib_adaptive', True)
+        self.declare_parameter('lock_camera_device', '')
+        self._calib = expcal.StartCalibration(float(self.get_parameter('camera_calib_s').value),
+                                              float(self.get_parameter('camera_calib_target_luma').value)) \
+            if bool(self.get_parameter('camera_calib_at_start').value) else None
+        self._calib_corr = None
         self.enable_sign_detection = self.get_parameter('enable_sign_detection').value
         self.publish_debug_image = self.get_parameter('publish_debug_image').value
         self.enable_consensus = self.get_parameter('enable_consensus_filter').value
@@ -371,6 +385,34 @@ class CameraPerceptionNode(Node):
         self._tm_frames = {'IDLE': 0, 'ARMED': 0}
         self._tm_t0 = time.monotonic()
 
+    # V4L2 control names of current UVC kernels (Linux 6.8+; the old exposure_auto / white_balance_temperature_auto are 'unknown control').
+    # UNVERIFIED on the Pi webcams: check with `v4l2-ctl -d /dev/video_top --list-ctrls`.
+    LOCK_GET = ('exposure_time_absolute', 'white_balance_temperature')
+
+    def _lock_camera(self):
+        dev = str(self.get_parameter('lock_camera_device').value).strip()
+        if not dev:
+            return
+        import subprocess
+        import threading
+
+        def run():
+            try:
+                cur = {}
+                out = subprocess.run(['v4l2-ctl', '-d', dev, '--get-ctrl=' + ','.join(self.LOCK_GET)], capture_output=True, text=True, timeout=3)
+                for ln in out.stdout.splitlines():
+                    if ':' in ln:
+                        k, v = ln.split(':', 1)
+                        cur[k.strip()] = v.strip().split()[0]
+                sets = ['auto_exposure=1', 'white_balance_automatic=0']          # 1 = Manual Mode (UVC menu), 0 = auto white balance off
+                sets += [f'{k}={cur[k]}' for k in self.LOCK_GET if k in cur]
+                res = subprocess.run(['v4l2-ctl', '-d', dev, '--set-ctrl=' + ','.join(sets)], capture_output=True, text=True, timeout=3)
+                msg = f'camera lock on {dev}: {",".join(sets)} -> rc {res.returncode} {res.stderr.strip()[:120]}'
+                (self.get_logger().info if res.returncode == 0 else self.get_logger().warn)(msg)
+            except Exception as e:      # v4l2-ctl missing (sim) or the device busy: the run goes on with the camera's auto modes
+                self.get_logger().warn(f'camera lock on {dev} failed: {e}')
+        threading.Thread(target=run, daemon=True).start()
+
     def image_callback(self, msg: Image):
         """Times the WHOLE frame callback (all branches) and the gap between frames; both go into the 10 s timing log."""
         t0 = time.monotonic()
@@ -406,6 +448,11 @@ class CameraPerceptionNode(Node):
 
         height, width = cv_image.shape[:2]
         annotated = cv_image.copy() if self.publish_debug_image else None
+        if self._calib is not None and not self._calib.done:
+            if self._calib.add(time.monotonic(), cv_image) is not None:
+                self._calib_corr = self._calib.result
+                self.get_logger().info(self._calib_corr.summary())
+                self._lock_camera()
 
         # 1. Illumination-Adaptive Preprocessing & De-blurring
         proc_bgr, proc_gray, illum_status = self.preprocess_adaptive(cv_image)
@@ -451,6 +498,9 @@ class CameraPerceptionNode(Node):
         # (S9 e00: the rover held at RED for 60 s because two QR boards blocked every GREEN read at the stop pose).
         if self.enable_sign_detection:
             sign_bgr, sign_gray = self._mask_arm(proc_bgr, proc_gray)
+            if self._calib_corr is not None:
+                sign_bgr = expcal.apply(sign_bgr, self._calib_corr, bool(self.get_parameter('camera_calib_adaptive').value))
+                sign_gray = cv2.cvtColor(sign_bgr, cv2.COLOR_BGR2GRAY)
             # Independent detectors (STOP, speed limit, lamps as lists), then the other features (arrows, parking, zebra, payload, cone: one
             # result). Each sign is confirmed on its own track (class + image position), so one cannot block another.
             # Nothing tracked: only 1 frame in sign_idle_every_n is searched (the whole detection is cheap but not free on the Pi).

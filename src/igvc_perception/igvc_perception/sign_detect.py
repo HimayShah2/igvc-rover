@@ -387,7 +387,7 @@ def lens_candidate_masks(hsv, cfg):
     return out
 
 
-def detect_lights(hsv, cfg, fx, pitch, cam_z, light_cut_row, rejects, ox=0, oy=0, full_h=None, full_w=None, post=True):
+def detect_lights(hsv, cfg, fx, pitch, cam_z, light_cut_row, rejects, ox=0, oy=0, full_h=None, full_w=None, post=True, scene_v=None):
     """Traffic SIGNALS in `hsv`: a bright, filled lens much brighter than a dark housing around it. With light_require_3_slots (default) the
     housing must be VERTICAL and 3 lens diameters long (3 slots); the lit slot gives the tag (top RED, middle AMBER, bottom GREEN); the two
     other slots must be dark (exactly one lit); the hue only vetoes a strong contradiction (saturated lens of another colour). So a red STOP
@@ -458,7 +458,7 @@ def detect_lights(hsv, cfg, fx, pitch, cam_z, light_cut_row, rejects, ox=0, oy=0
                 rej('size/height gate')
                 continue
             # housing: darker than half the lens brightness (adaptive: a bright scene lifts the housing too) and than light_housing_dark_v
-            dv = float(cfg.light_housing_dark_v)
+            dv = housing_dark_v(cfg, scene_v)
             if house_v > 0.7 * dv:                    # a bright scene lifts the housing too (over-exposure, +brightness): adapt to it
                 dv = max(dv, min(150.0, 1.5 * house_v, 0.6 * lens_v))
             dark = vch_all < dv
@@ -549,11 +549,11 @@ def detect_lights(hsv, cfg, fx, pitch, cam_z, light_cut_row, rejects, ox=0, oy=0
     return lamp_pair_veto(out, rejects)
 
 
-def in_signal_housing(vfull, cx, cy, d, cfg, red_sub=None, v_sub=None):
+def in_signal_housing(vfull, cx, cy, d, cfg, red_sub=None, v_sub=None, scene_v=None):
     """True when a red blob (lit or unlit lens) of size d at (cx, cy) (full-frame px) sits in a narrow dark VERTICAL housing: dark on both sides, and dark
     above or below for at least one more slot. That is the geometry of a signal lamp slot, not of a sign board on a pole (a dark
     background as wide as a tunnel fails the width test)."""
-    dark = vfull < cfg.light_housing_dark_v
+    dark = vfull < housing_dark_v(cfg, scene_v)
     icx, icy, half = int(cx), int(cy), int(round(0.5 * d))
     lim, band = int(3.5 * d), max(1, int(round(0.7 * d)))
     gap = max(2, int(round(1.2 * d)))           # vertically the run may jump over one lit lens of the same housing
@@ -563,6 +563,22 @@ def in_signal_housing(vfull, cx, cy, d, cfg, red_sub=None, v_sub=None):
     rt = _dark_run(dark, icx + half, icy, 'right', band, lim)
     # narrow on both sides, and the dark housing goes on for at least one more slot above or below (a square backing board does not)
     return lf >= 1 and rt >= 1 and (lf + rt + d) <= cfg.light_max_cross * d and (up + dn + d) >= 2.6 * d
+
+
+def housing_dark_v(cfg, scene_v=None):
+    """V below which a pixel counts as signal housing. In a dim scene (dusk, under-exposed: the sky itself below 110) the fixed
+    light_housing_dark_v made the whole background 'housing' and every lamp 'housing too wide' (Gazebo dim run 2026-12-23): the threshold
+    then follows the scene, 0.55 x the median V of the upper image, never below 30."""
+    dv = float(cfg.light_housing_dark_v)
+    if scene_v is not None:
+        dv = min(dv, max(30.0, 0.55 * float(scene_v)))
+    return dv
+
+
+def scene_value(bgr, light_cut_row):
+    """Median V (max channel) of the image above the lamp cut row (subsampled)."""
+    up = bgr[:max(1, int(light_cut_row)):4, ::4]
+    return float(np.median(up.max(axis=2))) if up.size else 255.0
 
 
 def _shift(dets, ox, oy):
@@ -600,7 +616,7 @@ def _nms(dets):
 
 
 # ------------------------------------------------------------------------------------------------ red signs
-def detect_red_signs(bgr, hsv, gray, cfg, fx, pitch, cam_z, red_cut_row, lamps, rejects, ox=0, oy=0, full_h=None, full_w=None, vfull=None):
+def detect_red_signs(bgr, hsv, gray, cfg, fx, pitch, cam_z, red_cut_row, lamps, rejects, ox=0, oy=0, full_h=None, full_w=None, vfull=None, scene_v=None):
     """STOP and speed-limit signs in `hsv` / `gray` (a crop with top-left corner (ox, oy) of a bigger frame, or the whole frame). Positions of the
     result are FULL-frame pixels; red_cut_row and `lamps` are in full-frame pixels too. vfull = V channel of the full frame (the housing test
     looks past the crop); None = the crop is the full frame."""
@@ -648,7 +664,7 @@ def detect_red_signs(bgr, hsv, gray, cfg, fx, pitch, cam_z, red_cut_row, lamps, 
                for l in lamps):
             rej('part of a signal housing')
             continue
-        if in_signal_housing(vfull, cxb + ox, cyb + oy, float(big_), cfg, mask[y:y + h, x:x + w], hsv[y:y + h, x:x + w, 2]):
+        if in_signal_housing(vfull, cxb + ox, cyb + oy, float(big_), cfg, mask[y:y + h, x:x + w], hsv[y:y + h, x:x + w, 2], scene_v):
             rej('lens in a signal housing')            # a lit red lamp (missed by the lamp detector) is never a STOP sign
             continue
         hull = cv2.convexHull(cnt)
@@ -884,13 +900,14 @@ def detect_signs_and_lights(bgr, cfg, fx, pitch, cam_z, red_cut_row, light_cut_r
             lamps_b = _merge_boxes(lamps_b + [(b[0], b[1], b[2], min(b[3], light_cut_row)) for k, b in hints if k == 'LIGHT'])
     rejects, lamps = [], []
     vfull = bgr_r.max(axis=2)                     # HSV V of the full frame (housing test of red candidates)
+    scene_l, scene_r = scene_value(bgr_l, light_cut_row), scene_value(bgr_r, light_cut_row)
     px = 0
     for x0, y0, x1, y1 in lamps_b:
         if x1 - x0 < 4 or y1 - y0 < 4:
             continue
         px += (x1 - x0) * (y1 - y0)
         crop = cv2.cvtColor(bgr_l[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)
-        lamps += detect_lights(crop, cfg, fx, pitch, cam_z, light_cut_row, rejects, ox=x0, oy=y0, full_h=Hf, full_w=Wf, post=False)
+        lamps += detect_lights(crop, cfg, fx, pitch, cam_z, light_cut_row, rejects, ox=x0, oy=y0, full_h=Hf, full_w=Wf, post=False, scene_v=scene_l)
     lamps = lamp_pair_veto(_nms(lamps), rejects)
     signs = []
     for x0, y0, x1, y1 in reds:
@@ -899,7 +916,7 @@ def detect_signs_and_lights(bgr, cfg, fx, pitch, cam_z, red_cut_row, light_cut_r
         px += (x1 - x0) * (y1 - y0)
         cb = bgr[y0:y1, x0:x1]
         signs += detect_red_signs(cb, cv2.cvtColor(cb, cv2.COLOR_BGR2HSV), cv2.cvtColor(cb, cv2.COLOR_BGR2GRAY), cfg, fx, pitch, cam_z,
-                                  red_cut_row, lamps, rejects, ox=x0, oy=y0, full_h=Hf, full_w=Wf, vfull=vfull)
+                                  red_cut_row, lamps, rejects, ox=x0, oy=y0, full_h=Hf, full_w=Wf, vfull=vfull, scene_v=scene_r)
     signs = _nms(signs)
     keep = _cross_class_suppress(lamps + signs, rejects)
     if info is not None:
