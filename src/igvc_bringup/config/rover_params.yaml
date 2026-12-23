@@ -141,10 +141,11 @@
     flow_pos_y: 0.0
     # camera_node
     # Perception switches (owner 2026-12-19): STOP sign only. Everything else stays in the code but is OFF.
-    # Turn signs (LEFT/RIGHT, and the blue-board parking sign) are kept but off: set detect_turn_signs: true to use them.
+    # Turn signs (LEFT/RIGHT) are kept but off: set detect_turn_signs: true to use them. The blue P parking sign has its own switch (Block 4).
     # Traffic lights are off after the false TRAFFIC_LIGHT_AMBER halt of 60 s at the ramp on 2026-12-19.
     detect_stop_sign: true
     detect_turn_signs: false
+    detect_parking_sign: false       # Block 4: P sign -> slot in front of its LiDAR pole (parking_standoff_m 0.6 ASSUMED, parking_approach_m 1.2, park_creep_radius_m 1.5)
     detect_speed_signs: false
     detect_traffic_lights: false
     detect_zebra: false

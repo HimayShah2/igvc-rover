@@ -171,6 +171,7 @@ class TaskStateMachineNode(Node):
         self.declare_parameter('parking_approach_m', 1.2)      # straight last leg along the slot axis
         self.declare_parameter('park_creep_radius_m', 1.5)     # inside this the node creeps along the slot axis (was a fixed 0.2 m); >= parking_approach_m
         self.declare_parameter('park_creep_speed_mps', 0.08)
+        self.declare_parameter('park_refine_radius_m', 0.35)   # P pole re-found in the LiDAR within this of its stored position
         self.declare_parameter('park_front_clear_m', 0.15)     # creep stops when a LiDAR point is this close in front of the footprint
         self.park_tol_m = float(self.get_parameter('park_tol_m').value)
         self.park_yaw_tol = float(self.get_parameter('park_yaw_tol_rad').value)
@@ -1469,7 +1470,9 @@ class TaskStateMachineNode(Node):
         if self.park_ticks % 5 == 0:
             self.publish_waypoint(quiet=True)
         aligned = abs(yaw_err) < self.park_yaw_tol
-        if dist < self.park_tol_m and aligned:
+        along0 = (tx - rx) * math.cos(bay_yaw) + (ty - ry) * math.sin(bay_yaw)
+        # settled only once the creep has closed the gap along the axis (the 0.08 m tolerance alone left the P-sign slot 8 cm short)
+        if dist < self.park_tol_m and aligned and (along0 <= 0.03 or self._park_front_blocked()):
             self.park_settled += 1
         else:
             self.park_settled = 0
@@ -1487,6 +1490,11 @@ class TaskStateMachineNode(Node):
         # the lateral offset and the heading error, slow, and it stops when a LiDAR point is park_front_clear_m in front of the footprint
         # (the planner, which avoids obstacles, drives everything outside that radius). Field 2026-12-19: the 0.2 m radius left the rover
         # 0.5 m out at -35 deg until the timeout; a straight approach leg (Parking Approach) plus this line creep replaces it.
+        ref = self._refine_park_slot()                       # LiDAR pole re-measured at short range: slot (x, y) or None
+        if ref is not None:
+            tx, ty = ref
+            self.waypoints[self.current_waypoint_idx] = (tx, ty, bay_desc)
+            dist = math.hypot(tx - rx, ty - ry)
         c, s_ = math.cos(bay_yaw), math.sin(bay_yaw)
         along = (tx - rx) * c + (ty - ry) * s_              # distance still to go along the axis (+ = bay ahead)
         lat = -(tx - rx) * s_ + (ty - ry) * c               # bay axis left (+) of the rover
@@ -1496,7 +1504,7 @@ class TaskStateMachineNode(Node):
         elif dist < creep_r and abs(yaw_err) < math.radians(50.0):
             self._set_planner_pause(True)
             cmd = Twist()
-            if along > self.park_tol_m * 0.5 and not self._park_front_blocked():
+            if along > 0.02 and not self._park_front_blocked():
                 cmd.linear.x = min(float(self.get_parameter('park_creep_speed_mps').value), max(0.03, 0.6 * along))
                 # aim at the axis point 0.4 m ahead: heading error + lateral offset term, bounded
                 cmd.angular.z = float(max(-0.3, min(0.3, 1.2 * yaw_err + 1.5 * lat)))
@@ -1505,6 +1513,36 @@ class TaskStateMachineNode(Node):
             self.cmd_pub.publish(cmd)
         else:
             self._set_planner_pause(False)      # farther out, or badly turned: the planner (with obstacle avoidance) drives
+
+    def _refine_park_slot(self):
+        """P-sign slot only: find the P pole again in the current LiDAR clusters (pole-size cluster within park_refine_radius_m of the
+        stored pole) and put the slot back on it (standoff from the pole centre to the nose). Short range = a better pole position than the
+        3 m read; this also takes out odometry drift since the read. Returns the new slot (x, y) or None."""
+        ps = getattr(self, '_park_slot', None)
+        if ps is None or self.current_pose is None:
+            return None
+        (sx, sy), fyaw, (px, py) = ps
+        t, obs = getattr(self, '_pole_obs', (-1e9, []))
+        if self._now() - t > 0.5:
+            return None
+        gp = self.get_parameter
+        rover = self._rover_xyyaw()
+        lx = float(gp('lidar_x').value)
+        best = None
+        for x, y, r in obs:
+            if 2.0 * float(r) > float(gp('sign_pole_max_width_m').value):
+                continue
+            wx, wy = to_world(rover, (float(x) + lx, float(y)))
+            d = math.hypot(wx - px, wy - py)
+            if d <= float(gp('park_refine_radius_m').value) and (best is None or d < best[0]):
+                best = (d, wx, wy)
+        if best is None:
+            return None
+        _, wx, wy = best
+        slot, _, _ = parking_slot((wx, wy), (-math.cos(fyaw), -math.sin(fyaw)), float(gp('parking_standoff_m').value),
+                                  float(gp('parking_nose_m').value), 0.0)
+        self._park_slot = (slot, fyaw, (wx, wy))
+        return slot
 
     def _park_front_blocked(self) -> bool:
         """A LiDAR point within park_front_clear_m in front of the footprint (and inside its width + 0.1 m)."""
