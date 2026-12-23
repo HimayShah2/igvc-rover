@@ -2868,6 +2868,14 @@ Yaw of the LiDAR zero angle. No node reads it yet: the nodes assume 0. Only the 
 2. **How to find it.** Put a box 1 m ahead, then 1 m to the left; /scan must show it ahead, then left (TG 8.2). If it is mirrored or rotated, fix the mount yaw here and `inverted` in rover_params.yaml. REP 103: yaw + = turn left.
 3. **How to set it.** Restart needed: URDF (restart robot_state_publisher). No node parameter: Save to YAML, then restart the readers above. Editor range -3.1416 to 3.1416 rad (not a hard limit). Change by steps of 0.005 rad. Save to YAML writes robot_geometry.yaml (diff and .bak).
 
+#### `lidar_fov_deg`
+
+Horizontal view of the mounted LiDAR (owner 2026-12-23: 230 deg, +-115 deg). Unit: deg.
+
+1. **What it does.** Horizontal field of view of the mounted LiDAR in degrees. The URDF scan range, the planner memory clear-on-see sector and the mover view gates follow it. lidar_obstacle_node keeps its own scan_fov_deg in rover_params.yaml: set both.
+2. **How to find it.** Put a box beside the rover and turn it slowly; note the bearings where it appears and disappears in /scan (owner value 230 deg, 2026-12-23).
+3. **How to set it.** Restart needed: URDF (restart robot_state_publisher); local_planner_node (memory clear-on-see, mover view gate); dynamic_obstacle_node (mover view gate). No node parameter: Save to YAML, then restart the readers above. Editor range 30 to 360 deg (not a hard limit). Change by steps of 1 deg. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: Restart needed: nodes read it at start.
+
 #### `lidar_self_margin`
 
 LiDAR returns inside the footprint grown by this are the rover itself and are dropped. Unit: m.
