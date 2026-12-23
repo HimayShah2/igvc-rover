@@ -152,6 +152,9 @@ robot_geometry:
   # arm_base_link = base x 0.315. URDF arg with_rim (default true).
   deck_rim_enabled: true
   deck_rim_height: 0.03
+  # Front walls (ahead of the top camera, which sits 0.145 m left at 0.40 m): a full 3 cm wall cuts the camera's sight line to the pedestal
+  # below the payload (comp5 2026-12-23: no lock inside 1.4 m). A 1.5 cm lip keeps rays to z 0.25 m at 0.6 m range clear. ASSUMED.
+  deck_rim_front_height: 0.015
   deck_rim_thickness: 0.005
   deck_rim_x_min: 0.255
   deck_rim_x_max: 0.375

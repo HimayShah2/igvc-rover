@@ -24,7 +24,7 @@ from igvc_planning.grasp_plan import (ARM_BASE_X, ARM_RAMP_RAD_S, HOLDING_AREA, 
 DEFAULT_SLOTS = ((0.04, 0.17), (0.04, -0.17))
 # Payload-area rim (robot_geometry.yaml deck_rim_*, ASSUMED owner-planned rim), boxes (x0, x1, y0, y1, z0, z1) in arm_base_link.
 RIM_ON = bool(geo('deck_rim_enabled', True))
-RIM_H, RIM_T = geo('deck_rim_height', 0.03), geo('deck_rim_thickness', 0.005)
+RIM_H, RIM_T, RIM_HF = geo('deck_rim_height', 0.03), geo('deck_rim_thickness', 0.005), geo('deck_rim_front_height', 0.015)
 RIM_X0, RIM_X1, RIM_YI = geo('deck_rim_x_min', 0.255), geo('deck_rim_x_max', 0.375), geo('deck_rim_y_inner', 0.11)
 DECK_HALF_W = geo('chassis_width', 0.45) / 2.0
 
@@ -39,7 +39,7 @@ def rim_boxes():
         out.append((x0, x1, ys[0], ys[1], 0.0, RIM_H))
         yc = sorted((s * RIM_YI, s * DECK_HALF_W))
         out.append((x0, x0 + RIM_T, yc[0], yc[1], 0.0, RIM_H))
-        out.append((x1 - RIM_T, x1, yc[0], yc[1], 0.0, RIM_H))
+        out.append((x1 - RIM_T, x1, yc[0], yc[1], 0.0, RIM_HF))       # front lip: lower, keeps the camera's sight line
     return out
 
 
