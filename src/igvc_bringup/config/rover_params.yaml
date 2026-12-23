@@ -48,7 +48,7 @@
     max_range: 8.0                  # meters (lidar_obstacle_node; was 12.0 under an ignored key, kept effective 8.0)
     gap_threshold: 0.25              # Euclidean distance threshold for clustering (meters)
     min_cluster_points: 3
-    scan_fov_deg: 230.0              # Field of View (30.0 - 360.0 degrees). Owner 2026-12-23: the real LiDAR sees 230 deg (+-115); also limits the sign pole matcher
+    scan_fov_deg: 200.0              # Field of View (30.0 - 360.0 degrees). The real LiDAR sees 230 deg (+-115, owner 2026-12-23); owner 2026-12-24: USE 200 (+-100): at 230 the rover turned the wrong way after the NAV STOP on the competition map
     min_angle_deg: -80.0            # Min scan angle (degrees)
     max_angle_deg: 80.0             # Max scan angle (degrees)
 
