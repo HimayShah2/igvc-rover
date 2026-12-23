@@ -23,6 +23,10 @@ robot_geometry:
   chassis_length: 0.75
   chassis_width: 0.45
   chassis_height: 0.25
+  body_length: 0.48         # the electronics BOX under the top plate (owner 2026-12-17: 48 cm, LiDAR 4 cm ahead of its front; ASSUMED centred). URDF only.
+                            # chassis_length 0.75 stays = the TOP PLATE / deck (ultrasonics at x +-0.335 and the arm sit on it). Before 2026-12-23 the URDF
+                            # drew a 0.75 m box from z 0.09 to 0.34: the LiDAR (x 0.28, z 0.30) sat INSIDE it and 126 of 256 beams hit the body.
+  deck_thickness: 0.01      # top plate thickness (ASSUMED). Plate top = chassis_height + wheel_radius = 0.34 m, above the 0.30 m LiDAR plane. URDF only.
   footprint_length: 0.98    # overall length (wheelbase + 2*wheel_radius), planner footprint
   footprint_width: 0.71     # overall width (widest track 0.63 + wheel_width), planner footprint
 

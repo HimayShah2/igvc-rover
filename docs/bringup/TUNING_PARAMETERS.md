@@ -2642,6 +2642,22 @@ Body height above the wheel-radius line. Unit: m.
 2. **How to find it.** Tape-measure the body (TG 1).
 3. **How to set it.** Restart needed: URDF (restart robot_state_publisher). No node parameter: Save to YAML, then restart the readers above. Editor range 0.05 to 0.8 m (not a hard limit). Change by steps of 0.005 m. Save to YAML writes robot_geometry.yaml (diff and .bak).
 
+#### `body_length`
+
+Length of the electronics box under the top plate (URDF only). Unit: m.
+
+1. **What it does.** Length of the electronics box UNDER the top plate. URDF and simulator only. chassis_length is the top plate. Too long: the simulated LiDAR beams hit the box and the side view is lost.
+2. **How to find it.** Tape-measure the box front to back (TG 1). The LiDAR must sit ahead of its front.
+3. **How to set it.** Restart needed: URDF (restart robot_state_publisher). No node parameter: Save to YAML, then restart the readers above. Editor range 0.2 to 1.5 m (not a hard limit). Change by steps of 0.005 m. Save to YAML writes robot_geometry.yaml (diff and .bak).
+
+#### `deck_thickness`
+
+Top plate thickness (URDF only). Unit: m.
+
+1. **What it does.** Thickness of the top plate. URDF and simulator only; the plate must stay above the LiDAR plane.
+2. **How to find it.** Measure the plate edge (TG 1).
+3. **How to set it.** Restart needed: URDF (restart robot_state_publisher). No node parameter: Save to YAML, then restart the readers above. Editor range 0.003 to 0.05 m (not a hard limit). Change by steps of 0.001 m. Save to YAML writes robot_geometry.yaml (diff and .bak).
+
 #### `footprint_length`
 
 Overall length WITH anything that sticks out. The planner uses it for every collision check. Also = wheelbase + 2 x wheel_radius. Unit: m.
