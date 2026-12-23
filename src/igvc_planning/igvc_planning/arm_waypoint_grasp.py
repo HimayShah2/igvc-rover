@@ -69,7 +69,7 @@ def waypoint_stages(q, close_dwell=8, margin_ticks=40):
     h1 = q['hold_pre'][0]
     transit = [h1] + list(q['lift'][1:])
     swing = [0.0] + list(q['retreat'][1:])
-    plan = [('APPROACH', q['pre_back'], False, 3), ('PRE', q['pre'], False, 3), ('REACH', q['grasp'], False, 5),
+    plan = [('APPROACH', q['pre_back'], False, 3), ('PRE', q['pre'], False, 3), ('REACH', q['grasp'], False, 10),
             ('CLOSE', q['grasp'], True, close_dwell), ('LIFT', q['lift'], True, 3), ('TRANSIT', transit, True, 3),
             ('HOLD_PRE', q['hold_pre'], True, 3), ('PLACE', q['place'], True, 5), ('RELEASE', q['place'], False, 8),
             ('RETREAT', q['retreat'], False, 3), ('SWING', swing, False, 3), ('STOW', list(STOW), True, 5)]
