@@ -59,6 +59,21 @@ class SignConfig:
     light_lens_min_v: int = 120           # median brightness of a lit lens (absolute)
     light_min_contrast: float = 2.0       # lens brightness / housing brightness
     light_max_cross: float = 2.8          # housing thickness across its axis, in lens diameters (a car body or wall is wider)
+    # SIGNAL = vertical housing with 3 lamp slots, exactly one lit; the lit SLOT gives the state (top RED, middle AMBER, bottom GREEN).
+    # lighting normalisation before detection (only when the frame needs it: under-exposed or washed out). The shape / slot tests decide.
+    sign_normalise: bool = True
+    norm_target_v: float = 230.0          # 99th percentile of V is lifted to this when it is below norm_min_v
+    norm_min_v: float = 150.0
+    norm_max_gain: float = 2.5
+    norm_target_s: float = 170.0          # 95th percentile of S (pixels with V > 60) is lifted to this when it is below norm_min_s
+    norm_min_s: float = 50.0
+    norm_max_s_gain: float = 4.0
+    light_require_3_slots: bool = True    # False = the old rule (1- / 2-lens and horizontal housings accepted, colour from hue)
+    light_bright_v: int = 200             # a lens candidate also comes from brightness alone (washed-out daylight: lens saturation ~0)
+    light_min_housing_lens: float = 3.0   # housing length >= this many lens diameters (a 2-lens housing is ~2.4-3.1)
+    light_washed_min_dark_frac: float = 0.75   # a lens with no usable hue (found by brightness) needs this much dark housing around it
+    light_other_max_ratio: float = 0.6    # the two unlit slots must be darker than this share of the lit lens brightness
+    light_hue_veto_sat: int = 90          # the hue may veto the slot only when the lens is this saturated (median S)
     # consensus / drawing
     sign_stage1_scale: float = 0.5        # stage 1 (candidate boxes) runs on a copy of the frame at this scale
     sign_track_match_px: float = 60.0
@@ -262,8 +277,9 @@ _LENS_CORE_SPEC = {
 }
 
 
-def _false_light_reason(hsv, x, y, w, h, tag):
-    """Reject STOP-sign parts misread as lamps (blurred letters, white O/P collars, red face surround)."""
+def _false_light_reason(hsv, x, y, w, h, tag, saturated=True):
+    """Reject STOP-sign parts misread as lamps (blurred letters, white O/P collars, red face surround). saturated=False (a washed-out lens
+    found by brightness): the hue-based solid-lens test is skipped, and the red-surround test runs whatever the slot says."""
     H, W = hsv.shape[:2]
     if w < 4 or h < 4:
         return None
@@ -275,7 +291,7 @@ def _false_light_reason(hsv, x, y, w, h, tag):
     # Core solid-lens check + wide low-saturation text check (ignores compact central glare spots)
     yy_i, xx_i = np.ogrid[0:ih, 0:iw]
     ell = (((xx_i - iw / 2.0) / max(iw * 0.36, 1.0)) ** 2 + ((yy_i - ih / 2.0) / max(ih * 0.36, 1.0)) ** 2) <= 1.0
-    if int(ell.sum()) >= 12 and tag in _LENS_CORE_SPEC:
+    if saturated and int(ell.sum()) >= 12 and tag in _LENS_CORE_SPEC:
         hue_ranges, min_s, min_v, text_max_s = _LENS_CORE_SPEC[tag]
         ih_v, is_v, iv_v = hp[:, :, 0][ell], hp[:, :, 1][ell], hp[:, :, 2][ell]
         hue_ok = np.zeros_like(ih_v, dtype=bool)
@@ -306,7 +322,7 @@ def _false_light_reason(hsv, x, y, w, h, tag):
         return 'white collar'
 
     # Red-surround check: rejects a red blob sitting inside a larger red STOP sign face
-    if tag == 'TRAFFIC_LIGHT_RED':
+    if tag == 'TRAFFIC_LIGHT_RED' or not saturated:
         pad_x = max(10, int(round(0.95 * w)))
         pad_y = max(10, int(round(0.95 * h)))
         sx0, sy0 = max(0, x - pad_x), max(0, y - pad_y)
@@ -323,8 +339,58 @@ def _false_light_reason(hsv, x, y, w, h, tag):
     return None
 
 
+_SLOT_TAG = ('TRAFFIC_LIGHT_RED', 'TRAFFIC_LIGHT_AMBER', 'TRAFFIC_LIGHT_GREEN')
+
+
+def _hue_family(h):
+    """Signal colour family of an OpenCV hue (0..180)."""
+    h = float(h)
+    if h <= 12 or h >= 165:
+        return 'TRAFFIC_LIGHT_RED'
+    if h <= 34:
+        return 'TRAFFIC_LIGHT_AMBER'
+    if h <= 95:
+        return 'TRAFFIC_LIGHT_GREEN'
+    return None
+
+
+def _disc_v(vch, cx, cy, r):
+    H, W = vch.shape
+    x0, x1, y0, y1 = int(max(0, cx - r)), int(min(W, cx + r + 1)), int(max(0, cy - r)), int(min(H, cy + r + 1))
+    if x1 <= x0 or y1 <= y0:
+        return None
+    return float(np.median(vch[y0:y1, x0:x1]))
+
+
+def _outer_contours(m):
+    """Outer boundaries of EVERY blob, also of a blob that sits inside a hole of another one (a lens inside a dark housing that is itself
+    inside bright sky / grass of the same mask: RETR_EXTERNAL dropped it)."""
+    cnts, hier = cv2.findContours(m, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+    if hier is None:
+        return []
+    return [c for c, hh in zip(cnts, hier[0]) if hh[3] < 0]
+
+
+def lens_candidate_masks(hsv, cfg):
+    """(name, mask) pairs of lit-lens candidates: one per signal hue family (S >= light_min_sat) and one from brightness alone (V >=
+    light_bright_v, any saturation). The state of a signal is NOT taken from these names: the lit slot of the housing decides."""
+    out = []
+    for tag, ranges in _LIGHT_HUES.items():
+        m = None
+        for lo, hi in ranges:
+            mm = cv2.inRange(hsv, np.array([lo, cfg.light_min_sat, cfg.light_min_val]), np.array([hi, 255, 255]))
+            m = mm if m is None else (m | mm)
+        out.append((tag, m))
+    out.append(('BRIGHT', cv2.inRange(hsv[:, :, 2], int(cfg.light_bright_v), 255)))
+    return out
+
+
 def detect_lights(hsv, cfg, fx, pitch, cam_z, light_cut_row, rejects, ox=0, oy=0, full_h=None, full_w=None, post=True):
-    """Lamps in `hsv`. `hsv` may be a crop of a bigger frame whose top-left corner is (ox, oy) there: every returned position is in FULL-frame pixels
+    """Traffic SIGNALS in `hsv`: a bright, filled lens much brighter than a dark housing around it. With light_require_3_slots (default) the
+    housing must be VERTICAL and 3 lens diameters long (3 slots); the lit slot gives the tag (top RED, middle AMBER, bottom GREEN); the two
+    other slots must be dark (exactly one lit); the hue only vetoes a strong contradiction (saturated lens of another colour). So a red STOP
+    face can never be a RED signal (no 3-slot housing), and a washed-out lamp is still read by its position.
+    `hsv` may be a crop of a bigger frame whose top-left corner is (ox, oy) there: every returned position is in FULL-frame pixels
     (full_h / full_w = the size of that frame); light_cut_row is a full-frame row. post=False skips the pair veto (the caller does it over all crops)."""
     H, W = hsv.shape[:2]
     Hf, Wf = (full_h or H), (full_w or W)
@@ -332,16 +398,13 @@ def detect_lights(hsv, cfg, fx, pitch, cam_z, light_cut_row, rejects, ox=0, oy=0
     upper = hsv[:max(1, light_cut_row - oy), :]
     local_rej = []
     out = []
-    dark = (hsv[:, :, 2] < cfg.light_housing_dark_v)
-    for tag, ranges in _LIGHT_HUES.items():
-        m = None
-        for lo, hi in ranges:
-            mm = cv2.inRange(upper, np.array([lo, cfg.light_min_sat, cfg.light_min_val]), np.array([hi, 255, 255]))
-            m = mm if m is None else (m | mm)
+    vch_all = hsv[:, :, 2]
+    for mname, m in lens_candidate_masks(upper, cfg):
         if cv2.countNonZero(m) < 8:
             continue
-        m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
-        cnts, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        if mname != 'BRIGHT':                         # closing the brightness mask would join a lens to a bright sky over a thin housing rim
+            m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+        cnts = _outer_contours(m)
         for cnt in cnts:
             cnt0 = cnt
             cnt = cv2.convexHull(cnt)               # a glare core or a partly hidden lens leaves a C shape: judge the hull
@@ -354,6 +417,7 @@ def detect_lights(hsv, cfg, fx, pitch, cam_z, light_cut_row, rejects, ox=0, oy=0
             peri = cv2.arcLength(cnt, True)
             circ = 4 * math.pi * area / (peri * peri + 1e-5)
             cx, cy = x + w / 2.0, y + h / 2.0
+            tag = mname if mname != 'BRIGHT' else 'TRAFFIC_LIGHT_?'
 
             def rej(reason):
                 if 12 <= d <= 60:
@@ -370,8 +434,6 @@ def detect_lights(hsv, cfg, fx, pitch, cam_z, light_cut_row, rejects, ox=0, oy=0
                     if (hx.max() - hx.min() + 1) >= 0.5 * w or (hy.max() - hy.min() + 1) >= 0.5 * h:
                         rej('text inside')
                         continue
-            # a lit lens is a filled disc that is bright in absolute terms and much brighter than its housing (a dim red sign face on a dark
-            # background passes the colour mask only as speckle, and its surroundings are as dark as its own face)
             hm_ = np.zeros((h, w), np.uint8)
             cv2.fillConvexPoly(hm_, (cnt - np.array([[x, y]])).astype(np.int32), 1)
             lit = (m[y:y + h, x:x + w] > 0) & (hm_ > 0)
@@ -380,7 +442,6 @@ def detect_lights(hsv, cfg, fx, pitch, cam_z, light_cut_row, rejects, ox=0, oy=0
                 continue
             vch = hsv[y:y + h, x:x + w, 2]
             lens_v = float(np.median(vch[lit]))
-            ring_ = cv2.dilate(hm_, np.ones((int(0.6 * d) | 1, int(0.6 * d) | 1), np.uint8)) > 0
             ry0, ry1, rx0, rx1 = max(0, y - int(0.3 * d)), min(H, y + h + int(0.3 * d)), max(0, x - int(0.3 * d)), min(W, x + w + int(0.3 * d))
             around = hsv[ry0:ry1, rx0:rx1, 2].astype(np.float32)
             inner_mask = np.zeros(around.shape, bool)
@@ -394,7 +455,11 @@ def detect_lights(hsv, cfg, fx, pitch, cam_z, light_cut_row, rejects, ox=0, oy=0
             if not (0.2 <= true_d <= cfg.light_max_dist_m) or not (cfg.light_height_min_m <= z <= cfg.light_height_max_m):
                 rej('size/height gate')
                 continue
-            # housing: dark pixels around the lens, outside the lens itself
+            # housing: darker than half the lens brightness (adaptive: a bright scene lifts the housing too) and than light_housing_dark_v
+            dv = float(cfg.light_housing_dark_v)
+            if house_v > 0.7 * dv:                    # a bright scene lifts the housing too (over-exposure, +brightness): adapt to it
+                dv = max(dv, min(150.0, 1.5 * house_v, 0.6 * lens_v))
+            dark = vch_all < dv
             hx0, hx1 = int(max(0, cx - 0.8 * d)), int(min(W, cx + 0.8 * d + 1))
             hy0, hy1 = int(max(0, cy - 0.8 * d)), int(min(H, cy + 0.8 * d + 1))
             box = dark[hy0:hy1, hx0:hx1]
@@ -405,7 +470,6 @@ def detect_lights(hsv, cfg, fx, pitch, cam_z, light_cut_row, rejects, ox=0, oy=0
             if frac < cfg.light_housing_dark_frac:
                 rej('no housing')
                 continue
-            # extent of the dark housing along the four axes (in lens diameters) -> orientation and lit slot
             icx, icy = int(cx), int(cy)
             lim = int(4.5 * d)
             half = int(round(0.5 * d))
@@ -421,28 +485,82 @@ def detect_lights(hsv, cfg, fx, pitch, cam_z, light_cut_row, rejects, ox=0, oy=0
             if cross > cfg.light_max_cross * d:
                 rej('housing too wide')
                 continue
-            slot, slot_ok = -1, True
-            if total >= 2.6 * d:                      # a housing with 3 lenses: where is the lit one
+            # lens hue (only when the lens is saturated enough to say anything)
+            hue_fam = None
+            lens_s = float(np.median(hsv[y:y + h, x:x + w, 1][lit]))
+            if lens_s >= cfg.light_hue_veto_sat:
+                hh = hsv[y:y + h, x:x + w, 0][lit].astype(np.float32)
+                ang = hh * (2 * math.pi / 180.0)
+                hmean = (math.degrees(math.atan2(float(np.sin(ang).mean()), float(np.cos(ang).mean()))) % 360.0) / 2.0
+                hue_fam = _hue_family(hmean)
+            slot = -1
+            if total >= (cfg.light_min_housing_lens if cfg.light_require_3_slots else 2.6) * d:   # a housing with 3 lenses: where is the lit one
                 f = (a + 0.5 * d) / total
                 slot = 0 if f < 0.34 else (1 if f < 0.67 else 2)
-                if cfg.light_slot_check and slot != _EXPECT_SLOT[tag]:
-                    slot_ok = False
-            if not slot_ok:
-                rej('slot/colour mismatch')
-                continue
-            why = _false_light_reason(hsv, x, y, w, h, tag)
+            if cfg.light_require_3_slots:
+                if not vert or slot < 0:
+                    rej('no vertical 3-lamp housing')
+                    continue
+                if lens_s < cfg.light_hue_veto_sat and (frac < cfg.light_washed_min_dark_frac or min(lf, rt) < 1
+                                                        or (slot == 0 and up < 1) or (slot == 2 and dn < 1)):
+                    rej('washed-out lens not inside a dark housing')     # sky / wall seen beside or under a housing is not a lens
+                    continue
+                tag = _SLOT_TAG[slot]
+                if hue_fam is not None and hue_fam != tag:
+                    rej('slot/colour mismatch')
+                    continue
+                # exactly one lit: the centres of the two other slots are dark
+                top = cy - a - 0.5 * d                # top edge of the housing along its axis
+                pitch_px = total / 3.0
+                others = []
+                for k in range(3):
+                    if k == slot:
+                        continue
+                    v_k = _disc_v(vch_all, cx, top + (k + 0.5) * pitch_px, max(1.0, 0.3 * d))
+                    if v_k is not None:
+                        others.append(v_k)
+                if any(v_k > cfg.light_other_max_ratio * lens_v for v_k in others):
+                    rej('more than one lamp lit')
+                    continue
+            else:
+                if tag == 'TRAFFIC_LIGHT_?':
+                    if hue_fam is None:
+                        rej('no colour')
+                        continue
+                    tag = hue_fam
+                if slot >= 0 and cfg.light_slot_check and slot != _EXPECT_SLOT[tag]:
+                    rej('slot/colour mismatch')
+                    continue
+            why = _false_light_reason(hsv, x, y, w, h, tag, saturated=lens_s >= cfg.light_hue_veto_sat)
             if why:
                 rej(why)
                 continue
             score = _clip01(0.5 * _clip01((frac - 0.4) / 0.4) + 0.5 * _clip01((circ - 0.5) / 0.4))
             dist, lat = published_range(cfg.light_lens_m, h, cx + ox, Wf, fx)
             out.append(Det(tag, 'LIGHT', cx, cy, w, h, score, dist, lat, true_d, z, cnt))
+    out = _nms(out)                               # the hue mask and the brightness mask find the same lens: one detection
     _shift(out, ox, oy)
     _shift(local_rej, ox, oy)
     rejects.extend(local_rej)
     if not post:
         return out
     return lamp_pair_veto(out, rejects)
+
+
+def in_signal_housing(vfull, cx, cy, d, cfg, red_sub=None, v_sub=None):
+    """True when a red blob (lit or unlit lens) of size d at (cx, cy) (full-frame px) sits in a narrow dark VERTICAL housing: dark on both sides, and dark
+    above or below for at least one more slot. That is the geometry of a signal lamp slot, not of a sign board on a pole (a dark
+    background as wide as a tunnel fails the width test)."""
+    dark = vfull < cfg.light_housing_dark_v
+    icx, icy, half = int(cx), int(cy), int(round(0.5 * d))
+    lim, band = int(3.5 * d), max(1, int(round(0.7 * d)))
+    gap = max(2, int(round(1.2 * d)))           # vertically the run may jump over one lit lens of the same housing
+    up = _dark_run(dark, icx, icy - half, 'up', band, lim, max_gap=gap)
+    dn = _dark_run(dark, icx, icy + half, 'down', band, lim, max_gap=gap)
+    lf = _dark_run(dark, icx - half, icy, 'left', band, lim)
+    rt = _dark_run(dark, icx + half, icy, 'right', band, lim)
+    # narrow on both sides, and the dark housing goes on for at least one more slot above or below (a square backing board does not)
+    return lf >= 1 and rt >= 1 and (lf + rt + d) <= cfg.light_max_cross * d and (up + dn + d) >= 2.6 * d
 
 
 def _shift(dets, ox, oy):
@@ -480,9 +598,11 @@ def _nms(dets):
 
 
 # ------------------------------------------------------------------------------------------------ red signs
-def detect_red_signs(bgr, hsv, gray, cfg, fx, pitch, cam_z, red_cut_row, lamps, rejects, ox=0, oy=0, full_h=None, full_w=None):
+def detect_red_signs(bgr, hsv, gray, cfg, fx, pitch, cam_z, red_cut_row, lamps, rejects, ox=0, oy=0, full_h=None, full_w=None, vfull=None):
     """STOP and speed-limit signs in `hsv` / `gray` (a crop with top-left corner (ox, oy) of a bigger frame, or the whole frame). Positions of the
-    result are FULL-frame pixels; red_cut_row and `lamps` are in full-frame pixels too."""
+    result are FULL-frame pixels; red_cut_row and `lamps` are in full-frame pixels too. vfull = V channel of the full frame (the housing test
+    looks past the crop); None = the crop is the full frame."""
+    vfull = hsv[:, :, 2] if vfull is None else vfull
     H, W = hsv.shape[:2]
     Hf, Wf = (full_h or H), (full_w or W)
     cy0 = Hf / 2.0
@@ -520,6 +640,14 @@ def detect_red_signs(bgr, hsv, gray, cfg, fx, pitch, cam_z, red_cut_row, lamps, 
             continue
         if any(x <= l.cx - ox <= x + w and y <= l.cy - oy <= y + h and big_ < 4.5 * max(l.w, l.h) for l in lamps):
             rej('lit lens in housing')
+            continue
+        # an unlit lens of a signal housing (dark red disc above a lit AMBER / GREEN lamp) is part of the SIGNAL, never a STOP sign
+        if any(abs(cxb + ox - l.cx) <= 1.0 * max(l.w, l.h) and abs(cyb + oy - l.cy) <= 3.5 * max(l.w, l.h) and big_ < 2.0 * max(l.w, l.h)
+               for l in lamps):
+            rej('part of a signal housing')
+            continue
+        if in_signal_housing(vfull, cxb + ox, cyb + oy, float(big_), cfg, mask[y:y + h, x:x + w], hsv[y:y + h, x:x + w, 2]):
+            rej('lens in a signal housing')            # a lit red lamp (missed by the lamp detector) is never a STOP sign
             continue
         hull = cv2.convexHull(cnt)
         hull_area = cv2.contourArea(hull)
@@ -649,6 +777,36 @@ def _merge_boxes(boxes):
     return [tuple(b) for b in boxes]
 
 
+def normalise_frame(bgr, cfg, info=None):
+    """Brightness and saturation stretch for the detectors (broad daylight left a STOP sign at median S ~0; a dark exposure leaves a lit lens
+    at V ~115). A frame that already spans V and S is returned as it is (no cost beyond two percentiles on a 1/16 sample)."""
+    if not cfg.sign_normalise:
+        return bgr
+    sub = bgr[::4, ::4]
+    v = sub.max(axis=2)
+    p99 = float(np.percentile(v, 99))
+    g = 1.0
+    if p99 < cfg.norm_min_v:
+        g = min(cfg.norm_max_gain, cfg.norm_target_v / max(p99, 1.0))
+    hsv_s = cv2.cvtColor(sub, cv2.COLOR_BGR2HSV)
+    sv = hsv_s[:, :, 1][hsv_s[:, :, 2] > 60]
+    p95 = float(np.percentile(sv, 95)) if sv.size else 255.0
+    k = 1.0
+    if p95 < cfg.norm_min_s:
+        k = min(cfg.norm_max_s_gain, cfg.norm_target_s / max(p95, 1.0))
+    if info is not None:
+        info.update(norm_gain=round(g, 2), norm_sat=round(k, 2))
+    if g == 1.0 and k == 1.0:
+        return bgr
+    out = bgr.astype(np.float32) * g if g != 1.0 else bgr.astype(np.float32)
+    if k != 1.0:
+        out = np.clip(out, 0, 255).astype(np.uint8)
+        hsv = cv2.cvtColor(out, cv2.COLOR_BGR2HSV).astype(np.float32)
+        hsv[:, :, 1] = np.clip(hsv[:, :, 1] * k, 0, 255)
+        return cv2.cvtColor(hsv.astype(np.uint8), cv2.COLOR_HSV2BGR)
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
 def stage1_boxes(bgr, cfg, red_cut_row, light_cut_row, search=None):
     """Stage 1, cheap, on a reduced copy of the frame: coloured blobs that can be a sign (red) or a lit lens (red / amber / green).
     Returns (red boxes, lamp boxes) in FULL-frame pixels as (x0, y0, x1, y1) with the margin stage 2 needs already added.
@@ -673,22 +831,22 @@ def stage1_boxes(bgr, cfg, red_cut_row, light_cut_row, search=None):
     # lamps: bright saturated lens colours above the ground cut
     cut = max(1, int(light_cut_row * sc))
     up = hsv[:cut]
-    lm = None
-    for ranges in (_LIGHT_HUES.values() if cfg.detect_traffic_lights else ()):     # lights off: no lamp hue masks, no lamp boxes
-        for lo, hi in ranges:
-            mm = cv2.inRange(up, np.array([lo, cfg.light_min_sat, cfg.light_min_val]), np.array([hi, 255, 255]))
-            lm = mm if lm is None else (lm | mm)
-    if lm is not None and cv2.countNonZero(lm) >= 2:
-        lm = cv2.dilate(lm, np.ones((3, 3), np.uint8))
-        for c in cv2.findContours(lm, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
-            x, y, w, h = cv2.boundingRect(c)
-            d = max(w, h) * inv
-            if d < cfg.light_min_lens_px or d > 140 or not (0.4 <= w / float(h) <= 2.5):      # a lens is small; big green / red areas are ground, sky, walls
+    if cfg.detect_traffic_lights:                     # lights off: no lamp masks, no lamp boxes
+        # every candidate mask on its own: OR-ing the brightness mask with the hue masks joined a lens to a bright sky behind a thin housing rim
+        for mname, lm in lens_candidate_masks(up, cfg):
+            if cv2.countNonZero(lm) < 2:
                 continue
-            if cv2.contourArea(c) < 0.45 * w * h:                                              # a lens is a filled disc, not a ragged region
-                continue
-            m = int(4.5 * d)                          # the housing reaches up to ~4 lens diameters along its axis
-            lamps.append((max(0, int(x * inv) - m), max(0, int(y * inv) - m), min(Wf, int((x + w) * inv) + m), min(light_cut_row, int((y + h) * inv) + m)))
+            if mname != 'BRIGHT':
+                lm = cv2.dilate(lm, np.ones((3, 3), np.uint8))
+            for c in _outer_contours(lm):
+                x, y, w, h = cv2.boundingRect(c)
+                d = max(w, h) * inv
+                if d < cfg.light_min_lens_px or d > 140 or not (0.4 <= w / float(h) <= 2.5):      # a lens is small; big green / red areas are ground, sky, walls
+                    continue
+                if cv2.contourArea(c) < 0.45 * w * h:                                              # a lens is a filled disc, not a ragged region
+                    continue
+                m = int(4.5 * d)                          # the housing reaches up to ~4 lens diameters along its axis
+                lamps.append((max(0, int(x * inv) - m), max(0, int(y * inv) - m), min(Wf, int((x + w) * inv) + m), min(light_cut_row, int((y + h) * inv) + m)))
     if search:
         def inside(b):
             return any(b[0] < s[2] and s[0] < b[2] and b[1] < s[3] and s[1] < b[3] for s in search)
@@ -702,20 +860,31 @@ def detect_signs_and_lights(bgr, cfg, fx, pitch, cam_z, red_cut_row, light_cut_r
     hints = [(kind, (x0, y0, x1, y1)), ...]: boxes of last frame's detections (grown); stage 2 looks inside them even when stage 1 finds nothing there.
     info (dict, optional) receives: 'red_boxes', 'lamp_boxes', 'stage2_px', 'frame_px'."""
     Hf, Wf = bgr.shape[:2]
-    reds, lamps_b = stage1_boxes(bgr, cfg, red_cut_row, light_cut_row, search)
+    # lamps always see the normalised frame; red signs only when the frame is washed out (saturation stretched): a brightness-only
+    # stretch cost speed-sign recall on real photos (GTSDB 47 -> 31 of 121, 2026-12-23)
+    nfo = {}
+    bgr_n = normalise_frame(bgr, cfg, nfo)
+    if info is not None:
+        info.update(nfo)
+    bgr_r = bgr_n if nfo.get('norm_sat', 1.0) > 1.0 else bgr
+    reds, _ = stage1_boxes(bgr_r, cfg, red_cut_row, light_cut_row, search) if bgr_r is not bgr_n else (None, None)
+    reds_n, lamps_b = stage1_boxes(bgr_n, cfg, red_cut_row, light_cut_row, search)
+    reds = reds_n if reds is None else reds
+    bgr_l, bgr = bgr_n, bgr_r
     if hints:
         reds = _merge_boxes(reds + [b for k, b in hints if k != 'LIGHT'])
         if cfg.detect_traffic_lights:
             lamps_b = _merge_boxes(lamps_b + [(b[0], b[1], b[2], min(b[3], light_cut_row)) for k, b in hints if k == 'LIGHT'])
     rejects, lamps = [], []
+    vfull = bgr_r.max(axis=2)                     # HSV V of the full frame (housing test of red candidates)
     px = 0
     for x0, y0, x1, y1 in lamps_b:
         if x1 - x0 < 4 or y1 - y0 < 4:
             continue
         px += (x1 - x0) * (y1 - y0)
-        crop = cv2.cvtColor(bgr[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)
+        crop = cv2.cvtColor(bgr_l[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)
         lamps += detect_lights(crop, cfg, fx, pitch, cam_z, light_cut_row, rejects, ox=x0, oy=y0, full_h=Hf, full_w=Wf, post=False)
-    lamps = lamp_pair_veto(lamps, rejects)
+    lamps = lamp_pair_veto(_nms(lamps), rejects)
     signs = []
     for x0, y0, x1, y1 in reds:
         if x1 - x0 < 4 or y1 - y0 < 4:
@@ -723,7 +892,7 @@ def detect_signs_and_lights(bgr, cfg, fx, pitch, cam_z, red_cut_row, light_cut_r
         px += (x1 - x0) * (y1 - y0)
         cb = bgr[y0:y1, x0:x1]
         signs += detect_red_signs(cb, cv2.cvtColor(cb, cv2.COLOR_BGR2HSV), cv2.cvtColor(cb, cv2.COLOR_BGR2GRAY), cfg, fx, pitch, cam_z,
-                                  red_cut_row, lamps, rejects, ox=x0, oy=y0, full_h=Hf, full_w=Wf)
+                                  red_cut_row, lamps, rejects, ox=x0, oy=y0, full_h=Hf, full_w=Wf, vfull=vfull)
     signs = _nms(signs)
     keep = _cross_class_suppress(lamps + signs, rejects)
     if info is not None:

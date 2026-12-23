@@ -174,7 +174,12 @@ def light_sprite(state, rng):
         else:
             hh, ss, vv = [LENS['red'], LENS['amber'], LENS['green']][i % 3]
             cv2.circle(img, c, int(lens_d / 2), hsv2bgr(hh, 200, int(rng.randint(12, 55))), -1)
+    global LAST_LIGHT_KIND
+    LAST_LIGHT_KIND = kind
     return img, a, lit
+
+
+LAST_LIGHT_KIND = 'v3'    # housing kind of the last light_sprite: only 'v3' (vertical, 3 lamps) is a traffic SIGNAL (Block 1, 2026-12-23)
 
 
 # ---------------------------------------------------------------------------------------------------- negatives
@@ -358,6 +363,7 @@ def make_frame(seed, scenario=None):
     scen = scenario or ['stop', 'speed', 'light', 'multi_stop', 'multi_speed', 'mixed', 'neg', 'neg_mixed'][seed % 8]
     frame = bg_frame(BGS[rng.randint(0, len(BGS))])
     gt, boxes = [], []
+    non_signals = []
 
     def add(kind, tag, D, sprite, yaw, z_range, canvas_factor=1.0, pole=False, occl=0.0):
         real = REAL[kind] * rng.uniform(0.9, 1.1)
@@ -377,7 +383,15 @@ def make_frame(seed, scenario=None):
 
     def light():
         st = ['red', 'amber', 'green'][rng.randint(0, 3)]
-        add('LIGHT', 'TRAFFIC_LIGHT_' + st.upper(), D_of(1.2, 9.0), light_sprite(st, rng), math.radians(rng.uniform(-30, 30)), (0.45, 1.3), 4.4, False, rng.choice([0, 0, 0.1, 0.2]))
+        D, sp = D_of(1.2, 9.0), light_sprite(st, rng)
+        if LAST_LIGHT_KIND == 'v3':
+            add('LIGHT', 'TRAFFIC_LIGHT_' + st.upper(), D, sp, math.radians(rng.uniform(-30, 30)), (0.45, 1.3), 4.4, False, rng.choice([0, 0, 0.1, 0.2]))
+        else:      # 1- / 2-lens or horizontal housing: NOT a signal by the Block 1 definition; same random draws as add(), so other frames do not change
+            real = REAL['LIGHT'] * rng.uniform(0.9, 1.1)
+            yaw, occl = math.radians(rng.uniform(-30, 30)), rng.choice([0, 0, 0.1, 0.2])
+            bb, _ = _try_place(frame, boxes, rng, sp, 'LIGHT', real, D, yaw, (0.45, 1.3), 4.4, False, occl)
+            if bb is not None:
+                non_signals.append(dict(kind='NONSIGNAL', tag=LAST_LIGHT_KIND, bbox=bb))
 
     if scen == 'stop':
         stop()
@@ -405,6 +419,7 @@ def make_frame(seed, scenario=None):
             real = rng.uniform(0.07, 0.5)
             sp = neg_sprite(k, rng)
             _try_place(frame, boxes, rng, sp, 'NEG', real, D, math.radians(rng.uniform(-25, 25)), (0.0, 1.2), 1.0 if k != 'brake_pair' else 1.4, rot_max=10)
+    make_frame.non_signals = non_signals
     return degrade(frame, rng), gt, scen
 
 
