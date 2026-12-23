@@ -24,7 +24,7 @@ import numpy as np
 class MoverLimits:
     min_diameter_m: float = 0.1
     max_diameter_m: float = 0.8
-    view_half_angle_rad: float = 1.2      # the mounted LiDAR sees +-75 deg (1.31 rad): keep 0.1 rad inside
+    view_half_angle_rad: float = 1.807    # the mounted LiDAR sees +-115 deg (owner 2026-12-23): keep 0.2 rad inside; the node passes the robot_geometry value
     view_max_range_m: float = 5.8
     corridor_margin_m: float = 1.0        # beyond the lane half width
     max_rover_turn_rad_s: float = 0.3

@@ -366,7 +366,7 @@ class LocalPlannerNode(Node):
     Sample-and-score local planner (Dynamic-Window / DWB style, the Nav2 default family).
 
     Every cycle it:
-      1. keeps obstacles in a world-frame memory (the 160 deg LiDAR only sees ahead of the rover, so an
+      1. keeps obstacles in a world-frame memory (the 230 deg LiDAR only sees ahead of the rover, so an
          obstacle that is beside the body must not be forgotten),
       2. rolls out candidate constant-(v, w) arcs over a short horizon,
       3. rejects arcs whose swept rover footprint (0.954 x 0.733 m rectangle) would hit an obstacle
@@ -732,7 +732,7 @@ class LocalPlannerNode(Node):
         self.declare_parameter('movers_enabled', False)
         self.declare_parameter('mover_min_diameter_m', 0.1)       # m: compact cluster size, smallest
         self.declare_parameter('mover_max_diameter_m', 0.8)       # m: compact cluster size, largest
-        self.declare_parameter('mover_view_half_angle_rad', 1.2)  # rad: the cluster must lie within this bearing of the LiDAR axis (fully in view)
+        self.declare_parameter('mover_view_half_angle_rad', math.radians(geo('lidar_fov_deg', 230.0) / 2.0) - 0.2)  # rad: the cluster must lie within this bearing of the LiDAR axis (fully in view): half the LiDAR view minus 0.2 rad (was 1.2 for the 160 deg view)
         self.declare_parameter('mover_view_max_range_m', 5.8)     # m: ... and within this range
         self.declare_parameter('mover_corridor_margin_m', 1.0)    # m beyond the lane half width where a mover still counts
         self.declare_parameter('mover_max_rover_turn_rad_s', 0.3) # rad/s: no mover is measured while the rover turns faster than this
@@ -1941,7 +1941,7 @@ class LocalPlannerNode(Node):
             self.scan_new = True
 
     def _update_memory(self, rx, ry, yaw, now):
-        """World-frame memory of raw LiDAR points (30 s). The 160 deg LiDAR cannot see beside the body, so points
+        """World-frame memory of raw LiDAR points (30 s). The 230 deg LiDAR cannot see beside the body, so points
         are kept; a remembered point is dropped only when the LiDAR can see its location now and returns nothing
         near it (moving obstacles leave no ghosts). Points inside `traversable_zones` (ramps) are ignored."""
         c, s = math.cos(yaw), math.sin(yaw)
@@ -1967,7 +1967,7 @@ class LocalPlannerNode(Node):
             lx = (arr[:, 0] - sx) * sc + (arr[:, 1] - sy) * ss - self.LIDAR_X        # in the lidar frame of the scan being inserted
             ly = -(arr[:, 0] - sx) * ss + (arr[:, 1] - sy) * sc
             rng, brg = np.hypot(lx, ly), np.arctan2(ly, lx)
-            visible = (rng > 0.4) & (rng < min(4.0, self.gate_r)) & (np.abs(brg) < math.radians(70))
+            visible = (rng > 0.4) & (rng < min(4.0, self.gate_r)) & (np.abs(brg) < math.radians(geo('lidar_fov_deg', 230.0) / 2.0 - 10.0))
             # whole run for static points; a point that arrived near a moving track keeps DYN_MEM_S (2026-12-03, S3 patrol 0.8:
             # the mover hid its own old positions from the ray check and they became a permanent 3.4 m wall across its path)
             dynp = np.array([len(m) > 4 and bool(m[4]) for m in self.mem.values()]) if arr.shape[1] > 4 else np.zeros(arr.shape[0], bool)
@@ -2839,7 +2839,7 @@ class LocalPlannerNode(Node):
 
     def _rear_unsafe(self, pose, now):
         """True while a mover seen near the rover may have moved into the blind zone beside / behind the body (the LiDAR sees
-        160 deg forward only). 2026-12-03, S3 'head-on': the mover passed on the right, parked behind-right, its track expired
+        230 deg forward only, owner 2026-12-23). 2026-12-03, S3 'head-on': the mover passed on the right, parked behind-right, its track expired
         out of view, and a back-out reversed into it (clearance 0.02 m). Side / rear ToF sensors would replace this rule."""
         if pose is not None:
             c_, s_ = math.cos(pose[2]), math.sin(pose[2])
@@ -3295,7 +3295,7 @@ class LocalPlannerNode(Node):
                 backed = math.hypot(rx - self.hd_back_from[0], ry - self.hd_back_from[1])
                 if (backed < 0.5 and self._clearance(xb[keep], yb[keep], thb[keep], self._update_memory(rx, ry, yaw, now)).min() >= self.margin
                         and not self._rear_unsafe((rx, ry, yaw), now) and self._recovery_ok(xb[keep], yb[keep], thb[keep], (rx, ry, yaw))):
-                    # same rear checks as the other reverse moves (the 160 deg LiDAR has no rear view; code audit 2026-12-18)
+                    # same rear checks as the other reverse moves (the 230 deg LiDAR has no rear view; code audit 2026-12-18)
                     cmd = Twist()
                     cmd.linear.x = float(self.rev_v)
                     self._note_mode(now, 'HEADING', f'turn on the spot blocked: backing up for room ({backed:.2f} m so far)')

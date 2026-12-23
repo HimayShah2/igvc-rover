@@ -88,7 +88,8 @@ def test_curved_path_and_direction_spread_are_rejected():
 
 
 def test_view_and_place_limits():
-    assert not verdict(walk(0.0, 0.3), bearing=1.3).ok            # at the edge of the field of view
+    assert not verdict(walk(0.0, 0.3), bearing=1.9).ok            # at the edge of the field of view (+-115 deg LiDAR, gate 1.807 rad)
+    assert verdict(walk(0.0, 0.3), bearing=1.3).ok                # 75 deg: inside the 230 deg view (it was the edge of the old 160 deg view)
     assert not verdict(walk(0.0, 0.3), rng=6.5).ok                # beyond the range
     assert in_view(0.0, 3.0, LIM) and not in_view(0.0, 0.0, LIM)
     assert not verdict(walk(0.0, 0.3), place=False).ok

@@ -34,7 +34,7 @@ class TrackerParams:
     consecutive_frames_req: int = 4
     min_diameter_m: float = 0.1
     max_diameter_m: float = 0.8
-    view_half_angle_rad: float = 1.2
+    view_half_angle_rad: float = 1.807    # half of the 230 deg LiDAR view (owner 2026-12-23) minus 0.2 rad; the node passes the robot_geometry value
     view_max_range_m: float = 5.8
     max_rover_turn_rad_s: float = 0.15
     dir_tol_deg: float = 35.0

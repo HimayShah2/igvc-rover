@@ -30,7 +30,7 @@ class DynamicObstacleNode(Node):
         self.declare_parameter('mover_min_diameter_m', 0.1)   # m: compact cluster size limits (planner re-checks all of it)
         self.declare_parameter('mover_max_diameter_m', 0.8)   # m
         self.declare_parameter('mover_max_speed', 0.6)        # m/s: a track faster than this is not a mover (cluster jumps, not an obstacle)
-        self.declare_parameter('mover_view_half_angle_rad', 1.2)   # rad: outside this bearing a cluster is at the view edge (LiDAR sees +-80 deg)
+        self.declare_parameter('mover_view_half_angle_rad', math.radians(geo('lidar_fov_deg', 230.0) / 2.0) - 0.2)   # rad: outside this bearing a cluster is at the view edge (half the LiDAR view minus 0.2 rad; robot_geometry lidar_fov_deg)
         self.declare_parameter('mover_view_max_range_m', 5.8)      # m
         self.declare_parameter('mover_max_rover_turn_rad_s', 0.15) # rad/s: faster rover turn = no motion counted (resets every track)
         self.declare_parameter('mover_dir_tol_deg', 35.0)          # deg: frame-to-frame change of the velocity direction allowed

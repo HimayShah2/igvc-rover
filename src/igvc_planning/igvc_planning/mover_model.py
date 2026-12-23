@@ -1,6 +1,6 @@
 """Generic model of a moving obstacle (mover) for the rollout planner. No ROS imports: unit-tested on its own.
 
-A mover is kept for MOVER_KEEP_S after its last sighting (a mover beside the body is not seen by the 160 deg LiDAR).
+A mover is kept for MOVER_KEEP_S after its last sighting (a mover beside the body is not seen by the 230 deg LiDAR).
 - band: the stretch of floor it has been seen on (history discs) plus its predicted path for the next BAND_AHEAD_S.
   The rover must not ENTER the band unless the door is open.
 - prediction: constant speed along its axis of motion, reflected at the ends of its band where it has been SEEN to turn
