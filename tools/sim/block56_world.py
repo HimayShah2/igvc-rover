@@ -11,7 +11,7 @@ Layout (m):
   median wall   x 1.5 .. 10.0, y -1.5 .. -1.0, 0.5 m high
   return lane   y -3.5 .. -1.5 (centre -2.5), driven west: Return 1 (11.4, -1.4), Return 2 (9.0, -2.5), Return 3 (4.0, -2.5)
   BARRIER       x 5.9 .. 6.1 across the main lane y -1.0 .. 1.0, 0.6 m high (block56_barrier.sdf only)
-  FINISH zone   x -0.6 .. 1.2, y -3.3 .. -1.7 (1.8 x 1.6 m, yellow tape), target (0.3, -2.5)
+  FINISH zone   x -0.6 .. 1.2, y -3.3 .. -1.7 (1.8 x 1.6 m, yellow tape), target (0.3, -2.5); 3 posts (LiDAR landmarks) at (-1.3, -1.8), (-1.3, -3.3), (2.2, -3.45)
   hard boundary x -1.5 .. 12.5, y -3.6 .. 3.6 (planner boundary_polygon, margin 0.10 m)
 """
 import os
@@ -29,6 +29,7 @@ FINISH = (-0.6, -3.3, 1.2, -1.7)
 FINISH_TARGET = (0.3, -2.5)
 BOUNDARY = (-1.5, -3.6, 12.5, 3.6)
 WALL_H, BARRIER_H = 0.5, 0.6
+POLES = [(-1.3, -1.8), (-1.3, -3.3), (2.2, -3.45)]       # 0.05 m radius posts round the finish zone: LiDAR landmark (pole mode) for the stop
 
 
 def _box(name, b, h, rgb):
@@ -57,6 +58,10 @@ def world(barrier):
     s += _box('island_wall', ISLAND, WALL_H, '0.55 0.55 0.6') + _box('median_wall', MEDIAN, WALL_H, '0.55 0.55 0.6')
     if barrier:
         s += _box('barrier_1', BARRIER, BARRIER_H, '0.85 0.15 0.1')
+    for k, (px, py) in enumerate(POLES):
+        s += (f'    <model name="finish_pole_{k + 1}"><static>true</static><pose>{px} {py} 0.5 0 0 0</pose><link name="l">'
+              f'<collision name="c"><geometry><cylinder><radius>0.05</radius><length>1.0</length></cylinder></geometry></collision>'
+              f'<visual name="v"><geometry><cylinder><radius>0.05</radius><length>1.0</length></cylinder></geometry><material><ambient>0.9 0.9 0.9 1</ambient><diffuse>0.9 0.9 0.9 1</diffuse></material></visual></link></model>\n')
     s += _tape('tape_finish', FINISH)
     return s + '  </world>\n</sdf>\n'
 
@@ -105,7 +110,8 @@ def map_yaml():
 def landmarks_yaml():
     segs = _rect_segs(ISLAND) + _rect_segs(MEDIAN)
     return ('# LiDAR landmarks of the Block 5 / 6 test field: the island and median wall faces (counter-clockwise, outward normal). The barrier is NOT a landmark.\n'
-            'origin: [0.0, 0.0]\nsegments:\n' + ''.join(f'  - [{a}, {b}, {c}, {d}]\n' for a, b, c, d in segs) + 'circles: []\n')
+            'origin: [0.0, 0.0]\nsegments:\n' + ''.join(f'  - [{a}, {b}, {c}, {d}]\n' for a, b, c, d in segs)
+            + 'circles:                      # finish-zone posts, radius 0.05 m\n' + ''.join(f'  - [{x}, {y}, 0.05]\n' for x, y in POLES))
 
 
 def write(out_world=None, out_route=None):

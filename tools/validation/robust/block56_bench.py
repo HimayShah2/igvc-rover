@@ -66,7 +66,7 @@ def judge(d, case):
     res = json.load(open(os.path.join(d, 'comp_mission.json')))[0]
     tsm = [e['text'] for e in evs if e['source'] == 'task_state_machine_node']
     zone = FZ.FinishZone(BW.FINISH and [(BW.FINISH[0], BW.FINISH[1]), (BW.FINISH[2], BW.FINISH[1]), (BW.FINISH[2], BW.FINISH[3]), (BW.FINISH[0], BW.FINISH[3])], BW.FINISH_TARGET)
-    rects = [BW.ISLAND, BW.MEDIAN] + ([BW.BARRIER] if case == 'barrier' else [])
+    rects = [BW.ISLAND, BW.MEDIAN] + [(x - 0.05, y - 0.05, x + 0.05, y + 0.05) for x, y in BW.POLES] + ([BW.BARRIER] if case == 'barrier' else [])
     out = []
     add = lambda name, val, lim, ok: out.append((name, val, lim, 'PASS' if ok is True else ('FAIL' if ok is False else 'INFO')))
     add('completed', f'{res.get("final_state")} at {res.get("duration_sim_s", 0):.0f} s', 'COMPLETED', bool(res.get('completed')))
