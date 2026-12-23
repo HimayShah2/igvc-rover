@@ -247,7 +247,17 @@ def generate_launch_description():
         condition=IfCondition(use_cockpit),
     )
 
+    # Kinematic movers (2026-12-23): <igvc:patrol> models moved by set_pose on the sim clock (see simulation.launch.py)
+    mover_driver = Node(
+        package='igvc_simulation',
+        executable='mover_driver',
+        name='mover_driver',
+        output='screen',
+        parameters=[{'use_sim_time': True, 'world_file': world_file}],
+    )
+
     return LaunchDescription([
+        mover_driver,
         arm_enabled_arg,
         movers_enabled_arg,
         declare_gui,

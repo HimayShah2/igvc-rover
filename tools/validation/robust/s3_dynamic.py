@@ -120,7 +120,7 @@ class Mover:
         for nm, wps, v, loop, z in self.patrols:
             x, y = self.at(wps, v, t, loop)
             m = self.Pose(); m.name = nm; m.position.x = x; m.position.y = y; m.position.z = z; m.orientation.w = 1.0
-            self.node.request('/world/igvc_arena/set_pose', m, self.Pose, self.Boolean, 200)
+            self.node.request('/world/igvc_arena/set_pose', m, self.Pose, self.Boolean, 5)   # 5 ms: the pose is applied without the reply; 200 ms per call made every mover move in ~0.4 s steps (2026-12-23)
 
     def start(self):
         """Move the cylinders from their own thread at ~100 Hz of wall time, driven by Gazebo's simulation clock, so a slow test loop
@@ -165,7 +165,8 @@ def run_case(name, patrols, start, goal, timeout_s, idx=0):
               # obstacle suite: the estimator starts calibrated to the sim flow sensor (sim_flow_sensor_node flow_scale_err 0.03), so a
               # miss is avoidance, not the deliberate sensor error (user 2026-12-03). Test-only: the rover config is unchanged.
               node_params=dict({'pose_estimator_node': ['flow_scale_init:=1.03']},
-                               **({'local_planner_node': ['mover_zone_route_file:=' + route]} if route and os.environ.get('S3_ZONES') == '1' else {})))
+                               **({'local_planner_node': ['mover_zone_route_file:=' + route]} if route and os.environ.get('S3_ZONES') == '1' else {}),
+                               **({'dynamic_obstacle_node': ['debug_dump_file:=' + os.environ['S3_TRACKER_DUMP']]} if os.environ.get('S3_TRACKER_DUMP') else {})))
     res = None
     try:
         rclpy.init()

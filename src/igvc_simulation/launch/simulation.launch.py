@@ -308,6 +308,21 @@ def generate_launch_description():
         condition=IfCondition(start_stack),
     )
 
+    # Kinematic movers (2026-12-23): every <igvc:patrol> model of the world is moved by set_pose on the sim clock (the old TrajectoryFollower
+    # force never beat the ground friction). Idle when the world has no patrol. The test harness sets mover_driver:=false (it moves them itself).
+    declare_mover_driver = DeclareLaunchArgument(
+        'mover_driver', default_value='true',
+        description='true = move the world movers (<igvc:patrol> models) with igvc_simulation mover_driver; false = they stand still (tests that move them)'
+    )
+    mover_driver = Node(
+        package='igvc_simulation',
+        executable='mover_driver',
+        name='mover_driver',
+        output='screen',
+        parameters=[{'use_sim_time': True, 'world_file': world_arg}],
+        condition=IfCondition(LaunchConfiguration('mover_driver')),
+    )
+
     rviz_config = os.path.join(pkg_desc, 'rviz', 'rover.rviz')
     rviz_node = Node(
         package='rviz2',
@@ -331,7 +346,9 @@ def generate_launch_description():
         declare_sim_flow,
         declare_rviz,
         declare_world,
+        declare_mover_driver,
         gz_sim,
+        mover_driver,
         robot_state_publisher,
         spawn_rover,
         bridge,

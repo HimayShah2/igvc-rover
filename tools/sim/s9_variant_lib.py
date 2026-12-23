@@ -155,7 +155,9 @@ def _mover(base_blk, name, x0, y0, x1, y1, force, r, h, color):
     b = base_blk.replace('<model name="dynamic_obstacle">', f'<model name="{name}">')
     b = _move_blk(b, x0, y0)
     b = _resize(b, ('cyl', r, h))
-    b = re.sub(r'<force>[\d.]+</force>', f'<force>{force:.1f}</force>', b)
+    b = re.sub(r'<force>[\d.]+</force>', f'<force>{force:.1f}</force>', b)    # old TrajectoryFollower block only (no effect on <igvc:patrol>)
+    # kinematic patrol (2026-12-23): the main mover 0.4 m/s, the others 0.3 m/s (the harness speeds); `force` is no longer used
+    b = re.sub(r'<speed>[\d.]+</speed>', '<speed>%.2f</speed>' % (0.4 if name == 'dynamic_obstacle' else 0.3), b)
     b = re.sub(r'<waypoints>.*?</waypoints>', f'<waypoints>\n          <waypoint>{x0:.2f} {y0:.2f}</waypoint>\n          <waypoint>{x1:.2f} {y1:.2f}</waypoint>\n        </waypoints>', b, flags=re.S)
     if color:
         b = _set_diffuse(b, color)

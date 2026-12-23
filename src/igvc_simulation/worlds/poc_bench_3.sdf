@@ -1,5 +1,5 @@
 <?xml version="1.0" ?>
-<sdf version="1.8">
+<sdf version="1.8" xmlns:igvc="https://github.com/igvc-rover/sdf">
   <world name="igvc_arena">
 
     <physics name="2ms" type="ignored">
@@ -580,7 +580,7 @@
     </model>
     <model name="dynamic_obstacle">
       <pose>34.500 -7.580 0.3500 0 0 0</pose>
-      <link name="link">
+      <link name="link"><gravity>false</gravity><kinematic>true</kinematic>
         <inertial>
           <mass>5.0</mass>
           <inertia>
@@ -595,16 +595,16 @@
         <collision name="c"><geometry><cylinder><radius>0.200</radius><length>0.700</length></cylinder></geometry></collision>
         <visual name="v"><geometry><cylinder><radius>0.200</radius><length>0.700</length></cylinder></geometry><material><diffuse>0.500 0.100 0.600 1</diffuse></material></visual>
       </link>
-      <plugin filename="gz-sim-trajectory-follower-system" name="gz::sim::systems::TrajectoryFollower">
-        <link_name>link</link_name>
+      <!-- Kinematic patrol (2026-12-23): moved by igvc_simulation mover_driver with set_pose at <speed> m/s on the sim clock.
+           The TrajectoryFollower force (12-25 N) never beat the ground friction (0.9 x 5 kg x 9.81 = 44 N): it never moved. -->
+      <igvc:patrol>
+        <speed>0.40</speed>
         <loop>true</loop>
-        <force>12.0</force>
-        <torque>10.0</torque>
         <waypoints>
           <waypoint>34.50 -7.58</waypoint>
           <waypoint>34.50 -4.62</waypoint>
         </waypoints>
-      </plugin>
+      </igvc:patrol>
     </model>
 </world>
 </sdf>

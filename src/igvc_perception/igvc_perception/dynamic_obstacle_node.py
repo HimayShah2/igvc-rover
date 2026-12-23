@@ -48,6 +48,8 @@ class DynamicObstacleNode(Node):
             ego_min_rel_speed=float(g('mover_ego_min_rel_speed')), lidar_x=float(g('lidar_x')),
             chain_gap_m=float(g('mover_chain_gap_m')), min_net_m=float(g('mover_min_net_m'))))
         self.clear_frames_req = int(g('confirm_clear_frames'))
+        self.declare_parameter('debug_dump_file', '')         # debug: jsonl of (stamp, clusters, pose at stamp) per frame; '' = off
+        self.dump = open(str(g('debug_dump_file')), 'w') if str(g('debug_dump_file')) else None
         self.clear_counter = 0
         self.last_moving_obstacles = []
         self.pose_hist = []        # [(t, x, y, yaw)] of /pose, last 2 s
@@ -82,6 +84,10 @@ class DynamicObstacleNode(Node):
         if t <= 0.0:
             t = self.get_clock().now().nanoseconds * 1e-9
         pose = pose_at(self.pose_hist, t)
+        if self.dump is not None:          # debug: replay the tracker offline on real input (tools / tests)
+            import json
+            self.dump.write(json.dumps([t, [(float(o.x), float(o.y), float(o.radius)) for o in msg.obstacles], pose]) + '\n')
+            self.dump.flush()
         idx = self.tracker.update(t, [(float(o.x), float(o.y), float(o.radius)) for o in msg.obstacles], pose)
         moving_obstacles = [msg.obstacles[i] for i in idx]
         if msg.obstacles:

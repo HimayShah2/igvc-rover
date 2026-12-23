@@ -115,7 +115,7 @@ class Sim:
         import signal
         for sg in (signal.SIGINT, signal.SIGTERM):      # make Ctrl-C / kill tear the simulation down instead of leaking it
             signal.signal(sg, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
-        self._spawn(['ros2', 'launch', 'igvc_simulation', 'simulation.launch.py', 'gui:=false', 'start_stack:=false', f'arm_enabled:={"true" if arm_on() else "false"}', f'down_camera:={"true" if down_camera_on() else "false"}']
+        self._spawn(['ros2', 'launch', 'igvc_simulation', 'simulation.launch.py', 'gui:=false', 'start_stack:=false', 'mover_driver:=false', f'arm_enabled:={"true" if arm_on() else "false"}', f'down_camera:={"true" if down_camera_on() else "false"}']
                     + ([f'world_file:={self.world_file}'] if self.world_file else []), 'sim')
         if os.environ.get('IGVC_SIM_GUI') == '1':
             # IGVC_SIM_GUI=1: a Gazebo window for visual runs, as its own client on the hardware GPU (forced llvmpipe made
