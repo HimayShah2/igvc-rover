@@ -40,6 +40,8 @@ class CameraModel:
     pitch: float = 0.08          # rad, optical axis points this far BELOW horizontal
     cam_z: float = 0.40          # camera height above the ground, m
     cam_x: float = 0.325         # camera ahead of base_link, m
+    cam_y: float = 0.0           # camera LEFT of base_link, m (robot_geometry.yaml camera_y; the URDF mounts it there)
+    cam_yaw: float = 0.0         # camera yaw in base_link, rad (+ = turned left)
     arm_base_x: float = 0.0      # arm_base_link in base_link, m
     arm_base_z: float = 0.0
 
@@ -327,8 +329,10 @@ def _analyse(cam, prm, comp, x, y, w, h, img_w, img_h, clipped=False):
     # --- position in arm_base_link (same convention as the HSV pipeline it replaces)
     u = cx_px - img_w / 2.0
     fwd = X + r_axis
-    lateral = -depth * u / cam.fx
-    px = cam.cam_x + fwd - cam.arm_base_x
+    lat_c = -depth * u / cam.fx                              # left of the optical axis, in the camera's horizontal frame
+    cy_, sy_ = math.cos(cam.cam_yaw), math.sin(cam.cam_yaw)
+    px = cam.cam_x + cy_ * fwd - sy_ * lat_c - cam.arm_base_x  # camera mount (x, y, yaw) in base_link -> arm_base_link (on the centreline)
+    lateral = cam.cam_y + sy_ * fwd + cy_ * lat_c
     pz = (prm.base_z_m - cam.arm_base_z) + 0.5 * prm.height_m
     row_m = X * X / (cam.cam_z * cam.fx)                     # range change for a one-row shift of the foot
     return {'score': float(s), 'box': (int(x), int(y), int(w), int(n_part)), 'payload_box': (int(cols[0] + x + x_lo), int(y), w_px, int(n_part)),

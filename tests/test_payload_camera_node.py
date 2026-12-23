@@ -19,7 +19,8 @@ def node():
         rclpy.init()
     n = CameraNode()
     n.set_parameters([rclpy.parameter.Parameter('camera_pitch_rad', value=0.08),    # the synthetic scene is the 85 deg camera at pitch 0.08
-                      rclpy.parameter.Parameter('camera_x_m', value=0.325)])     # ... at x 0.325 (test_payload_shape CAM_X), not the real mount
+                      rclpy.parameter.Parameter('camera_x_m', value=0.325),      # ... at x 0.325 (test_payload_shape CAM_X), not the real mount
+                      rclpy.parameter.Parameter('camera_y_m', value=0.0)])       # ... on the centreline (the real mount is 0.145 m left)
     n.focal_length = 350.5                    # the synthetic frames (test_payload_shape) are 640x480 at fx 350.5, not the sim camera default
     yield n
     n.destroy_node()

@@ -33,6 +33,9 @@ def project_base_point(pt, cam):
     """Pinhole projection of a base_link point. cam: fx, cx, cy, cam_pos (x, y, z), pitch (nose-down, rad). Returns (u, v, depth)."""
     cp, sp = math.cos(cam['pitch']), math.sin(cam['pitch'])
     rx, ry, rz = [pt[i] - cam['cam_pos'][i] for i in range(3)]
+    yaw = cam.get('yaw', 0.0)                                # camera yaw in base_link (+ = left): rotate into the camera heading
+    if yaw:
+        rx, ry = math.cos(yaw) * rx + math.sin(yaw) * ry, -math.sin(yaw) * rx + math.cos(yaw) * ry
     depth = rx * cp - rz * sp
     left = ry
     up = rx * sp + rz * cp

@@ -311,3 +311,26 @@ def test_real_frame_second_box_with_lane_tape_touching_the_pedestal():
     res = detect_payloads(img, cam, PayloadParams(min_area_px=600))
     assert len(res) == 1
     assert 0.06 < res[0]['w_m'] < 0.10 and 0.09 < res[0]['h_m'] < 0.13 and 0.6 < res[0]['depth_m'] < 1.2
+
+
+def test_camera_off_centre_projects_back_to_the_true_lateral_offset():
+    """The real top camera sits camera_y = 0.145 m LEFT of base_link (robot_geometry.yaml, URDF). The detector must add that mount
+    offset: a payload 0.10 m right of the camera axis is 0.045 m LEFT of the rover centreline (comp_arm_carry run 2026-12-23: without
+    it the target landed on the centreline and the grab closed on air 0.143 m beside the object)."""
+    cam_y = 0.145
+    cam = CameraModel(fx=FX, img_w=W, img_h=H, pitch=PITCH, cam_z=CAM_Z, cam_x=CAM_X, cam_y=cam_y, arm_base_x=0.275)
+    img = blank()
+    payload_on_pedestal(img, 1.2, -0.10, (30, 30, 220))     # scene in CAMERA coordinates: 1.2 m ahead, 0.10 m right of the camera
+    res = detect_payloads(noisy(img), cam, PayloadParams())
+    assert len(res) == 1
+    px, py, _ = res[0]['pos']
+    assert abs(py - (cam_y - 0.10)) < 0.02, py                 # base_link / arm frame: +0.045 m
+    assert abs(px - (CAM_X + 1.2 - 0.275)) < 0.05, px
+
+
+def test_camera_yaw_rotates_the_bearing():
+    cam = CameraModel(fx=FX, img_w=W, img_h=H, pitch=PITCH, cam_z=CAM_Z, cam_x=CAM_X, cam_yaw=0.1)
+    img = blank()
+    payload_on_pedestal(img, 1.5, 0.0, (30, 30, 220))       # on the optical axis of a camera turned 0.1 rad left
+    px, py, _ = detect_payloads(noisy(img), cam, PayloadParams())[0]['pos']
+    assert abs(math.atan2(py, px - CAM_X) - 0.1) < 0.02

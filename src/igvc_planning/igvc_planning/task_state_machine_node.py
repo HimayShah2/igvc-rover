@@ -577,8 +577,9 @@ class TaskStateMachineNode(Node):
             if not ok_more:
                 self.get_logger().info(f'Vision grasp: target skipped ({why_more}).', throttle_duration_sec=2.0)
                 return
-            cam_w = arm_to_world(rover, (float(gp('camera_x_m').value) - ARM_BASE_X, 0.0))
-            depth = math.hypot(p[0] + ARM_BASE_X - float(gp('camera_x_m').value), p[1])
+            cam_y = float(gp('camera_y_m').value)
+            cam_w = arm_to_world(rover, (float(gp('camera_x_m').value) - ARM_BASE_X, cam_y))
+            depth = math.hypot(p[0] + ARM_BASE_X - float(gp('camera_x_m').value), p[1] - cam_y)
             fx = float(gp('camera_focal_px').value)
             dz = float(gp('camera_z_m').value) - float(gp('payload_base_z_m').value)
             if self.track.add(now, world, cam_w, range_sigma_m(depth, fx, dz), max(0.005, depth / fx)):
@@ -592,7 +593,8 @@ class TaskStateMachineNode(Node):
         gp = self.get_parameter
         w, h = int(gp('camera_width_px').value), int(gp('camera_height_px').value)
         return {'fx': float(gp('camera_focal_px').value), 'cx': w / 2.0, 'cy': h / 2.0, 'pitch': float(gp('camera_pitch_rad').value),
-                'cam_pos': (float(gp('camera_x_m').value), 0.0, float(gp('camera_z_m').value)),
+                'cam_pos': (float(gp('camera_x_m').value), float(gp('camera_y_m').value), float(gp('camera_z_m').value)),
+                'yaw': float(geo('camera_yaw', 0.0)),
                 'arm_base': (ARM_BASE_X, 0.0, float(gp('arm_base_z_m').value)), 'pad_px': int(gp('arm_mask_pad_px').value)}
 
     def _predict_payload_view(self, est_arm_xy):
@@ -601,7 +603,7 @@ class TaskStateMachineNode(Node):
         gp = self.get_parameter
         # shape detector: the range comes from the pedestal foot, which leaves the image bottom at about 0.5 m. Closer than that the payload is
         # in the image but cannot be detected: the tracked position stays (same as out_of_view), it is not 'gone'.
-        if math.hypot(est_arm_xy[0] + ARM_BASE_X - float(gp('camera_x_m').value), est_arm_xy[1]) < float(gp('payload_blind_range_m').value):
+        if math.hypot(est_arm_xy[0] + ARM_BASE_X - float(gp('camera_x_m').value), est_arm_xy[1] - float(gp('camera_y_m').value)) < float(gp('payload_blind_range_m').value):
             return 'out_of_view'
         return payload_visibility((est_arm_xy[0] + ARM_BASE_X, est_arm_xy[1]), self.arm_q, self._cam_params(),
                                   int(gp('camera_width_px').value), int(gp('camera_height_px').value),

@@ -189,6 +189,8 @@ class CameraPerceptionNode(Node):
         self.declare_parameter('payload_ground_thr', 16.0)            # Lab distance from the ground palette that makes a pixel an object
         self.declare_parameter('payload_min_score', 0.30)
         self.declare_parameter('camera_x_m', geo('camera_x', 0.24))            # camera_link x in base_link (tape-measured 2026-12-17)
+        self.declare_parameter('camera_y_m', geo('camera_y', 0.0))              # camera_link y in base_link (+ = left; the URDF mounts it here)
+        self.declare_parameter('camera_yaw_rad', geo('camera_yaw', 0.0))        # camera_link yaw in base_link
         self.declare_parameter('camera_z_m', geo('camera_z', 0.40))             # camera_link z in base_link
         self.declare_parameter('camera_pitch_rad', geo('camera_pitch', 0.0))       # nose-down pitch
         # Red mask is blanked below the row where flat ground this far ahead appears (floor tape). 1.39 m was 'bottom 35 %' of the 85 deg
@@ -1160,6 +1162,7 @@ class CameraPerceptionNode(Node):
         fx_w = float(self.focal_length) * scale if self.focal_length > 1.0 else (img_w / 2.0) / math.tan(CAMERA_HFOV / 2.0)
         cam = CameraModel(fx=fx_w, img_w=img_w, img_h=img_h, pitch=float(gp('camera_pitch_rad').value),
                           cam_z=float(gp('camera_z_m').value), cam_x=float(gp('camera_x_m').value),
+                          cam_y=float(gp('camera_y_m').value), cam_yaw=float(gp('camera_yaw_rad').value),
                           arm_base_x=float(gp('arm_base_x_m').value), arm_base_z=float(gp('arm_base_z_m').value))
         prm = PayloadParams(
             radius_m=float(gp('payload_radius_m').value), height_m=float(gp('payload_height_m').value),
@@ -1268,7 +1271,8 @@ class CameraPerceptionNode(Node):
         gp = self.get_parameter
         fx = float(self.focal_length) if self.focal_length > 1.0 else (width / 2.0) / math.tan(CAMERA_HFOV / 2.0)
         return {'fx': fx, 'cx': width / 2.0, 'cy': height / 2.0, 'pitch': float(gp('camera_pitch_rad').value),
-                'cam_pos': (float(gp('camera_x_m').value), 0.0, float(gp('camera_z_m').value)),
+                'cam_pos': (float(gp('camera_x_m').value), float(gp('camera_y_m').value), float(gp('camera_z_m').value)),
+                'yaw': float(gp('camera_yaw_rad').value),
                 'arm_base': (float(gp('arm_base_x_m').value), 0.0, float(gp('arm_base_z_m').value)),
                 'pad_px': int(gp('arm_mask_pad_px').value)}
 
