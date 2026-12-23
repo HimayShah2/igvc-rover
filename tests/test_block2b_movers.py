@@ -267,3 +267,16 @@ def test_tools_take_the_rover_dimensions_from_robot_geometry():
     assert '0.954' not in src.split('def ')[0] and "_G.get('footprint_length'" in src
     common = open(os.path.join(HERE, '..', 'tools', 'validation', 'robust', 'common.py')).read()
     assert 'ROVER_HX, ROVER_HY = _geo_half()' in common
+
+
+# --------------------------------------------------------------- simulator: stop-and-go movers (mover_driver dwell / leg speed)
+def test_mover_driver_dwell_and_leg_speed():
+    sys.path.insert(0, os.path.join(HERE, '..', 'src', 'igvc_simulation'))
+    from igvc_simulation.mover_driver import position_at
+    assert position_at([(0, 0), (2, 0)], 0.5, 1.0, loop=False) == (0.5, 0.0)          # plain waypoints unchanged
+    w = [(0.0, 0.0, 0.0, 0.5), (2.0, 0.0, 3.0, 0.25)]                                 # 4 s out at 0.5, stand 3 s, 8 s back at 0.25
+    assert position_at(w, 0.4, 2.0) == (1.0, 0.0)
+    assert position_at(w, 0.4, 5.5) == (2.0, 0.0)                                      # standing
+    x, _ = position_at(w, 0.4, 11.0)
+    assert abs(x - 1.0) < 1e-9                                                         # 4 s back at 0.25 m/s
+    assert position_at(w, 0.4, 15.0 + 2.0) == (1.0, 0.0)                               # next cycle (15 s)

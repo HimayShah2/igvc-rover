@@ -6,6 +6,8 @@ ever moved. Each mover model now carries
 (namespace declared on <sdf>; gz copies the custom element and ignores it) and a kinematic link without gravity. This node reads the world
 file, and moves every such model along its waypoints at its speed with /world/<name>/set_pose, timed by the Gazebo SIMULATION clock
 (/world/<name>/stats), so a slow real-time factor cannot make it jump. Loop true = back and forth along the closed polyline, false = once.
+Block 2b: a waypoint may carry a dwell time and a leg speed, `<waypoint>x y dwell_s speed</waypoint>`: the mover stands dwell_s at it
+each time it gets there, and drives the leg that starts at it at `speed` (default: the patrol speed). Stop-and-go and speed changes.
 simulation.launch.py starts it when the world has patrols (launch argument mover_driver, default true). The test harness
 (tools/validation/robust/harness.py) passes mover_driver:=false because its tests move the cylinders themselves.
 """
@@ -19,7 +21,8 @@ from rclpy.node import Node
 
 
 def parse_patrols(path):
-    """-> (world name, [(model name, [(x, y), ...], speed, loop, z)]) from a world file. Namespace-agnostic: any element named 'patrol'."""
+    """-> (world name, [(model name, [(x, y) or (x, y, dwell_s, leg speed), ...], speed, loop, z)]) from a world file. Namespace-agnostic:
+    any element named 'patrol'. A waypoint with 3 or 4 values carries a dwell time (s) and the speed of the leg that starts at it."""
     root = ET.parse(path).getroot()
     world = root.find('world')
     wname = world.get('name') if world is not None else 'default'
@@ -28,7 +31,7 @@ def parse_patrols(path):
         pat = next((c for c in m if c.tag == 'patrol' or c.tag.endswith('}patrol')), None)
         if pat is None:
             continue
-        wps = [tuple(float(v) for v in w.text.split()[:2]) for w in pat.iter('waypoint')]
+        wps = [tuple(float(v) for v in w.text.split()[:4]) for w in pat.iter('waypoint')]
         if len(wps) < 2:
             continue
         speed = float(pat.findtext('speed') or 0.4)
@@ -39,7 +42,11 @@ def parse_patrols(path):
 
 
 def position_at(wps, speed, t, loop=True):
-    """Position after t s at `speed` along the polyline (closed back to the start when loop)."""
+    """Position after t s at `speed` along the polyline (closed back to the start when loop). Waypoints with a dwell / leg speed
+    (x, y, dwell_s[, speed]): the timed version (stands dwell_s at the waypoint, the leg from it at its own speed)."""
+    if any(len(w) > 2 for w in wps):
+        return _timed_position(wps, speed, t, loop)
+    wps = [w[:2] for w in wps]
     pts = list(wps) + [wps[0]] if loop else list(wps)
     legs = [math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:])]
     total = sum(legs)
@@ -52,6 +59,30 @@ def position_at(wps, speed, t, loop=True):
             return a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1])
         d -= L
     return pts[-1]
+
+
+def _timed_position(wps, speed, t, loop):
+    pts = list(wps) + [wps[0]] if loop else list(wps)
+    segs = []                        # (t0, t1, a, b): moving a -> b, or standing at a when a == b
+    tt = 0.0
+    for i, (a, b) in enumerate(zip(pts, pts[1:])):
+        v = a[3] if len(a) > 3 and a[3] > 0.0 else speed
+        L = math.hypot(b[0] - a[0], b[1] - a[1])
+        if L > 0.0:
+            segs.append((tt, tt + L / v, a[:2], b[:2]))
+            tt += L / v
+        dw = b[2] if len(b) > 2 else 0.0
+        if dw > 0.0 and not (not loop and i == len(pts) - 2):
+            segs.append((tt, tt + dw, b[:2], b[:2]))
+            tt += dw
+    if not segs or tt <= 0.0:
+        return pts[0][0], pts[0][1]
+    tq = t % tt if loop else min(t, tt)
+    for t0, t1, a, b in segs:
+        if tq <= t1:
+            f = (tq - t0) / (t1 - t0) if t1 > t0 else 0.0
+            return a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1])
+    return pts[-1][0], pts[-1][1]
 
 
 class MoverDriver(Node):
