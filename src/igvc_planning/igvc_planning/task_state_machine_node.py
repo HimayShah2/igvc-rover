@@ -21,7 +21,7 @@ from igvc_planning.grasp_plan import (PayloadTrack, PoseHistory, range_sigma_m, 
                                       choose_approach, PEDESTAL_R, lidar_to_world, ObstacleMemory)
 from igvc_perception.arm_view import payload_visibility
 from igvc_planning.qr_route import parse_route, route_applies
-from igvc_planning.stop_pole import match_stop_pole
+from igvc_planning.traffic_rules import RULE_DEFAULTS, SIGNAL, Confirmer, Rule, CLASSES, param_key, classify, match_pole, read_bearing, speed_cap_mps
 from igvc_planning.waypoint_clear import StuckTracker, resolve_waypoint
 from igvc_planning.grasp_plan import geo, ARM_BASE_X, ARM_DOF, WRIST_FIXED   # robot_geometry.yaml loader (falls back to the default without igvc_description)
 
@@ -117,36 +117,31 @@ class TaskStateMachineNode(Node):
         self.current_waypoint_idx = 0
 
         self.declare_parameter('waypoints_json', '')
-        # Camera range of a STOP sign at which the rover halts. The sim camera range reads ~0.66 m LESS than the base_link-to-sign distance
-        # (camera 0.325 m ahead of base_link, plus the sign face offset), so 0.75 m -> halt 1.31-1.41 m from the sign, stopped <= ~1.47 m (s2b limit 1.55 m).
-        self.declare_parameter('max_stop_dist_m', 0.75)
         self.declare_parameter('stop_tolerance_m', 0.10)   # m: arrival tolerance at a stop point (last waypoint, dwell=); pass-through points keep 0.35 (PoC task 1, 2026-12-18)
-        self.declare_parameter('stop_hold_s', 5.0)         # s standing still at a STOP sign (was a fixed 30 ticks / 3.0 s at 10 Hz)
-        self.declare_parameter('stop_cooldown_s', 10.0)    # s after a traffic stop in which a new STOP read is ignored (drive past the sign; was 150 ticks)
-        self.declare_parameter('max_signal_dist_m', 3.0)
-        self.declare_parameter('red_reread_block_s', 20.0)   # after a RED/AMBER hold ended by signal_hold_max_s (no GREEN), RED/AMBER reads are ignored this long (a false lamp read must not re-latch the hold for ever); <= 0 = off
-        self.declare_parameter('signal_hold_max_s', 60.0)   # RED/AMBER hold safety limit if GREEN is never read (<= 0 = wait for GREEN only); not used for STOP signs
-        self.declare_parameter('max_arrow_dist_m', 2.0)
-        self.declare_parameter('max_speed_dist_m', 2.5)
-        self.declare_parameter('min_sign_dist_m', 0.35)
-        # A STOP sign can leave the (narrow) camera view before the rover is inside max_stop_dist_m: it is then still acted on, from the last
-        # confirmed range minus the distance driven since (odometry), for this many seconds after the last read. 0 = off.
-        self.declare_parameter('stop_extrapolate_s', 8.0)   # was 2.5: a sign 1.25 m to the side leaves the view 1.5-2.5 m out, and 1.1-1.8 m at 0.2-0.4 m/s takes 4-8 s (poc_bench 2026-12-05: 0 halts on 6 maps)
-        # STOP sign + LiDAR pole fusion: a confident STOP read (camera_node gates it with stop_min_confidence) and a pole (small cluster, range
-        # stop_pole_min_m..stop_pole_max_m (1.2..1.8), same bearing / lateral as the sign) in /obstacle_list within stop_pole_window_s = halt now.
-        self.declare_parameter('stop_pole_fusion', True)
-        self.declare_parameter('stop_pole_max_width_m', 0.25)
-        self.declare_parameter('stop_pole_min_m', 1.2)
-        self.declare_parameter('stop_pole_max_m', 1.8)
-        self.declare_parameter('stop_pole_bearing_tol_rad', 0.5)
-        self.declare_parameter('stop_pole_lat_tol_m', 0.6)
-        self.declare_parameter('stop_pole_window_s', 0.5)
-        self.declare_parameter('sign_confirm_count', 2)
-        self.declare_parameter('sign_confirm_window_s', 0.8)
-        # GREEN is read only about every 2-4 s (small lamp, far), so two reads inside 0.8 s almost never happen and the resume came ~7 s late: GREEN gets a longer window. STOP/RED/AMBER keep the short one.
-        self.declare_parameter('sign_confirm_window_green_s', 5.0)
-        self.declare_parameter('amber_slow_ticks', 10)
+        # ---- Traffic signs and signals (Block 1, 2026-12-23): table-driven, traffic_rules.py. Every class acts only on a confident camera
+        # read (class, no size) AND a LiDAR pole on the read's bearing inside the class range window (owner rule: no image-size range;
+        # no pole = no action). Per class <key> in stop, red, amber, green, speed, turn, parking:
+        #   <key>_confirm_count, <key>_confirm_window_s   pole-matched reads needed, each within the window of the previous one
+        #   <key>_pole_min_m, <key>_pole_max_m           base_link range window of the pole (the rover acts when the pole enters it)
+        #   <key>_pole_bearing_tol_rad                   pole bearing (seen from the camera) vs the read bearing
+        #   <key>_cooldown_s                             after the action ends, reads of this class are ignored this long
+        # stop_* keep the field-proven values (pole 1.2-1.8 m, bearing 0.5 rad, 1 confident read, 10 s cooldown).
+        for _k, (_c, _w, _lo, _hi, _tol, _cd) in RULE_DEFAULTS.items():
+            self.declare_parameter(f'{_k}_confirm_count', _c)
+            self.declare_parameter(f'{_k}_confirm_window_s', _w)
+            self.declare_parameter(f'{_k}_pole_min_m', _lo)
+            self.declare_parameter(f'{_k}_pole_max_m', _hi)
+            self.declare_parameter(f'{_k}_pole_bearing_tol_rad', _tol)
+            self.declare_parameter(f'{_k}_cooldown_s', _cd)
+        self.declare_parameter('sign_pole_max_width_m', 0.25)   # a pole is a LiDAR cluster at most this wide (a wall / car is wider)
+        self.declare_parameter('sign_pole_window_s', 0.5)       # the /obstacle_list used must be at most this old
+        self.declare_parameter('stop_hold_s', 5.0)              # s standing still at a STOP sign
+        self.declare_parameter('signal_hold_max_s', 60.0)       # RED hold safety limit if GREEN is never read (<= 0 = wait for GREEN only)
+        self.declare_parameter('amber_slow_s', 1.0)             # AMBER: slow phase at amber_slow_speed_mps before the hold decision
         self.declare_parameter('amber_slow_speed_mps', 0.20)
+        self.declare_parameter('amber_hold_max_s', 6.0)         # AMBER hold limit (a real amber turns RED within a few s; then the RED rule holds). Resumes.
+        self.declare_parameter('amber_lost_s', 2.0)             # no pole-matched AMBER / RED read for this long: the slow phase / AMBER hold ends
+        self.declare_parameter('turn_sign_mode', 'hint')        # 'hint' = store the arrow as a route hint for the decision zone (later block); 'inject' = old 2 m side waypoint
         self.declare_parameter('decision_wait_only', True)
         self.declare_parameter('movers_enabled', False)           # False (PoC): /dynamic_obstacles is ignored (also the enable_dynamic_stop stop)
         self.declare_parameter('enable_dynamic_stop', False)
@@ -163,16 +158,6 @@ class TaskStateMachineNode(Node):
         self.park_timeout_s = float(self.get_parameter('park_timeout_s').value)
         self.park_ticks, self.park_settled = 0, 0
 
-        self.max_stop_dist_m = float(self.get_parameter('max_stop_dist_m').value)
-        self.max_signal_dist_m = float(self.get_parameter('max_signal_dist_m').value)
-        self.signal_hold_ticks = max(0, int(round(float(self.get_parameter('signal_hold_max_s').value) * 10.0)))  # fsm_tick is 10 Hz
-        self.max_arrow_dist_m = float(self.get_parameter('max_arrow_dist_m').value)
-        self.max_speed_dist_m = float(self.get_parameter('max_speed_dist_m').value)
-        self.min_sign_dist_m = float(self.get_parameter('min_sign_dist_m').value)
-        self.sign_confirm_count = int(self.get_parameter('sign_confirm_count').value)
-        self.sign_confirm_window_s = float(self.get_parameter('sign_confirm_window_s').value)
-        self.sign_confirm_window_green_s = float(self.get_parameter('sign_confirm_window_green_s').value)
-        self.amber_slow_ticks = int(self.get_parameter('amber_slow_ticks').value)
         self.amber_slow_speed_mps = float(self.get_parameter('amber_slow_speed_mps').value)
         self.decision_wait_only = bool(self.get_parameter('decision_wait_only').value)
         self.enable_dynamic_stop = bool(self.get_parameter('enable_dynamic_stop').value)
@@ -393,23 +378,8 @@ class TaskStateMachineNode(Node):
         self._stow_sent = 0
         self._stow_t = 0.0
 
-        # Traffic rule compliance
-        self.traffic_stop = False
-        self.traffic_stop_timer = 0
-        self.stop_sign_hold = False   # the active traffic_stop is a STOP sign hold: only its stop_hold_s timer ends it, never a GREEN light
-        self.stop_cooldown = 0
-        self._stop_seen = None        # (time s, read range m, odom x, odom y) of the last confirmed STOP read that was still out of range
-        self.amber_slow_timer = 0
-        self.arrow_cooldown = 0
-        self.active_speed_limit = 0.0
-        self._caps = {'amber': 0.0, 'sign': 0.0, 'terrain': 0.0}   # independent speed caps; the published limit is the smallest active one
-        self._terrain_last_t = 0.0
-        self._dyn_last_t = 0.0
-        self._last_sign_tag = None
-        self._last_sign_time = 0.0
-        self._sign_streak = 0
-        self._red_block_until = 0.0   # time (s) until which RED / AMBER reads are ignored after a timed-out hold
-        self._sign_stash = {}         # tag -> (streak, time) of the tags left by an interleaved stream (see _confirm_sign_streak)
+        # Traffic rule compliance (traffic_rules.py table; reset_traffic() puts all of it back to the start state)
+        self.reset_traffic()
         self._wp_repub_tick = 0
 
         # Publishers
@@ -671,90 +641,71 @@ class TaskStateMachineNode(Node):
         q = self.current_pose.pose.orientation
         return math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
 
-    def _confirm_sign_streak(self, tag: str) -> bool:
-        now_s = self.get_clock().now().nanoseconds * 1e-9
-        window_s = self.sign_confirm_window_green_s if 'GREEN' in tag.upper().replace('-', '_').split('_') else self.sign_confirm_window_s
-        if tag == self._last_sign_tag and (now_s - self._last_sign_time) <= window_s:
-            self._sign_streak += 1
-        else:
-            # The camera now reports a sign and a lamp in the SAME frame, so the stream interleaves (STOP, GREEN, STOP, ...). One shared
-            # streak would restart on every message and nothing would confirm. The streak of the tag that is left is kept per tag and
-            # resumed when that tag comes back inside its window.
-            if self._last_sign_tag is not None:
-                self._sign_stash[self._last_sign_tag] = (self._sign_streak, self._last_sign_time)
-            prev = self._sign_stash.pop(tag, None)
-            if prev is not None and (now_s - prev[1]) <= window_s:
-                self._sign_streak = prev[0] + 1
-            else:
-                self._sign_streak = 1
-            self._last_sign_tag = tag
-        self._last_sign_time = now_s
-        return self._sign_streak >= self.sign_confirm_count
+    # ------------------------------------------------------------------------------------------------ traffic signs / signals (Block 1)
+    def reset_traffic(self):
+        """Start state of every traffic sign / signal rule (also used by the tests)."""
+        self.traffic_stop = False
+        self.traffic_stop_timer = 0
+        self.stop_sign_hold = False   # the active traffic_stop is a STOP sign hold: only its stop_hold_s timer ends it, never a GREEN light
+        self.signal_hold = None       # None, 'RED' or 'AMBER': which signal holds the rover (traffic_stop True, stop_sign_hold False)
+        self.stop_cooldown = 0        # ticks (10 Hz) after a STOP hold in which STOP reads are ignored (stop_cooldown_s)
+        self.amber_slow_timer = 0     # ticks left of the AMBER slow phase
+        self.active_speed_limit = getattr(self, 'active_speed_limit', 0.0)
+        if not hasattr(self, '_caps'):
+            self._caps = {'amber': 0.0, 'sign': 0.0, 'terrain': 0.0}   # independent speed caps; the published limit is the smallest active one
+            self._terrain_last_t = 0.0
+            self._dyn_last_t = 0.0
+        self._caps['amber'] = 0.0
+        self._red_block_until = 0.0   # time (s) until which RED / AMBER reads are ignored after a RED hold that ran out (red_cooldown_s)
+        self._cooldown_until = {}     # class key -> time (s) until which its reads are ignored
+        self._signal_last_t = {}      # 'red' / 'amber' / 'green' -> time (s) of the last pole-matched read
+        self._confirm = Confirmer()
+        self.route_hint = None        # (class key, time s, pole range m) of the last confirmed turn / parking sign: for the decision zone block
+        self.last_traffic_event = None   # (class key, action, pole range m) for logs / tests
+        self.arrow_cooldown = 0
 
-    def _stop_pole_hit(self, dist_m: float, lat_m: float) -> bool:
-        """Confident STOP read + a matching LiDAR pole from the last stop_pole_window_s (NAVIGATE only). Falls back to the range path otherwise."""
-        if not self.get_parameter('stop_pole_fusion').value or self.state != CompetitionState.NAVIGATE:
-            return False
-        if self.traffic_stop or self.stop_cooldown > 0:
-            return False
-        t, obs = getattr(self, '_pole_obs', (-1e9, []))
-        if self.get_clock().now().nanoseconds * 1e-9 - t > float(self.get_parameter('stop_pole_window_s').value):
-            return False
+    def _rule(self, key: str) -> Rule:
+        """Rule of class `key` with the live parameter values (tunable at run time)."""
+        fam, act = CLASSES[key]
+        pk = param_key(key)
         gp = self.get_parameter
-        return match_stop_pole(obs, dist_m, lat_m, float(gp('lidar_x').value), float(gp('stop_pole_max_width_m').value),
-                               float(gp('stop_pole_min_m').value), float(gp('stop_pole_max_m').value),
-                               float(gp('stop_pole_bearing_tol_rad').value), float(gp('stop_pole_lat_tol_m').value))
+        return Rule(key, fam, act, int(gp(f'{pk}_confirm_count').value), float(gp(f'{pk}_confirm_window_s').value),
+                    float(gp(f'{pk}_pole_min_m').value), float(gp(f'{pk}_pole_max_m').value),
+                    float(gp(f'{pk}_pole_bearing_tol_rad').value), float(gp(f'{pk}_cooldown_s').value))
+
+    def _now(self) -> float:
+        return self.get_clock().now().nanoseconds * 1e-9
+
+    def _pole_range(self, rule: Rule, bearing: float):
+        """LiDAR range (m, base_link) of the pole on `bearing` inside the rule's window, from an /obstacle_list at most sign_pole_window_s old; None = no pole."""
+        t, obs = getattr(self, '_pole_obs', (-1e9, []))
+        if self._now() - t > float(self.get_parameter('sign_pole_window_s').value):
+            return None
+        gp = self.get_parameter
+        return match_pole(obs, bearing, float(gp('lidar_x').value), float(gp('camera_x_m').value), float(gp('sign_pole_max_width_m').value),
+                          rule.pole_min_m, rule.pole_max_m, rule.bearing_tol_rad)
 
     def _halt_for_stop(self, tag: str, dist_m: float):
         if not self.traffic_stop and self.stop_cooldown <= 0:
             hold_s = float(self.get_parameter('stop_hold_s').value)
             self.traffic_stop = True
             self.stop_sign_hold = True
+            self.signal_hold = None
+            self.amber_slow_timer = 0
+            self._set_cap('amber', 0.0)
             self.traffic_stop_timer = max(1, int(round(10.0 * hold_s)))   # ticks of the 10 Hz loop
-            self._stop_seen = None
             self._publish_hold_waypoint()
             self.cmd_pub.publish(Twist())
-            self.get_logger().warn(f'Traffic Compliance: {tag} detected at {dist_m:.2f}m! Halting rover for {hold_s:.1f}s.')
-
-    def _stop_extrapolate(self):
-        """STOP sign confirmed but still too far, then no more reads (the sign left the field of view): halt once the range left, from the
-        last read minus the distance driven since, is inside max_stop_dist_m."""
-        seen = self._stop_seen
-        if seen is None or self.traffic_stop or self.stop_cooldown > 0 or self.current_pose is None:
-            return
-        age = self.get_clock().now().nanoseconds * 1e-9 - seen[0]
-        # The time limit grows with the range still to drive (at 0.2 m/s): a STOP sign 3.1 m to the side (PoC map 3) leaves the view ~5 m
-        # out, and 4.3 m at 0.3 m/s takes ~14 s, past the plain 8 s. Passing the sign is caught by the distance rule below (left < -1 m).
-        ex_s = float(self.get_parameter('stop_extrapolate_s').value)
-        if ex_s <= 0.0 or age > ex_s + max(0.0, seen[1] - self.max_stop_dist_m) / 0.2:
-            self._stop_seen = None
-            return
-        if age < 0.3:
-            return                                        # still being read: qr_cb handles it
-        pp = self.current_pose.pose.position
-        left = seen[1] - math.hypot(pp.x - seen[2], pp.y - seen[3])
-        if left < -1.0:
-            self._stop_seen = None                        # driven well past the last read range: the sign is behind (the rover turned off or passed it)
-            return
-        if left <= self.max_stop_dist_m:
-            self._halt_for_stop('STOP_SIGN (extrapolated)', left)
-
-    def _in_action_range(self, dist_m: float, max_dist_m: float) -> bool:
-        if dist_m <= 0.0:
-            return True  # distance unspecified (e.g. direct topic injection)
-        return self.min_sign_dist_m <= dist_m <= max_dist_m
+            self.get_logger().warn(f'Traffic Compliance: {tag} with its pole at {dist_m:.2f} m (LiDAR)! Halting rover for {hold_s:.1f}s.')
 
     def qr_cb(self, msg: QRDetection):
         if self.state == CompetitionState.IDLE:
             return
         tag = msg.tag_id.strip().upper()
-        dist_m = float(msg.x)
 
         # Handle Decision Zone Route Selection (PoC Task 4 & Finale Task 4). QR codes select the route only (no pose correction).
         # qr_route reads a plain tag (LEFT / RIGHT / STRAIGHT in many spellings, 1 / 2 / BRANCH_A / BRANCH_B) or multi-field text (key=value or JSON:
         # route=..., zone=...). ARROW_LEFT / ARROW_RIGHT are traffic signs, never route tags. Only the parser is unit tested.
-        tokens = set(re.split(r'[^A-Z0-9]+', tag))
-        is_arrow = 'ARROW' in tokens
         route = parse_route(msg.tag_id)
         if not self.decision_made and route_applies(route, self.decision_zone_no) and not self._near_decision_zone():
             self.get_logger().info(f'QR route "{msg.tag_id.strip()}" ignored: not near the decision zone', throttle_duration_sec=5.0)
@@ -773,119 +724,146 @@ class TaskStateMachineNode(Node):
         if self.state == CompetitionState.DECISION_ZONE and not self.decision_made:
             self.get_logger().warn(f'Decision Zone: ignoring unrecognized/ambiguous tag "{tag}"')
             return
+        self.on_traffic_read(tag, float(msg.x), float(msg.y))
 
-        # Handle Traffic Rule Compliance (PoC Task 4 & Finale Task 2)
-        # whole-token matching: "SHARED" or "CENTERED" must not read as RED; "STOP_SIGN" / "TRAFFIC_LIGHT_RED" still do
-        t_stop = 'STOP' in tokens
-        t_red, t_amber, t_green = 'RED' in tokens, 'AMBER' in tokens, 'GREEN' in tokens
-        t_limit = 'SPEED' in tokens and 'LIMIT' in tokens
-        t_arrow_l = is_arrow and 'LEFT' in tokens
-        t_arrow_r = is_arrow and 'RIGHT' in tokens
-        is_sign = t_stop or t_red or t_amber or t_green or t_limit or t_arrow_l or t_arrow_r
-        if not is_sign:
-            return
-        if (t_red or t_amber) and self.get_clock().now().nanoseconds * 1e-9 < self._red_block_until:
-            self.get_logger().info('RED/AMBER read ignored: a RED hold just ended by its time limit (red_reread_block_s)', throttle_duration_sec=5.0)
-            return
-        if self.state == CompetitionState.PAYLOAD_GRASP and (t_stop or t_red or t_amber):
-            return                           # the grasp controller owns /cmd_vel and the planner goal here; a red payload read as a STOP sign / RED lamp must not zero /cmd_vel, move the hold waypoint or latch a hold for after the pick (S4b 3 objects)
+    def on_traffic_read(self, tag: str, x: float, y: float):
+        """One camera read of a sign / signal: class from the tag, bearing from (x, y), distance from the LiDAR pole, then the class action
+        from the table. Returns the action name when it ran, else None (reason in the debug log)."""
+        rd = classify(tag)
+        if rd is None:
+            return None
+        key = rd.key
+        now = self._now()
+        halts = key in ('stop', 'red', 'amber')
+        if key in ('red', 'amber') and now < self._red_block_until:
+            self.get_logger().info('RED/AMBER read ignored: a RED hold just ended by its time limit (red_cooldown_s)', throttle_duration_sec=5.0)
+            return None
+        if now < self._cooldown_until.get(key, 0.0):
+            return None
+        if halts and self.state == CompetitionState.PAYLOAD_GRASP:
+            return None                      # the grasp controller owns /cmd_vel and the planner goal here (S4b 3 objects)
         wps = getattr(self, 'waypoints', None) or []
-        if (t_stop or t_red or t_amber) and 0 <= self.current_waypoint_idx < len(wps) and 'Payload' in str(wps[self.current_waypoint_idx][2]):
-            return                           # driving to the payload station: the red payload ahead read as a RED lamp held the rover for minutes (S9 e00 2026-12-02)
-
-        if t_red and not self.traffic_stop and self._in_action_range(dist_m, self.max_signal_dist_m):
-            # First RED read: park the planner goal on the rover NOW (before the confirmation read). An unconfirmed read costs <= 0.5 s: the
-            # NAVIGATE tick re-publishes the real waypoint every 5 ticks while no hold is latched. Cuts the creep during the confirm delay.
+        if halts and 0 <= self.current_waypoint_idx < len(wps) and 'Payload' in str(wps[self.current_waypoint_idx][2]):
+            return None                      # driving to the payload station: the red payload ahead read as a RED lamp (S9 e00 2026-12-02)
+        if halts and self.state != CompetitionState.NAVIGATE:
+            return None                      # holds are run by the NAVIGATE tick only
+        rule = self._rule(key)
+        rng = self._pole_range(rule, read_bearing(x, y))
+        if rng is None:
+            self.get_logger().debug(f'{tag}: no LiDAR pole on the read bearing in {rule.pole_min_m:.1f}-{rule.pole_max_m:.1f} m: no action')
+            return None
+        if rule.family == SIGNAL:
+            self._signal_last_t[key] = now
+        if key == 'red' and not self.traffic_stop:
+            # First pole-matched RED read: park the planner goal on the rover NOW (before the confirmation read). An unconfirmed read costs
+            # <= 0.5 s: the NAVIGATE tick re-publishes the real waypoint every 5 ticks while no hold is latched.
             self._publish_hold_waypoint()
+        if not self._confirm.hit(key, now, rule.confirm, rule.window_s):
+            return None
+        handler = getattr(self, '_act_' + rule.action)
+        if handler(rule, rd, rng) is False:
+            return None
+        self.last_traffic_event = (key, rule.action, rng)
+        return rule.action
 
-        if t_stop and self._stop_pole_hit(dist_m, float(msg.y)):
-            self._halt_for_stop('STOP_SIGN (pole)', dist_m)
-            return
+    def _act_halt_hold(self, rule, rd, rng):
+        if self.traffic_stop or self.stop_cooldown > 0:
+            return False
+        self._halt_for_stop('STOP_SIGN', rng)
+        return True
 
-        if not self._confirm_sign_streak(tag):
-            return
+    def _start_signal_hold(self, kind: str, ticks: int):
+        if not self.traffic_stop:
+            self._publish_hold_waypoint()
+        self.traffic_stop = True
+        self.stop_sign_hold = False
+        self.signal_hold = kind
+        self.amber_slow_timer = 0
+        self._set_cap('amber', 0.0)
+        self.traffic_stop_timer = ticks
+        self.cmd_pub.publish(Twist())
 
-        if t_stop:
-            if not self._in_action_range(dist_m, self.max_stop_dist_m):
-                if dist_m > self.max_stop_dist_m and self.current_pose is not None:
-                    pp = self.current_pose.pose.position
-                    self._stop_seen = (self.get_clock().now().nanoseconds * 1e-9, dist_m, pp.x, pp.y)
-                return
-            self._halt_for_stop(tag, dist_m)
-            return
+    def _act_hold_until_green(self, rule, rd, rng):
+        if self.stop_sign_hold or self.signal_hold == 'RED':
+            return False                     # a STOP hold runs its own timer; a RED hold is not restarted by more RED reads
+        self._start_signal_hold('RED', max(0, int(round(10.0 * float(self.get_parameter('signal_hold_max_s').value)))))
+        self.get_logger().warn(f'Traffic Compliance: RED signal (pole {rng:.2f} m)! Holding until GREEN.')
+        return True
 
-        if t_red:
-            if not self._in_action_range(dist_m, self.max_signal_dist_m):
-                return
-            was_red_hold = self.traffic_stop and not self.stop_sign_hold
-            if not self.traffic_stop:
-                self._publish_hold_waypoint()
-            self.traffic_stop = True
-            self.stop_sign_hold = False   # a RED light takes over the hold; GREEN ends it
-            self.amber_slow_timer = 0
-            self._set_cap('amber', 0.0)
-            if not was_red_hold:
-                self.traffic_stop_timer = self.signal_hold_ticks   # ends on a confirmed GREEN; safety limit signal_hold_max_s (NOT refreshed by RED reads)
-            self.cmd_pub.publish(Twist())
-            self.get_logger().warn('Traffic Compliance: RED light detected! Holding position.')
-            return
+    def _act_slow_then_hold(self, rule, rd, rng):
+        if self.traffic_stop or self.amber_slow_timer > 0:
+            return False                     # already holding (STOP / RED / AMBER) or already slowing
+        self.amber_slow_timer = max(1, int(round(10.0 * float(self.get_parameter('amber_slow_s').value))))
+        self._set_cap('amber', self.amber_slow_speed_mps)
+        self.get_logger().warn(f'Traffic Compliance: AMBER signal (pole {rng:.2f} m)! Slowing to {self.amber_slow_speed_mps:.2f} m/s.')
+        return True
 
-        if t_amber:
-            if not self._in_action_range(dist_m, self.max_signal_dist_m):
-                return
-            if not self.traffic_stop and self.amber_slow_timer <= 0:
-                self.amber_slow_timer = self.amber_slow_ticks
-                self._set_cap('amber', self.amber_slow_speed_mps)
-                self.get_logger().warn(
-                    f'Traffic Compliance: AMBER light! Slowing to {self.amber_slow_speed_mps:.2f} m/s before stop.'
-                )
-            return
+    def _act_resume(self, rule, rd, rng):
+        if self.stop_sign_hold:
+            return False                     # GREEN never shortens a STOP sign hold (the light can be in view past the sign)
+        was = self.traffic_stop or self.amber_slow_timer > 0
+        self.traffic_stop, self.traffic_stop_timer, self.signal_hold, self.amber_slow_timer = False, 0, None, 0
+        self._set_cap('amber', 0.0)          # only the traffic-light cap; a SPEED_LIMIT sign cap stays
+        self._confirm.reset('red')
+        self._confirm.reset('amber')
+        if was:
+            self.publish_waypoint()
+            self.get_logger().info(f'Traffic Compliance: GREEN signal (pole {rng:.2f} m)! Resuming path.')
+        return was
 
-        if t_green:
-            if self.stop_sign_hold:
-                return                    # GREEN never shortens a STOP sign hold (the light can be in view past the sign)
-            was_stopped = self.traffic_stop or self.amber_slow_timer > 0
-            self.traffic_stop = False
-            self.traffic_stop_timer = 0
-            self.amber_slow_timer = 0
-            self._set_cap('amber', 0.0)       # only the traffic-light cap; a SPEED_LIMIT sign cap stays
-            if was_stopped:
-                self.publish_waypoint()
-            self.get_logger().info('Traffic Compliance: GREEN light detected! Resuming path.')
-            return
+    def _act_speed_cap(self, rule, rd, rng):
+        lim = speed_cap_mps(rd.value)
+        if abs(self._caps['sign'] - lim) > 1e-3:
+            self._set_cap('sign', lim)
+            self.get_logger().info(f'Traffic Compliance: {rd.tag} (pole {rng:.2f} m) -> /speed_limit = {lim:.2f} m/s')
+            return True
+        return False
 
-        if t_limit:
-            if not self._in_action_range(dist_m, self.max_speed_dist_m):
-                return
-            digits = [int(t) for t in tokens if t.isdigit()]
-            if digits and 5 <= digits[0] <= 100:
-                lim = min(0.60, digits[0] / 100.0)          # SPEED_LIMIT_<n>: n cm/s (50 -> 0.50 m/s, 20 -> 0.20 m/s)
-            else:
-                lim = 0.30
-            if abs(self._caps['sign'] - lim) > 1e-3:
-                self._set_cap('sign', lim)
-                self.get_logger().info(f'Traffic Compliance: {tag} -> /speed_limit = {lim:.2f} m/s')
-            return
+    def _act_route_hint(self, rule, rd, rng):
+        now = self._now()
+        self.route_hint = (rd.key, now, rng)
+        self._cooldown_until[rd.key] = now + rule.cooldown_s
+        self.get_logger().info(f'Traffic sign {rd.tag} (pole {rng:.2f} m): stored as route hint {rd.key}')
+        if rd.key in ('turn_left', 'turn_right') and str(self.get_parameter('turn_sign_mode').value) == 'inject' \
+                and self.state not in (CompetitionState.PAYLOAD_GRASP, CompetitionState.PARKING) and self.current_pose is not None:
+            rx, ry = self.current_pose.pose.position.x, self.current_pose.pose.position.y
+            yaw = self._pose_yaw()
+            turn_dir = yaw + (math.pi / 2.0 if rd.key == 'turn_left' else -math.pi / 2.0)
+            tx = rx + 2.0 * math.cos(turn_dir) + 0.5 * math.cos(yaw)
+            ty = ry + 2.0 * math.sin(turn_dir) + 0.5 * math.sin(yaw)
+            label = 'Arrow Left Turn' if rd.key == 'turn_left' else 'Arrow Right Turn'
+            self.waypoints.insert(self.current_waypoint_idx, (tx, ty, label))
+            self.publish_waypoint()
+            self.get_logger().info(f'Traffic Compliance: {rd.tag} -> injected {label} ({tx:.2f}, {ty:.2f}) (turn_sign_mode inject)')
+        return True
 
-        if t_arrow_l or t_arrow_r:
-            if self.state in (CompetitionState.PAYLOAD_GRASP, CompetitionState.PARKING):
-                return                       # an injected waypoint would shift the index under the grasp / parking handler
-            if not self._in_action_range(dist_m, self.max_arrow_dist_m):
-                return
-            if self.arrow_cooldown <= 0 and self.current_pose is not None:
-                rx = self.current_pose.pose.position.x
-                ry = self.current_pose.pose.position.y
-                yaw = self._pose_yaw()
-                turn_angle = math.pi / 2.0 if t_arrow_l else -math.pi / 2.0
-                turn_dir = yaw + turn_angle
-                tx = rx + 2.0 * math.cos(turn_dir) + 0.5 * math.cos(yaw)
-                ty = ry + 2.0 * math.sin(turn_dir) + 0.5 * math.sin(yaw)
-                label = 'Arrow Left Turn' if t_arrow_l else 'Arrow Right Turn'
-                self.waypoints.insert(self.current_waypoint_idx, (tx, ty, label))
-                self.arrow_cooldown = 80  # 8.0s cooldown
-                self.publish_waypoint()
-                self.get_logger().info(f'Traffic Compliance: {tag} -> injected {label} ({tx:.2f}, {ty:.2f})')
-            return
+    def _signal_tick(self):
+        """10 Hz part of the signal rules (NAVIGATE). Returns True when the rover is held this tick (the caller returns)."""
+        now = self._now()
+        lost_s = float(self.get_parameter('amber_lost_s').value)
+        amber_or_red_age = now - max(self._signal_last_t.get('amber', -1e9), self._signal_last_t.get('red', -1e9))
+        if self.amber_slow_timer > 0 and not self.traffic_stop:
+            self.amber_slow_timer -= 1
+            if self.amber_slow_timer == 0:
+                if amber_or_red_age <= lost_s:
+                    self._start_signal_hold('AMBER', max(1, int(round(10.0 * float(self.get_parameter('amber_hold_max_s').value)))))
+                    self.get_logger().warn('Traffic Compliance: AMBER still seen after the slow phase -> holding (amber_hold_max_s limit).')
+                    return True
+                self._end_amber('AMBER not seen after the slow phase: no hold')
+        if self.traffic_stop and self.signal_hold == 'AMBER' and amber_or_red_age > lost_s:
+            self._end_amber(f'AMBER / RED not seen for {lost_s:.1f} s: hold ends')
+        return False
+
+    def _end_amber(self, why):
+        self.traffic_stop = False if self.signal_hold == 'AMBER' else self.traffic_stop
+        if self.signal_hold == 'AMBER':
+            self.signal_hold, self.traffic_stop_timer = None, 0
+        self.amber_slow_timer = 0
+        self._set_cap('amber', 0.0)
+        self._confirm.reset('amber')
+        self._cooldown_until['amber'] = self._now() + self._rule('amber').cooldown_s
+        self.publish_waypoint()
+        self.get_logger().info(f'Traffic Compliance: {why}. Resuming.')
 
     def _near_decision_zone(self) -> bool:
         """True in DECISION_ZONE, or when the rover is within qr_route_radius_m of the Decision Zone Entry waypoint (a LEFT / RIGHT
@@ -946,13 +924,13 @@ class TaskStateMachineNode(Node):
 
     def _shift_timers(self, dt):
         """Move the wall-clock stamps the FSM compares against forward by dt (the E-stop pause), so no timeout runs out during it."""
-        for name in ('_near_t0', '_hold_until', '_stow_t', 'vg_enter_t', '_last_sign_time', '_terrain_last_t', '_dyn_last_t'):
+        for name in ('_near_t0', '_hold_until', '_stow_t', 'vg_enter_t', '_terrain_last_t', '_dyn_last_t', '_red_block_until'):
             v = getattr(self, name, None)
             if isinstance(v, (int, float)) and v > 0.0:
                 setattr(self, name, v + dt)
-        ss = getattr(self, '_stop_seen', None)
-        if ss is not None:
-            self._stop_seen = (ss[0] + dt,) + tuple(ss[1:])
+        for dct in (getattr(self, '_cooldown_until', {}), getattr(self, '_signal_last_t', {})):
+            for k in list(dct):
+                dct[k] += dt
 
     def _imu_gate_ok(self, now_s) -> bool:
         """True = the IMU is live (or not required) and the FSM may run. False = the rover is held: zero /cmd_vel, planner paused,
@@ -1012,17 +990,8 @@ class TaskStateMachineNode(Node):
                 self.stop_cooldown -= 1
             if self.arrow_cooldown > 0:
                 self.arrow_cooldown -= 1
-            self._stop_extrapolate()
-
-            if self.amber_slow_timer > 0:
-                self.amber_slow_timer -= 1
-                if self.amber_slow_timer == 0 and not self.traffic_stop:
-                    self.traffic_stop = True
-                    self.traffic_stop_timer = self.signal_hold_ticks   # held until a confirmed GREEN or signal_hold_max_s
-                    self._publish_hold_waypoint()
-                    self.cmd_pub.publish(Twist())
-                    self.get_logger().warn('Traffic Compliance: AMBER slow phase complete -> holding stopped.')
-                    return
+            if self._signal_tick():
+                return
 
             # 0. Check for active traffic stop (STOP sign / RED / AMBER signal)
             if self.traffic_stop:
@@ -1031,14 +1000,20 @@ class TaskStateMachineNode(Node):
                 if self.traffic_stop_timer > 0:
                     self.traffic_stop_timer -= 1
                     if self.traffic_stop_timer == 0:
-                        if not self.stop_sign_hold:         # a RED / AMBER hold that ran out without a GREEN: do not let the same read latch it again
-                            blk = float(self.get_parameter('red_reread_block_s').value)
+                        now_t = self._now()
+                        if self.stop_sign_hold:
+                            self.stop_cooldown = int(round(10.0 * float(self.get_parameter('stop_cooldown_s').value)))   # ticks: drive past the STOP sign
+                        elif self.signal_hold == 'RED':     # a RED hold that ran out without a GREEN: the same read must not latch it again
+                            blk = self._rule('red').cooldown_s
                             if blk > 0.0:
-                                self._red_block_until = self.get_clock().now().nanoseconds * 1e-9 + blk
+                                self._red_block_until = now_t + blk
+                        elif self.signal_hold == 'AMBER':
+                            self._cooldown_until['amber'] = now_t + self._rule('amber').cooldown_s
+                            self._confirm.reset('amber')
                         self.traffic_stop = False
                         self.stop_sign_hold = False
+                        self.signal_hold = None
                         self._set_cap('amber', 0.0)
-                        self.stop_cooldown = int(round(10.0 * float(self.get_parameter('stop_cooldown_s').value)))   # ticks: drive past the STOP sign
                         self.publish_waypoint()
                         self.get_logger().info('Traffic stop duration completed. Resuming NAVIGATE.')
                 return

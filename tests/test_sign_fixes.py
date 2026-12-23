@@ -1,147 +1,193 @@
-"""Sign fixes: STOP range gate, RED pre-hold on the first read, GREEN confirm with sparse reads."""
-import os
-import sys
-
+"""Traffic FSM rules (Block 1): per-class confirmation, pole range windows, AMBER fix, RED pre-hold, cooldowns, route hints, no size range."""
 import pytest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src', 'igvc_planning'))
-from igvc_msgs.msg import QRDetection  # noqa: E402
-from igvc_planning.task_state_machine_node import TaskStateMachineNode, CompetitionState  # noqa: E402
+from traffic_fsm_util import make_node, close, pole, read, reset, CompetitionState
 
 
 @pytest.fixture(scope='module')
 def node():
-    import rclpy
-    if not rclpy.ok():
-        rclpy.init(args=[])
-    n = TaskStateMachineNode()
+    n = make_node()
     yield n
-    n.destroy_node()
-    rclpy.shutdown()
+    close(n)
 
 
-def reset(n):
-    from sensor_msgs.msg import Imu
-    n.imu_cb(Imu())                   # fake live IMU: the FSM does not run without one (require_imu)
-    n.state = CompetitionState.NAVIGATE
-    n.traffic_stop, n.traffic_stop_timer, n.stop_sign_hold, n.stop_cooldown = False, 0, False, 0
-    n._last_sign_tag, n._sign_streak, n._stop_seen = None, 0, None
-    n._sign_stash = {}
-
-
-def read1(n, tag, dist):
-    m = QRDetection(); m.tag_id = tag; m.x = float(dist)
-    n.qr_cb(m)
-
-
-def test_stop_range_gate(node):
+def test_signal_green_confirm_sparse(node):
     reset(node)
-    for _ in range(2):
-        read1(node, 'STOP_SIGN', 0.80)       # camera range 0.80 m = ~1.46 m from base_link: not yet
+    pole(node, 2.0)
+    read(node, 'TRAFFIC_LIGHT_RED', times=2)
+    read(node, 'TRAFFIC_LIGHT_GREEN')
+    assert node.traffic_stop                          # one GREEN read is not enough
+    st = node._confirm.state['green']
+    node._confirm.state['green'] = (st[0], st[1] - 3.0)  # next GREEN read 3 s later: still inside the 5 s GREEN window
+    read(node, 'TRAFFIC_LIGHT_GREEN')
     assert not node.traffic_stop
-    read1(node, 'STOP_SIGN', 0.74)
-    assert node.traffic_stop and node.stop_sign_hold
 
 
-def test_green_confirm_sparse(node):
+def test_signal_red_keeps_short_window(node):
     reset(node)
-    assert not node._confirm_sign_streak('TRAFFIC_LIGHT_GREEN')
-    node._last_sign_time -= 3.0              # next GREEN read 3 s later
-    assert node._confirm_sign_streak('TRAFFIC_LIGHT_GREEN')
+    pole(node, 2.0)
+    read(node, 'TRAFFIC_LIGHT_RED')
+    st = node._confirm.state['red']
+    node._confirm.state['red'] = (st[0], st[1] - 3.0)
+    read(node, 'TRAFFIC_LIGHT_RED')
+    assert not node.traffic_stop
 
 
-def test_red_and_stop_keep_short_window(node):
-    for tag in ('TRAFFIC_LIGHT_RED', 'STOP_SIGN', 'TRAFFIC_LIGHT_AMBER'):
-        reset(node)
-        assert not node._confirm_sign_streak(tag)
-        node._last_sign_time -= 3.0
-        assert not node._confirm_sign_streak(tag), tag
-
-
-def test_red_first_read_parks_goal(node):
+def test_signal_red_first_read_parks_goal_only_with_a_pole(node):
     reset(node)
     calls = []
     node._publish_hold_waypoint = lambda: calls.append(1)
     try:
-        read1(node, 'TRAFFIC_LIGHT_RED', 1.2)
-        assert calls and not node.traffic_stop        # not latched on one read
+        read(node, 'TRAFFIC_LIGHT_RED')
+        assert not calls                              # no pole: nothing
+        pole(node, 2.0)
+        read(node, 'TRAFFIC_LIGHT_RED')
+        assert calls and not node.traffic_stop        # parked goal, not latched on one read
     finally:
         del node._publish_hold_waypoint
 
 
-def _pose_at(n, x):
-    from geometry_msgs.msg import PoseStamped
-    p = PoseStamped(); p.pose.position.x = float(x); p.pose.orientation.w = 1.0
-    n.current_pose = p
-
-
-def test_stop_extrapolates_slow_rover(node):
-    """A sign 1.25 m to the side leaves the view 1.8 m out; a 0.3 m/s rover needs ~4 s for the rest: still halts inside the window."""
+def test_interleaved_stop_sign_and_lamp_reads_still_halt(node):
+    """A STOP sign and a lamp in the same frame interleave the stream (STOP, GREEN, STOP, ...): classes confirm independently."""
     reset(node)
-    now = node.get_clock().now().nanoseconds * 1e-9
-    node._stop_seen = (now - 5.0, 1.8, 0.0, 0.0)        # last read 5 s ago at 1.8 m
-    _pose_at(node, 0.5)
-    node._stop_extrapolate()
-    assert not node.traffic_stop                         # 1.3 m left: not yet
-    _pose_at(node, 1.2)
-    node._stop_extrapolate()
-    assert node.traffic_stop and node.stop_sign_hold     # 0.6 m left: halt
-
-
-def test_stop_extrapolation_drops_a_sign_left_behind(node):
-    reset(node)
-    now = node.get_clock().now().nanoseconds * 1e-9
-    node._stop_seen = (now - 1.0, 1.8, 0.0, 0.0)
-    _pose_at(node, 3.5)                                  # drove 3.5 m on a 1.8 m read: the sign is behind
-    node._stop_extrapolate()
-    assert node._stop_seen is None and not node.traffic_stop
-
-
-def test_interleaved_sign_and_lamp_reads_still_confirm_and_halt(node):
-    """The camera reports a STOP sign and a lamp in the same frame (STOP, GREEN, STOP, GREEN ...): one shared streak never reached 2."""
-    reset(node)
+    pole(node, 1.5)
     for _ in range(2):
-        read1(node, 'STOP_SIGN', 0.70)
-        read1(node, 'TRAFFIC_LIGHT_GREEN', 3.0)
+        read(node, 'TRAFFIC_LIGHT_GREEN')
+        read(node, 'STOP_SIGN')
     assert node.traffic_stop and node.stop_sign_hold
 
 
 def test_second_stop_read_during_hold_does_not_halt_again(node):
     reset(node)
-    for _ in range(2):
-        read1(node, 'STOP_SIGN', 0.70)
-    assert node.traffic_stop
+    pole(node, 1.5)
+    read(node, 'STOP_SIGN')
     timer = node.traffic_stop_timer
-    node.traffic_stop_timer = timer - 5            # the hold is running down
-    for _ in range(4):
-        read1(node, 'STOP_SIGN', 0.65)              # second sign / same sign re-seen
-    assert node.traffic_stop_timer == timer - 5     # not restarted
+    node.traffic_stop_timer = timer - 5
+    read(node, 'STOP_SIGN', times=4)
+    assert node.traffic_stop_timer == timer - 5
 
 
-def test_stop_extrapolation_window_grows_with_range():
-    """PoC map 3: a STOP sign 3.1 m to the side leaves the view ~5 m out; at 0.3 m/s the 4.3 m take ~14 s, past the plain 8 s."""
-    import re, pathlib
-    src = pathlib.Path(__file__).resolve().parents[1].joinpath(
-        'src/igvc_planning/igvc_planning/task_state_machine_node.py').read_text()
-    assert re.search(r"age > ex_s \+ max\(0\.0, seen\[1\] - self\.max_stop_dist_m\) / 0\.2", src)
-    ex_s, seen_range, max_stop = 8.0, 5.0, 0.74
-    assert ex_s + max(0.0, seen_range - max_stop) / 0.2 > 14.0
+def test_stop_and_red_signal_never_share_a_rule(node):
+    """STOP_SIGN is never a RED signal: a STOP read never starts a RED hold and a RED read never starts a STOP hold."""
+    reset(node)
+    pole(node, 1.5)
+    read(node, 'STOP_SIGN')
+    assert node.stop_sign_hold and node.signal_hold is None
+    reset(node)
+    pole(node, 1.5)
+    read(node, 'TRAFFIC_LIGHT_RED', times=2)
+    assert node.signal_hold == 'RED' and not node.stop_sign_hold
 
 
 def test_timed_out_red_hold_is_not_latched_again_by_the_same_false_read(node):
-    """Map 1 tunnel regression: a false RED read on every frame latched the hold again and again (signal_hold_max_s only restarted)."""
+    """Map 1 tunnel regression: a false RED read on every frame latched the hold again and again."""
     reset(node)
-    node._red_block_until = 0.0
-    for _ in range(2):
-        read1(node, 'TRAFFIC_LIGHT_RED', 2.5)
+    pole(node, 2.0)
+    read(node, 'TRAFFIC_LIGHT_RED', times=2)
     assert node.traffic_stop and not node.stop_sign_hold
-    node.traffic_stop_timer = 1                    # the safety limit runs out on the next tick
+    node.traffic_stop_timer = 1
     node.fsm_tick()
     assert not node.traffic_stop
-    for _ in range(6):
-        read1(node, 'TRAFFIC_LIGHT_RED', 2.5)      # the false lamp is still in view
+    pole(node, 2.0)
+    read(node, 'TRAFFIC_LIGHT_RED', times=6)
     assert not node.traffic_stop
-    node._red_block_until = 0.0                    # after the block time a real RED holds again
-    for _ in range(2):
-        read1(node, 'TRAFFIC_LIGHT_RED', 2.5)
+    node._red_block_until = 0.0
+    read(node, 'TRAFFIC_LIGHT_RED', times=2)
     assert node.traffic_stop
+
+
+# ------------------------------------------------------------------ AMBER (field 2026-12-19: one false AMBER held the rover 60 s)
+def test_signal_amber_burst_then_silence_resumes_quickly(node):
+    reset(node)
+    pole(node, 2.0)
+    read(node, 'TRAFFIC_LIGHT_AMBER', times=3)
+    assert node.amber_slow_timer == 0 and node._caps['amber'] == 0.0        # 3 reads: not confirmed (4 needed)
+    read(node, 'TRAFFIC_LIGHT_AMBER')
+    assert node.amber_slow_timer > 0 and node._caps['amber'] > 0.0           # confirmed: slow phase
+    node._signal_last_t['amber'] -= 5.0                                      # then silence (the false read is gone)
+    for _ in range(12):
+        node.fsm_tick()
+    assert not node.traffic_stop and node._caps['amber'] == 0.0              # no hold at all, cap lifted
+
+
+def test_signal_amber_still_seen_holds_then_times_out_and_resumes(node):
+    reset(node)
+    pole(node, 2.0)
+    read(node, 'TRAFFIC_LIGHT_AMBER', times=4)
+    for _ in range(10):
+        node.fsm_tick()
+        pole(node, 2.0)
+        read(node, 'TRAFFIC_LIGHT_AMBER')
+    assert node.traffic_stop and node.signal_hold == 'AMBER' and node.traffic_stop_timer <= 60
+    for _ in range(61):
+        node.fsm_tick()
+        pole(node, 2.0)
+        read(node, 'TRAFFIC_LIGHT_AMBER')                                    # even if AMBER stays in view
+    assert not node.traffic_stop                                             # amber_hold_max_s 6 s, not 60 s
+    read(node, 'TRAFFIC_LIGHT_AMBER', times=8)
+    assert not node.traffic_stop and node.amber_slow_timer == 0              # amber cooldown
+
+
+def test_signal_amber_hold_ends_when_amber_disappears(node):
+    reset(node)
+    pole(node, 2.0)
+    read(node, 'TRAFFIC_LIGHT_AMBER', times=4)
+    for _ in range(10):
+        node.fsm_tick()
+    assert node.traffic_stop and node.signal_hold == 'AMBER'
+    node._signal_last_t['amber'] -= 3.0
+    node.fsm_tick()
+    assert not node.traffic_stop
+
+
+def test_signal_amber_then_red_becomes_red_hold(node):
+    reset(node)
+    pole(node, 2.0)
+    read(node, 'TRAFFIC_LIGHT_AMBER', times=4)
+    for _ in range(10):
+        node.fsm_tick()
+    read(node, 'TRAFFIC_LIGHT_RED', times=2)
+    assert node.signal_hold == 'RED' and node.traffic_stop_timer == 600
+
+
+def test_signal_amber_out_of_range_does_nothing(node):
+    reset(node)
+    pole(node, 3.5)
+    read(node, 'TRAFFIC_LIGHT_AMBER', times=10)
+    assert node.amber_slow_timer == 0 and not node.traffic_stop
+
+
+# ------------------------------------------------------------------ signs
+def test_speed_sign_sets_cap_only_with_pole(node):
+    reset(node)
+    read(node, 'SPEED_LIMIT_30', times=3)
+    assert node._caps['sign'] == 0.0
+    pole(node, 2.0)
+    read(node, 'SPEED_LIMIT_30', times=2)
+    assert abs(node._caps['sign'] - 0.30) < 1e-6
+    reset(node)
+
+
+def test_turn_sign_is_a_route_hint_not_a_waypoint(node):
+    reset(node)
+    n0 = len(node.waypoints)
+    pole(node, 1.5)
+    read(node, 'ARROW_LEFT', times=3)
+    assert node.route_hint is not None and node.route_hint[0] == 'turn_left'
+    assert len(node.waypoints) == n0
+
+
+def test_halting_reads_ignored_outside_navigate(node):
+    reset(node)
+    node.state = CompetitionState.PARKING
+    pole(node, 1.5)
+    read(node, 'STOP_SIGN', times=2)
+    assert not node.traffic_stop
+    reset(node)
+
+
+def test_no_image_size_range_in_the_fsm():
+    import pathlib
+    src = pathlib.Path(__file__).resolve().parents[1].joinpath('src/igvc_planning/igvc_planning/task_state_machine_node.py').read_text()
+    for gone in ('max_stop_dist_m', 'stop_extrapolate', 'max_signal_dist_m', '_in_action_range'):
+        assert gone not in src, gone
