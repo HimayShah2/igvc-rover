@@ -22,7 +22,7 @@ from igvc_planning.grasp_plan import (PayloadTrack, PoseHistory, range_sigma_m, 
 from igvc_perception.arm_view import payload_visibility
 from igvc_planning.qr_route import parse_route, route_applies
 from igvc_planning.decision_zone import DecisionVoter, parse_tag_routes, apriltag_id, sign_side, QR, APRILTAG, SIGN
-from igvc_planning.traffic_rules import RULE_DEFAULTS, SIGNAL, Confirmer, Rule, CLASSES, param_key, classify, match_pole_detail, read_bearing, speed_cap_mps, to_world, tracked_pole_range
+from igvc_planning.traffic_rules import RULE_DEFAULTS, SIGNAL, Confirmer, Rule, CLASSES, param_key, classify, match_pole_detail, read_bearing, speed_cap_mps, to_world, tracked_pole_range, parking_slot
 from igvc_planning.waypoint_clear import StuckTracker, resolve_waypoint
 from igvc_planning.grasp_plan import geo, ARM_BASE_X, ARM_DOF, WRIST_FIXED   # robot_geometry.yaml loader (falls back to the default without igvc_description)
 
@@ -165,6 +165,13 @@ class TaskStateMachineNode(Node):
         self.declare_parameter('park_tol_m', 0.08)
         self.declare_parameter('park_yaw_tol_rad', 0.10)
         self.declare_parameter('park_timeout_s', 40.0)
+        # Block 4 P-sign parking (owner 2026-12-23): slot in front of the P pole, nose parking_standoff_m (ASSUMED) from it, facing the sign
+        self.declare_parameter('parking_standoff_m', 0.6)
+        self.declare_parameter('parking_nose_m', geo('footprint_length', 0.98) / 2.0)   # base_link to the front of the footprint
+        self.declare_parameter('parking_approach_m', 1.2)      # straight last leg along the slot axis
+        self.declare_parameter('park_creep_radius_m', 1.5)     # inside this the node creeps along the slot axis (was a fixed 0.2 m); >= parking_approach_m
+        self.declare_parameter('park_creep_speed_mps', 0.08)
+        self.declare_parameter('park_front_clear_m', 0.15)     # creep stops when a LiDAR point is this close in front of the footprint
         self.park_tol_m = float(self.get_parameter('park_tol_m').value)
         self.park_yaw_tol = float(self.get_parameter('park_yaw_tol_rad').value)
         self.park_timeout_s = float(self.get_parameter('park_timeout_s').value)
@@ -364,6 +371,8 @@ class TaskStateMachineNode(Node):
         self.declare_parameter('arm_stow_at_start', True)   # send the arm to the stow pose at start (out of the camera view)
         # Camera geometry for the range error model and the arm mask prediction (same values as the camera_node parameters)
         self.declare_parameter('camera_x_m', geo('camera_x', 0.24))
+        self.declare_parameter('camera_y_m', geo('camera_y', 0.145))   # camera left of base_link: bearing parallax of the sign pole match
+        self.declare_parameter('scan_fov_deg', 230.0)                  # LiDAR field of view (rover_params, owner 2026-12-23: 230 deg); limits the pole match
         self.declare_parameter('camera_z_m', geo('camera_z', 0.40))
         self.declare_parameter('camera_pitch_rad', geo('camera_pitch', 0.0))
         self.declare_parameter('camera_focal_px', geo('camera_focal_px', 453.4))
@@ -691,6 +700,7 @@ class TaskStateMachineNode(Node):
         self._signal_last_t = {}      # 'red' / 'amber' / 'green' -> time (s) of the last pole-matched read
         self._confirm = Confirmer()
         self.route_hint = None        # (class key, time s, pole range m) of the last confirmed turn / parking sign: for the decision zone block
+        self._park_slot = None        # ((x, y), yaw, pole xy) of the slot planned from a P sign (Block 4)
         self._pending_pole = {}       # class key -> ((odom x, y) of the pole of a read that was still beyond the window, time s)
         self.last_traffic_event = None   # (class key, action, pole range m) for logs / tests
         self.arrow_cooldown = 0
@@ -717,7 +727,8 @@ class TaskStateMachineNode(Node):
         gp = self.get_parameter
         r, why, xy = match_pole_detail(obs, bearing, float(gp('lidar_x').value), float(gp('camera_x_m').value), float(gp('sign_pole_max_width_m').value),
                                        rule.pole_min_m, rule.pole_max_m, rule.bearing_tol_rad, float(gp('sign_pole_ambiguity_rad').value), 8.0,
-                                       float(gp('sign_bearing_base_tol_rad').value), float(gp('sign_pole_lateral_unc_m').value))
+                                       float(gp('sign_bearing_base_tol_rad').value), float(gp('sign_pole_lateral_unc_m').value),
+                                       float(gp('camera_y_m').value), float(gp('scan_fov_deg').value))
         self._last_pole_xy = xy
         return r, why
 
@@ -873,6 +884,8 @@ class TaskStateMachineNode(Node):
     def _act_route_hint(self, rule, rd, rng):
         now = self._now()
         self.route_hint = (rd.key, now, rng)
+        if rd.key == 'parking':
+            self._plan_parking_slot(rng)
         self._cooldown_until[rd.key] = now + rule.cooldown_s
         self.get_logger().info(f'Traffic sign {rd.tag} (pole {rng:.2f} m): stored as route hint {rd.key}')
         if rd.key in ('turn_left', 'turn_right') and str(self.get_parameter('turn_sign_mode').value) == 'inject' \
@@ -914,6 +927,53 @@ class TaskStateMachineNode(Node):
             self._pending_pole.pop('stop', None)
             self._halt_for_stop('STOP_SIGN (pole tracked by LiDAR)', rng)
             self.last_traffic_event = ('stop', 'halt_hold', rng)
+
+    def _plan_parking_slot(self, rng):
+        """Confirmed P sign on a LiDAR pole (Block 4): put the slot IN FRONT of the pole, on the sign's facing axis, nose parking_standoff_m
+        from the pole, rover facing the sign. The axis is the route's 'Parking Bay yaw=' (the sign faces against the parking heading) when
+        the route has one, else the direction from the pole to the rover at the read. The next 'Parking Bay' waypoint is moved there (or
+        one is inserted) with a 'Parking Approach' waypoint parking_approach_m further out on the axis, so the last leg is a straight line.
+        The planner (obstacle avoidance) drives both legs; only the final creep (park_creep_radius_m) is this node's."""
+        if getattr(self, '_park_slot', None) is not None or self.current_pose is None \
+                or self.state not in (CompetitionState.NAVIGATE, CompetitionState.PARKING):
+            return
+        if self.state == CompetitionState.PARKING:   # parking on a route placeholder bay: the P sign replaces it, drive to the real slot
+            self.state = CompetitionState.NAVIGATE
+            self._set_planner_pause(False)
+        xy = getattr(self, '_last_pole_xy', None)
+        if xy is None:
+            return
+        gp = self.get_parameter
+        rover = self._rover_xyyaw()
+        pole = to_world(rover, xy)
+        bay_i = next((i for i in range(self.current_waypoint_idx, len(self.waypoints)) if 'Parking Bay' in str(self.waypoints[i][2])), None)
+        if bay_i is not None and 'yaw=' in str(self.waypoints[bay_i][2]):
+            yaw = self._approach_yaw(str(self.waypoints[bay_i][2]))
+            axis = (-math.cos(yaw), -math.sin(yaw))
+            how = 'route yaw'
+        else:
+            axis = (rover[0] - pole[0], rover[1] - pole[1])
+            how = 'approach direction'
+        slot, fyaw, app = parking_slot(pole, axis, float(gp('parking_standoff_m').value), float(gp('parking_nose_m').value),
+                                       float(gp('parking_approach_m').value))
+        self._park_slot = (slot, fyaw, pole)
+        deg = math.degrees(fyaw)
+        bay = (slot[0], slot[1], f'Parking Bay yaw={deg:.1f} (P sign)')
+        if bay_i is None:
+            bay_i = self.current_waypoint_idx
+            self.waypoints.insert(bay_i, bay)
+        else:
+            self.waypoints[bay_i] = bay
+        if math.hypot(rover[0] - slot[0], rover[1] - slot[1]) > float(gp('parking_approach_m').value) + 0.3:
+            self.waypoints.insert(bay_i, (app[0], app[1], f'Parking Approach yaw={deg:.1f} (P sign)'))
+        # waypoints between the rover and the bay that the slot made pointless (a placeholder 'Parking Approach') are dropped
+        while self.current_waypoint_idx < bay_i and 'Parking Approach' in str(self.waypoints[self.current_waypoint_idx][2]) \
+                and '(P sign)' not in str(self.waypoints[self.current_waypoint_idx][2]):
+            self.waypoints.pop(self.current_waypoint_idx)
+            bay_i -= 1
+        self.publish_waypoint()
+        self.get_logger().info(f'P sign: pole at ({pole[0]:.2f}, {pole[1]:.2f}) {rng:.2f} m, axis from {how}: slot ({slot[0]:.2f}, {slot[1]:.2f}) '
+                               f'yaw {deg:.0f} deg, approach ({app[0]:.2f}, {app[1]:.2f})')
 
     def _signal_tick(self):
         """10 Hz part of the signal rules (NAVIGATE). Returns True when the rover is held this tick (the caller returns)."""
@@ -1138,6 +1198,18 @@ class TaskStateMachineNode(Node):
 
             if not self.current_pose:
                 return
+
+            # Parking Bay within park_creep_radius_m: this node takes the last stretch along the slot axis (straight, slow, LiDAR front stop);
+            # the planner (with avoidance) drove everything before it (Block 4: the planner detoured around the P pole / slot boxes)
+            if 0 <= self.current_waypoint_idx < len(self.waypoints) and '(P sign)' in str(self.waypoints[self.current_waypoint_idx][2]) \
+                    and 'Parking Bay' in str(self.waypoints[self.current_waypoint_idx][2]):
+                bx_, by_, _ = self.waypoints[self.current_waypoint_idx]
+                pp_ = self.current_pose.pose.position
+                if math.hypot(bx_ - pp_.x, by_ - pp_.y) < float(self.get_parameter('park_creep_radius_m').value):
+                    self.state = CompetitionState.PARKING
+                    self.park_ticks, self.park_settled = 0, 0
+                    self.get_logger().info('Parking Bay within the creep radius: PRECISION PARKING along the slot axis.')
+                    return
 
             self._wp_repub_tick += 1
             if self._wp_repub_tick % 5 == 0:
@@ -1411,24 +1483,43 @@ class TaskStateMachineNode(Node):
                 self.get_logger().info(f'Parked: dist {dist:.3f} m, yaw err {math.degrees(yaw_err):.1f} deg.')
             self._advance()
             return
-        # The planner stops at its 0.15 m goal tolerance and stops turning at 6 deg (looser than park_yaw_tol): inside 0.2 m this node
-        # finishes the job itself (turn on the spot to yaw 0, then creep). Every branch publishes, and the planner is unpaused whenever
-        # this node hands back, so the rover never sits paused with no command until the timeout (audit A2, 2026-12-03).
-        bearing = math.atan2(ty - ry, tx - rx)
-        berr = math.atan2(math.sin(bearing - yaw), math.cos(bearing - yaw))
+        # Inside park_creep_radius_m this node creeps along the slot axis (the line through the bay with the bay heading): steering from
+        # the lateral offset and the heading error, slow, and it stops when a LiDAR point is park_front_clear_m in front of the footprint
+        # (the planner, which avoids obstacles, drives everything outside that radius). Field 2026-12-19: the 0.2 m radius left the rover
+        # 0.5 m out at -35 deg until the timeout; a straight approach leg (Parking Approach) plus this line creep replaces it.
+        c, s_ = math.cos(bay_yaw), math.sin(bay_yaw)
+        along = (tx - rx) * c + (ty - ry) * s_              # distance still to go along the axis (+ = bay ahead)
+        lat = -(tx - rx) * s_ + (ty - ry) * c               # bay axis left (+) of the rover
+        creep_r = float(self.get_parameter('park_creep_radius_m').value)
         if self.park_settled > 0:
             self.cmd_pub.publish(Twist())
-        elif dist < 0.2 and (not aligned or abs(berr) < math.radians(60.0)):
+        elif dist < creep_r and abs(yaw_err) < math.radians(50.0):
             self._set_planner_pause(True)
             cmd = Twist()
-            if not aligned:
+            if along > self.park_tol_m * 0.5 and not self._park_front_blocked():
+                cmd.linear.x = min(float(self.get_parameter('park_creep_speed_mps').value), max(0.03, 0.6 * along))
+                # aim at the axis point 0.4 m ahead: heading error + lateral offset term, bounded
+                cmd.angular.z = float(max(-0.3, min(0.3, 1.2 * yaw_err + 1.5 * lat)))
+            elif not aligned:
                 cmd.angular.z = float(math.copysign(max(0.12, min(0.3, abs(yaw_err))), yaw_err))
-            else:
-                cmd.linear.x = min(0.08, max(0.03, 0.5 * dist))
-                cmd.angular.z = float(max(-0.3, min(0.3, 1.0 * berr)))
             self.cmd_pub.publish(cmd)
         else:
-            self._set_planner_pause(False)      # farther out, or the bay point is beside / behind the rover: the planner drives
+            self._set_planner_pause(False)      # farther out, or badly turned: the planner (with obstacle avoidance) drives
+
+    def _park_front_blocked(self) -> bool:
+        """A LiDAR point within park_front_clear_m in front of the footprint (and inside its width + 0.1 m)."""
+        t, obs = getattr(self, '_pole_obs', (-1e9, []))
+        if self._now() - t > 0.5:
+            return False
+        lx = float(self.get_parameter('lidar_x').value)
+        front = float(self.get_parameter('parking_nose_m').value)
+        half_w = geo('footprint_width', 0.71) / 2.0 + 0.1
+        clear = float(self.get_parameter('park_front_clear_m').value)
+        for x, y, r in obs:
+            bx, by = float(x) + lx, float(y)
+            if abs(by) <= half_w + float(r) and front - float(r) <= bx <= front + clear + float(r):
+                return True
+        return False
 
     def _enter_payload_grasp(self):
         """Common entry into PAYLOAD_GRASP: from the waypoint-reached branch and from the early payload trigger."""

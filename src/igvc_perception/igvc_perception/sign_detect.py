@@ -946,6 +946,31 @@ def detect_signs_and_lights_full(bgr, cfg, fx, pitch, cam_z, red_cut_row, light_
     return keep, rejects
 
 
+# ------------------------------------------------------------------------------------------------ parking 'P'
+def parking_letter(board_gray):
+    """True when a blue board crop carries a white 'P': the biggest light blob of the board's inner 80 % is taller than wide
+    (h / w 1.1 .. 2.6), covers 4..45 % of the board and has a counter hole (an arrow has no hole and is wider than tall)."""
+    H, W = board_gray.shape[:2]
+    if H < 12 or W < 12:
+        return False
+    c = board_gray[int(0.1 * H):int(0.9 * H), int(0.1 * W):int(0.9 * W)]
+    c = cv2.GaussianBlur(c, (3, 3), 0)
+    if float(c.max()) - float(c.min()) < 30:
+        return False
+    _, wb = cv2.threshold(c, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    cnts, hier = cv2.findContours(wb, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+    if hier is None:
+        return False
+    outer = [(cv2.contourArea(k), i) for i, k in enumerate(cnts) if hier[0][i][3] < 0]
+    if not outer:
+        return False
+    a, i = max(outer)
+    x, y, w, h = cv2.boundingRect(cnts[i])
+    holes = [j for j in range(len(cnts)) if hier[0][j][3] == i and cv2.contourArea(cnts[j]) >= 0.02 * a]
+    frac = a / float(c.shape[0] * c.shape[1])
+    return bool(holes) and 1.1 <= h / max(w, 1) <= 2.6 and 0.04 <= frac <= 0.45 and x > 0 and y > 0
+
+
 # ------------------------------------------------------------------------------------------------ QR candidate boxes
 def qr_candidate_boxes(gray, scale=0.75, min_px=20, max_boxes=6, grad_thr=60):
     """Stage 1 for QR codes: blocks of dense black/white edges (a QR code is the densest texture of the scene) on a reduced copy.

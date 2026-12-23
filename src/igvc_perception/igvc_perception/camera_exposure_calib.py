@@ -58,7 +58,7 @@ class StartCalibration:
     """Collect frames for calib_s seconds from the first one, then finish() -> ExposureCorrection (also called by add())."""
     calib_s: float = 1.0
     target_luma: float = 110.0
-    luma_gain_range: tuple = (0.5, 3.0)
+    luma_gain_range: tuple = (1.0, 3.0)    # only lifts dim scenes: darkening a bright day frame (sky ~luma 170) lost the blue P board (Block 4 sim)
     gw_range: tuple = (0.8, 1.25)
     card_range: tuple = (0.5, 2.0)
     _t0: float = None

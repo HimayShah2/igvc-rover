@@ -41,7 +41,7 @@ RULE_DEFAULTS = {
     'green':  (2,      5.0,    0.5,     4.0,      0.35,       0.0),    # GREEN is read sparsely (small lamp): long window
     'speed':  (2,      0.8,    0.5,     2.5,      0.35,       0.0),
     'turn':   (3,      1.0,    0.5,     2.0,      0.35,       8.0),
-    'parking': (3,     1.0,    0.5,     3.0,      0.35,       10.0),
+    'parking': (3,     1.0,    0.5,     4.0,      0.35,       10.0),   # Block 4: the slot is planned from the P pole, so read it early
 }
 
 
@@ -117,37 +117,41 @@ def read_bearing(x, y):
     return math.atan2(y, x)
 
 
-def pole_candidates(obstacles, lidar_x=0.0, camera_x=0.0, max_width_m=0.25, max_range_m=8.0, with_xy=False):
+def pole_candidates(obstacles, lidar_x=0.0, camera_x=0.0, max_width_m=0.25, max_range_m=8.0, with_xy=False, camera_y=0.0, fov_deg=360.0):
     """[(range from base_link, bearing seen from the CAMERA)] of every pole-sized LiDAR cluster up to max_range_m. The bearing is taken
     from the camera position (parallax between camera_x and lidar_x is removed), so it compares directly with the read bearing.
-    with_xy: (range, bearing, (x, y) in base_link)."""
+    with_xy: (range, bearing, (x, y) in base_link). camera_y = camera left of base_link (owner geometry 0.145 m). fov_deg = LiDAR field of
+    view (scan_fov_deg, 230 on the real rover): a cluster outside +-fov/2 (LiDAR bearing) is not used."""
     out = []
+    half = math.radians(float(fov_deg)) / 2.0
     for x, y, r in obstacles:
         if 2.0 * float(r) > max_width_m:
+            continue
+        if abs(math.atan2(float(y), float(x))) > half + 1e-9:
             continue
         px = float(x) + lidar_x
         rng = math.hypot(px, float(y))
         if rng <= max_range_m:
-            b = math.atan2(float(y), px - camera_x)
+            b = math.atan2(float(y) - camera_y, px - camera_x)
             out.append((rng, b, (px, float(y))) if with_xy else (rng, b))
     return out
 
 
 def match_pole_why(obstacles, bearing_rad, lidar_x=0.0, camera_x=0.0, max_width_m=0.25, min_m=1.2, max_m=1.8, bearing_tol_rad=0.35,
-                   ambiguity_rad=0.06, max_range_m=8.0, base_tol_rad=0.10, lat_unc_m=0.15):
+                   ambiguity_rad=0.06, max_range_m=8.0, base_tol_rad=0.10, lat_unc_m=0.15, camera_y=0.0, fov_deg=360.0):
     """(range m or None, reason). The read belongs to the pole CLOSEST in bearing among ALL poles up to max_range_m (not only those in the
     window): a STOP sign 7 m ahead is not given to a speed-sign pole 2.4 m ahead. Action only if that pole is inside [min_m, max_m].
     Two poles within the tolerance whose bearing errors differ by less than ambiguity_rad = ambiguous = no action."""
     r, why, _ = match_pole_detail(obstacles, bearing_rad, lidar_x, camera_x, max_width_m, min_m, max_m, bearing_tol_rad, ambiguity_rad,
-                                  max_range_m, base_tol_rad, lat_unc_m)
+                                  max_range_m, base_tol_rad, lat_unc_m, camera_y, fov_deg)
     return r, why
 
 
 def match_pole_detail(obstacles, bearing_rad, lidar_x=0.0, camera_x=0.0, max_width_m=0.25, min_m=1.2, max_m=1.8, bearing_tol_rad=0.35,
-                      ambiguity_rad=0.06, max_range_m=8.0, base_tol_rad=0.10, lat_unc_m=0.15):
+                      ambiguity_rad=0.06, max_range_m=8.0, base_tol_rad=0.10, lat_unc_m=0.15, camera_y=0.0, fov_deg=360.0):
     """match_pole_why plus the base_link (x, y) of the pole the read belongs to (also when it is outside the window), or None."""
     cands = []
-    for rng, b, xy in pole_candidates(obstacles, lidar_x, camera_x, max_width_m, max(max_range_m, max_m), with_xy=True):
+    for rng, b, xy in pole_candidates(obstacles, lidar_x, camera_x, max_width_m, max(max_range_m, max_m), True, camera_y, fov_deg):
         diff = abs(math.atan2(math.sin(b - bearing_rad), math.cos(b - bearing_rad)))
         # tolerance shrinks with range: base_tol (camera calibration) + the angle of lat_unc_m (sign face vs pole, mount offsets) at that
         # range, capped at bearing_tol_rad. Sim 2026-12-23: a RED lamp 12 m away (-3 deg, its mast beyond the LiDAR obstacle range) was
@@ -167,10 +171,10 @@ def match_pole_detail(obstacles, bearing_rad, lidar_x=0.0, camera_x=0.0, max_wid
 
 
 def match_pole(obstacles, bearing_rad, lidar_x=0.0, camera_x=0.0, max_width_m=0.25, min_m=1.2, max_m=1.8, bearing_tol_rad=0.35,
-               ambiguity_rad=0.06, max_range_m=8.0, base_tol_rad=0.10, lat_unc_m=0.15):
+               ambiguity_rad=0.06, max_range_m=8.0, base_tol_rad=0.10, lat_unc_m=0.15, camera_y=0.0, fov_deg=360.0):
     """Range (m, from base_link) of the LiDAR pole that carries the sign / signal seen on `bearing_rad`, or None (see match_pole_why).
     obstacles = /obstacle_list (x, y, radius) in the LiDAR frame (x forward, y left); lidar_x / camera_x = forward offsets from base_link."""
-    return match_pole_why(obstacles, bearing_rad, lidar_x, camera_x, max_width_m, min_m, max_m, bearing_tol_rad, ambiguity_rad, max_range_m, base_tol_rad, lat_unc_m)[0]
+    return match_pole_why(obstacles, bearing_rad, lidar_x, camera_x, max_width_m, min_m, max_m, bearing_tol_rad, ambiguity_rad, max_range_m, base_tol_rad, lat_unc_m, camera_y, fov_deg)[0]
 
 
 def to_world(rover_xyyaw, xy):
@@ -189,6 +193,19 @@ def tracked_pole_range(rover_xyyaw, pole_world, obstacles, lidar_x=0.0, max_widt
         if math.hypot(wx - pole_world[0], wy - pole_world[1]) <= match_m:
             return math.hypot(float(x) + lidar_x, float(y))
     return None
+
+
+def parking_slot(pole_xy, axis_xy, standoff_m, nose_m, approach_m):
+    """Slot in front of a P sign pole (Block 4, owner 2026-12-23): the slot centre lies on the sign's facing axis (unit vector from the pole
+    toward the side the sign faces), standoff_m from the pole to the rover nose, nose_m from base_link to the nose. The rover faces the
+    sign. Returns ((slot x, y), final yaw, (approach x, y) approach_m further out on the same axis)."""
+    ax, ay = axis_xy
+    n = math.hypot(ax, ay) or 1.0
+    ax, ay = ax / n, ay / n
+    d = standoff_m + nose_m
+    slot = (pole_xy[0] + ax * d, pole_xy[1] + ay * d)
+    app = (slot[0] + ax * approach_m, slot[1] + ay * approach_m)
+    return slot, math.atan2(-ay, -ax), app
 
 
 @dataclass

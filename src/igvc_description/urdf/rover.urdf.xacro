@@ -468,10 +468,11 @@
       <ray>
         <scan>
           <horizontal>
-            <samples>178</samples>  <!-- 0.9 deg: 80 % of the RPLIDAR C1M1-R2 0.72 deg (5 kHz at 10 Hz, 500 points per turn) -->
+            <samples>256</samples>  <!-- 0.9 deg: 80 % of the RPLIDAR C1M1-R2 0.72 deg (5 kHz at 10 Hz, 500 points per turn) -->
             <resolution>1</resolution>
-            <min_angle>-1.39626</min_angle>
-            <max_angle>1.39626</max_angle>
+            <!-- +-115 deg: the real mount sees 230 deg (owner 2026-12-23; rover_params scan_fov_deg 230) -->
+            <min_angle>-2.00713</min_angle>
+            <max_angle>2.00713</max_angle>
           </horizontal>
         </scan>
         <range>

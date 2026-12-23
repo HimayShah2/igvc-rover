@@ -1,0 +1,5 @@
+# Block 4 P-sign parking run (tools/sim/gen_block4_world.py). "Parking Bay" is a placeholder (deliberately off): once the P sign is
+# read on its LiDAR pole the state machine moves the bay in front of the pole and adds a straight "Parking Approach" leg.
+waypoints:
+  - [1.0, 0.0, "Lane"]
+  - [6.6, 0.5, "Parking Bay yaw=0"]

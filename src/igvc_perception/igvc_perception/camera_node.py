@@ -348,7 +348,7 @@ class CameraPerceptionNode(Node):
         )
 
     _DETECT_SWITCHES = ('detect_stop_sign', 'detect_turn_signs', 'detect_speed_signs', 'detect_traffic_lights',
-                        'detect_zebra', 'detect_cones', 'detect_qr', 'detect_payload', 'detect_apriltag')
+                        'detect_zebra', 'detect_cones', 'detect_qr', 'detect_payload', 'detect_apriltag', 'detect_parking_sign')
 
     def _sw(self, name):
         return bool(self.get_parameter(name).value)
@@ -533,7 +533,7 @@ class CameraPerceptionNode(Node):
                 self._tracked_dets = [(d, 0) for d in sign_dets] + [(d, a + 1) for d, a in self._tracked_dets if a < int(self.get_parameter('sign_track_expire').value)
                                                                     and not any(n.kind == d.kind and abs(n.cx - d.cx) < 60 for n in sign_dets)]
                 other_tag, other_x, other_y = None, 0.0, 0.0
-                if any(self._sw(n) for n in ('detect_turn_signs', 'detect_zebra', 'detect_cones', 'detect_payload')):
+                if any(self._sw(n) for n in ('detect_turn_signs', 'detect_parking_sign', 'detect_zebra', 'detect_cones', 'detect_payload')):
                     other_tag, other_x, other_y = self._detect_other_features(
                         sign_bgr, sign_gray, annotated, armed_payload_res=armed_payload_res, payload_already_ran=payload_armed)
                 if other_tag:
@@ -951,11 +951,11 @@ class CameraPerceptionNode(Node):
             # 1. Directional Turn Arrows (Turn Left / Turn Right)
             # ---------------------------------------------------------
             # Blue signboards
-            lower_blue = np.array([95, 100, 60])
+            lower_blue = np.array([95, 100, 40])     # V floor 60 -> 40: a shaded blue P board read V ~55 after the white balance (Block 4 sim)
             upper_blue = np.array([140, 255, 255])
             # Turn signs are KEPT but OFF on the real rover (detect_turn_signs false). To use them: detect_turn_signs: true in rover_params.yaml.
-            # The 'P' parking sign shares this blue-board pass, so it follows the same switch.
-            if self._sw('detect_turn_signs'):
+            # The 'P' parking sign shares this blue-board pass but has its own switch detect_parking_sign (Block 4, 2026-12-23).
+            if self._sw('detect_turn_signs') or self._sw('detect_parking_sign'):
                 mask_blue = cv2.inRange(hsv, lower_blue, upper_blue)
                 mask_blue[self._ground_row(width, height, 1.39):, :] = 0
                 cnts_blue, _ = cv2.findContours(mask_blue, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
@@ -984,7 +984,7 @@ class CameraPerceptionNode(Node):
                     continue
                 pole_blue_cnts.append((cnt, area, x, y, w, h, aspect_ratio))
 
-            for cnt, area, x, y, w, h, aspect_ratio in pole_blue_cnts:
+            for cnt, area, x, y, w, h, aspect_ratio in (pole_blue_cnts if self._sw('detect_turn_signs') else []):
                 norm_x = (x + w / 2.0 - width / 2.0) / (width / 2.0)
                 norm_y = (y + h / 2.0 - height / 2.0) / (height / 2.0)
 
@@ -1054,23 +1054,17 @@ class CameraPerceptionNode(Node):
             # STOP / speed-limit signs and traffic lights are detected by sign_detect.py (independent of this chain, every frame).
 
             # ---------------------------------------------------------
-            # 4. Parking Zone Sign ('P' Blue Square or Bay Lines)
+            # 4. Parking Zone Sign ('P' on a blue square board; Block 4 2026-12-23: own switch, letter with a counter hole, bearing ray)
             # ---------------------------------------------------------
-            for cnt, area, x, y, w, h, aspect_ratio in pole_blue_cnts:
-                if 2500 < area < 25000:
-                    if 0.75 <= aspect_ratio <= 1.30:
-                        # Check internal white letter 'P'
-                        roi_gray = gray_image[y:y + h, x:x + w]
-                        _, thresh_p = cv2.threshold(roi_gray, 160, 255, cv2.THRESH_BINARY)
-                        white_ratio = cv2.countNonZero(thresh_p) / (w * h + 1e-5)
-                        if 0.04 <= white_ratio <= 0.45:
-                            norm_x = (x + w / 2.0 - width / 2.0) / (width / 2.0)
-                            norm_y = (y + h / 2.0 - height / 2.0) / (height / 2.0)
-                            if annotated is not None:
-                                cv2.rectangle(annotated, (x, y), (x + w, y + h), (255, 100, 0), 3)
-                                cv2.putText(annotated, 'SIGN: PARKING', (x, max(y - 10, 20)),
-                                            cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 100, 0), 2)
-                            return 'SIGN_PARKING', norm_x, norm_y
+            for cnt, area, x, y, w, h, aspect_ratio in (pole_blue_cnts if self._sw('detect_parking_sign') else []):
+                if 900 < area < 40000 and 0.75 <= aspect_ratio <= 1.30:
+                    if sign_detect.parking_letter(gray_image[y:y + h, x:x + w]):
+                        if annotated is not None:
+                            cv2.rectangle(annotated, (x, y), (x + w, y + h), (255, 100, 0), 3)
+                            cv2.putText(annotated, 'SIGN: PARKING', (x, max(y - 10, 20)),
+                                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 100, 0), 2)
+                        # (x, y) = bearing ray (x = 1): the state machine takes the range from the LiDAR pole (no image-size range)
+                        return 'SIGN_PARKING', 1.0, -(x + w / 2.0 - width / 2.0) / fx_s
 
             # ---------------------------------------------------------
             # 5. Zebra Pedestrian Crossing (Alternating Stripes in Lower ROI)
