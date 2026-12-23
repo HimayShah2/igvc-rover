@@ -68,6 +68,8 @@ class SignConfig:
     norm_target_s: float = 170.0          # 95th percentile of S (pixels with V > 60) is lifted to this when it is below norm_min_s
     norm_min_s: float = 50.0
     norm_max_s_gain: float = 4.0
+    norm_wb_ratio: float = 1.25           # gray-world white balance when mean R / mean B exceeds this (warm tungsten / sunset cast; an
+                                          # outdoor frame with blue sky is ~0.85, the warm Gazebo world 1.48)
     light_require_3_slots: bool = True    # False = the old rule (1- / 2-lens and horizontal housings accepted, colour from hue)
     light_bright_v: int = 200             # a lens candidate also comes from brightness alone (washed-out daylight: lens saturation ~0)
     light_min_housing_lens: float = 3.0   # housing length >= this many lens diameters (a 2-lens housing is ~2.4-3.1)
@@ -783,6 +785,11 @@ def normalise_frame(bgr, cfg, info=None):
     if not cfg.sign_normalise:
         return bgr
     sub = bgr[::4, ::4]
+    means = sub.reshape(-1, 3).mean(axis=0) + 1.0
+    wb = None
+    if float(means[2] / means[0]) > cfg.norm_wb_ratio:
+        wb = np.clip(means.mean() / means, 0.6, 1.8).astype(np.float32)
+        sub = np.clip(sub.astype(np.float32) * wb, 0, 255).astype(np.uint8)
     v = sub.max(axis=2)
     p99 = float(np.percentile(v, 99))
     g = 1.0
@@ -795,10 +802,10 @@ def normalise_frame(bgr, cfg, info=None):
     if p95 < cfg.norm_min_s:
         k = min(cfg.norm_max_s_gain, cfg.norm_target_s / max(p95, 1.0))
     if info is not None:
-        info.update(norm_gain=round(g, 2), norm_sat=round(k, 2))
-    if g == 1.0 and k == 1.0:
+        info.update(norm_gain=round(g, 2), norm_sat=round(k, 2), norm_wb=wb is not None)
+    if g == 1.0 and k == 1.0 and wb is None:
         return bgr
-    out = bgr.astype(np.float32) * g if g != 1.0 else bgr.astype(np.float32)
+    out = bgr.astype(np.float32) * (g * (wb if wb is not None else 1.0))
     if k != 1.0:
         out = np.clip(out, 0, 255).astype(np.uint8)
         hsv = cv2.cvtColor(out, cv2.COLOR_BGR2HSV).astype(np.float32)
@@ -866,7 +873,7 @@ def detect_signs_and_lights(bgr, cfg, fx, pitch, cam_z, red_cut_row, light_cut_r
     bgr_n = normalise_frame(bgr, cfg, nfo)
     if info is not None:
         info.update(nfo)
-    bgr_r = bgr_n if nfo.get('norm_sat', 1.0) > 1.0 else bgr
+    bgr_r = bgr_n if (nfo.get('norm_sat', 1.0) > 1.0 or nfo.get('norm_wb')) else bgr
     reds, _ = stage1_boxes(bgr_r, cfg, red_cut_row, light_cut_row, search) if bgr_r is not bgr_n else (None, None)
     reds_n, lamps_b = stage1_boxes(bgr_n, cfg, red_cut_row, light_cut_row, search)
     reds = reds_n if reds is None else reds

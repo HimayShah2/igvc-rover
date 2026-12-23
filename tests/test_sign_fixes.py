@@ -204,11 +204,11 @@ def test_stop_sign_leaves_view_pole_tracked_by_lidar_halts(node):
     pole is remembered in odom; the halt comes when the LiDAR sees that pole inside the window (no camera read, no image-size range)."""
     reset(node)
     _pose_at(node, 0.0)
-    pole(node, 2.4, lat=-0.5)
-    read(node, 'STOP_SIGN', x=1.0, y=-0.5 / 2.1)        # bearing of that pole from the camera, roughly
-    assert not node.traffic_stop and 'stop' in node._pending_pole
+    pole(node, 2.3, lat=-0.5)
+    read(node, 'STOP_SIGN', x=1.0, y=-0.5 / 2.0, times=3)   # bearing of that pole from the camera, roughly; 3 reads on the same pole
+    assert not node.traffic_stop and node._pending_pole['stop'][2] == 3
     _pose_at(node, 0.8)
-    pole(node, 1.65, lat=-0.5)                           # same world point seen from 0.8 m further on
+    pole(node, 1.55, lat=-0.5)                           # same world point seen from 0.75 m further on
     node.fsm_tick()
     assert node.traffic_stop and node.stop_sign_hold
 
@@ -216,11 +216,29 @@ def test_stop_sign_leaves_view_pole_tracked_by_lidar_halts(node):
 def test_tracked_stop_pole_not_seen_by_lidar_does_nothing(node):
     reset(node)
     _pose_at(node, 0.0)
-    pole(node, 2.4, lat=-0.5)
-    read(node, 'STOP_SIGN', x=1.0, y=-0.5 / 2.1)
+    pole(node, 2.3, lat=-0.5)
+    read(node, 'STOP_SIGN', x=1.0, y=-0.5 / 2.0, times=3)
     _pose_at(node, 0.8)
     pole(node, None)
     for _ in range(5):
         node.fsm_tick()
     assert not node.traffic_stop
+    node.current_pose = None
+
+
+def test_single_far_stop_read_on_a_near_pole_is_not_tracked(node):
+    """Sim dim run 2026-12-23: one STOP read fitted the speed-sign pole; one read (or a pole far beyond the window) is not enough."""
+    reset(node)
+    _pose_at(node, 0.0)
+    pole(node, 2.3, lat=-0.5)
+    read(node, 'STOP_SIGN', x=1.0, y=-0.5 / 2.0)
+    _pose_at(node, 0.75)
+    pole(node, 1.55, lat=-0.5)
+    node.fsm_tick()
+    assert not node.traffic_stop
+    reset(node)
+    _pose_at(node, 0.0)
+    pole(node, 3.0, lat=-0.5)                          # 1.2 m beyond the window: not remembered at all
+    read(node, 'STOP_SIGN', x=1.0, y=-0.5 / 2.75, times=4)
+    assert 'stop' not in node._pending_pole
     node.current_pose = None

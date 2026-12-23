@@ -78,6 +78,10 @@ def payload_trigger(hits, now, window_s, min_hits, rng, trigger_range_m, rover_s
     return recent >= int(min_hits) and rng <= trigger_range_m and rover_station_dist <= station_radius_m
 
 
+def current_pose_ok(node):
+    return getattr(node, 'current_pose', None) is not None
+
+
 class CompetitionState(Enum):
     INIT = 0
     IDLE = 98                      # require_route is set and no route was given: nothing is published
@@ -141,6 +145,8 @@ class TaskStateMachineNode(Node):
         self.declare_parameter('sign_pole_lateral_unc_m', 0.15)     # sign centre vs pole, camera vs LiDAR lateral offsets
         self.declare_parameter('stop_hold_s', 5.0)              # s standing still at a STOP sign
         self.declare_parameter('stop_pending_s', 15.0)          # a STOP read whose pole was beyond the window: its pole is tracked (LiDAR, odom) this long
+        self.declare_parameter('stop_pending_margin_m', 0.6)    # ... only when that pole is at most this far beyond stop_pole_max_m
+        self.declare_parameter('stop_pending_min_reads', 3)     # ... and only after this many STOP reads fitted the same pole
         self.declare_parameter('signal_hold_max_s', 60.0)       # RED hold safety limit if GREEN is never read (<= 0 = wait for GREEN only)
         self.declare_parameter('amber_slow_s', 1.0)             # AMBER: slow phase at amber_slow_speed_mps before the hold decision
         self.declare_parameter('amber_slow_speed_mps', 0.20)
@@ -761,11 +767,16 @@ class TaskStateMachineNode(Node):
         rule = self._rule(key)
         rng, why = self._pole_range(rule, read_bearing(x, y))
         xy = getattr(self, '_last_pole_xy', None)
-        if rng is None and key == 'stop' and xy is not None and math.hypot(*xy) > rule.pole_max_m and self.current_pose is not None \
-                and not self.traffic_stop and self.stop_cooldown <= 0:
-            # the STOP read belongs to a pole still beyond the window: remember that pole in odom. If the sign then leaves the camera view
+        if rng is None and key == 'stop' and xy is not None and current_pose_ok(self) and not self.traffic_stop and self.stop_cooldown <= 0 \
+                and rule.pole_max_m < math.hypot(*xy) <= rule.pole_max_m + float(self.get_parameter('stop_pending_margin_m').value):
+            # the STOP read belongs to a pole just beyond the window: remember that pole in odom. If the sign then leaves the camera view
             # (narrow FOV, the rover turning) the halt still happens when the LiDAR sees that pole inside the window (LiDAR range only).
-            self._pending_pole['stop'] = (to_world(self._rover_xyyaw(), xy), now)
+            # The same pole must take stop_pending_min_reads reads: a far STOP read that once fits the bearing of a NEAR pole (sim dim run
+            # 2026-12-23: the speed-sign pole) stops fitting as the rover moves (a near pole's bearing swings, a far sign's does not).
+            w = to_world(self._rover_xyyaw(), xy)
+            old = self._pending_pole.get('stop')
+            cnt = old[2] + 1 if old is not None and math.hypot(w[0] - old[0][0], w[1] - old[0][1]) <= 0.3 else 1
+            self._pending_pole['stop'] = (w, now, cnt)
         if rng is None:
             self.get_logger().info(f'{tag} read (bearing {math.degrees(read_bearing(x, y)):.0f} deg): {why}: no action', throttle_duration_sec=2.0)
             return None
@@ -867,6 +878,8 @@ class TaskStateMachineNode(Node):
         if self._now() - t > float(self.get_parameter('sign_pole_window_s').value):
             return
         rule = self._rule('stop')
+        if pend[2] < int(self.get_parameter('stop_pending_min_reads').value):
+            return
         rng = tracked_pole_range(self._rover_xyyaw(), pend[0], obs, float(self.get_parameter('lidar_x').value),
                                  float(self.get_parameter('sign_pole_max_width_m').value))
         if rng is None:
@@ -975,7 +988,7 @@ class TaskStateMachineNode(Node):
                 dct[k] += dt
         pp = getattr(self, '_pending_pole', {})
         for k in list(pp):
-            pp[k] = (pp[k][0], pp[k][1] + dt)
+            pp[k] = (pp[k][0], pp[k][1] + dt, pp[k][2])
 
     def _imu_gate_ok(self, now_s) -> bool:
         """True = the IMU is live (or not required) and the FSM may run. False = the rover is held: zero /cmd_vel, planner paused,
