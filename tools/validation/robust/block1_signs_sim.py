@@ -21,7 +21,7 @@ import gen_block1_world as G  # noqa: E402
 
 OUT = os.path.abspath(sys.argv[1])
 LIGHT = sys.argv[2] if len(sys.argv) > 2 else 'day'
-TIMEOUT = float(sys.argv[3]) if len(sys.argv) > 3 else 300.0
+TIMEOUT = float(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3].replace('.', '', 1).isdigit() else 300.0   # (also imported by block3_decision_sim.py)
 SHOT_S, HOLD_CHECK_S = 30.0, 10.0
 os.makedirs(os.path.join(OUT, 'shots'), exist_ok=True)
 os.environ.setdefault('IGVC_SIM_GUI', '1')

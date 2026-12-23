@@ -1,0 +1,15 @@
+# Block 3 decision zone example route (tools/sim/gen_block3_world.py). The rover stops at "Decision Zone Entry", reads the boards
+# (QR > AprilTag > sign board) and inserts the matching branch list after it. Branch lists use the same [x, y, "description"] format.
+waypoints:
+  - [3.0, 0.0, "Lane 1"]
+  - [6.0, 0.0, "Decision Zone Entry"]
+  - [14.0, 0.0, "Finish"]
+branches:
+  LEFT:
+    - [8.0, 2.4, "Branch Left A"]
+    - [12.0, 3.0, "Branch Left B"]
+  RIGHT:
+    - [8.0, -2.4, "Branch Right A"]
+    - [12.0, -3.0, "Branch Right B"]
+  STRAIGHT:
+    - [11.0, 0.0, "Branch Straight A"]

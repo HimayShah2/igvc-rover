@@ -150,6 +150,10 @@
     detect_zebra: false
     detect_cones: false
     detect_qr: false
+    detect_apriltag: false           # Block 3 decision zone (cv2.aruco DICT_APRILTAG_36h11); turn on with detect_qr for the decision zone
+    # Decision zone (task_state_machine_node, Block 3): QR > AprilTag > sign board, gated by the zone only (the rover stops at the
+    # 'Decision Zone Entry' waypoint). decision_apriltag_routes '1:LEFT,2:RIGHT,3:STRAIGHT' (ASSUMED IDs), decision_confirm_qr 2 /
+    # _apriltag 3 / _sign 3, decision_grace_s 3, decision_fallback RIGHT after decision_timeout_s 20. Branches: route file 'branches:'.
     detect_payload: false
     stop_min_confidence: 0.6         # STOP sign score floor (0..1) before /qr_detection is published; no size or range in it
     # task_state_machine_node, Block 1 (2026-12-23): EVERY sign / signal class acts only on a confident camera read AND a LiDAR pole on

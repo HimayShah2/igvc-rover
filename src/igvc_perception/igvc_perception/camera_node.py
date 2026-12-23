@@ -15,6 +15,7 @@ from igvc_perception.arm_view import (arm_points_base, project_base_point, arm_m
 from igvc_perception.payload_shape import CameraModel, PayloadParams, detect_payloads
 from igvc_perception import sign_detect
 from igvc_perception import camera_exposure_calib as expcal
+from igvc_perception import tag_detect
 try:
     from igvc_description.geometry import geo
 except ImportError:  # geometry yaml package not installed: keep the built-in defaults
@@ -295,6 +296,7 @@ class CameraPerceptionNode(Node):
         # 2026-12-23, owner OK): the first camera_calib_s of frames -> a fixed gain + white balance for the run (white / grey card in the centre
         # = exact reference), then a mild per-frame correction. lock_camera_device (set by sensors.launch.py lock_camera:=true): after the
         # calibration the webcam's auto exposure and auto white balance are frozen at their settled values with v4l2-ctl.
+        self.declare_parameter('apriltag_dict', 'DICT_APRILTAG_36h11')   # cv2.aruco dictionary name of the decision-zone tags (ASSUMED family)
         self.declare_parameter('camera_calib_at_start', True)
         self.declare_parameter('camera_calib_s', 1.0)
         self.declare_parameter('camera_calib_target_luma', 110.0)
@@ -346,7 +348,7 @@ class CameraPerceptionNode(Node):
         )
 
     _DETECT_SWITCHES = ('detect_stop_sign', 'detect_turn_signs', 'detect_speed_signs', 'detect_traffic_lights',
-                        'detect_zebra', 'detect_cones', 'detect_qr', 'detect_payload')
+                        'detect_zebra', 'detect_cones', 'detect_qr', 'detect_payload', 'detect_apriltag')
 
     def _sw(self, name):
         return bool(self.get_parameter(name).value)
@@ -465,6 +467,18 @@ class CameraPerceptionNode(Node):
         qr_hits = [] if (not self._sw('detect_qr') or (self.planner_paused and self.skip_qr_while_paused)) else self._decode_qr_roi(
             proc_gray, width, height, cv_image if self.enable_homography else None
         )
+        # 2b. AprilTags (Block 3 decision zone, cv2.aruco DICT_APRILTAG_36h11 by default) on the calibrated frame: tag_id 'APRILTAG_<id>',
+        # (x, y) = a bearing ray (x = 1), no range. The route meaning of an ID is the state machine table decision_apriltag_routes.
+        if self._sw('detect_apriltag') and not (self.planner_paused and self.skip_qr_while_paused):
+            tag_bgr = expcal.apply(cv_image, self._calib_corr) if self._calib_corr is not None else cv_image
+            fx_t = float(self.focal_length) if self.focal_length > 1.0 else (width / 2.0) / math.tan(CAMERA_HFOV / 2.0)
+            for tid, tcx, tcy, tc in tag_detect.detect_apriltags(cv2.cvtColor(tag_bgr, cv2.COLOR_BGR2GRAY),
+                                                                 str(self.get_parameter('apriltag_dict').value)):
+                tx, ty = tag_detect.tag_ray(tcx, width, fx_t)
+                self.publish_detection(msg.header, f'APRILTAG_{tid}', tx, ty)
+                if annotated is not None:
+                    cv2.polylines(annotated, [tc.astype(np.int32).reshape(-1, 1, 2)], True, (255, 128, 0), 2)
+                    cv2.putText(annotated, f'TAG {tid}', (int(tcx) - 20, int(tc[:, 1].min()) - 5), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 128, 0), 1)
         for tag_str, norm_x, norm_y, bbox_pts in qr_hits:
             qx, qy = norm_x, norm_y
             if bbox_pts is not None:
