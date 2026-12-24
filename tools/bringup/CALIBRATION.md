@@ -11,7 +11,7 @@
    Better: mark a wheel and the floor, roll the rover one full wheel turn, measure the distance, radius = distance / (2 pi).
 2. Update `wheel_radius` in `src/igvc_description/config/robot_geometry.yaml` (single geometry file; `rover_params.yaml` also holds `wheel_radius`: keep both equal).
    Then run `python3 tools/geometry/gen_firmware_geometry.py` to regenerate `firmware/mega_controller/include/geometry_gen.h`, and reflash.
-3. Check the top speed at full duty (about 0.628 m/s for r = 0.10 m at a nominal 12 V) with the motor calibration below.
+3. Check the top speed at full duty (about 0.74 m/s, the firmware `V_FULL_DUTY_M_S`; 60 RPM x r 0.09 m is 0.565 m/s without the firmware gain) with the motor calibration below.
 
 ## 2. Effective Track Width (`W`) and motor model: floor tests with the IMU
 The IMU is the only heading source. Use it as the reference.

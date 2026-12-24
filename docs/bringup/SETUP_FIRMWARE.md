@@ -98,7 +98,7 @@ python3 tools/geometry/gen_firmware_geometry.py --check  # exit 1 if the header 
 cd firmware/mega_controller && pio run && pio run -t upload
 ```
 
-Motor model constants: `V_FULL_DUTY_M_S` = 0.628 m/s at 100 % duty on a nominal 12 V (60 RPM, 0.10 m radius). The Mega does NOT compensate for the battery voltage: the Pi motor model does.
+Motor model constants: `V_FULL_DUTY_M_S` = 0.74 m/s at 100 % duty on a nominal 12 V (60 RPM, 0.09 m radius, `MOTOR_SPEED_GAIN` 1.31, `config.h`). The Mega does NOT compensate for the battery voltage: the Pi motor model does.
 
 ## 6. Host tests (no board)
 

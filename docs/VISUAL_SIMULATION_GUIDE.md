@@ -11,7 +11,7 @@
 This visual simulation suite allows you to test, visualize, and debug the entire IGVC Autonomous Rover stack on your personal Linux laptop without needing physical hardware. 
 
 You can visually monitor:
-1. **Gazebo Harmonic 3D World**: High-fidelity competition terrain with start gates, boundary lanes, traffic cones, barrels, a bridge with entry / exit ramps and an inclined ramp (about 12°, pitch 0.21 rad in `igvc_arena.sdf`), a dark tunnel, traffic signs, QR code posts, and graspable canister payloads.
+1. **Gazebo Harmonic 3D World**: High-fidelity competition terrain with start gates, boundary lanes, traffic cones, barrels, a bridge with entry / exit ramps and an inclined ramp (about 12°, pitch 0.21 rad in `igvc_arena.sdf`), a dark tunnel, traffic signs, QR code posts, and graspable canister payloads. Sign and signal poles are 9 cm in diameter on 0.35 m square base plates (`tools/sim/gen_block1_world.py`, `competition_world.py`).
 2. **RViz2 Visual Cockpit**:
    - 3D Rover URDF model with live rocker-bogie wheel rotation.
    - Rainbow-by-distance 2D LiDAR scan returns (`/scan`).

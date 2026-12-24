@@ -200,13 +200,13 @@ The fast-PWM form $f_{PWM} = \frac{f_{clk}}{N\,(1+TOP)}$ does not apply here. Wi
 
 ### 3.4 Kinematics and speed limits
 
-Skid-steer, track width $W = 0.653\ \mathrm{m}$, wheel radius $r = 0.10\ \mathrm{m}$ (`robot_geometry.yaml`, `geometry_gen.h`):
+Skid-steer, track width $W = 0.63\ \mathrm{m}$, wheel radius $r = 0.09\ \mathrm{m}$ (`robot_geometry.yaml`, `geometry_gen.h`):
 
 $$v_L = v - \frac{\omega W}{2} \qquad v_R = v + \frac{\omega W}{2} \qquad \omega_{wheel} = \frac{v_{side}}{r}$$
 
 Motor limit: 60 RPM no-load at 12 V.
 
-$$v_0 = \frac{60}{60}\cdot 2\pi r = 0.628\ \mathrm{m/s} \qquad \omega_{wheel,max} = 6.28\ \mathrm{rad/s}$$
+$$v_0 = \frac{60}{60}\cdot 2\pi r = 0.565\ \mathrm{m/s} \qquad \omega_{wheel,max} = 6.28\ \mathrm{rad/s}$$
 
 The firmware turns this into a duty per side:
 
@@ -219,7 +219,7 @@ If one side would need $|d| > 1$, BOTH sides are divided by the larger one. The 
 | $v = 0.6$ m/s straight (planner limit) | $d = 0.955$. Only 4.5 % headroom |
 | $\omega = 1.4$ rad/s in place (planner limit) | side speed $0.457$ m/s, $d = 0.73$ |
 | In-place maximum | $\omega_{max} = 2 v_0 / W = 1.92$ rad/s |
-| Battery 12.8 V | no-load speed about $0.628 \cdot 12.8/12 = 0.67$ m/s. The Mega does NOT compensate for the battery voltage; the Pi motor model does |
+| Battery 12.8 V | no-load speed about $0.74 \cdot 12.8/12 = 0.79$ m/s (firmware `V_FULL_DUTY_M_S`, 12 V). The Mega does NOT compensate for the battery voltage; the Pi motor model does |
 | Battery 14.6 V (full) | motors run 22 % above their 12 V rating at 100 % duty (INVENTORY section 5) |
 
 Other firmware limits: duty ramps `MOTOR_ACCEL_SLEW_PER_S` 1.0 (0 to full in 1.0 s) and `MOTOR_DECEL_SLEW_PER_S` 2.0 (full to 0 in 0.5 s); the planner plans stops with `max_decel` 1.0 m/s^2. The E-stop and the watchdog cut at once. `MOTOR_MIN_DUTY = 0.0` (static-friction deadband not measured).
@@ -266,7 +266,7 @@ To drive only one side, choose $v = \omega W/2$ so that $v_L = 0$:
 
 * USB direct to the Pi. udev (`tools/99-igvc-rover.rules`): CP2102 `10c4:ea60` gives `/dev/ttyRPLIDAR` and `/dev/rplidar`.
 * `sllidar_node`: `serial_port /dev/ttyRPLIDAR`, baud 460800 (C1/R2; A1 is 115200, A2 256000), frame `lidar_link`, `scan_frequency 10.0`, `Standard` mode.
-* Mount: `lidar_link` at (0.425, 0, 0.15) m, no rotation. The planner uses a partial field of view: `min_angle_deg -80`, `max_angle_deg +80` (160 degrees).
+* Mount: `lidar_link` at (0.28, 0, 0.30) m, no rotation. The LiDAR sees 230 degrees (`lidar_fov_deg`); the obstacle clusters use `scan_fov_deg` 200 (+-100 degrees). `min_angle_deg` / `max_angle_deg` are not used while `scan_fov_deg` is below 359.
 * Range limits: `min_range 0.12`, `max_range 8.0` (`lidar_obstacle_node`).
 
 ### 4.3 MTF-02P optical flow + ToF (speed)
@@ -308,13 +308,13 @@ UNVERIFIED bench items: sensor baud (`MICOLINK_BAUD`), the 3.3 V TX level and th
 
 * `CLAUDE.md`: not bought; RPi Camera Module 3 Wide recommended (CSI-2). INVENTORY: one FINGERS 722 USB webcam owned, 720p, FOV not published.
 * `sensors.launch.py` has `camera_ros` (libcamera, CSI) behind `enable_camera_driver:=true` (default false). There is NO driver node for a USB webcam in the repo. `camera_device_id` in `rover_params.yaml` is not opened by `camera_node`. For a USB webcam you need a node that publishes `/camera/image_raw` (e.g. a `v4l2_camera` or `usb_cam` package: **ASSUMED** to exist for Jazzy, not tested).
-* The perception code assumes: 640 x 360, `camera_link` at (0.325, 0, 0.40) m, pitch 0.0 rad (level; 0.08 rad nose down when only ONE camera does the lane, see 4.4a), focal 453.4 px, HFOV 1.229 rad. All **ASSUMED** (78 degree diagonal). Calibrate before trusting lane, sign or QR results (tuning guide section 9).
+* The perception code assumes: 640 x 360, `camera_link` at (0.24, 0, 0.40) m, pitch 0.0 rad (level; 0.08 rad nose down when only ONE camera does the lane, see 4.4a), focal 453.4 px, HFOV 1.229 rad. All **ASSUMED** (78 degree diagonal). Calibrate before trusting lane, sign or QR results (tuning guide section 9).
 
 ### 4.4a Downward front camera (second USB webcam, user decision 2026-12-07)
 
 * Why: the main camera (with the one-camera pitch 0.08 rad) sees the ground only 1.15-2.41 m ahead. In a tight bend (radius 1.2-1.5 m) the inner tape is in its blind zone. The second camera looks at the ground just ahead of the nose. The main camera does signs, traffic light and QR only: with `down_camera:=true` `camera_node` runs with `lane_enabled:=false` (no `/lane_offset`, no lane drawing) and nothing that builds the tape map reads it. With `down_camera:=false` the main camera does both, as before.
 * Topics (new, user OK): `/camera_down/image_raw` (`sensor_msgs/Image`, 640 x 360, 15 Hz) and `/camera_down/image_raw/compressed` (JPEG copy for the tuning GUI over Wi-Fi, made by the `image_transport` `republish` node when `compress_camera:=true`). In the simulator the camera is also bridged as `/camera_down/camera_info`.
-* Mount (all **ASSUMED**, `robot_geometry.yaml` `camera_down_*`): 0.40 m ahead of `base_link` (0.025 m beyond the chassis front), 0.30 m above the ground, centred, 35 degrees (0.611 rad) nose down, HFOV 1.4 rad (80 degrees, wide webcam, not measured). Low enough that the main camera (0.40 m high, 0.075 m behind) looks over its body. On flat ground (centre column) it sees x = 0.57 m ahead of `base_link` (9 cm beyond the bumper at 0.477 m; half width 0.26 m) to x = 2.16 m (half width 1.36 m); half width about 0.75 m at x = 1.3 m and 1.0 m at x = 1.6 m. A lane 1.76 m wide therefore shows BOTH tapes only at the far end of the view, so `lane_estimator_node` runs with `down_assumed_width` 1.76 m (ASSUMED arena) and shorter minimum tape lengths.
+* Mount (all **ASSUMED**, `robot_geometry.yaml` `camera_down_*`): 0.24 m ahead of `base_link` (front top bar, next to the top camera), 0.30 m above the ground, centred, 35 degrees (0.611 rad) nose down, HFOV 1.4 rad (80 degrees, wide webcam, not measured). Low enough that the main camera (0.40 m high, same x) looks over its body. On flat ground (centre column) it sees x = 0.57 m ahead of `base_link` (9 cm beyond the bumper at 0.477 m; half width 0.26 m) to x = 2.16 m (half width 1.36 m); half width about 0.75 m at x = 1.3 m and 1.0 m at x = 1.6 m. A lane 1.76 m wide therefore shows BOTH tapes only at the far end of the view, so `lane_estimator_node` runs with `down_assumed_width` 1.76 m (ASSUMED arena) and shorter minimum tape lengths.
 * Launch: `down_camera:=true` in `simulation.launch.py` (default true: the model gets `camera_down_link`, `lane_estimator_node` reads `/camera_down/image_raw`, `local_planner_node` fades tape cells only inside the down camera footprint). On the rover `rover_bringup.launch.py` and `sensors.launch.py` have `down_camera` (default **false** until the camera is fitted) and `down_camera_device` (default `/dev/video_down`).
 * Driver: `v4l2_camera` (`ros-jazzy-v4l2-camera`). It is **not installed on the development PC** (checked 2026-12-07), so the real-rover launch path was not run. Install it on the Pi: `sudo apt install ros-jazzy-v4l2-camera ros-jazzy-image-transport-plugins`.
 * Two webcams of the same model need udev aliases (by physical USB port) so that `/dev/video_down` is always the down camera. The rule is not written yet. A second USB camera adds load to the Pi USB bus (see [wiring](WIRING_HARNESS.md) section 7).
@@ -328,12 +328,12 @@ UNVERIFIED bench items: sensor baud (`MICOLINK_BAUD`), the 3.3 V TX level and th
 | `base_link` | `odom` | published by `pose_estimator_node` at 50 Hz | IMU yaw | code |
 | `base_footprint` | `base_link` (inverse) | 0, 0, 0 | none | URDF |
 | `imu_link` | `base_link` | 0, 0, 0.20 | none | `robot_geometry.yaml` |
-| `lidar_link` | `base_link` | 0.425, 0, 0.15 | none | same |
-| `camera_link` | `base_link` | 0.325, 0, 0.40 | pitch 0.0 rad (0.08 with one camera) | same |
+| `lidar_link` | `base_link` | 0.28, 0, 0.30 | none | same |
+| `camera_link` | `base_link` | 0.24, 0, 0.40 | pitch 0.0 rad (0.08 with one camera) | same |
 | `arm_base_link` | `base_link` | 0.275, 0, 0.35 | none | same |
 | flow sensor | none | no URDF link. `/vo_speed` is stamped `base_link` | | `serial_bridge_node` |
 
-`base_link` is at ground level under the chassis centre (x forward, y left, z up). Wheels are at x = -0.377, 0, +0.377 m, track 0.653 m. Footprint 0.954 x 0.733 m. The mount values are measurements of the CAD/URDF, not of the real rover: re-measure them (tuning guide section 1).
+`base_link` is at ground level under the chassis centre (x forward, y left, z up). Wheels are at x = -0.40, 0, +0.40 m, track 0.63 m. Footprint 0.98 x 0.71 m. The mount values are measurements of the CAD/URDF, not of the real rover: re-measure them (tuning guide section 1).
 
 ---
 
@@ -500,7 +500,7 @@ Used only when $|v_{model}| \ge 0.05$ and flow quality is at least 0.3. Low-pass
 
 | Item | Value | Source |
 |---|---|---|
-| Footprint | 0.954 x 0.733 m | `robot_geometry.yaml` |
+| Footprint | 0.98 x 0.71 m | `robot_geometry.yaml` |
 | Speed limit | $v \le 0.6$ m/s (`max_v`), $\lvert\omega\rvert \le 1.4$ rad/s (`max_w`) | code |
 | Horizon | 3 s | code |
 | Safety margin | 0.07 m (`safety_margin`) | code |
@@ -794,7 +794,7 @@ ros2 launch igvc_bringup teleop.launch.py joy_dev_id:=0
 
 * Do NOT run teleop with the full stack: both publish `/cmd_vel`.
 * Hold LB (enable). Left stick forward = all wheels forward. Releasing LB or pulling the USB cable must stop the motors within 0.5 s.
-* The teleop scale is 1.0 m/s (turbo 1.5 m/s), above the 0.628 m/s top speed. The Mega scales both sides down to keep the turn radius, so a full stick is not a "1 m/s" command. Buttons 4 and 5 are **ASSUMED** for your gamepad.
+* The teleop scale is 1.0 m/s (turbo 1.5 m/s), above the 0.74 m/s top speed (`V_FULL_DUTY_M_S`). The Mega scales both sides down to keep the turn radius, so a full stick is not a "1 m/s" command. Buttons 4 and 5 are **ASSUMED** for your gamepad.
 * First on the floor: wheels free, then 2 m of open floor, E-stop in hand.
 
 ### (k) Calibration
@@ -1002,7 +1002,7 @@ Exit 0 = pass, 1 = fail, 2 = inconclusive. A pass applies only to the property c
 | Parameter | File | Default | Status | Measured |
 |---|---|---|---|---|
 | `wheel_radius` | `robot_geometry.yaml` | 0.10 m | UNMEASURED | |
-| `track_width` | same | 0.653 m | UNMEASURED | |
+| `track_width` | same | 0.63 m | UNMEASURED | |
 | `wheelbase` | same (`rover_params.yaml` says 0.720) | 0.754 m | UNMEASURED | |
 | `BATTERY_DIVIDER_RATIO` | `config.h` | 4.0 | placeholder | |
 | `MOTOR_MIN_DUTY` | `config.h` | 0.0 | UNMEASURED | |
@@ -1020,8 +1020,8 @@ Exit 0 = pass, 1 = fail, 2 = inconclusive. A pass applies only to the property c
 | `flow_accel_has_gravity` | same | true | read from code | |
 | `icr_x` | same | 0.04 m | Gazebo value | |
 | `enable_flow_vo`, `flow_sign_x/y`, `flow_swap_axes`, `flow_height_offset_m`, `flow_good_status`, `flow_pos_x/y` | `serial_bridge_node` | false, 1, 1, false, 0.0, unset, 0, 0 | bench items | |
-| `lidar_x`, `lidar_z` | `robot_geometry.yaml` | 0.425, 0.15 m | UNMEASURED | |
-| `camera_x`, `camera_z`, `camera_pitch` | same | 0.325, 0.40 m, 0.0 rad (0.08 with one camera) | **ASSUMED** | |
+| `lidar_x`, `lidar_z` | `robot_geometry.yaml` | 0.28, 0.30 m | UNMEASURED | |
+| `camera_x`, `camera_z`, `camera_pitch` | same | 0.24, 0.40 m, 0.0 rad (0.08 with one camera) | **ASSUMED** | |
 | `camera_focal_px`, `camera_hfov` | same | 453.4 px, 1.229 rad | **ASSUMED** | |
 | `max_v`, `max_w` | `local_planner_node` | 0.6, 1.4 | below real top speed? | |
 | `safety_margin` | same | 0.07 m | keep | |

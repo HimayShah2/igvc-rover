@@ -156,7 +156,7 @@ ros2 launch igvc_bringup rover_bringup.launch.py
 | :--- | :--- | :--- |
 | `params_file` | `igvc_bringup/config/rover_params.yaml` | all node parameters |
 | `arm_enabled` | `false` | `true` = the manipulator is fitted (arm nodes, payload stage). The PoC runs without it |
-| `movers_enabled` | `false` | `true` = moving-obstacle logic on (planner, state machine, `dynamic_obstacle_node`) |
+| `movers_enabled` | `true` | `false` = moving-obstacle logic off (planner, state machine, `dynamic_obstacle_node`) |
 | `down_camera` | `false` | `true` = a second USB webcam looks down (`/camera_down/image_raw`, `v4l2_camera`); it does the lane, the top camera does not. Not fitted yet |
 | `down_camera_device` | `/dev/video_down` | video device of that webcam |
 | `checkpoint_file` | `igvc_bringup/config/checkpoint_map.yaml` | unused: QR codes only select the route, they never correct the pose. The file holds `checkpoints: {}` |

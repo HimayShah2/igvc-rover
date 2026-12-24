@@ -63,7 +63,7 @@ ASSUMED: the Mega reports its latch in the `estop` field of frame `0x01` (the fi
 python3 tools/real/check_topic_rates.py --window 5 --only /scan
 ```
 Expected: `PASS  /scan: <rate> Hz (minimum 8.0 Hz)` (nominal 10 Hz). With no LiDAR the script prints `FAIL  /scan: no messages` (exit 1; seen on the development PC). If it fails: `ls -l /dev/ttyRPLIDAR`, baud 460800 (C1/R2; A1 is 115200, A2 256000, see `rover_params.yaml`). With no device, `sllidar_node` logs `Error, unexpected error, code: 80008004` and is restarted every 2 s. That is the SDK message for a missing port.
-Mounting yaw and field of view: [calibration](../../tools/bringup/CALIBRATION.md). The planner assumes a partial 160 degree field of view (CLAUDE.md section 4.C).
+Mounting yaw and field of view: [calibration](../../tools/bringup/CALIBRATION.md). The LiDAR sees 230 degrees (`lidar_fov_deg`); the planner memory uses it (CLAUDE.md section 4.C).
 
 ## 5. Camera and flow sensor (when fitted)
 
@@ -83,7 +83,7 @@ Mounting yaw and field of view: [calibration](../../tools/bringup/CALIBRATION.md
 | Switch | Default | Turn on | Needs first |
 |---|---|---|---|
 | `arm_enabled` | `false` | `arm_enabled:=true` | the arm fitted and wired; arm servos on their own 6-7.4 V rail. The PoC runs without the arm |
-| `movers_enabled` | `false` | `movers_enabled:=true` | nothing fitted, but the mover logic was only tested in the simulator and has a false-positive problem: leave it off |
+| `movers_enabled` | `true` (rover) | `movers_enabled:=false` switches it off | default on since 2026-12-23 (owner). The mover logic was tested in the simulator (blocks 2 and 2b) only; nothing tested on the real rover |
 | `down_camera` | `false` | `down_camera:=true` | the bottom USB webcam, udev alias `/dev/video_down`, `ros-jazzy-v4l2-camera` ([DEPLOY.md section 3b](DEPLOY.md)); calibrate it (section 5c) |
 | `top_camera_usb` | `false` | `top_camera_usb:=true` (and leave `enable_camera_driver` false) | top USB webcam, alias `/dev/video_top` (DEPLOY.md section 3b) |
 | `compress_camera` | `true` | `compress_camera:=false` to turn it off | `ros-jazzy-image-transport-plugins` |

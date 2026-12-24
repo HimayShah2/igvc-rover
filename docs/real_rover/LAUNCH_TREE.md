@@ -9,7 +9,7 @@ Run on the Pi (over ssh), after the checks in [DEPLOY_DAY_CHECKLIST.md](DEPLOY_D
 ros2 launch igvc_bringup rover_bringup.launch.py route_file:=/home/pi/routes/venue.yaml top_camera_usb:=true down_camera:=true lane_enabled:=true
 ```
 * `route_file` is required: without it the state machine stays IDLE and the rover does not move (`require_route: true` on this branch).
-* `top_camera_usb:=true` starts the USB driver of the TOP camera (signs, lights, QR). `down_camera:=true` starts the BOTTOM camera (lane). Both need `ros-jazzy-v4l2-camera` on the Pi: **if that package is missing, the WHOLE launch stops with "package 'v4l2_camera' not found" and nothing starts** (seen on the development PC, where it is not installed). Install it first ([DEPLOY.md section 3b](DEPLOY.md)).
+* `top_camera_usb:=true` starts the USB driver of the TOP camera (signs, lights, QR). `down_camera:=true` starts the BOTTOM camera (not used for lanes now; the lane needs `lane_enabled:=true`). Both need `ros-jazzy-v4l2-camera` on the Pi: **if that package is missing, the WHOLE launch stops with "package 'v4l2_camera' not found" and nothing starts** (seen on the development PC, where it is not installed). Install it first ([DEPLOY.md section 3b](DEPLOY.md)).
 * With ONE camera only: leave out `down_camera:=true` and set `camera_pitch` back to 0.08 (the top camera then also reads the lane).
 * The tuning GUI runs on the laptop, not in this launch ([DEPLOY.md section 6b](DEPLOY.md)).
 
@@ -34,7 +34,7 @@ rover_bringup.launch.py
 │   ├── camera_node           (igvc_perception)       signs, traffic light, QR on the top camera; lane_enabled is false when down_camera:=true
 │   ├── camera_annotated_compress (image_transport republish)  if compress_camera:=true (default) -> /camera/image_annotated/compressed
 │   ├── lidar_obstacle_node   (igvc_perception)       /scan -> /obstacle_list
-│   └── dynamic_obstacle_node (igvc_perception)       ONLY if movers_enabled:=true (default false)
+│   └── dynamic_obstacle_node (igvc_perception)       ONLY if movers_enabled:=true (default true on the rover since 2026-12-23)
 ├── pose_estimator_node       (igvc_localization)     /pose, /odometry/filtered_own (IMU heading + flow/motor-model speed)
 ├── checkpoint_correction_node (igvc_localization)    LiDAR landmark fix; idle unless scan_match_enabled:=true (default false)
 ├── slip_detector_node        (igvc_localization)     /slip_ratio

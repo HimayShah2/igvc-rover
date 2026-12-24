@@ -26,7 +26,7 @@ scaling, and how often TX frames are skipped at the 55 % link load. The AVR hard
 checking that your bootloader clears it after reset.
 
 ## Design notes
-* Open loop, no encoders: duty = wheel speed / 0.628 m/s (60 RPM, 0.10 m wheel, nominal 12 V). The Mega does NOT compensate for battery
+* Open loop, no encoders: duty = wheel speed / V_FULL_DUTY_M_S (0.74 m/s: 60 RPM, 0.09 m wheel, MOTOR_SPEED_GAIN 1.31, nominal 12 V). The Mega does NOT compensate for battery
   voltage; the Pi motor model (`speed_fusion.py`) scales by V_batt / V_nom, so doing it here too would count it twice.
 * Each side uses one R/L PWM pair fanned out to its 3 BTS7960 modules (6 modules, one per motor, owner decision 2026-12-08; the fan-out of 3 inputs per pin is a bench check, `docs/bringup/WIRING_HARNESS.md` section 3.2); all motors on a side get the same duty. Tie each module's
   R_EN and L_EN high (to the separate 5 V logic net, not the Mega 5 V pin). The firmware did not change. Keep motor PWM off pins 44-46 (Servo library uses Timer5) and 4/13 (Timer0 = millis).

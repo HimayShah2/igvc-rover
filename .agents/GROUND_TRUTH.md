@@ -19,7 +19,7 @@
 | Main compute | Raspberry Pi 5 16 GB (aarch64) | 1 | — | Ubuntu 24.04 (Noble), ROS 2 Jazzy. **No CUDA, no NVIDIA GPU.** (The original report said Jetson Orin Nano: we do NOT have one.) |
 | Low-level MCU | **One Arduino Mega 2560** (ATmega2560) | 1 | One USB-Serial link, `/dev/ttyMEGA`, 115200 8N1 | Replaced the two ESP32 boards (decision 2026-11-27). 8 KB SRAM, 5 V logic. |
 | IMU | BNO085 9-DOF breakout | 1 | I2C on the Mega (SDA 20, SCL 21), address `0x4A` (ALT `0x4B`) | UNVERIFIED: breakout 5 V tolerance on I2C. Onboard fusion gives the quaternion. |
-| LiDAR | RPLiDAR C1/M1/R2 | 1 | USB direct to the Pi | 2D scan. udev aliases `/dev/rplidar` and `/dev/ttyRPLIDAR`. Mounted with a partial 160 deg field of view. |
+| LiDAR | RPLiDAR C1/M1/R2 | 1 | USB direct to the Pi | 2D scan. udev aliases `/dev/rplidar` and `/dev/ttyRPLIDAR`. Mounted with a 230 deg field of view (`lidar_fov_deg`); the obstacle clusters use 200 deg. |
 | Camera | USB webcam FINGERS 722 (720p) is in the 2026-12-01 quotation; field of view NOT published | 1 | USB | RPi Camera Module 3 Wide (CSI) is only a recommendation, not bought. See `docs/camera_recommendations.md`. |
 | Drive motors | **Rhino IG32, 12 V planetary geared DC, NO encoder** | 6 | Open loop through 2 PWM pairs | Source: `docs/INVENTORY_FINAL.md`. 60 RPM no-load, 7.5 A max load, stall current not stated. (The RMCS-5030 with a 39,524 CPR encoder in older documents is NOT fitted.) |
 | Motor drivers | BTS7960 43 A modules | 4 | Mega PWM: left R/L = pins 5/2, right R/L = pins 6/7 | All motors of a side get the same duty. Split of the 4 modules over the sides is ASSUMED. See `docs/bringup/WIRING_HARNESS.md`. |
@@ -187,10 +187,10 @@ Single source: `src/igvc_description/config/robot_geometry.yaml`. Do not copy th
 
 ```yaml
 wheel_radius: 0.10          # m (200 mm wheels; the report said 0.075)
-track_width: 0.653          # m, left-to-right wheel centre distance
-wheelbase: 0.754            # m
-footprint: 0.954 x 0.733    # m, planner footprint
-max_wheel_speed: 0.628      # m/s = 2*pi*0.10*60/60 (12 V, no load); open-loop duty = speed / 0.628
+track_width: 0.63           # m, left-to-right wheel centre distance
+wheelbase: 0.80             # m
+footprint: 0.98 x 0.71       # m, planner footprint
+max_wheel_speed: 0.74       # m/s = V_FULL_DUTY_M_S (firmware; 2*pi*0.09*60/60 = 0.565 without the gain 1.31); open-loop duty = speed / 0.74
 planner_limits: v <= 0.6 m/s, |omega| <= 1.4 rad/s   # rollout planner, CLAUDE.md section 4.C
 ```
 Measure the real wheels and track on the real rover and change the YAML only. Hardware facts must come from the real part, not from CAD or a report.
@@ -217,7 +217,7 @@ Axes (REP 103): +X forward, +Y left, +Z up, +yaw counter-clockwise. Frame IDs ha
 ```
 odom                       (pose_estimator_node publishes odom -> base_link)
  └── base_link             (at ground level under the chassis centre)
-      ├── lidar_link       (static; lidar_x 0.425 m ahead, z 0.15)
+      ├── lidar_link       (static; lidar_x 0.28 m ahead, z 0.30)
       ├── imu_link         (static)
       ├── camera_link      (static; ASSUMED mount, camera_pitch 0.0 rad (level; 0.08 with one camera))
       ├── wheel, rocker, bogie and diff_bar links (URDF, simulator model)

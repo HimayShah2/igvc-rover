@@ -425,7 +425,7 @@ No fix for this long after the last bad slip sample. Default `3` s. Restart need
 Top speed. Keep it BELOW the real top speed (guide 3c, 11). Default `0.6` m/s. Restart needed.
 
 1. **What it does.** Top speed of the planner. Too high: the controller has no headroom (the motors cannot reach it). Too low: the course takes longer.
-2. **How to find it.** Measure the real top speed with the straight test of motor_calibration.py (TG 3c). Reference: 60 RPM x r 0.10 m = 0.628 m/s at 100 percent duty. Keep max_v below it (TG 11).
+2. **How to find it.** Measure the real top speed with the straight test of motor_calibration.py (TG 3c). Reference: V_FULL_DUTY_M_S = 0.74 m/s at 100 percent duty (firmware: 60 RPM x r 0.09 m x gain 1.31). Keep max_v below it (TG 11).
 3. **How to set it.** Restart needed. local_planner_node reads this value once, at start. Set it, then restart local_planner_node (a live Set is stored but not used). Editor range 0.05 to 1 m/s (not a hard node limit). Change by steps of 0.01 m/s. Order: After the motor model (TG 3c).
 
 #### `max_w`
@@ -929,7 +929,7 @@ Largest sideways shift of the map line. Bigger measured offsets are clamped. Def
 Before the bridge zone, a measured offset above this slows the approach to narrow_enter_v until it is lined up. Default `0.08` m. Live.
 
 1. **What it does.** Before the bridge zone, a measured offset above this slows the approach to narrow_enter_v until it is lined up.
-2. **How to find it.** Footprint width 0.733 m on a 1.2 m deck leaves 0.23 m per side: use about a third of the slack.
+2. **How to find it.** Footprint width 0.71 m on a 1.2 m deck leaves about 0.25 m per side: use about a third of the slack.
 3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0 to 0.5 m (not a hard node limit). Change by steps of 0.01 m. Order: Keep 0.08 m.
 
 #### `narrow_enter_v`
@@ -1057,7 +1057,7 @@ Staging starts when the rover is this close to a narrow zone and the goal is at 
 Measured offset of the opening centre from the rover that counts as aligned. Above it the rover does an S-move. Default `0.06` m. Live.
 
 1. **What it does.** Measured offset of the opening centre from the rover that counts as aligned. Above it the rover does an S-move.
-2. **How to find it.** Slack of the deck: the footprint 0.733 m on a 1.2 m deck leaves 0.23 m per side. Pick well below it.
+2. **How to find it.** Slack of the deck: the footprint 0.71 m on a 1.2 m deck leaves about 0.25 m per side. Pick well below it.
 3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.01 to 0.3 m (not a hard node limit). Change by steps of 0.01 m. Order: Keep 0.06 m; lower = more S-moves, higher = a worse entry.
 
 #### `narrow_stage_measure_s`
@@ -1619,7 +1619,7 @@ Fewest points for an obstacle cluster. Check a real cone at 3 m (guide 8.5). Def
 Field of view used. Set it to what the mount really sees (guide 8.4). Default `360` deg. Restart needed.
 
 1. **What it does.** Field of view used. Anything outside is dropped.
-2. **How to find it.** Set it to what the mount really sees; the arm and the chassis may block parts (TG 8.4). Mounted rover: 160 deg in rover_params.yaml.
+2. **How to find it.** Set it to what the mount really sees; the arm and the chassis may block parts (TG 8.4). Mounted rover: the LiDAR sees 230 deg (`lidar_fov_deg`); rover_params `scan_fov_deg` is 200.
 3. **How to set it.** Restart needed. lidar_obstacle_node reads this value once, at start. Set it, then restart lidar_obstacle_node (a live Set is stored but not used). Editor range 30 to 360 deg (not a hard node limit). Change by steps of 1 deg. Order: With min_angle_deg and max_angle_deg (a FOV below 359 deg overrides them).
 
 #### `min_angle_deg`
@@ -1709,7 +1709,7 @@ A track faster than this is not a mover. Default `0.6` m/s. Restart needed.
 The whole cluster must lie within this bearing (edge of the view = sliding centroid). Default `1.2` rad. Restart needed.
 
 1. **What it does.** The WHOLE cluster (bearing plus its half width) must lie within this bearing. At the edge of the view only part of an object is seen and its centroid slides.
-2. **How to find it.** A little less than the half field of view of the mount (160 deg = 1.4 rad): 1.2 rad.
+2. **How to find it.** A little less than the half field of view of the mount (230 deg = 2.0 rad): the code default is 230/2 - 0.2 = 1.8 rad.
 3. **How to set it.** Restart needed. dynamic_obstacle_node reads this value once, at start. Set it, then restart dynamic_obstacle_node (a live Set is stored but not used). Editor range 0.3 to 1.6 rad (not a hard node limit). Change by steps of 0.05 rad. Order: The planner has its own mover_view_half_angle_rad.
 
 #### `mover_view_max_range_m`
@@ -1722,11 +1722,27 @@ The whole cluster must lie within this range. Default `5.8` m. Restart needed.
 
 #### `mover_max_rover_turn_rad_s`
 
-Rover turning faster than this: no motion counted, every track reset. Default `0.15` rad/s. Restart needed.
+Rover turning faster than this: no motion counted, every track reset (slower turns are compensated). Default `0.35` rad/s. Restart needed.
 
 1. **What it does.** While the rover turns faster than this no motion is counted and every track is reset (the scan sweeps static things; pose and scan are never exactly in step).
-2. **How to find it.** Ray-cast sweep 2026-12-23: 0.15 rad/s. Higher: wall pieces become movers during turns. Lower: no detection on curves.
+2. **How to find it.** Block 2b ray-cast sweep (tools/validation/mover_sweep.py, 230 deg): 0.35 rad/s with the turn compensation (pose at the scan stamp, ego margin, rotating-frame ego lock, wall-line memory): 25/25 on curves, 0 false movers. Was 0.15 (0/25 on curves).
 3. **How to set it.** Restart needed. dynamic_obstacle_node reads this value once, at start. Set it, then restart dynamic_obstacle_node (a live Set is stored but not used). Editor range 0.05 to 1.5 rad/s (not a hard node limit). Change by steps of 0.01 rad/s.
+
+#### `mover_ego_sigma_s`
+
+Pose / scan timing error left after the stamp interpolation: in a turn it widens the speed gate (ego margin). Default `0.03` s. Restart needed.
+
+1. **What it does.** Timing error between the pose and the scan that is left after the pose is interpolated (or extrapolated) to the scan stamp. In a turn at yaw rate w it moves a static point at range r by r x w x this; twice that over the velocity baseline is added to the speed gate.
+2. **How to find it.** No documented method. Keep 0.03 s. Higher: fewer false movers in turns, slow movers on curves found later.
+3. **How to set it.** Restart needed. dynamic_obstacle_node reads this value once, at start. Set it, then restart dynamic_obstacle_node (a live Set is stored but not used). Editor range 0 to 0.2 s (not a hard node limit). Change by steps of 0.005 s.
+
+#### `mover_coast_s`
+
+A confirmed track is held this long through an occlusion or dropout, at its predicted position. Default `1.5` s. Restart needed.
+
+1. **What it does.** A confirmed mover that is not seen (hidden behind another mover or a pole, a dropout) is kept this long at its predicted position, with a wider association gate. Found again there, it keeps its confirmation at once.
+2. **How to find it.** No documented method. Keep 1.5 s.
+3. **How to set it.** Restart needed. dynamic_obstacle_node reads this value once, at start. Set it, then restart dynamic_obstacle_node (a live Set is stored but not used). Editor range 0.3 to 5 s (not a hard node limit). Change by steps of 0.1 s.
 
 #### `mover_dir_tol_deg`
 
@@ -1791,7 +1807,7 @@ Largest cluster size of a mover. Default `0.8` m. Live.
 A mover must lie within this bearing of the LiDAR axis (fully in view). Default `1.2` rad. Live.
 
 1. **What it does.** The cluster must lie within this bearing of the LiDAR axis. At the edge of the field of view only part of a cluster is seen and its centre jumps.
-2. **How to find it.** A little less than the half field of view of the real mount (TG 8.4). Mounted rover: 160 deg = 1.4 rad, so 1.2 rad.
+2. **How to find it.** A little less than the half field of view of the real mount (TG 8.4). Mounted rover: 230 deg = 2.0 rad; the code default is 1.8 rad.
 3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.3 to 1.6 rad (not a hard node limit). Change by steps of 0.05 rad.
 
 #### `mover_view_max_range_m`
@@ -1812,10 +1828,10 @@ A mover must lie within the lane half width plus this (or inside boundary_polygo
 
 #### `mover_max_rover_turn_rad_s`
 
-No mover is measured while the rover turns faster than this. Default `0.3` rad/s. Live.
+No mover is measured while the rover turns faster than this. Default `0.35` rad/s. Live.
 
 1. **What it does.** No mover is measured while the rover turns faster than this: a turning scan makes static things look like movers.
-2. **How to find it.** No documented method. Keep 0.3 rad/s.
+2. **How to find it.** No documented method. Keep 0.35 rad/s (= the tracker; Block 2b).
 3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.05 to 1.5 rad/s (not a hard node limit). Change by steps of 0.05 rad/s.
 
 #### `mover_min_disp_m`
@@ -1836,10 +1852,10 @@ Smallest net displacement of a mover ... Default `0.3` m. Live.
 
 #### `mover_min_speed`
 
-Slowest mover speed. Default `0.15` m/s. Live.
+Slowest mover speed (= the tracker speed_threshold). Default `0.1` m/s. Live.
 
-1. **What it does.** Slowest speed of a mover.
-2. **How to find it.** No documented method. Keep 0.15 m/s.
+1. **What it does.** Slowest speed of a mover. The history window grows up to 6 s for a slow track (mover_definition.motion_window).
+2. **How to find it.** Block 2b sweep: 0.10 m/s (= the tracker speed_threshold); slow class 23/25 at the planner (was 0/25 with 0.15).
 3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.02 to 1 m/s (not a hard node limit). Change by steps of 0.01 m/s.
 
 #### `mover_max_speed`
@@ -1993,7 +2009,7 @@ Old stop-wait-resume mover logic (replaced by the band model). Default `False`. 
 Use /dynamic_obstacles at all. Off (PoC): ignored. Default `False`. Live.
 
 1. **What it does.** Use /dynamic_obstacles at all. Off: ignored (also the enable_dynamic_stop stop).
-2. **How to find it.** Keep False for the PoC (user decision 2026-12-06).
+2. **How to find it.** Rover launch default true since 2026-12-23 (owner).
 3. **How to set it.** Live. Press Set: task_state_machine_node uses the new value on its next cycle. True or False. Order: Set the same value on local_planner_node.
 
 #### `enable_dynamic_stop`

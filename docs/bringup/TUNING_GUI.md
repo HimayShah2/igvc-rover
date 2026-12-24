@@ -181,7 +181,7 @@ value on the live node (the parameters are read at start: restart the node), and
 Buttons for the launch files that exist: `rover_bringup.launch.py` (full stack, can drive), `sensors.launch.py`, `teleop.launch.py` (can drive), `tools/bringup/bench.launch.py`
 (wheels off the ground), `simulation.launch.py`, and the PoC bench maps (`poc_bench.py <n>`). The argument form is built from `ros2 launch ... --show-args`, so it shows what the file really has
 (for example `arm_enabled` false, `speed_source`, `use_battery_voltage`, `compress_camera`, `camera_jpeg_quality`; there is no `scan_match_enabled` or `rviz` argument on the rover launch: those are node
-parameters, see the parameter tabs). A `movers_enabled` launch argument is PLANNED and does NOT exist yet (`--show-args` of the current launch files has none; there is only a TODO hook in `tuner_run.py` so that the form would show it once a launch file declares it). Presets "PoC run", "Bench test wheels up", "Sim" and your own
+parameters, see the parameter tabs). The `movers_enabled` launch argument exists (default `true` in `rover_bringup.launch.py` and `sensors.launch.py`, `false` in `simulation.launch.py`). Presets "PoC run", "Bench test wheels up", "Sim" and your own
 (saved in `tools/tuning/profiles/start_presets.json`); an argument that the launch file does not have is skipped and reported.
 * Each start runs in its own process group (QProcess + `setsid`), with its own live log (ERROR red, WARN amber) and a status line. **Stop** sends SIGINT to that group (`ros2 launch` shuts its nodes down), SIGTERM after 10 s,
   SIGKILL after 5 s more. Only what the GUI started is ever signalled (no pkill, no killall).
@@ -220,10 +220,10 @@ Earlier, these geometry numbers were constants inside the node code. They are no
 | `local_planner_node` | `footprint_length`, `footprint_width`, `lidar_x` | class constants `HALF_L`, `HALF_W`, `LIDAR_X` |
 | `local_planner_node` | `tape_view_hfov` (default now from `camera_hfov`) | literal 1.229 |
 | `lidar_obstacle_node` | `footprint_length`, `footprint_width`, `lidar_x`, `lidar_self_margin` | read inside `lidar_self_mask()` |
-| `dynamic_obstacle_node` | `lidar_x` | literal 0.425 |
+| `dynamic_obstacle_node` | `lidar_x` | `robot_geometry.yaml` (0.28) |
 | `checkpoint_correction_node` | `lidar_x`, `lidar_z` | `geo('lidar_x')`, `wheel_radius + 0.05` |
 | `task_state_machine_node` | `lidar_x` | `geo('lidar_x')` in `obs_cb` |
-| `lane_estimator_node` | `lidar_x` (default now from the file) | literal 0.425 |
+| `lane_estimator_node` | `lidar_x` (from `robot_geometry.yaml`) | 0.28 |
 
 Left fixed on purpose: the rocker-bogie joint origins in the xacro (visual model only), `grasp_plan.py` `ARM_BASE_X` and the foot-print constants
 (read once by pure helper functions, and the arm is off for the PoC), and the fallback self mask in `local_planner_node.py` that is used only when

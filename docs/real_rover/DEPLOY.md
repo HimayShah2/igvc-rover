@@ -158,7 +158,7 @@ Arguments seen in `ros2 launch igvc_bringup rover_bringup.launch.py --show-args`
 | `landmark_map` | `igvc_bringup/config/landmark_map.yaml` (empty template) | landmark map of the real venue |
 | `use_battery_voltage` | `false` | set `true` after the battery divider is measured |
 | `use_camera_speed` | `false` | `visual_odometry_node` |
-| `movers_enabled` | `false` | moving-obstacle node and the planner mover logic. Off until the false-positive problem is solved |
+| `movers_enabled` | `true` | moving-obstacle node and the planner mover logic (default on since 2026-12-23). `false` switches it off |
 | `down_camera` | `false` | second (bottom) USB webcam for the lane: see section 3b |
 | `top_camera_usb` / `top_camera_device` | `false` / `/dev/video_top` | top camera as a USB webcam (v4l2_camera) |
 | `down_camera_device` | `/dev/video_down` | device of the bottom camera |

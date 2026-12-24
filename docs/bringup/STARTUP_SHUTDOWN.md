@@ -171,7 +171,7 @@ ros2 launch igvc_bringup rover_bringup.launch.py params_file:=$HOME/rover_params
 | Argument | Default | PoC use |
 |---|---|---|
 | `arm_enabled` | `false` | keep `false` (owner decision: PoC without the arm) |
-| `movers_enabled` | `false` | keep `false` for the PoC: nothing is a mover; `dynamic_obstacle_node` is not started, `local_planner_node` and `task_state_machine_node` ignore `/dynamic_obstacles`, every obstacle is an ordinary LiDAR-memory obstacle |
+| `movers_enabled` | `true` | default since 2026-12-23 (owner). `false` switches the movers off: nothing is a mover; `dynamic_obstacle_node` is not started, `local_planner_node` and `task_state_machine_node` ignore `/dynamic_obstacles`, every obstacle is an ordinary LiDAR-memory obstacle |
 | `speed_source` | `flow` | `flow` (default) or `fused`. `encoders` is NOT valid: the node raises an error |
 | `imu_source` | `bno08x_driver` | BNO085 on the Pi I2C (game rotation vector), the only `/imu/data` publisher. Others: `i2c`, `serial` (Mega firmware with `IMU_ENABLE 1`) |
 | `use_battery_voltage` | `false` | `true` only after you measured the divider ratio |

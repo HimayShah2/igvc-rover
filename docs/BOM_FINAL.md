@@ -30,7 +30,7 @@ Max mass at rated torque, 50 deg: 6 x 3.923 / (0.1 x 9.81 x 0.766) = **31.3 kg**
 **50 deg is physically impossible on mu 0.9 surfaces** (wheels slip regardless of motor torque). It is possible only with mu >= 1.19 (soft rubber/silicone tread on a rough dry surface) [U]. Tread item added in chassis group. Tip-over: tan(theta_tip) = (0.754/2)/h_cg; h_cg 0.25 m [A] gives 56.5 deg, thin margin with arm raised; keep arm stowed (CG low) on ramps.
 
 ## 3. Speed (60 rpm no load, r = 0.10 m)
-v0 = (60/60) x 2 pi x 0.10 = **0.628 m/s at 12 V** (matches config.h V_FULL_DUTY_M_S).
+v0 = (60/60) x 2 pi x 0.09 = **0.565 m/s at 12 V** (no load, no firmware gain). config.h `V_FULL_DUTY_M_S` = 0.74 m/s includes `MOTOR_SPEED_GAIN` 1.31.
 Model: v = v0 (V/12) (1 - T/T_stall). **The Rhino IG32 listing gives no stall torque and no speed under load [U].** T_stall = 120 kgf.cm is kept only as a PLACEHOLDER (it came from an analogue of the old RMCS-5030); the 30 and 50 deg rows are therefore guesses. Pack loaded V = 13.0 - 0.04 I_pack [A] (LiFePO4 curve, 12 Ah pack resistance 40 mohm [E]); I_pack = motors (section 4) + 2.9 A (Pi + misc).
 | Case | I_pack | V loaded | v no load | torque fraction | v |
 |---|---|---|---|---|---|

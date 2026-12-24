@@ -633,7 +633,7 @@ class Hub:
             g = G.read_values()
         except Exception:      # noqa: BLE001
             g = {}
-        d = {'footprint_length': 0.954, 'footprint_width': 0.733, 'lidar_x': 0.425, 'camera_x': 0.325, 'camera_z': 0.4, 'camera_pitch': 0.0,
+        d = {'footprint_length': 0.98, 'footprint_width': 0.71, 'lidar_x': 0.28, 'camera_x': 0.24, 'camera_z': 0.4, 'camera_pitch': 0.0,
              'camera_focal_px': 453.4, 'camera_width_px': 640, 'camera_down_x': 0.40, 'camera_down_z': 0.30, 'camera_down_pitch': 0.611,
              'camera_down_hfov': 1.4, 'camera_down_width_px': 640, 'chassis_length': 0.75, 'chassis_width': 0.45, 'ultrasonic_corner_inset_x': 0.04,
              'ultrasonic_corner_inset_y': 0.03, 'ultrasonic_rear_inset_x': 0.03, 'ultrasonic_fl_yaw': 0.7854, 'ultrasonic_fr_yaw': -0.7854,

@@ -39,12 +39,12 @@ python3 tools/geometry/gen_firmware_geometry.py
 
 | Value | Now (ASSUMED) | How to measure |
 |---|---|---|
-| `wheel_radius` | 0.10 m | Measure the wheel diameter and divide by 2. Better: roll the wheel 1 turn on the floor, then radius = distance / 2π |
-| `track_width` | 0.653 m | Left wheel centre to right wheel centre |
-| `wheelbase` | 0.754 m | Front axle to rear axle |
-| `footprint_length` / `footprint_width` | 0.954 / 0.733 m | The overall outer size, WITH anything that sticks out (arm in stow pose, bumpers, cables). The planner uses this for every collision check |
-| `lidar_x`, `lidar_z` | 0.425 / 0.15 m | LiDAR centre ahead of / above `base_link`. In the URDF `base_link` is the point on the ground between the wheels (the wheel joints sit `wheel_radius` above it; `base_footprint` is at the same place). Frames follow REP 103: +x forward, +y left, +z up, +yaw counter-clockwise |
-| `camera_x`, `camera_z`, `camera_pitch` | 0.325 m / 0.40 m / 0.0 rad | Camera lens position, and the nose-down angle. The pitch default is 0.0 (level, since 2026-12-08) because with the down camera the top camera reads signs, lights and QR only and a level view keeps raised signs in view. With ONE camera that also does the lane, set `camera_pitch` 0.08 again. **Critical for lane detection when this camera does the lane**: a 0.02 rad pitch error moves the tape about 0.1 m at 2 m range. Measure the real tilt with a phone level (`tools/calibration/camera_mount.py` also gives it, section 9) |
+| `wheel_radius` | 0.09 m | Measure the wheel diameter and divide by 2. Better: roll the wheel 1 turn on the floor, then radius = distance / 2π |
+| `track_width` | 0.63 m | Left wheel centre to right wheel centre |
+| `wheelbase` | 0.80 m | Front axle to rear axle |
+| `footprint_length` / `footprint_width` | 0.98 / 0.71 m | The overall outer size, WITH anything that sticks out (arm in stow pose, bumpers, cables). The planner uses this for every collision check |
+| `lidar_x`, `lidar_z` | 0.28 / 0.30 m | LiDAR centre ahead of / above `base_link`. In the URDF `base_link` is the point on the ground between the wheels (the wheel joints sit `wheel_radius` above it; `base_footprint` is at the same place). Frames follow REP 103: +x forward, +y left, +z up, +yaw counter-clockwise |
+| `camera_x`, `camera_z`, `camera_pitch` | 0.24 m / 0.40 m / 0.0 rad | Camera lens position, and the nose-down angle. The pitch default is 0.0 (level, since 2026-12-08) because with the down camera the top camera reads signs, lights and QR only and a level view keeps raised signs in view. With ONE camera that also does the lane, set `camera_pitch` 0.08 again. **Critical for lane detection when this camera does the lane**: a 0.02 rad pitch error moves the tape about 0.1 m at 2 m range. Measure the real tilt with a phone level (`tools/calibration/camera_mount.py` also gives it, section 9) |
 | `imu_x/y/z` | 0, 0, 0.20 | BNO085 position |
 | `arm_base_x`, `arm_base_z` | 0.275 / 0.35 m | Arm base position (the deck top) |
 | Arm link lengths | 0.15 / 0.14 / 0.08 m | Measure the real extrusion-rod links (the arm is 3-DOF: waist, shoulder, elbow + gripper) |
@@ -111,7 +111,7 @@ The rover MOVES: keep a hand on the E-stop. The limits are 0.3 m/s, 1.5 rad/s an
 
 Also check from the `straight` table:
 - the mean |yaw rate| must be near 0. If it is not, one side is stronger; trim it in firmware.
-- the speed at 100 % duty must be near `V_FULL_DUTY_M_S` = 0.628 m/s (60 RPM × r 0.10). The planner's `max_v` (0.6 m/s) must
+- the speed at 100 % duty must be near `V_FULL_DUTY_M_S` = 0.74 m/s (firmware; 60 RPM × r 0.09 × `MOTOR_SPEED_GAIN` 1.31). The planner's `max_v` (0.6 m/s) must
   stay BELOW the real top speed, so the controller keeps some headroom.
 
 ### 3d. Acceleration
@@ -184,7 +184,7 @@ error is < 3°. If it fails: first the flow scale (5), then the IMU heading (4),
    If it is mirrored or rotated, fix the mount yaw in the URDF or `inverted` in `rover_params.yaml`.
 3. Self-hits: with nothing near, no points may appear inside the footprint. Raise `lidar_self_margin` if the wheels or rods
    show up.
-4. `scan_fov_deg` / `min_angle_deg` / `max_angle_deg` (now 160°, -80..+80): set them to what the mount really sees (the arm
+4. `scan_fov_deg` / `min_angle_deg` / `max_angle_deg` (`scan_fov_deg` 200 in `rover_params.yaml`; the mounted LiDAR sees 230° from `lidar_fov_deg`; `min_angle_deg` / `max_angle_deg` are not used while `scan_fov_deg` is below 359): set them to what the mount really sees (the arm
    and the chassis may block parts).
 5. Cones: check that a real traffic cone is seen at 3 m (thin legs or a black cone can return few points).
 
@@ -216,11 +216,13 @@ error is < 3°. If it fails: first the flow scale (5), then the IMU heading (4),
 ### 9a. One camera or two (`down_camera`)
 
 * `down_camera:=true` (`simulation.launch.py` default; `rover_bringup.launch.py` and `sensors.launch.py` default `false`): a second USB webcam looks at the ground ahead of the nose
-  (`/camera_down/image_raw`, driver `v4l2_camera`, device `down_camera_device`, default `/dev/video_down`). It does the lane and the tape map. The top camera runs with
-  `lane_enabled:=false` and does signs, traffic light and QR only. One job per camera: never both.
-* `down_camera:=false` (rover default): the top camera does everything. Then set `camera_pitch` in `robot_geometry.yaml` back to 0.08 rad (the default is 0.0, level, for the two-camera
+  (`/camera_down/image_raw`, driver `v4l2_camera`, device `down_camera_device`, default `/dev/video_down`). The lane code is OFF by default (`lane_enabled` false; owner 2026-12-24: the bottom camera is not used for lanes now). With `lane_enabled:=true` the bottom camera does the lane and the tape map. The top camera does signs, traffic lights and QR.
+* `down_camera:=false` (rover default): the top camera does signs, traffic lights and QR (and the lane only with `lane_enabled:=true`). Then set `camera_pitch` in `robot_geometry.yaml` back to 0.08 rad (the default is 0.0, level, for the two-camera
   split) and redo steps 2 and 3, because the lane estimator reads `cam_pitch` from that file. The planner flag `tape_view_down` and the lane estimator flag `down_camera` must agree; the launch files set both.
 * The Down camera tab of the tuning GUI shows `/camera_down/image_raw/compressed` (or the raw image) with the lane centre line drawn from the down-camera geometry. It has no detector boxes: the down camera runs no sign detector.
+* Decision zone (block 1 and 3, `src/igvc_planning/igvc_planning/decision_zone.py`): the priority is QR code, then AprilTag (`igvc_perception/tag_detect.py`, OpenCV `cv2.aruco`, DICT_APRILTAG_36h11), then the sign board. Each source needs its own confirmation, and a lower-priority decision waits a short grace period for a higher-priority source. Gazebo test: `tools/validation/robust/block3_decision_sim.py`.
+* Start-of-run camera calibration (block 1, `igvc_perception/camera_calib.py` and `camera_exposure_calib.py`): the gain and white balance are set from a card reference at the start of a run, then corrected within bounds per frame. `lock_camera` (default `true` in `rover_bringup.launch.py`) then freezes the v4l2 auto exposure and white balance.
+* Moving obstacles (block 2 and 2b): `igvc_planning/crossing_wait.py` holds the rover before a mover's band and dashes after it has passed. `mover_driver` (`igvc_simulation`, simulator only) moves the Gazebo movers. Gazebo test: `tools/validation/robust/block2b_bench.py`.
 * Not verified on real cameras: the real-rover launch path for the down camera was never run (the `v4l2_camera` package was not installed on the development PC), and the two-webcam udev aliases are not written.
 
 ### 9b. Sign and light detector (`camera_node`, `sign_detect.py`)
@@ -315,7 +317,7 @@ Five ultrasonic sensors on the top plate are read by the Mega (frame `0x05`, abo
 
 ### 11g. Movers
 
-`movers_enabled` (default `false`, planner, state machine and `dynamic_obstacle_node`): off for the PoC. Every obstacle is then an ordinary LiDAR-memory obstacle and the mover logic (bands, wait and dash) is idle. The mover definition (size, speed, straight path, crossing angle, no mover while the rover turns) is in `mover_definition.py` and the `mover_*` parameters. In `simulation.launch.py` `dynamic_obstacle_node` is not started at all while `movers_enabled` is false (checked in the live run, 2026-12-08). Launch argument `movers_enabled:=true` turns the logic on; it is untested for the PoC.
+`movers_enabled` (default `true` on the rover since 2026-12-23; `false` in the simulator launch; planner, state machine and `dynamic_obstacle_node`): `false` switches the mover logic off. Every obstacle is then an ordinary LiDAR-memory obstacle and the mover logic (bands, wait and dash) is idle. The mover definition (size, speed, straight path, crossing angle, no mover while the rover turns) is in `mover_definition.py` and the `mover_*` parameters. In `simulation.launch.py` `dynamic_obstacle_node` is not started at all while `movers_enabled` is false (checked in the live run, 2026-12-08). Launch argument `movers_enabled:=false` turns the logic off.
 
 
 ---
@@ -354,7 +356,7 @@ Run after steps 1 to 12, with `require_route: true` and a route of your own, a p
 
 | Step | Parameter | Sim value | Measured | Date | By |
 |---|---|---|---|---|---|
-| 1 | wheel_radius | 0.10 | | | |
+| 1 | wheel_radius | 0.09 | | | |
 | 1 | camera_pitch | 0.0 (0.08 with one camera) | | | |
 | 2 | BATTERY_DIVIDER_RATIO | 4.0 | | | |
 | 3b | MOTOR_MIN_DUTY | 0.0 | | | |
