@@ -37,9 +37,9 @@ class CameraModel:
     fx: float
     img_w: int
     img_h: int
-    pitch: float = 0.08          # rad, optical axis points this far BELOW horizontal
+    pitch: float = 0.0           # rad, optical axis points this far BELOW horizontal
     cam_z: float = 0.40          # camera height above the ground, m
-    cam_x: float = 0.325         # camera ahead of base_link, m
+    cam_x: float = 0.24          # camera ahead of base_link, m
     cam_y: float = 0.0           # camera LEFT of base_link, m (robot_geometry.yaml camera_y; the URDF mounts it there)
     cam_yaw: float = 0.0         # camera yaw in base_link, rad (+ = turned left)
     arm_base_x: float = 0.0      # arm_base_link in base_link, m

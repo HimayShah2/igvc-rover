@@ -63,8 +63,8 @@ def _stow_arm(rc: Rc):
 def _camera_model():
     """Camera intrinsics and mount from robot_geometry.yaml (the installed copy): fx, width, height, cam_x, cam_z, pitch."""
     from igvc_description.geometry import geo
-    return dict(fx=float(geo("camera_focal_px", 350.5)), w=int(geo("camera_width_px", 640)), h=int(geo("camera_height_px", 480)),
-                cx=float(geo("camera_x", 0.325)), cz=float(geo("camera_z", 0.40)), pitch=float(geo("camera_pitch", 0.08)))
+    return dict(fx=float(geo("camera_focal_px", 453.4)), w=int(geo("camera_width_px", 640)), h=int(geo("camera_height_px", 360)),
+                cx=float(geo("camera_x", 0.24)), cz=float(geo("camera_z", 0.40)), pitch=float(geo("camera_pitch", 0.0)))
 
 
 def _fully_in_view(cam, tx, ty, zs, size, rx, ry, ryaw, margin_px=4.0):

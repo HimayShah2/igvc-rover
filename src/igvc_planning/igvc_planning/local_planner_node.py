@@ -29,7 +29,9 @@ try:
     from igvc_description.geometry import lidar_self_mask
 except ImportError:
     def lidar_self_mask(x, y, margin=None):
-        return (np.abs(np.asarray(x) + 0.425) < 0.507) & (np.abs(np.asarray(y)) < 0.3965)
+        m = geo('lidar_self_margin', 0.03) if margin is None else margin
+        return (np.abs(np.asarray(x) + geo('lidar_x', 0.28)) < geo('footprint_length', 0.98) / 2.0 + m) & (
+            np.abs(np.asarray(y)) < geo('footprint_width', 0.71) / 2.0 + m)
 from igvc_planning.crossing_wait import CrossingWait, Decision as CwDecision
 from igvc_planning.ultrasonic_avoidance import ULTRASONIC_NAMES, UltrasonicMemory, compute_sensor_poses, range_to_base_point
 from igvc_planning.approach_limits import turn_speed_cap, parking_speed_cap

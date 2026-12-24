@@ -15,7 +15,7 @@ except ImportError:  # unit tests of the pure maths do not need cv2
 
 
 class GroundProjector:
-    def __init__(self, width=640, height=360, hfov=1.2290, cam_x=0.325, cam_y=0.0, cam_z=0.40, pitch=0.08, intrinsics=None):
+    def __init__(self, width=640, height=360, hfov=1.2290, cam_x=0.24, cam_y=0.0, cam_z=0.40, pitch=0.0, intrinsics=None):
         """intrinsics: optional camera_calib.Intrinsics (from camera_intrinsics.py). With it fx, fy, cx, cy come from the calibration (scaled to
         width x height) and the lens distortion is removed in pixel_to_ground and put back in ground_to_pixel (so the bird's-eye remap reads the
         raw image at the right pixels). None = the ideal pinhole from hfov (unchanged behaviour)."""

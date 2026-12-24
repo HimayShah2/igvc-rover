@@ -6,8 +6,8 @@ payload:
   pedestal_top_z_m: 0.33
 
 servo:
-  model: MG996R
-  max_effort_nm: 1.1
+  model: RKI-1248
+  max_effort_nm: 1.52          # robot_geometry.yaml servo_effort_nm (stall at 6 V)
   gripper_finger_effort_nm: 1.0
   finger_mu: 1.5
 

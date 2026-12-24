@@ -553,7 +553,7 @@ Blocked nose: reverse straight first to get turning room, then pass on one commi
 Gap between the front edge and an obstacle ahead below which a rover that stands still starts the straight reverse. Default `0.35` m. Live.
 
 1. **What it does.** Nose gap below which a still rover reverses straight first.
-2. **How to find it.** Nose gap = block x in the "plan:" log minus the front edge 0.477 m; the barrel stall showed 0.12 m.
+2. **How to find it.** Nose gap = block x in the "plan:" log minus the front edge 0.49 m; the barrel stall showed 0.12 m.
 3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.1 to 0.8 m (not a hard node limit). Change by steps of 0.01 m. Order: Keep 0.35 m: above it the normal arcs can still turn.
 
 #### `rev_commit_turn_clear_m`
@@ -1162,7 +1162,7 @@ Top camera nose-down angle (default 0.0 = level; use 0.08 when this camera does 
 
 #### `cam_x`
 
-Camera lens position ahead of base_link. Default `0.325` m. Restart needed.
+Camera lens position ahead of base_link. Default `0.24` m. Restart needed.
 
 1. **What it does.** Camera lens position ahead of base_link, for the ground projection.
 2. **How to find it.** Tape-measure from the middle of the wheel axles (on the ground) to the lens, along x forward (TG 1; frames.md).
@@ -1226,7 +1226,7 @@ Read the downward front camera (/camera_down/image_raw) instead of the main came
 
 #### `down_cam_x`
 
-Down camera lens position ahead of base_link. Default `0.4` m. Restart needed.
+Down camera lens position ahead of base_link. Default `0.24` m. Restart needed.
 
 1. **What it does.** Down camera lens ahead of base_link, for the ground projection.
 2. **How to find it.** Tape-measure from the middle of the wheel axles (on the ground) to the lens, along x forward (TG 1; frames.md).
@@ -1234,7 +1234,7 @@ Down camera lens position ahead of base_link. Default `0.4` m. Restart needed.
 
 #### `down_cam_y`
 
-Down camera lens position left of base_link. Default `0` m. Restart needed.
+Down camera lens position left of base_link. Default `0.145` m. Restart needed.
 
 1. **What it does.** Down camera lens left of base_link (+ = left).
 2. **How to find it.** Tape-measure from the rover centre line to the lens (0 when it is on the centre line).
@@ -1354,7 +1354,7 @@ Ignore image regions that the LiDAR says are obstacles. Default `True`. Restart 
 
 #### `lidar_x`
 
-LiDAR position ahead of base_link. Default `0.425` m. Live.
+LiDAR position ahead of base_link. Default `0.28` m. Live.
 
 1. **What it does.** LiDAR position ahead of base_link, used to place LiDAR points in the base frame.
 2. **How to find it.** Tape-measure from the mid-axle point on the ground to the LiDAR centre (TG 1).
@@ -1616,7 +1616,7 @@ Fewest points for an obstacle cluster. Check a real cone at 3 m (guide 8.5). Def
 
 #### `scan_fov_deg`
 
-Field of view used. Set it to what the mount really sees (guide 8.4). Default `360` deg. Restart needed.
+Field of view used. Set it to what the mount really sees (guide 8.4). Default `230` deg. Restart needed.
 
 1. **What it does.** Field of view used. Anything outside is dropped.
 2. **How to find it.** Set it to what the mount really sees; the arm and the chassis may block parts (TG 8.4). Mounted rover: 230 deg in rover_params.yaml (scan_fov_deg).
