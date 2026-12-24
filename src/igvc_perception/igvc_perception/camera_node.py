@@ -375,7 +375,7 @@ class CameraPerceptionNode(Node):
             gp = self.get_parameter
             self.deck_load = DeckLoad(geo('chassis_length', 0.75), geo('chassis_width', 0.45), float(gp('payload_radius_m').value),
                                       float(gp('payload_height_m').value), (float(gp('arm_base_x_m').value), 0.0, float(gp('arm_base_z_m').value)))
-        if self.deck_load.update(self.arm_joints, msg.gripper_state, msg.grip_current, msg.current_valid):
+        if self.deck_load.update(self.arm_joints, msg.gripper_state, msg.grip_current, msg.current_valid, msg.grip_contact):
             b = self.deck_load.boxes[-1]
             self.get_logger().info(f'Payload set down on the deck at ({0.5 * (b[0] + b[1]):.2f}, {0.5 * (b[2] + b[3]):.2f}) m (base_link): masked as own body.')
         self._arm_hist.append((time.monotonic(), tuple(round(q, 2) for q in self.arm_joints)))
@@ -1184,7 +1184,8 @@ class CameraPerceptionNode(Node):
             hue_ranges=tuple(int(v) for v in gp('payload_hue_ranges').value), hue_min_sat=int(gp('payload_min_sat').value),
             colour_weight=float(gp('payload_colour_weight').value), tape_width_m=float(gp('payload_tape_width_m').value))
         # ALL accepted candidates, best score first (multi-object pick uses the whole list); the best one is published as before
-        cands_all = detect_payloads(work, cam, prm, roi=win, exclude_polys=ex_polys, self_polys=self_polys)
+        cands_all = detect_payloads(work, cam, prm, roi=win, exclude_polys=ex_polys, self_polys=self_polys,
+                                    deck_polys=None if self_polys is None else getattr(self, '_deck_polys_cache', None))
         if armed and self.grasp_lock is not None and len(cands_all) > 1:
             # one object at a time: while a lock is fresh only the candidate at the locked position counts; every other object in view is
             # ignored (it must not move the lock, the search window or the published target)
@@ -1279,8 +1280,8 @@ class CameraPerceptionNode(Node):
         return bgr, gray
 
     def _self_polys(self, width, height, scale):
-        """Image polygons (working-image px) of the rover's own deck, rim walls and the payloads set down on it in the top camera view, or
-        None when the parameter is off. Cached per (image size, scale, camera mount, deck load)."""
+        """Image polygons (working-image px) of the rover's own deck and rim walls in the top camera view, or None when the parameter is off;
+        also sets _deck_polys_cache (where the payloads set down on the deck may appear). Cached per (image size, scale, camera mount, deck load)."""
         if not self.get_parameter('payload_self_mask').value:
             return None
         cp = self._cam_params(width, height)
@@ -1293,7 +1294,7 @@ class CameraPerceptionNode(Node):
                        'thickness': geo('deck_rim_thickness', 0.005), 'x_min': geo('deck_rim_x_min', 0.255),
                        'x_max': geo('deck_rim_x_max', 0.375), 'y_inner': geo('deck_rim_y_inner', 0.11)}
             polys = body_self_polygons(cp, geo('chassis_length', 0.75), geo('chassis_width', 0.45), cp['arm_base'][2], rim)
-            polys += [pl for pl in (box_polygon(cp, *b) for b in load) if pl]
+            self._deck_polys_cache = [np.asarray(pl) * scale for pl in (box_polygon(cp, *b) for b in load) if pl]
             self._self_polys_cache = [np.asarray(pl) * scale for pl in polys] or None
             self._self_polys_key = key
         return self._self_polys_cache

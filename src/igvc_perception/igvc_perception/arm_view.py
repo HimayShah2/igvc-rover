@@ -128,21 +128,25 @@ class DeckLoad:
     over the deck and low above it. From then on that object is part of the rover body for the camera (box_polygon of each entry of .boxes,
     base_link (x0, x1, y0, y1, z0, z1)). With a fitted grip current sensor a gripper that closed on nothing adds no box."""
 
+    PAD_M = 0.01          # box grown by this much: placing error. The detector removes only what the image really shows inside it.
+
     def __init__(self, chassis_length, chassis_width, radius, height, arm_base=ARM_BASE, grip_min_a=0.3):
         self.hl, self.hw = 0.5 * chassis_length, 0.5 * chassis_width
         self.radius, self.height, self.arm_base, self.grip_min_a = float(radius), float(height), tuple(arm_base), float(grip_min_a)
         self.boxes = []
         self._closed, self._carried = False, False
 
-    def update(self, joints, closed, grip_a=None, current_valid=False):
-        """One /arm_feedback sample. True when a box was added."""
+    def update(self, joints, closed, grip_a=None, current_valid=False, contact=False):
+        """One /arm_feedback sample. True when a box was added. An object counts as carried when, at any time during the closure, the current
+        or the contact flag showed one (the squeeze is relieved afterwards); without a current sensor every closure counts."""
         closed = bool(closed)
         opened = self._closed and not closed
         self._closed = closed
         if closed:
-            self._carried = not current_valid or grip_a is None or not grip_a < self.grip_min_a
+            self._carried = self._carried or contact or not current_valid or grip_a is None or not grip_a < self.grip_min_a
             return False
-        if not (opened and self._carried):
+        carried, self._carried = self._carried, False
+        if not (opened and carried):
             return False
         x, y, z = arm_points_base(joints, self.arm_base)[-1]
         if abs(x) > self.hl or abs(y) > self.hw or z - self.arm_base[2] > self.height + 0.08:
@@ -150,7 +154,8 @@ class DeckLoad:
         r, z0 = self.radius, self.arm_base[2]
         if any(abs(0.5 * (b[0] + b[1]) - x) < r and abs(0.5 * (b[2] + b[3]) - y) < r for b in self.boxes):
             return False
-        self.boxes.append((x - r, x + r, y - r, y + r, z0, z0 + self.height + 0.01))
+        h = r + self.PAD_M
+        self.boxes.append((x - h, x + h, y - h, y + h, z0, z0 + self.height + 0.01))
         return True
 
 

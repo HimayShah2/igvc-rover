@@ -129,19 +129,24 @@ def _strip_palette(lab_small, share, cover, valid=None):
     return out
 
 
-def not_ground_mask(bgr, prm, rows=None, n_strips=6, hidden=None):
+def not_ground_mask(bgr, prm, rows=None, n_strips=6, hidden=None, cache=None):
     """Boolean mask (rows r0:r1 of the image) of pixels that do not look like ground/background. rows = (r0, r1) or None.
-    hidden: full-image bool mask of pixels that show the rover itself (body, arm, objects on the deck); they do not count in the palettes."""
+    hidden: full-image bool mask of pixels that show the rover itself (body, arm, objects on the deck); they do not count in the palettes.
+    cache: a dict that keeps the Lab conversions of this image for another call."""
     h, w = bgr.shape[:2]
     r0, r1 = (0, h) if rows is None else rows
     k = max(1, w // 160)
-    lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)
+    cache = {} if cache is None else cache
+    if 'lab' not in cache:
+        cache['lab'] = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)
+        cache['lab_f'] = cv2.GaussianBlur(cache['lab'], (3, 3), 0).astype(np.float32)
+    lab = cache['lab']
     small = lab[::k, ::k]
     sh = small.shape[0]
     edges = np.linspace(0, h, n_strips + 1).astype(int)
     fg = np.zeros((r1 - r0, w), dtype=bool)
     sh_all = np.zeros((r1 - r0, w), dtype=np.uint8)
-    lab_f = cv2.GaussianBlur(lab, (3, 3), 0).astype(np.float32)
+    lab_f = cache['lab_f']
     wl = np.float32(0.7)
     valid = None if hidden is None else ~hidden[::k, ::k]
     last_pal = []
@@ -483,20 +488,27 @@ def _touches_self(self_mask, comp, gx, gy):
     return float(below.any(axis=0).mean()) >= 0.5
 
 
-def detect_payloads(bgr, cam, prm, roi=None, exclude_polys=None, self_polys=None):
+DECK_ROWS = 8            # an object on the deck stands a few cm from the lens: its columns are occupied at the image top AND at mid height
+DECK_EDGE_PX = 4
+
+
+def detect_payloads(bgr, cam, prm, roi=None, exclude_polys=None, self_polys=None, deck_polys=None):
     """3x3 opening first; when that finds nothing, again with 5x5. A lane tape line 3-5 px thick that touches a pedestal foot joins
     the object to the whole ground-line network in one component (S4b 2 objects, second box 1 m ahead: never seen); the larger opening cuts it."""
-    out = _detect_payloads(bgr, cam, prm, roi, exclude_polys, 3, self_polys)
-    return out or _detect_payloads(bgr, cam, prm, roi, exclude_polys, 5, self_polys)
+    out = _detect_payloads(bgr, cam, prm, roi, exclude_polys, 3, self_polys, deck_polys)
+    return out or _detect_payloads(bgr, cam, prm, roi, exclude_polys, 5, self_polys, deck_polys)
 
 
-def _detect_payloads(bgr, cam, prm, roi, exclude_polys, open_px, self_polys=None):
+def _detect_payloads(bgr, cam, prm, roi, exclude_polys, open_px, self_polys=None, deck_polys=None):
     """All payload-like objects in a BGR image, best first (list of dicts, see _analyse; boxes in working-image pixels).
     roi = (x0, y0, x1, y1): only that window is segmented (the ground model still uses the whole image); components that touch the
     window edge are cut off and ignored. exclude_polys: polygons (Nx2, working-image px) to ignore, e.g. the predicted arm.
     self_polys: polygons of the rover's own static body in the image (deck edge, rim walls; arm_view.body_self_polygons). Those pixels are
     removed too, and a component whose lowest rows end at such a polygon (<= SELF_TOUCH_PX above it) is cut off by the body, like one cut
-    by the image bottom: range from the payload width, no foot range. None = no own-body input (behaviour unchanged)."""
+    by the image bottom: range from the payload width, no foot range. None = no own-body input (behaviour unchanged).
+    deck_polys: where payloads set down on the own deck may appear (projected, padded boxes). Only the columns inside them that the image shows
+    occupied at its top are removed (the padded box a few cm from the lens is far wider than the object), and a candidate that borders those
+    columns is cut off by it sideways and dropped."""
     h, w = bgr.shape[:2]
     x0, y0, x1, y1 = (0, 0, w, h) if roi is None else (max(0, roi[0]), max(0, roi[1]), min(w, roi[2]), min(h, roi[3]))
     if x1 - x0 < 8 or y1 - y0 < 8:
@@ -509,9 +521,20 @@ def _detect_payloads(bgr, cam, prm, roi, exclude_polys, open_px, self_polys=None
 
     ex = poly_mask(exclude_polys) if exclude_polys else None
     self_mask = poly_mask(self_polys) if self_polys else None
+    deck = poly_mask(deck_polys) if deck_polys else None
     masks = [m for m in (ex, self_mask) if m is not None]
     hidden = np.logical_or.reduce(masks) if masks else None
-    fg = not_ground_mask(bgr, prm, rows=(y0, y1), hidden=hidden)[:, x0:x1]
+    deck_cols = np.zeros(w, dtype=bool)
+    lab_cache = {}
+    if deck is not None:                     # only what the image really shows inside the padded box: columns occupied from the top down
+        deck_cols = deck[:DECK_ROWS].any(axis=0)
+        for r in (0, h // 2):
+            deck_cols = deck_cols & not_ground_mask(bgr, prm, rows=(r, r + DECK_ROWS), hidden=hidden, cache=lab_cache).all(axis=0)
+        if deck_cols.any():
+            deck_cols = np.convolve(deck_cols, np.ones(2 * DECK_EDGE_PX + 1), 'same') > 0
+            masks.append(deck & deck_cols)
+            hidden = np.logical_or.reduce(masks)
+    fg = not_ground_mask(bgr, prm, rows=(y0, y1), hidden=hidden, cache=lab_cache)[:, x0:x1]
     # a colour step between two ground colours (horizon, carpet edge) leaves a 1-2 px line of mixed colour: opening removes it
     if hidden is not None:
         fg &= ~hidden[y0:y1, x0:x1]
@@ -544,6 +567,9 @@ def _detect_payloads(bgr, cam, prm, roi, exclude_polys, open_px, self_polys=None
                 clipped = _touches_self(self_mask, sc, sx + x0, sy + y0)
             c = _analyse(cam, prm, sc, sx + x0, sy + y0, sw, sh, w, h, clipped=clipped, clip_x_max=(prm.x_range_m[1] if body_cut else 1.3))
             if c is None:
+                continue
+            bx, _, bw_, _ = c['payload_box']
+            if deck_cols[max(0, bx - DECK_EDGE_PX):bx + bw_ + DECK_EDGE_PX].any():
                 continue
             if prm.colour_weight > 0.0 and prm.hue_ranges:
                 c['score'] *= (1.0 - prm.colour_weight) + prm.colour_weight * _colour_prior(bgr, c, prm)

@@ -1897,6 +1897,8 @@ class TaskStateMachineNode(Node):
                     self.get_logger().info(f'Vision grasp: a known pedestal blocks the straight approach; staging at ({goal[0]:.2f}, {goal[1]:.2f}), '
                                            f'final heading {goal[2]:.2f} rad.')
                     return
+                if self.vg_target_obj is not None:
+                    self.vg_target_obj.xy = (float(est[0]), float(est[1]))    # the gate follows the fresh lock (odometry drifts over the move)
                 self.vg_stage, self.vg_ticks, self.vg_lost = 'APPROACH', 0, 0
                 self.get_logger().info(f'Vision grasp: payload seen ({self.track.count} samples), approaching.')
                 return

@@ -578,7 +578,7 @@ def approach_plan(rover, target_xy, keepouts, standoff, stage_m=0.55, margin=0.0
     if st is not None and stage_left and not at_stage_goal(rover, (st[0], st[1], theta)):
         return 'stage', (st[0], st[1], theta)
     theta0 = math.atan2(target_xy[1] - rover[1], target_xy[0] - rover[0])
-    return ('go' if approach_clear(target_xy, theta0, keepouts, standoff, margin=0.0) else 'blocked'), None
+    return ('go' if approach_clear(target_xy, theta0, keepouts, standoff, margin=STAGE_RECHECK_MARGIN_M) else 'blocked'), None
 
 
 class StageTarget:

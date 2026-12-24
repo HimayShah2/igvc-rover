@@ -65,13 +65,15 @@ def test_staged_first_object_stands_still(ticks, saved):
 BOX, CYL = (2.50, 0.30), (2.61, -0.04)
 KEEP = [(2.46, 0.04, 0.05), (2.47, 0.32, 0.06)]                      # logged keep-out circles of the second plan
 ARRIVED = (1.39, 0.56, -0.14)                                        # logged pose at the staging point
-STANDOFF = 0.34 + gp.ARM_BASE_X
+STANDOFF = 0.29 + gp.ARM_BASE_X                                      # the node's grasp_arm_x_m
+LOGGED = (2.51, 0.32)                                                # target behind the logged second goal (1.45, 0.66, -0.31)
 
 
 def test_no_second_staging_move_after_arrival():
-    status, goal = gp.approach_plan((1.39, 0.55, -0.07), (2.54, 0.30), KEEP, STANDOFF, staged=False)
-    assert status == 'stage' and gp.at_stage_goal(ARRIVED, goal)           # the logged second goal: already reached
-    assert gp.approach_plan((1.39, 0.55, -0.07), (2.54, 0.30), KEEP, STANDOFF, staged=True) == ('go', None)
+    status, goal = gp.approach_plan((1.39, 0.55, -0.07), LOGGED, KEEP, STANDOFF, staged=False)
+    assert status == 'stage' and goal == pytest.approx((1.45, 0.66, -0.31), abs=0.05)
+    assert gp.at_stage_goal(ARRIVED, goal)                                 # the logged second goal: already reached
+    assert gp.approach_plan((1.39, 0.55, -0.07), LOGGED, KEEP, STANDOFF, staged=True) == ('go', None)
 
 
 def test_blocked_with_no_staging_move_left_is_never_driven():
@@ -116,3 +118,51 @@ def test_other_object_is_taken_only_after_the_wait():
     assert n.track.count == 0 and t.other_z == pytest.approx(0.04)
     assert not t.should_switch(0, 3.0, 8.0, 4)
     assert t.should_switch(0, 8.1, 8.0, 4) and math.dist(t.other.estimate(), CYL) < 0.02
+
+
+def find_node(track, target):
+    """Stand-in for execute_vision_grasp in FIND after a staging move (ticks past the relock wait)."""
+    log = []
+    n = fake(list(KEEP), params=dict(PARAMS, payload_arm_settle_s=0.6, approach_min_samples=4, grasp_relock_wait_s=8.0, grasp_stage_gate_m=0.18,
+                                     grasp_arm_x_m=0.29))
+    n.__dict__.update(vg_ticks=90, vg_stage='FIND', vg_phase='BACK', vg_start=(0.0, 0.0), vg_staged=True, vg_recheck=True, vg_switched=False,
+                      vg_saved=[1], vg_stage_n=1, vg_target_obj=target, vg_est_z=0.0, track=track, cmd_pub=types.SimpleNamespace(publish=log.append),
+                      _arm_send=lambda *a: None, _arm_at=lambda q: True, _rover_xyyaw=lambda: ARRIVED, _set_planner_pause=lambda p: None)
+    n._plan_staging = lambda est: Node._plan_staging(n, est)
+    return n
+
+
+def track_at(xy, count=6):
+    t = gp.PayloadTrack()
+    for _ in range(count):
+        t.add(0.0, xy, (1.5, 0.6), 0.01, 0.01)
+    return t
+
+
+def test_node_switches_to_the_other_object_and_plans_it():
+    target = gp.StageTarget(LOGGED)
+    target.other, target.other_z = track_at(CYL), 0.05
+    n = find_node(gp.PayloadTrack(), target)
+    Node.execute_vision_grasp(n)
+    assert math.dist(n.vg_target_obj.xy, CYL) < 0.02 and n.vg_switched and n.vg_est_z == 0.05
+    assert n.vg_stage in ('STAGE', 'APPROACH', 'RECOVER') and n.vg_saved is None
+    if n.vg_stage == 'APPROACH':                                          # only when the footprint clears the box's pedestal
+        th = math.atan2(CYL[1] - ARRIVED[1], CYL[0] - ARRIVED[0])
+        assert gp.approach_clear(CYL, th, KEEP, STANDOFF, margin=gp.STAGE_RECHECK_MARGIN_M)
+
+
+def test_node_blocked_approach_goes_to_recover():
+    n = find_node(track_at(BOX), gp.StageTarget(BOX))
+    n._rover_xyyaw = lambda: (1.5, -0.6, 0.6)
+    n.obs_mem = gp.ObstacleMemory()
+    n.obs_mem.add(0.0, [(2.30, 0.10, 0.06)])
+    n.vg_stage_n = 2
+    Node.execute_vision_grasp(n)
+    assert n.vg_stage == 'RECOVER' and 'no clear approach' in n.vg_fail
+
+
+def test_node_gate_follows_the_relock():
+    n = find_node(track_at((2.56, 0.36)), gp.StageTarget(LOGGED))
+    n.obs_mem = gp.ObstacleMemory()
+    Node.execute_vision_grasp(n)
+    assert n.vg_stage == 'APPROACH' and n.vg_target_obj.xy == pytest.approx((2.56, 0.36), abs=0.01)

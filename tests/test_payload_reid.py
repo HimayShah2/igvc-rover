@@ -19,10 +19,10 @@ SELF = arm_view.body_self_polygons({'fx': FX, 'cx': 320.0, 'cy': 180.0, 'pitch':
                                     'arm_base': (0.275, 0, 0.35), 'pad_px': 6}, 0.75, 0.45, 0.35, RIM)
 
 
-def detect(name, extra=()):
+def detect(name, deck=None):
     img = cv2.imread(os.path.join(os.path.dirname(__file__), 'data', 'payload_reid', name + '.png'))
     assert img is not None
-    return detect_payloads(img, CAM, PayloadParams(min_area_px=600), self_polys=SELF + list(extra))
+    return detect_payloads(img, CAM, PayloadParams(min_area_px=600), self_polys=SELF, deck_polys=deck)
 
 
 @pytest.mark.parametrize('name', ['00052.58', '00055.31', '00058.41', '00058.94'])
@@ -82,3 +82,21 @@ def test_palette_ignores_hidden_pixels_but_a_narrow_object_stays_foreground():
     hidden[300:, 400:] = True
     fg = not_ground_mask(img, PayloadParams(), hidden=hidden)
     assert fg[320:, 305:345].all() and not fg[320:, 260:290].any()
+
+
+def test_deck_latch_keeps_the_contact_of_the_closure():
+    d = arm_view.DeckLoad(0.75, 0.45, 0.035, 0.12)
+    d.update(PLACE, True, 0.85, True)
+    d.update(PLACE, True, 0.1, True)                        # squeeze relieved before the release
+    assert d.update(PLACE, False, 0.1, True)
+
+
+@pytest.mark.parametrize('name, found', [('00019.72', 1), ('00048.59', 1)])
+def test_deck_box_removes_only_what_the_image_shows_in_it(name, found):
+    """00019.72: nothing on the deck yet, the payload close ahead lies inside the padded box and must stay. 00048.59: the box is there."""
+    d = deck_load([(PLACE, True, 0.85), (PLACE, False, 0.1)])
+    img = cv2.imread(os.path.join(os.path.dirname(__file__), 'data', 'payload_reid', name + '.png'))
+    polys = [arm_view.box_polygon(CP, *b) for b in d.boxes]
+    got = detect_payloads(img, CAM, PayloadParams(min_area_px=600), self_polys=SELF, deck_polys=polys)
+    assert len(got) == found
+    assert got[0]['depth_m'] < 0.45 if name == '00019.72' else 0.85 <= got[0]['depth_m'] <= 1.1
