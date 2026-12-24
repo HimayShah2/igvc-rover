@@ -90,29 +90,48 @@ def row_at(cam, fwd_m, drop_m):
 # ----------------------------------------------------------------------------------------------------------------------
 # ground model
 # ----------------------------------------------------------------------------------------------------------------------
-def _strip_palette(lab_small, share, cover):
+# The rover's own body, the arm and objects on the deck can hide most of a strip, so the ground no longer reaches the share / column cover of the
+# full strip. Its share is then counted over the visible pixels (never over less than MIN_VISIBLE of the strip). A colour that passes only because
+# part is hidden must span HIDDEN_COVER of the visible columns: ground does, one pedestal or box in the visible gap does not.
+MIN_VISIBLE = 0.35
+HIDDEN_COVER = 0.6
+
+
+def _strip_palette(lab_small, share, cover, valid=None):
     """Dominant colours of one strip (Lab, uint8 image): list of float32 [L, a, b] centres. A colour counts when it covers
-    `share` of the strip and appears in `cover` of the columns."""
-    n = lab_small.shape[0] * lab_small.shape[1]
+    `share` of the strip and appears in `cover` of the columns.
+    valid: bool mask of the pixels not hidden by the own body (None = all), see MIN_VISIBLE."""
+    h, w = lab_small.shape[:2]
+    n = h * w
     if n == 0:
         return []
     q = lab_small >> 4
     idx = ((q[..., 0].astype(np.int32) << 4) + q[..., 1]) * 16 + q[..., 2]
     flat = idx.ravel()
+    n_vis, w_vis = n, w
+    if valid is not None:
+        flat = flat[valid.ravel()]
+        n_vis = max(int(valid.sum()), int(MIN_VISIBLE * n))
+        w_vis = max(int(valid.any(axis=0).sum()), int(MIN_VISIBLE * w))
     cnt = np.bincount(flat, minlength=4096)
     out = []
     for b in np.argsort(cnt)[::-1]:
-        if cnt[b] < share * n:
+        if cnt[b] < share * n_vis:
             break
         m = idx == b
-        if m.any(axis=0).mean() < cover:
-            continue
-        out.append(lab_small[m].mean(axis=0).astype(np.float32))
+        if valid is not None:
+            m &= valid
+        cols = m.any(axis=0).sum()
+        if cnt[b] >= share * n and cols >= cover * w:        # passes on the full strip
+            out.append(lab_small[m].mean(axis=0).astype(np.float32))
+        elif valid is not None and cols >= max(cover, HIDDEN_COVER) * w_vis:
+            out.append(lab_small[m].mean(axis=0).astype(np.float32))
     return out
 
 
-def not_ground_mask(bgr, prm, rows=None, n_strips=6):
-    """Boolean mask (rows r0:r1 of the image) of pixels that do not look like ground/background. rows = (r0, r1) or None."""
+def not_ground_mask(bgr, prm, rows=None, n_strips=6, hidden=None):
+    """Boolean mask (rows r0:r1 of the image) of pixels that do not look like ground/background. rows = (r0, r1) or None.
+    hidden: full-image bool mask of pixels that show the rover itself (body, arm, objects on the deck); they do not count in the palettes."""
     h, w = bgr.shape[:2]
     r0, r1 = (0, h) if rows is None else rows
     k = max(1, w // 160)
@@ -124,12 +143,18 @@ def not_ground_mask(bgr, prm, rows=None, n_strips=6):
     sh_all = np.zeros((r1 - r0, w), dtype=np.uint8)
     lab_f = cv2.GaussianBlur(lab, (3, 3), 0).astype(np.float32)
     wl = np.float32(0.7)
+    valid = None if hidden is None else ~hidden[::k, ::k]
+    last_pal = []
     for i in range(n_strips):
         s0, s1 = edges[i], edges[i + 1]
         a0, a1 = max(s0, r0), min(s1, r1)
         if a1 <= a0:
             continue
-        pal = _strip_palette(small[s0 // k:max(s0 // k + 1, -(-s1 // k))], prm.palette_share, prm.palette_cover)
+        sr = slice(s0 // k, max(s0 // k + 1, -(-s1 // k)))
+        pal = _strip_palette(small[sr], prm.palette_share, prm.palette_cover, None if valid is None else valid[sr])
+        if valid is not None:
+            pal = pal or last_pal            # too little of this strip is visible: keep the ground colours of the strip above
+            last_pal = pal
         part = lab_f[a0:a1]
         if not pal:
             fg[a0 - r0:a1 - r0] = True
@@ -476,20 +501,20 @@ def _detect_payloads(bgr, cam, prm, roi, exclude_polys, open_px, self_polys=None
     x0, y0, x1, y1 = (0, 0, w, h) if roi is None else (max(0, roi[0]), max(0, roi[1]), min(w, roi[2]), min(h, roi[3]))
     if x1 - x0 < 8 or y1 - y0 < 8:
         return []
-    fg = not_ground_mask(bgr, prm, rows=(y0, y1))[:, x0:x1]
-    if exclude_polys:
-        ex = np.zeros((h, w), dtype=np.uint8)
-        for pl in exclude_polys:
-            cv2.fillPoly(ex, [np.round(np.asarray(pl)).astype(np.int32)], 255)
-        fg &= ex[y0:y1, x0:x1] == 0
+    def poly_mask(polys):
+        m = np.zeros((h, w), dtype=np.uint8)
+        for pl in polys:                     # one call per polygon: a single fillPoly leaves the overlaps of polygons unfilled
+            cv2.fillPoly(m, [np.round(np.asarray(pl)).astype(np.int32)], 255)
+        return m > 0
+
+    ex = poly_mask(exclude_polys) if exclude_polys else None
+    self_mask = poly_mask(self_polys) if self_polys else None
+    masks = [m for m in (ex, self_mask) if m is not None]
+    hidden = np.logical_or.reduce(masks) if masks else None
+    fg = not_ground_mask(bgr, prm, rows=(y0, y1), hidden=hidden)[:, x0:x1]
     # a colour step between two ground colours (horizon, carpet edge) leaves a 1-2 px line of mixed colour: opening removes it
-    self_mask = None
-    if self_polys:
-        self_mask = np.zeros((h, w), dtype=np.uint8)
-        for pl in self_polys:
-            cv2.fillPoly(self_mask, [np.round(np.asarray(pl)).astype(np.int32)], 255)
-        self_mask = self_mask > 0
-        fg &= ~self_mask[y0:y1, x0:x1]
+    if hidden is not None:
+        fg &= ~hidden[y0:y1, x0:x1]
     fg = _drop_ground_lines(fg, cam, prm, y0)
     fg_u8 = cv2.morphologyEx(fg.astype(np.uint8) * 255, cv2.MORPH_OPEN, np.ones((open_px, open_px), np.uint8))
     n, lab, stats, _ = cv2.connectedComponentsWithStats(fg_u8, connectivity=8)
