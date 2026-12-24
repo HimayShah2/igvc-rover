@@ -221,12 +221,11 @@ def d00():
 
 # ============================================================ 01 power path
 def d01():
-    s = Sch(17, 8.2, "Figure P1: main power path (battery to MD20Amp B+, supply 6 to 30 V)", "protection_01_power_path")
+    s = Sch(18, 8.4, "Figure P1: main power path to 2 MD20Amp drivers (one per side, 3 motors each)", "protection_01_power_path")
     ym = 4.4
     s.box(0.3, 3.3, 1.9, 2.2, "BT1\n4S2P LiFePO4\n12.8 V nom\n14.6 V full\n12 Ah, 3C=36 A\nBMS 40 A", fs=8)
     s.text(2.3, ym - 0.3, "+", fs=11, bold=True, ha="left")
     s.wire((2.2, ym), (3.0, ym), lw=2.4)
-    # J1 connector
     s.box(3.0, ym - 0.4, 1.2, 0.8, "J1\nXT90-S", fs=8)
     s.text(3.6, ym - 0.7, "ESSENTIAL", fs=7.5, bold=True, va="top")
     s.wire((4.2, ym), (4.8, ym), lw=2.4)
@@ -238,42 +237,33 @@ def d01():
     s.text(9.05, ym - 0.6, "RECOMMENDED if\nrulebook needs cut", fs=7, bold=True, va="top")
     s.wire((9.7, ym), (10.2, ym), lw=2.4)
     s.text(2.6, ym + 0.2, "P1 12 AWG", fs=8)
-    s.text(5.4, ym + 0.75, "", fs=8)
     s.text(7.2, ym + 0.95, "P2 12 AWG, 0.5 m", fs=8)
-    # BB1
-    s.ax.add_patch(Rectangle((10.2, 0.9), 0.35, 6.2, fc="k", ec="k", zorder=4))
-    s.text(10.37, 7.35, "BB1  BUS+ bar (60 A)", bold=True)
-    s.text(10.37, 0.55, "ESSENTIAL", fs=7.5, bold=True)
-    # star
-    s.ax.add_patch(Rectangle((15.9, 0.9), 0.35, 6.2, fc="k", ec="k", zorder=4))
-    s.text(16.07, 7.35, "BB2  GS1 star ground", bold=True)
-    s.text(16.07, 0.55, "ESSENTIAL", fs=7.5, bold=True)
-    names = ["L1", "L2", "L3", "R1", "R2", "R3"]
-    ys = [6.4, 5.5, 4.6, 3.7, 2.8, 1.9]
-    # main feed enters BB1 at ym=4.4 (on bar)
-    for i, (y, n) in enumerate(zip(ys, names)):
-        x0 = 10.55
-        s.wire((x0, y), (11.0, y), lw=1.8)
-        s.two("F", (11.0, y), (12.0, y), f"F{i+2} 10 A", "", side=1, lab_off=0.2)
-        s.wire((12.0, y), (12.5, y), lw=1.8)
-        s.box(12.5, y - 0.2, 0.7, 0.4, "XT60", fs=7)
-        s.wire((13.2, y), (13.6, y), lw=1.8)
-        s.box(13.6, y - 0.3, 1.5, 0.6, f"{'LEFT' if n[0] == 'L' else 'RIGHT'} MD20Amp", fs=8.5, bold=True)
-        s.text(13.6 + 0.05, y + 0.45, "B+", fs=7.5, ha="left")
-        s.wire((15.1, y), (15.9, y), lw=1.8)
-        s.text(15.5, y + 0.2, "B-", fs=7.5)
-    s.text(12.0, 6.95, "14 AWG, 0.4 m", fs=8)
-    s.text(11.5, 1.35, "ESSENTIAL (owned)", fs=7.5, bold=True)
-    # return
-    s.wire((16.07, 0.9), (16.07, 0.3), (1.25, 0.3), (1.25, 3.3), lw=2.4)
-    s.text(8.0, 0.52, "P3  12 AWG  battery minus to the star stud (black)", fs=8.5)
-    # taps
-    s.wire((10.2, 6.9), (9.6, 6.9), lw=1.4)
-    s.text(9.55, 6.9, "taps: F8 2 A to U8 logic buck (fig. P8),\nR20 divider to A1 (fig. P5)\n(before K1 if K1 is fitted)", fs=7.5, ha="right")
-    # numbers
-    s.box(0.3, 6.4, 5.4, 1.3, "", ls=":", lw=0.8)
-    s.text(0.45, 7.55, "Current numbers (show the sums)", fs=8.5, bold=True, ha="left", va="top")
-    s.text(0.45, 7.2, "6 x 7.5 A = 45 A  (pack 36 A, BMS 40 A, F1 30 A)\nFlat 9 A, 30 deg 25.7 A, 50 deg 36.9 A (model, estimates)\nStall current NOT stated: measure it", fs=8, ha="left", va="top")
+    # BB1 bus bar
+    s.ax.add_patch(Rectangle((10.2, 0.6), 0.35, 6.9, fc="k", ec="k", zorder=4))
+    s.text(10.37, 7.75, "BB1  BUS+ bar (60 A)", bold=True)
+    s.text(10.37, 0.35, "ESSENTIAL", fs=7.5, bold=True)
+
+    def side_block(feed_y, name, fuse_des, fuse_rec):
+        # driver fuse from BB1, then the driver, then 3 motor branches (fuse + motor each)
+        s.wire((10.55, feed_y), (11.0, feed_y), lw=1.8)
+        s.two("F", (11.0, feed_y), (11.9, feed_y), fuse_des, fuse_rec, side=1, lab_off=0.35)
+        s.wire((11.9, feed_y), (12.0, feed_y), lw=1.8)
+        s.box(12.0, feed_y - 0.9, 1.9, 1.8, f"{name}\nMD20Amp\nVCC  GND\nMA  MB\nPWM  DIR  SLP\n6-30 V, 20 A", fs=7.5, bold=False)
+        ma_y = feed_y - 0.4
+        s.wire((13.9, ma_y), (14.3, ma_y), lw=1.8)
+        rows = [ma_y, ma_y - 0.7, ma_y - 1.4]
+        s.wire((14.3, rows[2]), (14.3, rows[0]), lw=1.8)
+        for k, y in enumerate(rows):
+            s.wire((14.3, y), (14.6, y), lw=1.6)
+            s.two("F", (14.6, y), (15.6, y), f"{name[0]}{k + 1} fuse 10 A", "", side=1, lab_off=0.28)
+            s.wire((15.6, y), (16.0, y), lw=1.6)
+            s.box(16.0, y - 0.25, 1.5, 0.5, f"{name[0]}{k + 1} motor\nIG32 12 V", fs=7)
+
+    side_block(6.9, "LEFT", "F_DRV_L 30 A", "RECOMMENDED,\nsize ASSUMED")
+    side_block(2.6, "RIGHT", "F_DRV_R 30 A", "RECOMMENDED,\nsize ASSUMED")
+    s.text(12.0, 4.85, "driver GND to B- at GS1 (fig. P7)", fs=7.5, ha="left")
+    s.text(12.0, 3.9, "", fs=7)
+    s.text(9.0, 0.05, "MD20Amp: supply 6 to 30 V, NO reverse-polarity protection (manual; board UNVERIFIED). Motor leads: 6 x 10 A inline fuses (owned).", fs=8)
     s.save()
 
 
@@ -369,7 +359,7 @@ def d03():
     s.ax.add_patch(Circle((14.4, 4.2), 0.6, fc="white", ec="k", lw=1.6, zorder=3))
     s.text(14.4, 4.2, "M", fs=12, bold=True, zorder=7)
     s.wire((14.4, ym1), (14.4, 4.8)); s.wire((14.4, ym2), (14.4, 3.6))
-    s.text(14.4, 6.0, "Rhino IG32 (x6)", fs=8)
+    s.text(14.4, 6.0, "Rhino IG32 (x6: 3 in parallel on each MD20Amp; 10 A fuse per lead, not drawn)", fs=8)
     # C2
     s.dot(11.9, ym1); s.dot(11.9, ym2)
     s.two("C", (11.9, ym1), (11.9, ym2), "C2..C7", "100 nF 50 V X7R\nat the motor", side=-1, sub="RECOMMENDED")
@@ -383,7 +373,7 @@ def d03():
     s.text(15.75, 4.2, "case", fs=8.5, ha="left")
     s.text(15.2, 3.6, "C8..C19:\n2 x 47 nF\nto case,\nOPTIONAL", fs=7.5, ha="left", va="top")
     s.text(0.5, 0.0, "", fs=8)
-    s.text(8.0, 1.6, "Why no diode: the bridge drives both polarities (PWM and reverse). A diode across M+ and M-\n"
+    s.text(8.0, 1.6, "Why no diode: the bridge drives both polarities (PWM and reverse). A diode across MA and MB\n"
                     "is forward biased in one drive polarity and shorts the bridge output, and the supply through it.\n"
                     "The body diodes (panel A) already give the inductive current a path. Only a capacitor is safe.", fs=8.5, ha="left", va="top")
     s.save()
@@ -585,28 +575,22 @@ def d07():
 
 # ============================================================ 08 logic rails
 def d08():
-    s = Sch(16, 9.4, "Figure P8: logic rails. 5V-LOG (driver logic, if used) kept apart from the Mega USB 5 V", "protection_08_logic_rails")
-    y = 7.4
-    s.wire((0.6, y), (1.6, y), lw=2.2)
-    s.text(0.6, y + 0.3, "BUS+ (before K1)", fs=8.5, bold=True, ha="left")
-    s.two("F", (1.6, y), (3.0, y), "F8 2 A", "", sub="RECOMMENDED")
-    s.wire((3.0, y), (3.6, y), lw=2.2)
-    s.box(3.6, y - 0.8, 2.2, 1.6, "U8 buck\n12 V to 5.0 V\n(owned, reused)\nset 5.0 V first", fs=8)
-    s.wire((5.8, y), (14.6, y), lw=2.0); s.dot(6.8, y)
-    s.text(6.9, y + 0.3, "5V-LOG", fs=9.5, bold=True, ha="left")
-    s.text(4.9, y - 1.2, "buck 0 V to GS1", fs=8, ha="left")
-    s.wire((4.7, y - 0.8), (4.7, y - 1.6)); s.gnd(4.7, y - 1.6)
-    s.dot(7.6, y)
-    s.two("CP", (7.6, y), (7.6, y - 1.7), "C21", "100 uF 16 V", side=1, sub="RECOMMENDED", lab_off=0.3)
-    s.gnd(7.6, y - 1.7)
-    s.dot(10.4, y)
-    s.two("C", (10.4, y), (10.4, y - 1.7), "C23", "100 nF", side=1, lab_off=0.3)
-    s.gnd(10.4, y - 1.7)
-    s.dot(13.6, y)
-    s.wire((13.6, y), (13.6, 6.2))
-    s.box(11.9, 4.9, 3.8, 1.3, "MD20Amp 5 V pin (use UNVERIFIED)\nSW2 COM (E-stop)\nU7 buffer (optional)", fs=8)
+    s = Sch(16, 9.4, "Figure P8: no logic buck. The MD20Amp 5V output feeds only the E-stop; kept apart from the Mega 5 V", "protection_08_logic_rails")
+    # bus and fused driver feed (left driver shown; right driver is the same, its 5 V pin is not used)
+    s.wire((0.6, 7.2), (1.6, 7.2), lw=2.2)
+    s.text(0.6, 7.5, "BUS+ (before K1)", fs=8.5, bold=True, ha="left")
+    s.two("F", (1.6, 7.2), (3.0, 7.2), "F_DRV_L", "30 A, size ASSUMED", sub="RECOMMENDED")
+    s.wire((3.0, 7.2), (4.2, 7.2), lw=2.2)
+    s.box(4.2, 6.2, 2.8, 2.0, "LEFT MD20Amp\nVCC  GND\nMA  MB\nPWM  DIR  SLP\n5V = output\n(UNVERIFIED)", fs=8)
+    s.wire((7.0, 7.2), (9.0, 7.2), lw=1.4)
+    s.text(8.0, 7.45, "5V-DRV", fs=8.5, bold=True)
+    s.box(9.0, 6.4, 2.6, 1.6, "E-stop switch SW2\nCOM = 5V-DRV\nNC = EN-ESTOP\nNO unused", fs=8)
+    s.wire((11.6, 6.6), (12.6, 6.6), lw=1.4)
+    s.text(12.1, 6.85, "EN-ESTOP", fs=8.5, bold=True)
+    s.box(12.6, 5.6, 3.0, 2.6, "SLP of LEFT and\nSLP of RIGHT MD20Amp\n(pin UNVERIFIED)\nR_PD 10 k to GND\n(holds SLP low\nwhen switch is open)", fs=7.5)
+    s.text(8.0, 4.9, "NEVER JOIN the driver 5 V net and the Mega 5V pin: two separate 5 V sources.", fs=9, bold=True)
     s.wire((0.0, 4.4), (16.0, 4.4), ls="--", lw=1.0)
-    s.text(8.0, 4.6, "NEVER JOIN these two rails. 5V-LOG and the Mega 5V pin are separate sources.", fs=9, bold=True)
+    s.text(0.6, 3.9, "Right MD20Amp: its 5V pin is NOT used (no wire in the netlist).", fs=8, ha="left")
     s.box(0.6, 0.6, 3.6, 1.4, "Pi 5\n4-cell shield, own pack\nno wire to the motor battery", fs=8)
     s.box(5.6, 0.6, 3.0, 1.4, "U9 USB isolator\nOPTIONAL (full speed)", fs=8, ls="--")
     s.box(10.0, 0.6, 3.0, 1.4, "Mega 2560\nUSB 5 V in", fs=8)
@@ -614,9 +598,9 @@ def d08():
     s.text(4.9, 1.55, "USB", fs=8); s.text(9.3, 1.55, "USB", fs=8)
     s.wire((11.5, 2.0), (11.5, 2.9), lw=1.8)
     s.text(11.7, 2.5, "5V-SENS (Mega 5V pin): sensors, level-shifter HV\n3V3 (Mega pin): BNO085, level-shifter LV", fs=8, ha="left")
-    s.text(0.6, 3.7, "Pi island: shield model not stated (owner). The Mega takes about 0.1 A from the Pi USB;\n"
+    s.text(0.6, 3.0, "Pi island: shield model not stated (owner). The Mega takes about 0.1 A from the Pi USB;\n"
                      "the sensors take about 0.18 A (estimate) from the Mega 5 V pin (limit 0.5 A USB).", fs=8, ha="left", va="center")
-    s.text(0.6, 2.8, "Why separate: the driver logic lines on the Pi USB path would load the Pi supply;\na short on one driver would pull the Pi down.", fs=8, ha="left", va="center")
+    s.text(0.6, 2.2, "Why separate: a short on the driver 5 V net must not pull the Pi supply down through the Mega.", fs=8, ha="left", va="center")
     s.save()
 
 
