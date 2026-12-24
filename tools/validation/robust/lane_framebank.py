@@ -9,6 +9,9 @@ import cv2, numpy as np, rclpy
 from sensor_msgs.msg import Image, LaserScan
 from rclpy.qos import qos_profile_sensor_data
 from harness import Sim
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'sim2d'))
+from scan2d import geometry as _geometry  # noqa: E402  (robot_geometry.yaml of this source tree)
+_G = _geometry()
 from common import Rc
 
 ARENA = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'src', 'igvc_simulation', 'worlds', 'igvc_arena.sdf')
@@ -50,11 +53,11 @@ def main():
                         if m.encoding.startswith('rgb'): img = cv2.cvtColor(img, cv2.COLOR_RGB2BGR)
                         fn = f'{cname}_s{s_:+.1f}_l{lat:+.1f}_y{dy:+.2f}.png'; cv2.imwrite(os.path.join(out, fn), img)
                         pts = []
-                        if scan[0] is not None:    # LiDAR hits in the base frame (lidar at x=0.425), so the camera can be scored with the LiDAR exclusion
+                        if scan[0] is not None:    # LiDAR hits in the base frame (lidar at x=lidar_x), so the camera can be scored with the LiDAR exclusion
                             sc = scan[0]
                             for i_, r_ in enumerate(sc.ranges):
                                 if math.isfinite(r_) and 0.15 < r_ < 4.0 and i_ % 2 == 0:
-                                    a_ = sc.angle_min + i_ * sc.angle_increment; pts.append([round(0.425 + r_ * math.cos(a_), 3), round(r_ * math.sin(a_), 3)])
+                                    a_ = sc.angle_min + i_ * sc.angle_increment; pts.append([round(_G['lidar_x'] + r_ * math.cos(a_), 3), round(r_ * math.sin(a_), 3)])
                         tl, th = truth(cname, *p)    # truth from the measured ground-truth pose, not the commanded one
                         bank.append(dict(file=fn, course=cname, x=p[0], y=p[1], yaw=p[2], lat=tl, hdg=th, scan=pts))
                         print(fn, f'lat={tl:+.2f} hdg={th:+.2f}', flush=True)

@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """What the sim LiDAR really sees on the competition field: python3 scan_hits.py RUN_DIR (needs scans.npz from comp_mission.py).
-Every scan point (GT pose, lidar 0.425 m ahead of base_link) is attached to the nearest feature of the world (static box, STOP pole, ramp rectangle outline,
+Every scan point (GT pose, lidar lidar_x ahead of base_link) is attached to the nearest feature of the world (static box, STOP pole, ramp rectangle outline,
 uneven blocks) within 0.08 m. Only scans with |pitch|, |roll| < 1 deg. Prints per feature: scans with a hit, total hits, nearest / farthest range, so the landmark map can list only what is seen."""
 import math, os, sys
 import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'sim'))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'sim2d'))
+from scan2d import geometry as _geometry  # noqa: E402  (robot_geometry.yaml of this source tree)
+_G = _geometry()
 import competition_world as W
 
 
@@ -40,7 +43,7 @@ def main(d):
         r = z['ranges'][i]
         a = z['amin'] + z['ainc'] * np.arange(len(r))
         ok = np.isfinite(r) & (r > 0.15) & (r < 8)
-        lx, ly = 0.425 + r[ok] * np.cos(a[ok]), r[ok] * np.sin(a[ok])
+        lx, ly = _G['lidar_x'] + r[ok] * np.cos(a[ok]), r[ok] * np.sin(a[ok])
         P = np.stack([x + math.cos(yaw) * lx - math.sin(yaw) * ly, y + math.sin(yaw) * lx + math.cos(yaw) * ly], axis=1)
         rr = r[ok]
         tot += len(P)

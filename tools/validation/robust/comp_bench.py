@@ -7,7 +7,7 @@
   options: --out DIR (default /tmp/claude-1000/comp_bench) --period S (screenshot period)
 Each run takes the Gazebo lock itself (flock /tmp/claude-1000/gz.lock): do not wrap it. ALWAYS with the GUI.
 
-Judge rows (frame = route frame = START box centre; footprint 0.954 x 0.733 m from the ground-truth pose):
+Judge rows (frame = route frame = START box centre; footprint from robot_geometry.yaml (0.98 x 0.71 m) from the ground-truth pose):
   mission completed     COMPLETED within the timeout
   box / ramp / pole     footprint clearance to STATIC BOX 02 and the STOP pole >= 0.02 m; on the ramp strip every corner stays inside the ramp width; outside it the clearance to the ramp side >= 0.02 m
   hard boundary         every footprint corner inside the 12 x 8 m field (map YAML boundary), margin reported (the planner keeps 0.10 m)
@@ -24,7 +24,10 @@ sys.path.insert(0, os.path.join(ROOT, 'tools', 'sim'))
 import competition_world as W
 LOCK = '/tmp/claude-1000/gz.lock'
 GUI_CONFIG = os.path.join(ROOT, 'src', 'igvc_simulation', 'config', 'gui_record.config')
-HL, HW = 0.954 / 2.0, 0.733 / 2.0
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'sim2d'))
+from scan2d import geometry as _geometry  # noqa: E402  (robot_geometry.yaml of this source tree)
+_G = _geometry()
+HL, HW = _G['footprint_length'] / 2.0, _G['footprint_width'] / 2.0
 CONTACT = 0.02
 NAV_C, PARK_C = (4.0, 0.0), (8.8, 5.4)
 # id: (spawn x, y, yaw deg, start x, y, yaw deg)

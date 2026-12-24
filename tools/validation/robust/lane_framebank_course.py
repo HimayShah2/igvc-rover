@@ -10,6 +10,9 @@ import cv2, numpy as np, rclpy
 from sensor_msgs.msg import Image, LaserScan
 from rclpy.qos import qos_profile_sensor_data
 from harness import Sim
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'sim2d'))
+from scan2d import geometry as _geometry  # noqa: E402  (robot_geometry.yaml of this source tree)
+_G = _geometry()
 from common import Rc
 from s1c_lane_course import COURSES, VARIANTS, STEP, centreline, make_world
 
@@ -61,7 +64,7 @@ def main():
                     sc = scan[0]
                     for i_, r_ in enumerate(sc.ranges):
                         if math.isfinite(r_) and 0.15 < r_ < 4.0 and i_ % 2 == 0:
-                            a_ = sc.angle_min + i_ * sc.angle_increment; pts.append([round(0.425 + r_ * math.cos(a_), 3), round(r_ * math.sin(a_), 3)])
+                            a_ = sc.angle_min + i_ * sc.angle_increment; pts.append([round(_G['lidar_x'] + r_ * math.cos(a_), 3), round(r_ * math.sin(a_), 3)])
                 tl, th, k = truth(path, *p, j)
                 bank.append(dict(file=fn, course='%s_%s' % (course, 'curve' if abs(k) > 0.05 else 'straight'), x=p[0], y=p[1], yaw=p[2],
                                  s=j * STEP, lat=tl, hdg=th, kappa=k, scan=pts))

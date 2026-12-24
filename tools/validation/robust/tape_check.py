@@ -11,12 +11,15 @@ import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'sim'))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'sim2d'))
+from scan2d import geometry as _geometry  # noqa: E402  (robot_geometry.yaml of this source tree)
+_G = _geometry()
 from gen_course_tape import LEGS, leg_polyline, HALF_LANE  # noqa: E402
 
 TAPE_HALF = 0.045
 INNER = HALF_LANE - TAPE_HALF                     # 0.835 m: farther than this from every centre line = on the tape
 NEAR_M = 1.2
-HALF_L, HALF_W = 0.954 / 2.0, 0.733 / 2.0        # rover footprint (robot_geometry.yaml footprint_length / footprint_width)
+HALF_L, HALF_W = _G['footprint_length'] / 2.0, _G['footprint_width'] / 2.0        # rover footprint (robot_geometry.yaml footprint_length / footprint_width)
 
 START_LINES = [[(-0.2, 0.0), (6.2, 0.0)], [(6.0, 0.0), (12.5, 3.2)], [(12.4, 3.2), (15.6, 3.2)]]
 CENTRE_LINES = START_LINES + [leg_polyline(leg) for leg in LEGS]

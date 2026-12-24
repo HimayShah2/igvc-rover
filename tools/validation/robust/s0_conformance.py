@@ -24,6 +24,9 @@ def chk(name, ok, measured, spec, source, level='FAIL'):
     print(f'  [{status:4}] {name}: measured {measured}  | spec {spec}  ({source})')
 
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'sim2d'))
+from scan2d import geometry as _geometry  # noqa: E402  (robot_geometry.yaml of this source tree)
+_G = _geometry()
 def urdf():
     xml = subprocess.run(['xacro', os.path.join(ROOT, 'src/igvc_description/urdf/rover.urdf.xacro')], capture_output=True, text=True, check=True).stdout
     return ET.fromstring(xml)
@@ -40,9 +43,9 @@ def static_checks():
     wr = float([l for l in r.findall('link') if l.get('name') == 'wheel_fl_link'][0].find('visual/geometry/cylinder').get('radius'))
     ww = float([l for l in r.findall('link') if l.get('name') == 'wheel_fl_link'][0].find('visual/geometry/cylinder').get('length'))
     width = (max(ys) - min(ys)) + ww; length = (max(xs) - min(xs)) + 2 * wr
-    chk('overall width', abs(width - 0.733) < 0.01, f'{width:.3f} m', '0.733 m', 'PDF p.3')
-    chk('overall length', abs(length - 0.954) < 0.01, f'{length:.3f} m', '0.954 m', 'PDF p.3')
-    chk('wheel radius', abs(wr - 0.10) < 1e-6, f'{wr} m', '0.08 / 0.10 / 0.0225-0.025 m', 'guide 4.1 vs hardware doc vs PDF p.15 (CONFLICT)', 'WARN')
+    chk('overall width', abs(width - _G['footprint_width']) < 0.01, f'{width:.3f} m', f"{_G['footprint_width']} m", 'robot_geometry.yaml (owner tape)')
+    chk('overall length', abs(length - _G['footprint_length']) < 0.01, f'{length:.3f} m', f"{_G['footprint_length']} m", 'robot_geometry.yaml (owner tape)')
+    chk('wheel radius', abs(wr - _G['wheel_radius']) < 1e-6, f'{wr} m', f"{_G['wheel_radius']} m (documents: 0.08 / 0.10 / 0.0225-0.025)", 'guide 4.1 vs hardware doc vs PDF p.15 (CONFLICT)', 'WARN')
     checks[-1]['status'] = 'WARN'   # the documents contradict each other; never report this as a clean pass
     v_ceiling = 2 * math.pi * 60 / 60 * wr
     dd = r.find(".//plugin[@name='gz::sim::systems::DiffDrive']")
@@ -52,8 +55,8 @@ def static_checks():
     chk('wheel separation = track', abs(float(dd.findtext('wheel_separation')) - (width - ww)) < 1e-6, dd.findtext('wheel_separation'), f'{width - ww:.3f}', 'internal consistency')
     for jn, lo, hi in (('arm_joint_2', -0.78, 1.57), ('arm_joint_3', -2.09, 0.52), ('arm_joint_4', -1.57, 1.57)):
         j = [j for j in r.findall('joint') if j.get('name') == jn][0]; lim = j.find('limit')
-        ok = abs(float(lim.get('lower')) - lo) < 1e-6 and abs(float(lim.get('upper')) - hi) < 1e-6 and float(lim.get('effort')) <= 1.1
-        chk(f'{jn} limits/effort', ok, f"[{lim.get('lower')},{lim.get('upper')}] {lim.get('effort')} N*m", f'[{lo},{hi}] <=1.1 N*m', 'rover_params.yaml + MG996R 11 kgf-cm')
+        ok = abs(float(lim.get('lower')) - lo) < 1e-6 and abs(float(lim.get('upper')) - hi) < 1e-6 and float(lim.get('effort')) <= _G['servo_effort_nm']
+        chk(f'{jn} limits/effort', ok, f"[{lim.get('lower')},{lim.get('upper')}] {lim.get('effort')} N*m", f"[{lo},{hi}] <={_G['servo_effort_nm']} N*m", 'robot_geometry.yaml (RKI-1248 at 6 V)')
     # arm lengths from joint origins
     def oz(n): return float([j for j in r.findall('joint') if j.get('name') == n][0].find('origin').get('xyz').split()[2])
     h0 = oz('arm_joint_1') + oz('arm_joint_2'); L1, L2 = oz('arm_joint_3'), oz('arm_joint_4')
@@ -61,7 +64,10 @@ def static_checks():
     # IK defaults must equal URDF
     src = open(os.path.join(ROOT, 'src/igvc_control/igvc_control/arm_ik_solver_node.py')).read()
     import re
-    got = [float(re.search(rf"declare_parameter\('{k}', ([0-9.]+)\)", src).group(1)) for k in ('link_1', 'link_2', 'link_3', 'waist_height')]
+    def ik_default(k):   # sum of the geo() fallbacks of one declare_parameter line (waist_height = waist + shoulder)
+        line = re.search(rf"declare_parameter\('{k}', (.*)", src).group(1).split('#')[0]
+        return round(sum(float(v) for v in re.findall(r"geo\('\w+', ([0-9.]+)\)", line)), 9)
+    got = [ik_default(k) for k in ('link_1', 'link_2', 'link_3', 'waist_height')]
     chk('IK defaults match URDF', got == [0.15, 0.14, 0.08, 0.12], str(got), '[0.15,0.14,0.08,0.12]', 'consistency')
     pl = open(os.path.join(ROOT, 'src/igvc_planning/igvc_planning/local_planner_node.py')).read()
     mv = float(re.search(r"declare_parameter\('max_v', ([0-9.]+)\)", pl).group(1))
@@ -89,7 +95,7 @@ def live_checks():
         chk('LiDAR scan received', s is not None, 'yes' if s else 'no', '/scan @10 Hz', 'CLAUDE.md 3')
         if s:
             span = math.degrees(s.angle_max - s.angle_min)
-            chk('LiDAR partial FoV', 150 <= span <= 170 and abs(s.angle_min + s.angle_max) < 0.02, f'{span:.1f} deg centred {math.degrees((s.angle_min + s.angle_max) / 2):.1f}', '~160 deg, centred forward', 'owner: partial view')
+            chk('LiDAR partial FoV', abs(span - _G['lidar_fov_deg']) <= 2.0 and abs(s.angle_min + s.angle_max) < 0.02, f'{span:.1f} deg centred {math.degrees((s.angle_min + s.angle_max) / 2):.1f}', f"{_G['lidar_fov_deg']:.0f} +- 2 deg, centred forward", 'robot_geometry.yaml lidar_fov_deg')
             chk('LiDAR range limits', abs(s.range_min - 0.15) < 1e-3 and abs(s.range_max - 12.0) < 1e-3, f'{s.range_min}-{s.range_max} m', '0.15-12 m', 'hardware doc (C1)')
             r = np.array(s.ranges); fin = r[np.isfinite(r)]
             chk('LiDAR sees no part of the rover', (fin < 1.0).sum() == 0, f'{int((fin < 1.0).sum())} returns < 1 m', '0 (open ground)', 'self-occlusion check')
@@ -108,20 +114,21 @@ def live_checks():
         for name, q in post.items():
             got = hold(q)
             err = max(abs(a - b) for a, b in zip(q, got))
-            chk(f'arm holds {name} posture', err < 0.06, f'max err {err:.3f} rad', '< 0.06 rad', 'servo torque 1.1 N*m')
+            chk(f'arm holds {name} posture', err < 0.06, f'max err {err:.3f} rad', '< 0.06 rad', f"servo torque {_G['servo_effort_nm']} N*m")
         # GT arm geometry in stow (link poses converted to the world frame)
         arm = [k for k in sim.gt.names() if k.startswith(('arm_link', 'gripper'))]
         zmax = max(sim.gt.link_world('igvc_rover', k)[2] for k in arm) + 0.03
         chk('stowed height <= 0.527 m', zmax <= 0.527, f'{zmax:.3f} m', '0.527 m overall height', 'PDF p.3 vs guide stow pose (CONFLICT)', 'WARN')
         # camera occlusion by the stowed arm: project world link points into the camera frustum
-        rv = sim.gt.get('igvc_rover'); cam = np.array([rv[0] + 0.325 * math.cos(rv[3]), rv[1] + 0.325 * math.sin(rv[3]), 0.40])
+        rv = sim.gt.get('igvc_rover'); cx, cy = _G['camera_x'], _G['camera_y']
+        cam = np.array([rv[0] + cx * math.cos(rv[3]) - cy * math.sin(rv[3]), rv[1] + cx * math.sin(rv[3]) + cy * math.cos(rv[3]), _G['camera_z']])
         occl = []; dbg = []
         for k in arm:
             w = np.array(sim.gt.link_world('igvc_rover', k)); p = w - cam
             fx = p[0] * math.cos(-rv[3]) - p[1] * math.sin(-rv[3]); fy = p[0] * math.sin(-rv[3]) + p[1] * math.cos(-rv[3])
             dbg.append(f'{k}:({fx:+.2f},{fy:+.2f},{p[2]:+.2f})')
             if fx > 0.02:
-                az = math.degrees(math.atan2(fy, fx)); el = math.degrees(math.atan2(p[2], fx)) + 4.6   # camera pitched 0.08 rad down
+                az = math.degrees(math.atan2(fy, fx)); el = math.degrees(math.atan2(p[2], fx) + _G['camera_pitch'])   # camera_pitch = nose-down
                 if abs(az) < 42.5 and abs(el) < 34.5: occl.append(k)
         chk('stowed arm outside camera view', not occl, ('occluding: ' + ','.join(occl) if occl else 'none') + ' | fwd,left,up rel. camera: ' + ' '.join(dbg), 'none in 85x69 deg frustum', 'owner: camera on top plate')
         # --- drive limits (autonomy off: raw /cmd_vel) ---

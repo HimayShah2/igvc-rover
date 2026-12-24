@@ -23,7 +23,7 @@ def test_world_has_cones_and_lanes(tmp_path):
 
 
 def test_minimum_excursion_geometry():
-    assert abs(s11.excursion_min([(4.0, 0.0)], 0.0) - (0.733 - (0.835 - 0.15))) < 1e-9     # centre cone: free span 0.685 < 0.733
+    assert abs(s11.excursion_min([(4.0, 0.0)], 0.0) - (0.71 - (0.835 - 0.15))) < 1e-9     # centre cone: free span 0.685 < 0.71
     assert s11.excursion_min([(4.0, 0.3)], 0.07) == 0.0                                        # 0.3 left: right span 0.985
 
 
@@ -33,7 +33,7 @@ def test_analyse_and_judge():
     r = s11.analyse(tr, 0.0, [(4.0, 0.0)], s11.START_X + 10.5)
     assert abs(r['max_lat'] - 0.5) < 1e-9
     assert abs(r['lat_after_4m']) < 1e-9 and abs(r['lat_after_2m']) < 1e-9
-    assert r['lane_excursion'] <= 0.0 + 0.5 + 0.3665 - s11.LANE_IN + 1e-9
+    assert r['lane_excursion'] <= 0.0 + 0.5 + 0.71 / 2 - s11.LANE_IN + 1e-9
     r['lane_excursion'] = 0.0
     assert s11.judge(r, True)
     assert not s11.judge(r, False)

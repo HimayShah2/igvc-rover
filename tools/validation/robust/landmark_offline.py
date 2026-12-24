@@ -7,6 +7,9 @@ import math, os, sys
 import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', '..', '..', 'src', 'igvc_localization'))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'sim2d'))
+from scan2d import geometry as _geometry  # noqa: E402  (robot_geometry.yaml of this source tree)
+_G = _geometry()
 from igvc_localization import scan_match as sm
 
 d = sys.argv[1]
@@ -22,8 +25,8 @@ for off in [(0.0, 0.0), (0.3, 0.3), (-0.4, 0.2), (0.2, -0.4)]:
         x, y, yaw = z['pose'][i]
         ex, ey = x + off[0], y + off[1]
         r = z['ranges'][i]
-        pts = sm.scan_to_points(r, float(z['amin']), float(z['ainc']), (ex, ey, yaw), 0.425, r_min=0.15, r_max=8.0)
-        sensor = np.array([ex + 0.425 * math.cos(yaw), ey + 0.425 * math.sin(yaw)])
+        pts = sm.scan_to_points(r, float(z['amin']), float(z['ainc']), (ex, ey, yaw), _G['lidar_x'], r_min=0.15, r_max=8.0)
+        sensor = np.array([ex + _G['lidar_x'] * math.cos(yaw), ey + _G['lidar_x'] * math.sin(yaw)])
         m = sm.match(pts, segs, circ, sensor=sensor, **kw)
         if m['n_in'] > 0: n_in += 1
         if m['ok']:

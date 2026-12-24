@@ -26,7 +26,7 @@ class LidarObstacleNode(Node):
         self.declare_parameter('min_cluster_points', 2)
         self.declare_parameter('max_range', 8.0)        # meters
         self.declare_parameter('min_range', 0.12)       # meters (tighter: catch close obstacles)
-        self.declare_parameter('scan_fov_deg', 360.0)   # Field of view (30° - 360°)
+        self.declare_parameter('scan_fov_deg', 200.0)   # Field of view (30° - 360°); = rover_params.yaml (owner 2026-12-24)
         self.declare_parameter('min_angle_deg', -180.0) # Lower angle limit (degrees)
         self.declare_parameter('max_angle_deg', 180.0)  # Upper angle limit (degrees)
         # Rover geometry for the self-hit mask. Default = robot_geometry.yaml (same numbers as before); read once at start.

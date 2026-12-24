@@ -34,6 +34,9 @@ os.environ.setdefault('IGVC_TEST_DOMAIN', '61')
 os.environ.setdefault('IGVC_GZ_PARTITION', 's10_tests')
 os.environ.setdefault('ROBUST_RESULTS', '/tmp/claude-1000/s10')
 
+sys.path.insert(0, os.path.join(HERE, '..', '..', 'sim2d'))
+from scan2d import geometry as _geometry  # noqa: E402  (robot_geometry.yaml of this source tree)
+_G = _geometry()
 ARENA = os.path.join(HERE, '..', '..', '..', 'src', 'igvc_simulation', 'worlds', 'igvc_arena.sdf')
 FT = 0.3048
 ANGLES = [12, 20, 25, 30, 35, 39, 45, 50]
@@ -166,7 +169,7 @@ def corner_z_xy(s, z_top, lx, ly):
     return s['x'] + cy * bx - sy * by, s['y'] + sy * bx + cy * by, s['z'] + bz
 
 
-def roof_gap(trace, roof, z_flat, hx=0.477, hy=0.3665, stowed=STOWED_H):
+def roof_gap(trace, roof, z_flat, hx=_G['footprint_length'] / 2.0, hy=_G['footprint_width'] / 2.0, stowed=STOWED_H):
     """Smallest vertical gap (m) between the four top corners of the stowed rover and the roof underside while a corner is under the roof. None = never under it."""
     z_top = stowed - z_flat
     best = None

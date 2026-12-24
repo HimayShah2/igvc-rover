@@ -102,7 +102,7 @@ def sections(rng, group='default'):
     return [
         ('warmup straight', [('S', 6.0)], [], [], 30, 0.0),
         # Cone on the centre line removed (user 2026-12-04): no legal gap (rover + margin wider than either side), out of scope.
-        # Tight gaps instead: the free side is HALF_LANE + d - r = 0.93 m (+-0.02) for a 0.873 m need (0.733 m + 2 x 0.07 m margin).
+        # Tight gaps instead: the free side is HALF_LANE + d - r = 0.93 m (+-0.02) for a 0.85 m need (0.71 m + 2 x 0.07 m margin).
         # The rover must pass without touching the tape (lane_limit 0).
         ('tight gap: cone 0.2 m left', [('S', 10.0)], [(4.0, 0.20 + j(0.02), 0.15)], [], 60, 0.0),
         ('tight gap: cone 0.2 m right', [('S', 10.0)], [(4.0, -0.20 + j(0.02), 0.15)], [], 60, 0.0),
@@ -129,7 +129,7 @@ GROUPS = ('sharp', 'static_straight', 'static_gentle', 'static_medium', 'static_
 def clear_via(via, obs, gap=1.3):
     """Checkpoints are only a route marker: one that sits within `gap` m (along the path) of an obstacle is moved to just past it, because
     a rover that must stop 0.35 m (goal tolerance) short of a checkpoint cannot reach one that lies inside the obstacle's footprint
-    keep-out (footprint 0.954 m long + 0.07 m margin). The obstacle itself never moves."""
+    keep-out (footprint 0.98 m long + 0.07 m margin). The obstacle itself never moves."""
     out = []
     for v in via:
         for so, _, _ in obs:
@@ -144,7 +144,7 @@ def turn_cases(rng, tag, R, ang, seq=False):
     A checkpoint ('via') sits on the centre line at the turn exit, so the rover cannot cut across the corner to a far goal.
     Lateral offset d + = left of the centre line; the inside of a left turn is +d, of a right turn -d.
     Legal gap (free width beside the obstacle; tape centre lines at +-0.88 m): cone r 0.15 at |d| 0.20 -> 0.88 + 0.20 - 0.15 = 0.93 m;
-    box r 0.25 at |d| 0.28 on the outside -> 0.88 + 0.28 - 0.25 = 0.91 m. The rover needs 0.733 + 2 x 0.07 = 0.873 m."""
+    box r 0.25 at |d| 0.28 on the outside -> 0.88 + 0.28 - 0.25 = 0.91 m. The rover needs 0.71 + 2 x 0.07 = 0.85 m."""
     j = lambda a: rng.uniform(-a, a)
     LEAD, TAIL = 3.0, 3.0
     L = R * ang
@@ -162,8 +162,8 @@ def turn_cases(rng, tag, R, ang, seq=False):
             ('box outside r0.25', [(apex + j(0.2), outs * (0.28 + j(0.02)), 0.25)]),
         ]
         if seq:
-            # opposite sides 3.0 m apart: the rover (0.954 m long, forward-only skid-steer path) needs a 0.8 m lateral shift between the two
-            # keep-out zones (each cone's s +- (0.15 + 0.07 + 0.477) m), i.e. spacing - 1.4 m of travel; 1.6 m spacing leaves 0.2 m = impossible
+            # opposite sides 3.0 m apart: the rover (0.98 m long, forward-only skid-steer path) needs a 0.8 m lateral shift between the two
+            # keep-out zones (each cone's s +- (0.15 + 0.07 + 0.49) m), i.e. spacing - 1.4 m of travel; 1.6 m spacing leaves 0.2 m = impossible
             cases.append(('two cones in sequence', [(LEAD + L / 3 + j(0.1), ins * (0.20 + j(0.02)), 0.15),
                                                     (LEAD + L / 3 + 3.0 + j(0.1), outs * (0.20 + j(0.02)), 0.15)]))
         for cn, obs in cases:
@@ -180,8 +180,8 @@ def static_sections(rng, kind):
             out += turn_cases(rng, tag, R, ang)
         return out
     if kind == 'static_pref':
-        # owner 2026-12-19, avoid_side_preference: a thin pole centred on a straight lane (true d -0.10: the pole is sensed near the lane centre, the lane cue carries about +0.1 m of offset). Both sides are equal (0.84 m each; legal with safety_margin 0.05: 0.733 + 0.10 = 0.833 m; the default keep-out
-        # is 0.873 m), so the preferred side decides.
+        # owner 2026-12-19, avoid_side_preference: a thin pole centred on a straight lane (true d -0.10: the pole is sensed near the lane centre, the lane cue carries about +0.1 m of offset). Both sides are equal (0.84 m each; legal with safety_margin 0.05: 0.71 + 0.10 = 0.81 m; the default keep-out
+        # is 0.85 m), so the preferred side decides.
         return [('straight cone centred', [('S', 12.0)], [(6.0, -0.10, 0.04)], [], 70, 0.2)]
     if kind == 'static_gentle':
         return turn_cases(rng, 'gentle R6', 6.0, math.pi / 2, seq=True)
@@ -193,8 +193,8 @@ def static_sections(rng, kind):
         return [('straight box left', S, [(6.0 + j(0.3), 0.28 + j(0.02), 0.25)], [], 70, 0.0),
                 ('straight cone right near start', S, [c(1.5, -0.20)], [], 70, 0.0),
                 # OUT OF SCOPE (physical limit): opposite cones 1.6 m apart. Keep-out along the lane per cone = 0.15 (cone) + 0.07 (margin)
-                # + 0.477 (half footprint length) = 0.70 m, so 1.6 m leaves 1.6 - 1.4 = 0.2 m of free travel. The rover centre must be at
-                # d <= -0.39 beside cone 1 and d >= +0.39 beside cone 2 (0.20 -+ 0.15 -+ 0.07 -+ 0.367): a 0.77 m lateral shift in 0.2 m.
+                # + 0.49 (half footprint length) = 0.71 m, so 1.6 m leaves 1.6 - 1.42 = 0.18 m of free travel. The rover centre must be at
+                # d <= -0.375 beside cone 1 and d >= +0.375 beside cone 2 (0.20 -+ 0.15 -+ 0.07 -+ 0.355): a 0.75 m lateral shift in 0.18 m.
                 # A forward arc of radius r_min = v/w = 0.6/1.4 = 0.43 m needs 2 r sin(theta) = 0.86 m (theta 84 deg) for it, so >= 2.3 m
                 # spacing is the least a forward path can do; 3.0 m (1.6 m travel, arc radius ~1.0 m) is used for the in-scope case.
                 # Only an in-place rotate / sideways / rotate manoeuvre could pass 1.6 m, and its 0.60 m swing circle crosses the tape.

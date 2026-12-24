@@ -160,7 +160,7 @@ UNEDITED_PREFIXES = ('arm_dof', 'arm_wrist_fixed', 'arm_waist_', 'arm_shoulder_m
 LEFT_FIXED = [
     ('src/igvc_description/urdf/rover.urdf.xacro rocker-bogie joint origins (-0.18, 0.09, 0.27 m ...)', 'visual model of the simulator only; no node reads it'),
     ('src/igvc_planning/igvc_planning/grasp_plan.py ARM_BASE_X, FOOT_HALF_L/W', 'read once at import by pure helper functions; the arm is off for the PoC'),
-    ('src/igvc_planning/igvc_planning/local_planner_node.py fallback self mask (0.425 / 0.507 / 0.3965)', 'used only when igvc_description is not installed'),
+    ('src/igvc_planning/igvc_planning/local_planner_node.py fallback self mask (geo() defaults, checked against the yaml)', 'used only when igvc_description is not installed'),
 ]
 
 

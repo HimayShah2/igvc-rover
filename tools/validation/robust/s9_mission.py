@@ -31,6 +31,9 @@ from geometry_msgs.msg import PoseStamped, PointStamped, Twist, Vector3
 from std_msgs.msg import Bool, Float32
 from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy, qos_profile_sensor_data
 from harness import Sim, write_result
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'sim2d'))
+from scan2d import geometry as _geometry  # noqa: E402  (robot_geometry.yaml of this source tree)
+_G = _geometry()
 from common import Rc, clearance, arm_clearance, rpy_of, SDF as ARENA_SDF
 from s3_dynamic import Mover
 from grasp_checks import payload_in_arm_frame, on_holding_area, ARM_BASE_X
@@ -61,7 +64,7 @@ MAX_PAYLOAD_COLS = 3
 MOVER_SPEED = float(os.environ.get('S9_MOVER_SPEED', '0.4'))
 FALLBACK_TXT = 'falling back to the fixed-pose sequence'
 # 'on the rover' = the payload centre is inside the deck footprint (base_link frame) and between just below and 0.4 m above the deck top
-DECK_HX, DECK_HY, DECK_Z_LO, DECK_Z_HI = 0.477, 0.3665, -0.06, 0.40
+DECK_HX, DECK_HY, DECK_Z_LO, DECK_Z_HI = _G['footprint_length'] / 2.0, _G['footprint_width'] / 2.0, -0.06, 0.40
 OTHER_LOG_PATTERNS = {'camera_node.log': r'QR|Sign|sign|lamp|Lamp|signal|Signal|payload|Payload|lock|lane|Lane', 'checkpoint_correction_node.log': r'.',
                       'local_planner_node.log': r'escape|Escape|detour|Detour|stuck|pause|Pause|boundary|blocked|No safe|stop'}
 EVENT_PATTERNS = ['Traffic', 'Decision', 'decode', 'grasp', 'Grasp', 'Parking', 'parking', 'Parked', 'Reached:']

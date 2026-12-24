@@ -43,7 +43,7 @@ def learn_hsv_range(bgr, floor_lab_dist=25.0, h_pad=12, s_pad=70, v_pad=70):
 
 class ZoneEdgeDetector:
     def __init__(self, hsv_low=None, hsv_high=None, row_fraction=0.55, min_rows=3, contrast_lab=28.0, roi_top=0.15, roi_bottom=0.95,
-                 hfov_rad=1.4, cam_x=0.40, cam_z=0.30, pitch_rad=0.611):
+                 hfov_rad=1.4, cam_x=0.24, cam_z=0.30, pitch_rad=0.611):
         self.hsv_low = None if not hsv_low else np.array(hsv_low, dtype=np.uint8)
         self.hsv_high = None if not hsv_high else np.array(hsv_high, dtype=np.uint8)
         self.row_fraction, self.min_rows, self.contrast_lab = float(row_fraction), int(min_rows), float(contrast_lab)

@@ -124,6 +124,9 @@ GEO_CONSUMERS = [
     'src/igvc_localization/igvc_localization/pose_estimator_node.py',
     'src/igvc_localization/igvc_localization/slip_detector_node.py',
     'src/igvc_simulation/igvc_simulation/simulated_mega_bridge.py',
+    'src/igvc_perception/igvc_perception/lidar_obstacle_node.py',
+    'src/igvc_perception/igvc_perception/dynamic_obstacle_node.py',
+    'tools/validation/robust/s2_camera.py',
 ]
 XACRO = 'src/igvc_description/urdf/rover.urdf.xacro'
 
@@ -133,7 +136,7 @@ def test_every_geo_default_equals_the_yaml():
     g = geo()
     seen = 0
     for rel in GEO_CONSUMERS:
-        for key, default in re.findall(r"geo\('(\w+)',\s*(-?[0-9.]+|\[[^\]]*\])", read(rel)):
+        for key, default in re.findall(r"""geo\(['"](\w+)['"],\s*(-?[0-9.]+|\[[^\]]*\])""", read(rel)):
             assert key in g, f'{rel}: geo key {key!r} is not in {GEO_YAML}'
             want = yaml.safe_load(default)
             if isinstance(want, list):
@@ -208,3 +211,27 @@ def test_python_constants_equal_the_yaml():
     assert gp.ARM_DOF == g['arm_dof'] and gp.WRIST_FIXED == g['arm_wrist_fixed']
     assert gp.HOLDING_AREA == {'x': g['holding_x'], 'y': g['holding_y'], 'phi': g['holding_phi'], 'clear_m': g['holding_clear_m'],
                                'radius_m': g['payload_radius'], 'height_m': g['payload_height']}
+
+
+def test_literal_geometry_fallbacks_equal_the_yaml():
+    """Places that keep a plain number (pure modules, tuner catalogue, s4_params.yaml) must hold the yaml value."""
+    import inspect
+    sys.path[:0] = [os.path.join(ROOT, 'src', 'igvc_perception'), os.path.join(ROOT, 'tools', 'tuning')]
+    from igvc_perception.lane_geometry import GroundProjector
+    from igvc_perception.payload_shape import CameraModel
+    from igvc_perception.zone_edge import ZoneEdgeDetector
+    g = geo()
+
+    def default(fn, name):
+        return inspect.signature(fn).parameters[name].default
+
+    assert default(GroundProjector, 'cam_x') == g['camera_x'] and default(GroundProjector, 'cam_z') == g['camera_z']
+    assert default(CameraModel, 'cam_x') == g['camera_x'] and default(CameraModel, 'cam_z') == g['camera_z']
+    assert default(ZoneEdgeDetector, 'cam_x') == g['camera_down_x'] and default(ZoneEdgeDetector, 'cam_z') == g['camera_down_z']
+    assert default(GroundProjector, 'pitch') == g['camera_pitch'] and default(CameraModel, 'pitch') == g['camera_pitch']
+    cat = read('tools/tuning/tuner_catalog.py')
+    for name, key in (('cam_x', 'camera_x'), ('cam_z', 'camera_z'), ('down_cam_x', 'camera_down_x'), ('down_cam_y', 'camera_down_y'),
+                      ('down_cam_z', 'camera_down_z'), ('down_cam_pitch', 'camera_down_pitch'), ('lidar_x', 'lidar_x')):
+        assert first_float(r"'%s', (-?[0-9.]+)," % name, cat, name) == g[key], f'tuner_catalog {name} default != yaml {key}'
+    s4 = yaml.safe_load(read('tools/validation/robust/s4_params.yaml'))
+    assert s4['servo']['max_effort_nm'] == g['servo_effort_nm']

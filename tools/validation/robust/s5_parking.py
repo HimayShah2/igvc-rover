@@ -5,7 +5,7 @@ Drives the existing rollout planner via /target_waypoint into the Stage 6 parkin
 centered at (42.0, -5.0), bounded by 4 pylons at x in [41.2, 42.8], y in [-5.7, -4.3].
 
 Pass criteria (stated limits):
-  - Rover stops with full 0.954 x 0.733 m footprint inside the bay [41.2, 42.8] x [-5.7, -4.3]
+  - Rover stops with full footprint (robot_geometry.yaml, 0.98 x 0.71 m) inside the bay [41.2, 42.8] x [-5.7, -4.3]
   - Final ground-truth position error <= 0.25 m
   - Final heading error <= 15.0 deg (relative to 0 rad bay axis)
   - Minimum clearance to every pylon and obstacle >= 0.07 m (planner safety margin)
@@ -27,6 +27,9 @@ if "IGVC_TEST_DOMAIN" in os.environ:
     harness.DOMAIN = os.environ["IGVC_TEST_DOMAIN"]
 
 import rclpy
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'sim2d'))
+from scan2d import geometry as _geometry  # noqa: E402  (robot_geometry.yaml of this source tree)
+_G = _geometry()
 from common import Rc, clearance
 from harness import Sim, write_result
 
@@ -41,8 +44,8 @@ CREEP_MPS = 0.15
 SETTLE_SPEED, SETTLE_RATE, SETTLE_S = 0.02, 0.05, 1.0
 BAY_X = (41.2, 42.8)
 BAY_Y = (-5.7, -4.3)
-HALF_LEN = 0.954 / 2.0
-HALF_WID = 0.733 / 2.0
+HALF_LEN = _G['footprint_length'] / 2.0
+HALF_WID = _G['footprint_width'] / 2.0
 POS_LIMIT_M = 0.25
 YAW_LIMIT_DEG = 15.0
 SAFETY_MARGIN_M = 0.07

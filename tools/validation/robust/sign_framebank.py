@@ -1,6 +1,6 @@
 """Grab camera frames of the STOP sign, a speed sign and the traffic lamp of poc_bench_3 at known distances, plus background frames.
 Usage: sign_framebank.py <out_dir>      (one headless sim, no autonomy stack; output: <out_dir>/*.png)
-The frames feed tests/data (tests/test_sign_detect.py). Distances in the file names are CAMERA ranges in m (camera is 0.325 m ahead of base_link)."""
+The frames feed tests/data (tests/test_sign_detect.py). Distances in the file names are CAMERA ranges in m (camera is camera_x ahead of base_link; banks recorded earlier used 0.325)."""
 import math, os, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(__file__))
 import cv2, numpy as np, rclpy
@@ -9,7 +9,10 @@ from harness import Sim
 from common import Rc
 
 WORLD = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'src', 'igvc_simulation', 'worlds', 'poc_bench_3.sdf')
-CAM = 0.325
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'sim2d'))
+from scan2d import geometry as _geometry  # noqa: E402  (robot_geometry.yaml of this source tree)
+_G = _geometry()
+CAM = _G['camera_x']
 LAMP_X = {'red': (32.675, 32.8, 32.8), 'amber': (32.8, 32.8, 32.8), 'green': (32.8, 32.8, 32.8)}
 
 

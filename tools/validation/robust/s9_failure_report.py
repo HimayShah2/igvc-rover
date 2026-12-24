@@ -24,9 +24,12 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', '..', 'sim'))
 sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'sim2d'))
+from scan2d import geometry as _geometry  # noqa: E402  (robot_geometry.yaml of this source tree)
+_G = _geometry()
 TAGS = ['bridge_clearance', 'ramp_traction', 'lane_lost', 'sign_misread', 'qr_misread', 'payload_not_found', 'grasp_fail', 'parking_timeout',
         'mover_contact', 'pose_drift', 'timeout', 'other']
-ROVER_HALF_W = 0.3665
+ROVER_HALF_W = _G['footprint_width'] / 2.0
 EXPECTED_COLS = ['t', 'gt_x', 'gt_y', 'gt_yaw', 'gt_roll', 'gt_pitch', 'est_x', 'est_y', 'est_yaw', 'pose_err', 'cmd_v', 'cmd_w', 'meas_v', 'clr', 'who', 'state',
                  'wp_name', 'wp_x', 'wp_y', 'speed_limit', 'lane_x', 'lane_y', 'lane_conf', 'planner_pause', 'estop', 'payload_x', 'payload_y', 'payload_z',
                  'payload_age', 'fault', 'contact']
@@ -377,7 +380,7 @@ def report_env(d, eid, force=False):
             axis_y = -2.5
             off = tr['gt_y'][seg0:idx[-1] + 1] - axis_y
             lines += ['**Cause analysis (bridge contact).** The bridge deck clear width between the curbs is '
-                      f'{clear:.2f} m; the rover is 0.733 m wide, so there is {margin:.2f} m of lateral margin on each side. From t {t[seg0]:.1f} to {t[idx[-1]]:.1f} s the rover '
+                      f'{clear:.2f} m; the rover is {2 * ROVER_HALF_W:.3f} m wide, so there is {margin:.2f} m of lateral margin on each side. From t {t[seg0]:.1f} to {t[idx[-1]]:.1f} s the rover '
                       f'lateral offset from the bridge axis (y {axis_y}) ran from {off[0]:+.2f} to {off[-1]:+.2f} m and peaked at {off[np.argmax(abs(off))]:+.2f} m; the worst sample '
                       f'is at x {tr["gt_x"][idx[np.argmin(tr["clr"][idx])]]:.2f}, yaw {tr["gt_yaw"][idx[np.argmin(tr["clr"][idx])]]:.2f} rad, pitch {math.degrees(tr["gt_pitch"][idx[np.argmin(tr["clr"][idx])]]):.0f} deg '
                       f'(on the entry ramp). The margin ({margin:.2f} m) is smaller than the lateral offset at entry, so the footprint touches the curb.', '']

@@ -15,10 +15,13 @@ import sys
 import xml.etree.ElementTree as ET
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'sim2d'))
+from scan2d import geometry as _geometry  # noqa: E402  (robot_geometry.yaml of this source tree)
+_G = _geometry()
 LANDMARKS = ('tunnel_wall_left', 'tunnel_wall_right', 'branch_divider', 'start_gate_left', 'start_gate_right',
              'decision_signpost', 'traffic_signal', 'parking_pylon_fl', 'parking_pylon_fr', 'parking_pylon_rl',
              'parking_pylon_rr', 'underpass')
-LIDAR_PLANE_Z = 0.25          # wheel_radius 0.10 + base_link-to-lidar 0.15 (robot_geometry.yaml)
+LIDAR_PLANE_Z = _G['lidar_z']   # lidar scan plane height above ground (robot_geometry.yaml)
 
 
 def pose6(el):

@@ -16,8 +16,8 @@ time to the goal.
 
 Pass = goal reached (0.35 m) AND min clearance > 0 (no contact) AND |lateral offset 4 m after the last cone| < 0.15 AND lane excursion <= the
 minimum the geometry needs + LANE_SLACK. The lane is narrower than the rover plus the cone, so some excursion cannot be avoided: for a cone at
-offset c the free span beside the cone is (LANE_IN - (c + R)) on the right and (LANE_IN + c - R) on the left (R = 0.15), the rover is 0.733 m wide;
-excursion_min = max(0, 0.733 + SAFETY - span) with the planner's safety margin SAFETY = 0.07 (also printed without the margin). The best side per cone is used.
+offset c the free span beside the cone is (LANE_IN - (c + R)) on the right and (LANE_IN + c - R) on the left (R = 0.15), the rover is footprint_width (0.71 m) wide;
+excursion_min = max(0, footprint_width + SAFETY - span) with the planner's safety margin SAFETY = 0.07 (also printed without the margin). The best side per cone is used.
 
 Env: S11_LOOKAHEAD (m, diagnostic) S11_PLANNER_PARAMS (diagnostic) IGVC_TEST_DOMAIN (63) IGVC_GZ_PARTITION (s11_tests) ROBUST_RESULTS (/tmp/claude-1000/s11) S11_LOGS (<results>/logs) S11_CUE=on|off|both (both)
 argv = case-name substrings.  Run: flock /tmp/claude-1000/gz.lock python3 tools/validation/robust/s11_lane_return.py
@@ -26,6 +26,9 @@ import math, os, sys, time
 import xml.etree.ElementTree as ET
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'sim2d'))
+from scan2d import geometry as _geometry  # noqa: E402  (robot_geometry.yaml of this source tree)
+_G = _geometry()
 os.environ.setdefault('IGVC_TEST_DOMAIN', '63')
 os.environ.setdefault('IGVC_GZ_PARTITION', 's11_tests')
 os.environ.setdefault('ROBUST_RESULTS', '/tmp/claude-1000/s11')
@@ -33,7 +36,7 @@ os.environ.setdefault('ROBUST_RESULTS', '/tmp/claude-1000/s11')
 ARENA = os.path.join(HERE, '..', '..', '..', 'src', 'igvc_simulation', 'worlds', 'igvc_arena.sdf')
 HALF_W, TAPE_W = 0.88, 0.09
 LANE_IN = HALF_W - TAPE_W / 2            # 0.835: inner edge of the tape
-ROVER_W = 0.733
+ROVER_W = _G['footprint_width']
 CONE_R, SAFETY = 0.15, 0.07
 LANE_SLACK = 0.03                        # allowed excursion above the geometric minimum (fixed before the first run)
 LAT_LIMIT, GOAL_TOL = 0.15, 0.35
@@ -94,7 +97,7 @@ def excursion_min(cones, safety):
     return worst
 
 
-def corners(x, y, yaw, hx=0.477, hy=0.3665):
+def corners(x, y, yaw, hx=_G['footprint_length'] / 2.0, hy=ROVER_W / 2.0):
     c, s = math.cos(yaw), math.sin(yaw)
     return [(x + c * dx - s * dy, y + s * dx + c * dy) for dx in (hx, -hx) for dy in (hy, -hy)]
 

@@ -30,9 +30,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
 sys.path.insert(0, os.path.join(ROOT, 'tools', 'sim'))
 sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'sim2d'))
+from scan2d import geometry as _geometry  # noqa: E402  (robot_geometry.yaml of this source tree)
+_G = _geometry()
 LOCK = '/tmp/claude-1000/gz.lock'
 GUI_CONFIG = os.path.join(ROOT, 'src', 'igvc_simulation', 'config', 'gui_record.config')
-TAPE_HALF, HALF_L, HALF_W, NEAR_M = 0.045, 0.954 / 2.0, 0.733 / 2.0, 1.2
+TAPE_HALF, HALF_L, HALF_W, NEAR_M = 0.045, _G['footprint_length'] / 2.0, _G['footprint_width'] / 2.0, 1.2
 PARK_POS_M, PARK_YAW_DEG, FINAL_M = 0.25, 8.0, 0.50
 
 

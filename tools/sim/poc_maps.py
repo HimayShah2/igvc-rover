@@ -10,9 +10,9 @@ point (tape centre = centre line +- half-width, tape 0.09 m). No payload, no pic
 
 Rules the generator enforces and prints (--check):
   * obstacles (cone_N, barrel_N, crate_N; counted by common.OBSTACLE_RE) sit in 1.76 m lanes only, with a free gap to the tape inner edge >= GAP_MIN on
-    one side (rover 0.733 m + 2 x 0.07 m margin = 0.873 m is the floor; easy / medium maps use >= 1.0 m); chicane objects are >= 3.0 m apart;
+    one side (rover 0.71 m + 2 x 0.07 m margin = 0.85 m is the floor; easy / medium maps use >= 1.0 m); chicane objects are >= 3.0 m apart;
   * tight lanes (1.2 .. 1.4 m) on obstacle-free STRAIGHTS and arcs of R >= 3 m only, never at a turn on the spot (bridge / tunnel entry, bay approach);
-  * bends: footprint sweep sqrt((R+0.3665)^2+0.477^2)-(R-0.3665) against the inner width of the lane;
+  * bends: footprint sweep sqrt((R+0.355)^2+0.49^2)-(R-0.355) against the inner width of the lane;
   * waypoint chord sagitta R(1-cos(a/2)) <= inner half-width - 0.437 (auto waypoints are cut finer than that);
   * lanes keep >= 0.6 m of free ground between non-adjacent legs; all tape stays inside the ground; movers on straights only (patrol ends outside the tape), >= 6 m after and >= 4 m before any bend.
 ARROWS: an arrow sign injects a waypoint 2.0 m to the side and 0.5 m ahead of the rover (task_state_machine_node qr_cb); that point is outside any
@@ -23,6 +23,9 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'sim2d'))
+from scan2d import geometry as _geometry  # noqa: E402  (robot_geometry.yaml of this source tree)
+_G = _geometry()
 import s9_variant_lib as V  # noqa: E402
 import gen_course_tape as gct  # noqa: E402
 
@@ -40,8 +43,8 @@ SIGN_FEATURE_M = 2.0                               # along-lane clearance from o
 SIGN_RUNIN_M = 4.0                                 # straight lane behind a sign (the camera needs a straight view of it; 3 m left it in view for ~1 s on the bench)   # signs: >= 3 m of straight on both sides, >= 0.5 m from the tape of every other leg (no island between legs), >= 0.3 m from their own tape
 OB_WP_CLEAR = 2.2                                # no waypoint within 2.2 m (along the lane) of an obstacle
 TAPE_HALF = 0.045
-FOOT_L, FOOT_W, MARGIN = 0.954, 0.733, 0.07
-GAP_FLOOR = FOOT_W + 2 * MARGIN                 # 0.873
+FOOT_L, FOOT_W, MARGIN = _G['footprint_length'], _G['footprint_width'], 0.07
+GAP_FLOOR = FOOT_W + 2 * MARGIN                 # 0.85
 GROUND = (-12.0, 57.0, -21.5, 17.5)              # tape must stay inside
 OB_ORANGE, OB_GREEN, OB_BROWN, OB_GREY, OB_TEAL, OB_PURPLE = (1.0, 0.55, 0.0), (0.15, 0.45, 0.20), (0.40, 0.25, 0.10), (0.45, 0.45, 0.48), (0.10, 0.55, 0.50), (0.50, 0.10, 0.60)
 KINDS = {'cone': dict(kind='cyl', r=0.15, h=0.6, c=OB_ORANGE), 'barrel': dict(kind='cyl', r=0.25, h=0.9, c=OB_GREEN),
