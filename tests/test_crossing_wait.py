@@ -6,7 +6,9 @@ import numpy as np
 from igvc_planning.crossing_wait import (CrossingWait, estimate_patrol, crosses_path, dash_clear, rest_check, DASH_DELAY_S)
 from igvc_planning.mover_model import Mover
 
-HL, HW, PAD, MARGIN = 0.477, 0.3665, 0.20, 0.07
+from igvc_description.geometry import geo
+HL, HW = geo('footprint_length', 0.98) / 2.0, geo('footprint_width', 0.71) / 2.0     # robot_geometry.yaml (Block 2b)
+PAD, MARGIN = 0.20, 0.07
 
 
 def patrol_samples(p0, p1, v, t_end, dt=0.1, t0=0.0):
@@ -112,7 +114,7 @@ def test_dash_starts_02s_after_pass():
     cw, ev = run_cw(f, t_end=90.0)
     dash_t = [e[0] for e in ev if e[3]]
     assert dash_t, 'no dash'
-    # the mover leaves the corridor |l| < edge at y = -(0.3665+0.25+0.2)
+    # the mover leaves the corridor |l| < edge at y = -(HW+0.25+0.2)
     edge = HW + 0.25 + PAD
     ts = [e[0] for e in ev]
     # first time after the dash trigger that the mover is out of the corridor on the far side, moving away

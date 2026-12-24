@@ -29,6 +29,7 @@ setup(
             'visual_telemetry_node = igvc_simulation.visual_telemetry_node:main',
             'live_vision_dashboard = igvc_simulation.live_vision_dashboard:main',
             'sim_flow_sensor_node = igvc_simulation.sim_flow_sensor_node:main',
+            'mover_driver = igvc_simulation.mover_driver:main',
         ],
     },
 )

@@ -4,9 +4,11 @@ A track is a mover only when ALL of these hold (limits: MoverLimits, every one i
   size        compact cluster, diameter 0.1 - 0.8 m
   view        the cluster is fully in the LiDAR view (not at the edge of the field of view or of the range)
   place       inside the lane corridor + 1.0 m (lane cue), or inside boundary_polygon when that is set
-  rover turn  the rover turned slower than 0.3 rad/s during the whole measuring window (a turning scan sweeps static things)
-  motion      net displacement >= 0.3 m within >= 1.0 s
-  speed       0.15 - 0.6 m/s
+  rover turn  the rover turned slower than 0.35 rad/s during the whole measuring window (a fast turn sweeps static things; slower turns
+              are compensated in mover_tracker, Block 2b)
+  motion      net displacement >= 0.3 m within >= 1.0 s. The window is the last 2.5 s (as before), lengthened up to HIST_KEEP_S only
+              as far as needed to cover both (motion_window, Block 2b): a 0.10 m/s mover needs 3 s for 0.3 m
+  speed       0.10 - 0.6 m/s (Block 2b: was 0.15; the tracker's slowest mover is 0.10)
   path        direction spread < 30 deg and a near-straight path (rms of the line fit)
   rest        confirmed again while the rover is at rest (crossing_wait.rest_check); until then the track is only a CANDIDATE
 Direction class against the rover heading (angle between the mover velocity and the heading):
@@ -24,13 +26,13 @@ import numpy as np
 class MoverLimits:
     min_diameter_m: float = 0.1
     max_diameter_m: float = 0.8
-    view_half_angle_rad: float = 1.2      # the mounted LiDAR sees +-75 deg (1.31 rad): keep 0.1 rad inside
+    view_half_angle_rad: float = 1.807    # the mounted LiDAR sees +-115 deg (owner 2026-12-23): keep 0.2 rad inside; the node passes the robot_geometry value
     view_max_range_m: float = 5.8
     corridor_margin_m: float = 1.0        # beyond the lane half width
-    max_rover_turn_rad_s: float = 0.3
+    max_rover_turn_rad_s: float = 0.35
     min_disp_m: float = 0.3
     min_span_s: float = 1.0
-    min_speed: float = 0.15
+    min_speed: float = 0.10
     max_speed: float = 0.6
     max_step_speed: float = 1.2           # no single step between two sightings faster than this (a track that jumps to the next cone)
     max_dir_spread_deg: float = 30.0
@@ -39,6 +41,31 @@ class MoverLimits:
     cross_max_deg: float = 143.0
     unsure_deg: float = 8.0
     min_step_m: float = 0.15              # sightings closer than this are not separate steps in the direction check
+
+
+HIST_KEEP_S = 6.0     # s: world history the planner keeps per track (a 0.10 m/s mover covers min_disp_m 0.3 m in 3 s)
+
+
+BASE_SPAN_S = 2.5     # s: the window before Block 2b; the window is never shorter than this when that much history exists
+
+
+def motion_window(hist, min_span_s, min_disp_m, max_span_s=HIST_KEEP_S, base_span_s=BASE_SPAN_S):
+    """Recent part of a world history [(t, x, y), ...] (oldest first) that the motion checks judge: the last base_span_s (the old fixed
+    window, so the straight-path and direction checks see as much as before), lengthened up to max_span_s only as far as needed for
+    >= min_span_s AND >= min_disp_m of net displacement (a slow mover). Nothing qualifies: the whole history within max_span_s."""
+    if not hist:
+        return hist
+    t1, x1, y1 = hist[-1][0], hist[-1][1], hist[-1][2]
+    i_base = next(i for i, h in enumerate(hist) if t1 - h[0] <= base_span_s)
+    first = i_base
+    for i in range(len(hist) - 1, -1, -1):
+        h = hist[i]
+        if t1 - h[0] > max_span_s:
+            break
+        first = i
+        if t1 - h[0] >= min_span_s and math.hypot(x1 - h[1], y1 - h[2]) >= min_disp_m:
+            return hist[min(i, i_base):]
+    return hist[first:]
 
 
 def _wrap(a):
@@ -143,10 +170,12 @@ class Verdict:
 
 
 def judge(hist, diameter, bearing, rng, max_rover_turn, place, yaw, lim=None):
-    """Full definition for one candidate. hist: world-frame [(t, x, y)] of the track; diameter: cluster size (m); bearing / rng: of the
-    latest sighting in the LiDAR frame; max_rover_turn: largest |yaw rate| (rad/s) of the rover over the history window; place: place_ok
+    """Full definition for one candidate. hist: world-frame [(t, x, y)] of the track (the motion_window of it is judged); diameter: cluster
+    size (m); bearing / rng: of the latest sighting in the LiDAR frame; max_rover_turn: largest |yaw rate| (rad/s) of the rover over the
+    window (motion_window(hist, lim.min_span_s, lim.min_disp_m)[0][0] onwards); place: place_ok
     result; yaw: rover yaw (world). -> Verdict. The rest confirmation is NOT part of it (crossing_wait does that, at rest)."""
     lim = lim or MoverLimits()
+    hist = motion_window(hist, lim.min_span_s, lim.min_disp_m)
     if not lim.min_diameter_m <= diameter <= lim.max_diameter_m:
         return Verdict(False, f'cluster size {diameter:.2f} m')
     if not in_view(bearing, rng, lim):

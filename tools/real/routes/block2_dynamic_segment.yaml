@@ -1,0 +1,9 @@
+# Block 2 test route (2026-12-23): a straight taped lane with ONE dynamic section. Used by tools/validation/robust/s3_dynamic.py
+# ('segment: ...' cases) and tests/test_mover_zone.py. Frame: odom of the rover = start, +x along the lane.
+# Mover zone switch (local_planner_node mover_zone_*, igvc_planning/mover_zone.py): with movers_enabled true the mover stack runs ONLY
+# while the target is a waypoint whose name holds "Dynamic zone" (case-insensitive) = on the leg that ends there. Tag every waypoint of a
+# dynamic section. Without movers_enabled the tag has no effect (PoC).
+waypoints:
+  - [3.0, 0.0, "Leg 1 straight (PoC planner)"]
+  - [12.0, 0.0, "Dynamic zone: crossing patrol and head-on mover"]
+  - [15.5, 0.0, "Leg 3 straight (PoC planner)"]

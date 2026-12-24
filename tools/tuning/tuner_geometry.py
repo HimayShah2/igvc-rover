@@ -69,6 +69,8 @@ ITEMS = [
     GeoItem('lidar_roll', G_LIDAR, 'rad', -0.5, 0.5, 0.005, 'Roll of the scan plane. ' + NOT_USED, [], [URDF]),
     GeoItem('lidar_pitch', G_LIDAR, 'rad', -0.5, 0.5, 0.005, 'Pitch of the scan plane (+ = nose down). ' + NOT_USED, [], [URDF]),
     GeoItem('lidar_yaw', G_LIDAR, 'rad', -3.1416, 3.1416, 0.005, 'Yaw of the LiDAR zero angle. ' + NOT_USED + ' If /scan is rotated, fix it here and in the driver.', [], [URDF]),
+    GeoItem('lidar_fov_deg', G_LIDAR, 'deg', 30.0, 360.0, 1.0, 'Horizontal view of the mounted LiDAR (owner 2026-12-23: 230 deg, +-115 deg).', [],
+            [URDF, 'local_planner_node (memory clear-on-see, mover view gate)', 'dynamic_obstacle_node (mover view gate)']),
     GeoItem('lidar_self_margin', G_LIDAR, 'm', 0.0, 0.3, 0.005, 'LiDAR returns inside the footprint grown by this are the rover itself and are dropped.',
             [('lidar_obstacle_node', 'lidar_self_margin', False)], ['local_planner_node (self mask)']),
     # ---------------------------------------------------------------- IMU
@@ -234,6 +236,8 @@ HELP = {
     'lidar_pitch': ('Pitch of the scan plane. ' + POSE_NOTE, 'Measure with a phone level. REP 103: pitch + = nose down.', ''),
     'lidar_yaw': ('Yaw of the LiDAR zero angle. ' + POSE_NOTE,
                   'Put a box 1 m ahead, then 1 m to the left; /scan must show it ahead, then left (TG 8.2). If it is mirrored or rotated, fix the mount yaw here and `inverted` in rover_params.yaml. REP 103: yaw + = turn left.', ''),
+    'lidar_fov_deg': ('Horizontal field of view of the mounted LiDAR in degrees. The URDF scan range, the planner memory clear-on-see sector and the mover view gates follow it. lidar_obstacle_node keeps its own scan_fov_deg in rover_params.yaml: set both.',
+                      'Put a box beside the rover and turn it slowly; note the bearings where it appears and disappears in /scan (owner value 230 deg, 2026-12-23).', 'Restart needed: nodes read it at start.'),
     'lidar_self_margin': ('LiDAR returns inside the footprint grown by this margin are the rover itself and are dropped. Too small: wheels show as obstacles. Too large: close obstacles vanish.',
                           'With nothing near the rover, no points may appear inside the footprint; raise the margin if wheels or rods show up (TG 8.3).', 'After the footprint is right.'),
     'imu_x': ('BNO085 position ahead of base_link. ' + POSE_NOTE, 'Tape-measure from the mid-axle point on the ground (' + AXES + ').', ''),

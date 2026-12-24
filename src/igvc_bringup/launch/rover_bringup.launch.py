@@ -22,8 +22,10 @@ def generate_launch_description():
     )
 
     movers_enabled_arg = DeclareLaunchArgument(
-        'movers_enabled', default_value='false',
-        description='true = treat moving obstacles as movers (wait-and-dash, bands). Default false (PoC round): nothing is a mover, every obstacle is an ordinary LiDAR-memory obstacle'
+        'movers_enabled', default_value='true',
+        description='true (default, owner 2026-12-23: movers can appear anywhere) = moving obstacles are movers (wait-and-dash, bands) wherever the '
+                    'strict tracker (mover_tracker.py) confirms one and its predicted path meets the planned path; route waypoints named "Dynamic zone" '
+                    'restrict it to those legs (optional). false = the PoC round: nothing is a mover, every obstacle is an ordinary LiDAR-memory obstacle'
     )
 
     lane_enabled_arg = DeclareLaunchArgument(

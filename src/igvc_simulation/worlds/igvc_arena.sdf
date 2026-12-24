@@ -1,5 +1,5 @@
 <?xml version="1.0" ?>
-<sdf version="1.8">
+<sdf version="1.8" xmlns:igvc="https://github.com/igvc-rover/sdf">
   <world name="igvc_arena">
 
     <physics name="2ms" type="ignored">
@@ -680,7 +680,7 @@
          sections only; it crossed the L2 U-turn before). Lane y -12.38..-10.62: both ends clear of the tape -->
     <model name="dynamic_obstacle">
       <pose>20.0 -10.0 0.4 0 0 0</pose>
-      <link name="link">
+      <link name="link"><gravity>false</gravity><kinematic>true</kinematic>
         <inertial>
           <mass>5.0</mass>
           <inertia>
@@ -695,16 +695,16 @@
         <collision name="c"><geometry><cylinder><radius>0.25</radius><length>0.8</length></cylinder></geometry></collision>
         <visual name="v"><geometry><cylinder><radius>0.25</radius><length>0.8</length></cylinder></geometry><material><diffuse>0.9 0.1 0.8 1</diffuse></material></visual>
       </link>
-      <plugin filename="gz-sim-trajectory-follower-system" name="gz::sim::systems::TrajectoryFollower">
-        <link_name>link</link_name>
+      <!-- Kinematic patrol (2026-12-23): moved by igvc_simulation mover_driver with set_pose at <speed> m/s on the sim clock.
+           The TrajectoryFollower force (12-25 N) never beat the ground friction (0.9 x 5 kg x 9.81 = 44 N): it never moved. -->
+      <igvc:patrol>
+        <speed>0.40</speed>
         <loop>true</loop>
-        <force>25.0</force>
-        <torque>10.0</torque>
         <waypoints>
           <waypoint>20.0 -10.0</waypoint>
           <waypoint>20.0 -13.4</waypoint>
         </waypoints>
-      </plugin>
+      </igvc:patrol>
     </model>
 
     <!-- ================= STAGE 6: PRECISION PARKING BAY ================= -->
