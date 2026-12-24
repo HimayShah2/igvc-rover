@@ -4,7 +4,7 @@ Source of truth: src/igvc_description/config/robot_geometry.yaml (read by the UR
 defaults, and turned into firmware/mega_controller/include/geometry_gen.h by tools/geometry/gen_firmware_geometry.py).
 Reads (never imports) the URDF, rover_params.yaml, the Mega firmware config.h, the simulated bridge, the slip detector, the pose
 estimator and the planner footprint.
-Derived footprint: overall length = wheelbase + 2 * wheel_radius, overall width = track_width + wheel_width (0.954 x 0.733 m per the PDFs).
+Derived footprint: overall length = wheelbase + 2 * wheel_radius, overall width = track_width + wheel_width (0.98 x 0.71 m with the current robot_geometry; the old PDFs gave 0.954 x 0.733 m).
 """
 import os
 import re

@@ -85,7 +85,7 @@ class SerialBridgeNode(Node):
       at once. The bridge's own /estop messages are recognised when they come back through its subscription and are not taken as
       a software command (so a hardware latch does not turn into a software latch that needs its own clear).
     - Receives Message 0x01 -> publishes /encoder_state (50 Hz; no encoders: E-stop + seq)
-    - Receives Message 0x02 -> publishes /arm_feedback (10 Hz)
+    - Receives Message 0x02 -> publishes /arm_feedback (20 Hz; 34 B v2, 21 B old firmware)
     - Receives Message 0x20 -> publishes /imu/data (100 Hz) when enable_imu_serial is true
     - Receives Message 0x03 (battery voltage, `<f`) -> publishes /battery_voltage (5 Hz)
     - Receives Message 0x04 (MTF-02P optical flow + ToF, 12 bytes) -> /vo_speed (Vector3Stamped, base_link) ONLY when

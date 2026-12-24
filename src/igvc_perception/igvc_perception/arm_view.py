@@ -1,4 +1,4 @@
-"""Arm position in the camera image (pure functions, no ROS): forward kinematics of the 4-DOF arm from the measured joint angles,
+"""Arm position in the camera image (pure functions, no ROS): forward kinematics of the arm from the measured joint angles (4 joint slots; the real arm is 3-DOF, its wrist slot is the fixed gripper angle),
 pinhole projection into the chassis camera, the image-plane mask of the arm links, and a visibility prediction for a point or
 the payload (visible / hidden by the arm / outside the image). Used by camera_node (arm mask) and task_state_machine_node
 (occlusion versus gone). Geometry defaults come from src/igvc_description/config/robot_geometry.yaml (same numbers as rover.urdf.xacro
@@ -17,7 +17,7 @@ ARM_H0 = round(geo('arm_waist_z', 0.04) + geo('arm_shoulder_z', 0.08), 9)  # sho
 
 
 def arm_points_base(joint_positions, arm_base=ARM_BASE, links=ARM_LINKS, h0=ARM_H0):
-    """Forward kinematics of the 4-DOF arm, points in base_link: arm base, shoulder, elbow, wrist, grasp centre.
+    """Forward kinematics of the arm (4 joint slots, see the module docstring), points in base_link: arm base, shoulder, elbow, wrist, grasp centre.
     Same convention as arm_ik_solver_node: q2 = upper-arm elevation, q2+q3 = forearm elevation, q2+q3+q4 = gripper elevation; q1 = yaw."""
     q1, q2, q3, q4 = [float(q) for q in joint_positions]
     l1, l2, l3 = links

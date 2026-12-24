@@ -386,7 +386,7 @@ class CrossingWait:
                     self.cur = None
                     dec.hold, dec.state = False, 'IDLE'
                     return dec
-                elif now - rec.still_t0 > 6.0:                   # not in view (160 deg LiDAR): it moved before, so keep waiting
+                elif now - rec.still_t0 > 6.0:                   # not in view (230 deg LiDAR, no rear view): it moved before, so keep waiting
                     rec.state, rec.t_enter = 'WAIT', now
                     dec.logs.append('crossing_wait: CONFIRMED mover (seen moving before, not in view now)')
         if rec.state == 'WAIT':

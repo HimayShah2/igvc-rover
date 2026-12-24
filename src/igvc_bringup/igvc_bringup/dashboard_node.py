@@ -132,7 +132,7 @@ class GroundControlStationNode(Node):
                     {
                         'id': 7,
                         'name': 'Stage 7: Payload Manipulator',
-                        'desc': '4-DOF arm pick-and-place sequence with current-sensing grip',
+                        'desc': 'Arm pick-and-place sequence with current-sensing grip',
                         'target': {'x': 35.0, 'y': 0.0, 'name': 'CP5: Payload Station'},
                         'status': 'PENDING'
                     },
@@ -938,7 +938,7 @@ class GCSRequestHandler(http.server.BaseHTTPRequestHandler):
         Self-contained HTML5 Single Page Application:
         Hallmark 'Console' theme (modern-minimal app screen) for autonomous rover telemetry,
         flight instruments, 2D top-down reckoning, 360° RPLiDAR polar radar, perception feed,
-        line-following path detection, sign classifier breakdown, 4-DOF manipulator, and live tuning.
+        line-following path detection, sign classifier breakdown, arm (3-DOF + gripper), and live tuning.
         """
         return """<!DOCTYPE html>
 <html lang="en">

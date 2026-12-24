@@ -425,7 +425,7 @@ No fix for this long after the last bad slip sample. Default `3` s. Restart need
 Top speed. Keep it BELOW the real top speed (guide 3c, 11). Default `0.6` m/s. Restart needed.
 
 1. **What it does.** Top speed of the planner. Too high: the controller has no headroom (the motors cannot reach it). Too low: the course takes longer.
-2. **How to find it.** Measure the real top speed with the straight test of motor_calibration.py (TG 3c). Reference: 60 RPM x r 0.10 m = 0.628 m/s at 100 percent duty. Keep max_v below it (TG 11).
+2. **How to find it.** Measure the real top speed with the straight test of motor_calibration.py (TG 3c). Reference: about 0.74 m/s at 100 percent duty (60 RPM x r 0.09 m with the measured motor gain; 0.565 m/s at no load). Keep max_v below it (TG 11).
 3. **How to set it.** Restart needed. local_planner_node reads this value once, at start. Set it, then restart local_planner_node (a live Set is stored but not used). Editor range 0.05 to 1 m/s (not a hard node limit). Change by steps of 0.01 m/s. Order: After the motor model (TG 3c).
 
 #### `max_w`
@@ -929,7 +929,7 @@ Largest sideways shift of the map line. Bigger measured offsets are clamped. Def
 Before the bridge zone, a measured offset above this slows the approach to narrow_enter_v until it is lined up. Default `0.08` m. Live.
 
 1. **What it does.** Before the bridge zone, a measured offset above this slows the approach to narrow_enter_v until it is lined up.
-2. **How to find it.** Footprint width 0.733 m on a 1.2 m deck leaves 0.23 m per side: use about a third of the slack.
+2. **How to find it.** Footprint width 0.71 m on a 1.2 m deck leaves about 0.25 m per side: use about a third of the slack.
 3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0 to 0.5 m (not a hard node limit). Change by steps of 0.01 m. Order: Keep 0.08 m.
 
 #### `narrow_enter_v`
@@ -1057,7 +1057,7 @@ Staging starts when the rover is this close to a narrow zone and the goal is at 
 Measured offset of the opening centre from the rover that counts as aligned. Above it the rover does an S-move. Default `0.06` m. Live.
 
 1. **What it does.** Measured offset of the opening centre from the rover that counts as aligned. Above it the rover does an S-move.
-2. **How to find it.** Slack of the deck: the footprint 0.733 m on a 1.2 m deck leaves 0.23 m per side. Pick well below it.
+2. **How to find it.** Slack of the deck: the footprint 0.71 m on a 1.2 m deck leaves about 0.25 m per side. Pick well below it.
 3. **How to set it.** Live. Press Set: local_planner_node uses the new value on its next cycle. Editor range 0.01 to 0.3 m (not a hard node limit). Change by steps of 0.01 m. Order: Keep 0.06 m; lower = more S-moves, higher = a worse entry.
 
 #### `narrow_stage_measure_s`
@@ -1619,7 +1619,7 @@ Fewest points for an obstacle cluster. Check a real cone at 3 m (guide 8.5). Def
 Field of view used. Set it to what the mount really sees (guide 8.4). Default `360` deg. Restart needed.
 
 1. **What it does.** Field of view used. Anything outside is dropped.
-2. **How to find it.** Set it to what the mount really sees; the arm and the chassis may block parts (TG 8.4). Mounted rover: 160 deg in rover_params.yaml.
+2. **How to find it.** Set it to what the mount really sees; the arm and the chassis may block parts (TG 8.4). Mounted rover: 230 deg in rover_params.yaml (scan_fov_deg).
 3. **How to set it.** Restart needed. lidar_obstacle_node reads this value once, at start. Set it, then restart lidar_obstacle_node (a live Set is stored but not used). Editor range 30 to 360 deg (not a hard node limit). Change by steps of 1 deg. Order: With min_angle_deg and max_angle_deg (a FOV below 359 deg overrides them).
 
 #### `min_angle_deg`

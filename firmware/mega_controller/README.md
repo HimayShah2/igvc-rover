@@ -34,7 +34,7 @@ scaling, and how often TX frames are skipped at the 55 % link load. The AVR hard
 checking that your bootloader clears it after reset.
 
 ## Design notes
-* Open loop, no encoders: duty = wheel speed / 0.628 m/s (60 RPM, 0.10 m wheel, nominal 12 V). The Mega does NOT compensate for battery
+* Open loop, no encoders: duty = wheel speed / 0.74 m/s (full duty, V_FULL_DUTY_M_S in config.h: 60 RPM, 0.09 m wheel, measured motor gain, nominal 12 V). The Mega does NOT compensate for battery
   voltage; the Pi motor model (`speed_fusion.py`) scales by V_batt / V_nom, so doing it here too would count it twice.
 * Each side has one PWM pin and one DIR pin, going to ONE Rhino MD20Amp driver (2 drivers, one per side, owner decision 2026-12-17; the 3 motors of a side run in parallel on it). Pins (`config.h`): PWM left 5, DIR left 2, PWM right 6, DIR right 7. All motors on a side get the same duty. The drivers' `SLP` pins take the E-stop (**UNVERIFIED**). The 6 BTS7960 modules are spare. Keep motor PWM off pins 44-46 (Servo library uses Timer5) and 4/13 (Timer0 = millis).
 * `TRACK_WIDTH` and `WHEEL_RADIUS` in `config.h` must equal the values in `src/igvc_bringup/config` (the mech team's numbers go in one place,

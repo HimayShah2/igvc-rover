@@ -19,7 +19,7 @@
 | Main compute | Raspberry Pi 5 16 GB (aarch64) | 1 | — | Ubuntu 24.04 (Noble), ROS 2 Jazzy. **No CUDA, no NVIDIA GPU.** (The original report said Jetson Orin Nano: we do NOT have one.) |
 | Low-level MCU | **One Arduino Mega 2560** (ATmega2560) | 1 | One USB-Serial link, `/dev/ttyMEGA`, 115200 8N1 | Replaced the two ESP32 boards (decision 2026-11-27). 8 KB SRAM, 5 V logic. |
 | IMU | BNO085 9-DOF breakout | 1 | I2C on the Mega (SDA 20, SCL 21), address `0x4A` (ALT `0x4B`) | UNVERIFIED: breakout 5 V tolerance on I2C. Onboard fusion gives the quaternion. |
-| LiDAR | RPLiDAR C1/M1/R2 | 1 | USB direct to the Pi | 2D scan. udev aliases `/dev/rplidar` and `/dev/ttyRPLIDAR`. Mounted with a partial 160 deg field of view. |
+| LiDAR | RPLiDAR C1/M1/R2 | 1 | USB direct to the Pi | 2D scan. udev aliases `/dev/rplidar` and `/dev/ttyRPLIDAR`. Mounted with a 230 deg field of view (scan_fov_deg 230, +-115 deg). |
 | Camera | USB webcam FINGERS 722 (720p) is in the 2026-12-01 quotation; field of view NOT published | 1 | USB | RPi Camera Module 3 Wide (CSI) is only a recommendation, not bought. See `docs/camera_recommendations.md`. |
 | Drive motors | **Rhino IG32, 12 V planetary geared DC, NO encoder** | 6 | Open loop through 2 PWM pairs | Source: `docs/INVENTORY_FINAL.md`. 60 RPM no-load, 7.5 A max load, stall current not stated. (The RMCS-5030 with a 39,524 CPR encoder in older documents is NOT fitted.) |
 | Motor drivers | 2x Rhino MD20Amp, one per side (6 BTS7960 are spare) | 2 | Mega PWM + DIR: left PWM 5 / DIR 2, right PWM 6 / DIR 7 | All motors of a side get the same duty (3 motors in parallel per driver). See `docs/bringup/WIRING_HARNESS.md`. |
@@ -154,12 +154,13 @@ Frame: `[0xAA] [MSG_ID] [LEN] [PAYLOAD (LEN bytes)] [CHECKSUM]`. `CHECKSUM` = XO
 | MSG_ID | Direction | Content | LEN | Rate |
 |---|---|---|---|---|
 | `0x01` | Mega to Pi | EncoderState `<6iIB` (ticks always 0; `seq`, estop) | 29 | 50 Hz |
-| `0x02` | Mega to Pi | ArmFeedback `<4fBf` | 21 | 10 Hz |
+| `0x02` | Mega to Pi | ArmFeedback v2 `<4fBf` + `<HHHBBBI` | 34 (21 = old firmware) | 20 Hz |
 | `0x03` | Mega to Pi | Battery voltage `<f` (V) | 4 | 5 Hz |
 | `0x04` | Mega to Pi | MTF-02P flow + ToF sample (`<IhhBBBB`) | 12 | at most 25 Hz |
 | `0x10` | Pi to Mega | CmdVel `<2f` (v m/s, omega rad/s) | 8 | 10-20 Hz |
 | `0x11` | Pi to Mega | ArmCommand `<4fB` | 17 | Event |
 | `0x12` | Pi to Mega | SoftEstop (1 = latch, 0 = clear) | 1 | On change and 2 Hz |
+| `0x13` | Pi to Mega | ArmConfig `<4HHBBB` (ramp rates, gripper rate, back-off, stall) | 13 | After each Mega boot and periodically |
 | `0x20` | Mega to Pi | IMUData `<10f` (quaternion w,x,y,z; gyro; accel). NOT sent while the BNO085 is silent for more than 100 ms | 40 | 100 Hz |
 
 The Mega applies a 500 ms watchdog on `0x10`: no valid frame in 500 ms sets all motor PWM to 0. The hardware E-stop is a normally-closed switch on pin 30 to GND; an open circuit latches it.
@@ -186,11 +187,11 @@ Retired ESP32 pin map (GPIO25/26/..., input-only GPIO34-39): see `archive/esp32/
 Single source: `src/igvc_description/config/robot_geometry.yaml`. Do not copy these numbers into code; read them with `igvc_description.geometry.geo()`. `tests/test_geometry_consistency.py` fails if files disagree.
 
 ```yaml
-wheel_radius: 0.10          # m (200 mm wheels; the report said 0.075)
-track_width: 0.653          # m, left-to-right wheel centre distance
-wheelbase: 0.754            # m
-footprint: 0.954 x 0.733    # m, planner footprint
-max_wheel_speed: 0.628      # m/s = 2*pi*0.10*60/60 (12 V, no load); open-loop duty = speed / 0.628
+wheel_radius: 0.09          # m (180 mm wheels; was 0.10, the report said 0.075)
+track_width: 0.63           # m, left-to-right wheel centre distance (widest; was 0.653)
+wheelbase: 0.80             # m (was 0.754)
+footprint: 0.98 x 0.71      # m, planner footprint (was 0.954 x 0.733)
+max_wheel_speed: 0.74       # m/s at full duty (firmware V_FULL_DUTY_M_S); 60 RPM x r 0.09 = 0.565 m/s at no load before the motor gain; open-loop duty = speed / 0.74
 planner_limits: v <= 0.6 m/s, |omega| <= 1.4 rad/s   # rollout planner, CLAUDE.md section 4.C
 ```
 Measure the real wheels and track on the real rover and change the YAML only. Hardware facts must come from the real part, not from CAD or a report.
@@ -217,7 +218,7 @@ Axes (REP 103): +X forward, +Y left, +Z up, +yaw counter-clockwise. Frame IDs ha
 ```
 odom                       (pose_estimator_node publishes odom -> base_link)
  └── base_link             (at ground level under the chassis centre)
-      ├── lidar_link       (static; lidar_x 0.425 m ahead, z 0.15)
+      ├── lidar_link       (static; lidar_x 0.28 m ahead, z 0.30)
       ├── imu_link         (static)
       ├── camera_link      (static; ASSUMED mount, camera_pitch 0.0 rad (level; 0.08 with one camera))
       ├── wheel, rocker, bogie and diff_bar links (URDF, simulator model)

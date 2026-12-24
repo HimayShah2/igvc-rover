@@ -1,4 +1,4 @@
-# Request: Cartesian target for 4-DOF manipulator end-effector
+# Request: Cartesian target for the arm end-effector (sim URDF 4-DOF; real arm 3-DOF + gripper)
 # Coordinates in arm_base_link frame (meters)
 float32 x
 float32 y

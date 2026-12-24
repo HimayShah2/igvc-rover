@@ -78,7 +78,7 @@
     apf_perturbation_amplitude: 0.8  # rad/s random perturbation
 
     # ----------------------------------------------------
-    # Manipulator Arm Kinematics (UNUSED: no node reads these arm_* / gripper_* keys; the sim arm is 4-DOF, the real arm is planned as 3-DOF + gripper)
+    # Manipulator Arm Kinematics (UNUSED: no node reads these arm_* / gripper_* keys; the real arm is 3-DOF (waist, shoulder, elbow) + gripper; the sim arm is 4-DOF)
     # ----------------------------------------------------
     arm_link_lengths: [0.120, 0.150, 0.140, 0.080]  # Base-to-shoulder, upper-arm, forearm, wrist-to-grasp-centre (guide 8.1)
     arm_joint_limits_min: [-1.57, -0.78, -2.09, -1.57] # rad (matches URDF)

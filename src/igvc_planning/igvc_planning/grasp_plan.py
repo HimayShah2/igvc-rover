@@ -4,7 +4,7 @@ Used by task_state_machine_node (PAYLOAD_GRASP). Parts:
   * payload track: the payload position kept in the odom frame from /payload_target samples, each weighted by its range accuracy,
     so a later occlusion by the arm (or the payload leaving the image) does not lose it;
   * approach controller: one continuous move that puts the payload at the wanted distance ahead of the arm base;
-  * IK mirror and gravity torque of the 4-DOF arm (the closed form of arm_ik_solver_node, used for planning checks and tests);
+  * IK mirror and gravity torque of the 4-joint arm (the closed form of arm_ik_solver_node; the sim URDF is 4-DOF, the real arm 3-DOF, used for planning checks and tests);
   * the HOLDING AREA on the deck and the pose list pre-grasp -> grasp -> lift -> hold -> release -> reset;
   * ReachRunner: steps through the pose list on /arm_feedback and reports a real failure (grip current, stalled arm).
 
@@ -462,7 +462,7 @@ def more_search_command(fwd_m, back_m, v=0.08):
 
 # ------------------------------------------------------------------------------------------------- approach side
 # S4b 2026-12-02 (2 and 3 objects, measured with Gazebo truth): after pick 1 the EMPTY pedestal of that object stands 0.25..0.40 m beside the
-# next object. The rover footprint (0.954 x 0.733 m, wheels at +-0.29..0.37 m) touches such a pedestal when it drives straight at the
+# next object. The rover footprint (0.98 x 0.71 m, wheels at +-0.29..0.37 m) touches such a pedestal when it drives straight at the
 # object, stops 0.07-0.2 m short, the wheel odometry keeps counting, /pose runs ahead, the state machine reads 'aligned' and the arm closes on
 # air. The pedestals the rover has already picked from are known (PickLedger), so the side of the final approach is chosen so that the footprint
 # stays clear of them.
