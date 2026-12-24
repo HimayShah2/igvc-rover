@@ -58,8 +58,28 @@ def plan(obs, goal_b, half_w, margin, res=0.1, half_size=4.0, lookahead=1.2, pre
     return None if r is None else (r[0], r[1], 'none')
 
 
-def _plan(obs, goal_b, half_w, margin, res, half_size, lookahead, block):
-    """One A* search; block = 'left' / 'right' / None: that half-plane ahead of the rover (x > 0, beyond half_w + margin) is occupied."""
+def plan_route(obs, goal_b, half_w, margin, res=0.1, half_size=8.0, spacing=1.5):
+    """Whole A* route (Block 5 / 6, 2026-12-23): the same search as plan() without a side preference, on a grid of half_size around the
+    rover (widen it for a route-level search). Returns (points [(x, y), ...] every `spacing` m along the route, the last point = the goal
+    cell, path length m) or None. Frame as plan(): the rover at the origin; the caller adds the venue-map walls to obs as points."""
+    r = _plan(obs, goal_b, half_w, margin, res, half_size, 0.0, None, full_path=True)
+    if r is None:
+        return None
+    pts, length = r
+    out, acc = [], 0.0
+    for a, b in zip(pts, pts[1:]):
+        acc += math.hypot(b[0] - a[0], b[1] - a[1])
+        if acc >= spacing:
+            out.append(b)
+            acc = 0.0
+    if not out or out[-1] != pts[-1]:
+        out.append(pts[-1])
+    return out, length
+
+
+def _plan(obs, goal_b, half_w, margin, res, half_size, lookahead, block, full_path=False):
+    """One A* search; block = 'left' / 'right' / None: that half-plane ahead of the rover (x > 0, beyond half_w + margin) is occupied.
+    full_path True: returns (all cell centres start -> goal, length m) instead of (lookahead point, length m)."""
     n = int(round(2 * half_size / res))
     occ = np.zeros((n, n), dtype=bool)
     if obs is not None and len(obs):
@@ -135,6 +155,8 @@ def _plan(obs, goal_b, half_w, margin, res, half_size, lookahead, block):
         path.append(prev[path[-1]])
     path.reverse()
     pts = [((c[1] + 0.5) * res - half_size, (c[0] + 0.5) * res - half_size) for c in path]
+    if full_path:
+        return pts, best[g] * res
     acc = 0.0
     wp = pts[-1]
     for a, b in zip(pts, pts[1:]):

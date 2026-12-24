@@ -23,10 +23,10 @@ from common import rpy_of
 import yaml
 
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
-WORLD = os.path.join(ROOT, 'src', 'igvc_simulation', 'worlds', 'competition_2026.sdf')
+WORLD = os.environ.get('COMP_WORLD') or os.path.join(ROOT, 'src', 'igvc_simulation', 'worlds', 'competition_2026.sdf')   # COMP_WORLD / COMP_MAP / COMP_LANDMARKS: another field (block56_bench.py)
 ROUTE = os.environ.get('COMP_ROUTE') or os.path.join(ROOT, 'tools', 'real', 'routes', 'competition_2026_route.yaml')   # COMP_ROUTE: another route YAML (live-avoid variant)
-MAP = os.path.join(ROOT, 'tools', 'real', 'routes', 'competition_2026_map.yaml')
-LANDMARKS = os.path.join(ROOT, 'tools', 'real', 'routes', 'competition_2026_landmarks.yaml')
+MAP = os.environ.get('COMP_MAP') or os.path.join(ROOT, 'tools', 'real', 'routes', 'competition_2026_map.yaml')
+LANDMARKS = os.environ.get('COMP_LANDMARKS') or os.path.join(ROOT, 'tools', 'real', 'routes', 'competition_2026_landmarks.yaml')
 TRACE_COLS = ['t', 'gt_x', 'gt_y', 'gt_yaw', 'gt_roll', 'gt_pitch', 'est_x', 'est_y', 'est_yaw', 'pose_err', 'state', 'wp_name']
 NAV_RE = re.compile(r'Navigating to Waypoint \[(\d+)\]: (.*?) \((-?[\d.]+), (-?[\d.]+)\)')
 TAIL = {'checkpoint_correction_node.log': r'LiDAR|landmark',
@@ -53,7 +53,7 @@ def main():
     os.makedirs(out, exist_ok=True); os.makedirs(logs, exist_ok=True)
     sp = [float(v) for v in os.environ.get('COMP_SPAWN', '0,0,0').split(',')]
     st = [float(v) for v in os.environ.get('COMP_START', '0,0,0').split(',')]
-    setup = os.environ.get('COMP_SETUP', 'zr')                 # none = no axis fixes, zr = zone-edge + ramp fixes, zrl = zr + LiDAR landmark fixes, zry = zr + side-tape-line y fix
+    setup = os.environ.get('COMP_SETUP', 'zr')                 # none = no axis fixes, zr = zone-edge + ramp fixes, zrl = zr + LiDAR landmark fixes, zry = zr + side-tape-line y fix, l = LiDAR landmark fixes only
     fixes = setup in ('zr', 'zrl', 'zry')
     os.environ['IGVC_SIM_SPAWN'] = f'{sp[0]},{sp[1]},{math.radians(sp[2])}'
     wps = [(float(w[0]), float(w[1])) for w in yaml.safe_load(open(ROUTE))['waypoints']]
@@ -62,11 +62,13 @@ def main():
     zl, zh = '[20,100,100]', '[40,255,255]'
     np_ = {'pose_estimator_node': [f'flow_scale_init:={os.environ.get("S9_FLOW_SCALE_INIT", "1.03")}', f'start_x:={st[0]}', f'start_y:={st[1]}', f'start_yaw:={math.radians(st[2])}'],
            'local_planner_node': ['lane_enabled:=false', 'tape_map_enabled:=false', f'soft_map_file:={MAP}', 'scan_tilt_gate_deg:=3.0', 'traversable_zones:=[0.0,0.0,0.0,0.0]', 'narrow_zones:=[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]'],
-           'checkpoint_correction_node': ['scan_match_enabled:=false'] if setup != 'zrl' else
+           'checkpoint_correction_node': ['scan_match_enabled:=false'] if setup not in ('zrl', 'l') else
+               ['scan_match_enabled:=true', f'landmark_map_file:={LANDMARKS}', 'scan_match_slip_block:=true', 'scan_match_search_m:=0.8'] if setup == 'l' else
                ['scan_match_enabled:=true', f'landmark_map_file:={LANDMARKS}', 'scan_match_use_optional:=false', 'scan_match_slip_block:=true', 'scan_match_search_m:=0.8',
                 'scan_match_pole_min_features:=1', 'scan_match_pole_min_inliers:=3', 'scan_match_gate_m:=0.10'],
            'camera_node': ['stop_size_m:=0.675', 'sign_range_basis_m:=0.525'],      # sign face box 0.675 m = 1.5 x the 0.45 m default: size and published-range basis scale with it
-           'task_state_machine_node': [f'route_file:={ROUTE}', 'require_route:=true', 'zone_detect:=true', 'planner_traversable_zones:=[0.0,0.0,0.0,0.0]'],
+           'task_state_machine_node': [f'route_file:={ROUTE}', 'require_route:=true', f'zone_detect:={os.environ.get("COMP_ZONE_DETECT", "true")}', 'planner_traversable_zones:=[0.0,0.0,0.0,0.0]']
+                                      + [q for q in os.environ.get('COMP_TSM_PARAMS', '').split() if q],      # e.g. route_block_map_file:=... (block56_bench.py)
            'zone_edge_node': ['always_armed:=true', f'zone_hsv_low:={zl}', f'zone_hsv_high:={zh}', 'zone_row_fraction:=0.3', 'zone_min_rows:=2'],
            'pose_fix_node': [f'fix_map_file:={MAP}', f'side_fix_enabled:={"true" if setup == "zry" else "false"}']
                              + [v for v in os.environ.get('COMP_POSE_FIX_PARAMS', '').split() if v]}   # COMP_POSE_FIX_PARAMS: extra name:=value for pose_fix_node (test option)

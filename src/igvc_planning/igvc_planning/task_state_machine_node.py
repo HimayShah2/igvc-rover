@@ -24,6 +24,7 @@ from igvc_planning.qr_route import parse_route, route_applies
 from igvc_planning.decision_zone import DecisionVoter, parse_tag_routes, apriltag_id, sign_side, QR, APRILTAG, SIGN
 from igvc_planning.traffic_rules import RULE_DEFAULTS, SIGNAL, Confirmer, Rule, CLASSES, param_key, classify, match_pole_detail, read_bearing, speed_cap_mps, to_world, tracked_pole_range, parking_slot
 from igvc_planning.waypoint_clear import StuckTracker, resolve_waypoint
+from igvc_planning.route_recovery import RouteRecovery, load_route_data   # Block 5 / 6 (blocked route, finish zone)
 from igvc_planning.grasp_plan import geo, ARM_BASE_X, ARM_DOF, WRIST_FIXED   # robot_geometry.yaml loader (falls back to the default without igvc_description)
 
 
@@ -369,6 +370,8 @@ class TaskStateMachineNode(Node):
         self.declare_parameter('arm_enabled', False)        # False (PoC round): no arm fitted - no stow at start, PAYLOAD_GRASP skipped, /arm_feedback not awaited
         if not self.get_parameter('arm_enabled').value:
             self.waypoints = drop_payload_station(self.waypoints)
+        # Block 5 / 6 hook: route `alternates` + `finish_zone` (route_recovery.py); appends the return route + finish target to self.waypoints
+        self.b56 = RouteRecovery(self, load_route_data(route_file) if src == 'file' else None)
         self.declare_parameter('arm_stow_at_start', True)   # send the arm to the stow pose at start (out of the camera view)
         # Camera geometry for the range error model and the arm mask prediction (same values as the camera_node parameters)
         self.declare_parameter('camera_x_m', geo('camera_x', 0.24))
@@ -1219,6 +1222,8 @@ class TaskStateMachineNode(Node):
             tx, ty, desc = self.waypoints[self.current_waypoint_idx]
             rx = self.current_pose.pose.position.x
             ry = self.current_pose.pose.position.y
+            if self.b56.navigate_tick(now_s, rx, ry):      # Block 5 / 6 hook: blocked-route switch, finish-zone stop (route_recovery.py)
+                return
 
             self._wp_clear_tick += 1
             self._wp_stuck.stuck_s, self._wp_stuck.min_progress_m = float(self.get_parameter('wp_stuck_s').value), float(self.get_parameter('wp_stuck_m').value)

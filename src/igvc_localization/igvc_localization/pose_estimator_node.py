@@ -92,7 +92,7 @@ class PoseEstimatorNode(Node):
         self.test_mode = bool(self.get_parameter('test_mode').value)
         self.speed_source = str(self.get_parameter('speed_source').value)
         if self.speed_source not in ('flow', 'fused'):
-            raise ValueError(f"speed_source '{self.speed_source}' is not supported: use 'flow' or 'fused' (the rover has no wheel encoders)")
+            raise ValueError(f"speed_source '{self.speed_source}' is not supported: use 'flow' or 'fused' (the rover has no wheel encoders; hook for AS5600 encoders: igvc_localization/encoder_speed.py)")
         self.fusion = SpeedFusion(k=self.get_parameter('motor_gain').value, v_nom=self.get_parameter('nominal_voltage').value,
                                   tau=self.get_parameter('motor_tau').value,
                                   turn_k=self.get_parameter('motor_turn_k').value)
