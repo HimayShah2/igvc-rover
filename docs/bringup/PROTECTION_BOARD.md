@@ -2,7 +2,7 @@
 
 > **RECOMMENDATION, NOT BUILT, UNVERIFIED.** Nothing here was wired, measured or run. No code was changed. Every part value that does not come from the repo is marked **UNVERIFIED** (from memory, check the data sheet) or **ASSUMED**. Prices are **estimates** (INR, no live price was fetched). Where the harness already has a part, this file says "already in harness" and does not count it twice.
 
-> **SUPERSEDED IN PART, 2026-12-17 (TODO: this file is NOT rewritten).** The owner replaced the 6 BTS7960 modules by 2 Rhino MD20Amp single-channel drivers (one per side, 3 motors in parallel). The text and the diagrams below were written for 6 BTS7960 modules with `RPWM`/`LPWM`/`R_EN`/`L_EN`. Read them with these changes (details: `WIRING_HARNESS.md`, `WIRING_NETLIST.md`, Figures 7, 10, 14):
+> **SUPERSEDED IN PART, 2026-12-17.** Sections 3 to 8 now describe the MD20Amp (2026-12-24). The owner replaced the 6 BTS7960 modules by 2 Rhino MD20Amp single-channel drivers (one per side, 3 motors in parallel). The text and the diagrams below were written for 6 BTS7960 modules with `RPWM`/`LPWM`/`R_EN`/`L_EN`. Read them with these changes (details: `WIRING_HARNESS.md`, `WIRING_NETLIST.md`, Figures 7, 10, 14):
 >
 > | Item in this file | Now |
 > |---|---|
@@ -14,7 +14,7 @@
 > | Module GND to `B-` tie | driver control `GND` to power `GND` tie (meter it) |
 > | Motors COAST when disabled | PWM low = BRAKE; only `SLP` low frees the motors (UNVERIFIED) |
 >
-> The figures `protection_*` (PNG / SVG, made by `tools/docs/gen_protection_diagrams.py`) still show the old design and are NOT regenerated (TODO). The BOM (section 12) and the must-buy list (section 13) are NOT recomputed (MD20Amp price not in the repo).
+> The figures `protection_*` (PNG / SVG, made by `tools/docs/gen_protection_diagrams.py`) were regenerated 2026-12-24 with MD20Amp labels, but keep the old layout in P1, P2, P3 and P8 (6 motor rows, the logic buck): NOT redrawn. The BOM (section 12) and the must-buy list (section 13) are NOT recomputed (MD20Amp price not in the repo).
 
 Owner question: "make the circuit diagrams for the components along with BOM, and how much do I need them for proper functioning and protection".
 
@@ -38,25 +38,25 @@ Summary of every item and its rating:
 |---|---|---|---|---|
 | 1 | Main path | F1 main fuse | ESSENTIAL | protects the 12 AWG trunk from a bus short |
 | 1 | Main path | SW1 master switch | ESSENTIAL | service isolation of the whole bus |
-| 1 | Main path | F2 to F7, 10 A (owned) | ESSENTIAL | one module or motor fault must not take the bus |
+| 1 | Main path | F2 to F7, 10 A (owned) | ESSENTIAL | one motor-lead or driver fault must not take the bus |
 | 1 | Main path | J1 XT90-S anti-spark | ESSENTIAL (with C1) | C1 is a dead short for the first milliseconds |
 | 1 | Main path | BB1 / BB2 bars | ESSENTIAL | one plus node, one star ground |
 | 1 | Main path | K1 power-cut contactor | RECOMMENDED (ESSENTIAL if the rulebook says so) | E-stop today only disables the bridges |
 | 2 | Bus surge | C1 2200 uF 35 V | ESSENTIAL | takes inductive energy when the battery path opens |
-| 2 | Bus surge | D1 TVS | ESSENTIAL | clamps below the module operating limit |
+| 2 | Bus surge | D1 TVS | ESSENTIAL | clamps below the MD20Amp supply limit (30 V) |
 | 3 | Motor noise | C2 to C7, 100 nF at each motor | RECOMMENDED (already in harness) | brush noise into the PWM and I2C lines |
 | 3 | Motor noise | C8 to C19, 47 nF to case | OPTIONAL | common-mode noise only |
 | 3 | Motor noise | diode across a motor | FORBIDDEN | shorts the bridge |
 | 4 | PWM pins | R1 to R4 330 ohm series | RECOMMENDED | edge damping, short protection |
 | 4 | PWM pins | R5 to R8 10 k pull-down | RECOMMENDED | line stays low while the Mega resets |
 | 4 | PWM pins | D2 to D5 Schottky clamps | OPTIONAL | long cables beside motor leads only |
-| 4 | PWM pins | U7 SN74HC244 buffer | OPTIONAL (not needed on the numbers) | DC fan-out is 1.5 mA of 20 mA |
+| 4 | PWM and DIR pins | U7 SN74HC244 buffer | OPTIONAL (not needed on the numbers) | load is 1 mA of 20 mA (input current UNVERIFIED) |
 | 5 | Battery sense | R20/R21 divider | ESSENTIAL (already in harness) | the firmware reads A1 |
 | 5 | Battery sense | C20 100 nF | RECOMMENDED (already in harness) | ADC sample charge, noise |
 | 5 | Battery sense | D10 clamp | RECOMMENDED | bus spike would put 6.3 V on A1 |
 | 6 | E-stop | SW2, R_PD, R_B, Q1 | ESSENTIAL (already in harness) | drive disable and pin 30 sense |
 | 7 | Ground | star ground, one Mega GND wire, meter check | ESSENTIAL (no parts) | wrong ground paths cause noise and resets |
-| 8 | Logic rails | U8 buck, F8 2 A | ESSENTIAL | module VCC and the E-stop need 5V-LOG; the tap needs a fuse |
+| 8 | Logic rails | U8 buck, F8 2 A: NOT fitted (2026-12-17) | see section 9 | the MD20Amp makes its own 5 V (UNVERIFIED) |
 | 8 | Logic rails | C21, C23 | RECOMMENDED | rail reservoir and decoupling |
 | 8 | Logic rails | U9 USB isolator | OPTIONAL | breaks the Pi-to-motor ground path |
 | 9 | Sensors | U10 level shifter for the BNO085 | ESSENTIAL unless the breakout is 5 V tolerant | Wire library pulls SDA/SCL to 5 V |
@@ -99,19 +99,19 @@ Summary of every item and its rating:
 
 ![Figure P2: bus surge protection](diagrams/protection_02_bus_surge.png)
 
-**Why.** The BTS7960 modules are rated for about 27.5 V operating (the harness says 6 to 27 V, **ASSUMED** from an archived listing; read the module marking) and about 40 V absolute maximum (**UNVERIFIED**, from memory of the Infineon BTS7960 data sheet). The pack is 14.6 V full, so there are only 12.9 V of margin to the operating limit. Spikes come from motor inductance and from an open battery path.
+**Why.** The MD20Amp supply range is 6 to 30 V (CLAUDE.md section 1, from the Rhino manual; the board is **UNVERIFIED**). The driver has NO reverse-polarity protection: a reversed lead destroys it. The pack is 14.6 V full, so there are 15.4 V of margin to the 30 V limit. Spikes come from motor inductance and from an open battery path.
 
 **Regen and back-EMF, with numbers.**
 1. *Coasting back-EMF.* A spinning motor is a generator. The Rhino IG32 is 12 V at 60 RPM no-load, so at the top speed (0.74 m/s, `V_FULL_DUTY_M_S`) its EMF is near 12 V, which is below the 12.8 V pack: the body diodes do not conduct, nothing flows into the bus. Downhill, faster than 0.74 m/s, the EMF can exceed the bus and the current flows into the battery.
-2. *Battery path opens while driving.* A BMS over-current or over-voltage cut, a blown F1, or an unplugged J1 leaves the bus floating. The motor inductance current (ASSUMED L = 2 mH per motor, UNKNOWN) must go somewhere: 6 x 1/2 x 2e-3 x 7.5^2 = **0.34 J**. With only C1 (2200 uF) the bus rises to V = sqrt(12.8^2 + 2 x 0.34 / 2.2e-3) = **21.7 V**. That is under 27.5 V, but only just, with no other load on the bus and with C1 alone. A regen downhill on a FULL pack (14.6 V) can trip the BMS charge path and cause exactly this case: start downhill with a part-charged pack.
+2. *Battery path opens while driving.* A BMS over-current or over-voltage cut, a blown F1, or an unplugged J1 leaves the bus floating. The motor inductance current (ASSUMED L = 2 mH per motor, UNKNOWN) must go somewhere: 6 x 1/2 x 2e-3 x 7.5^2 = **0.34 J**. With only C1 (2200 uF) the bus rises to V = sqrt(12.8^2 + 2 x 0.34 / 2.2e-3) = **21.7 V**. That is under the 30 V MD20Amp limit (**UNVERIFIED** on this board), with no other load on the bus and with C1 alone. A regen downhill on a FULL pack (14.6 V) can trip the BMS charge path and cause exactly this case: start downhill with a part-charged pack.
 3. *E-stop with the bridges at full current.* The enable cut opens all bridges at once; the freewheel current goes through the body diodes into the bus and the battery. With the battery connected it is absorbed. Without it, case 2.
 
 **TVS check (values UNVERIFIED, from memory; confirm on the data sheet).**
 
-| Part | Stand-off VRWM | Breakdown VBR at 1 mA | Clamp VC at Ipp | Verdict against 14.6 V full and 27.5 V |
+| Part | Stand-off VRWM | Breakdown VBR at 1 mA | Clamp VC at Ipp | Verdict against 14.6 V full and 30 V |
 |---|---|---|---|---|
-| P6KE18A (600 W) | 15.3 V | 17.1 to 18.9 V | 25.2 V at 24 A | 14.6 V is 0.7 V under stand-off: no leakage; clamp 2.3 V under 27.5 V |
-| SMBJ15A (600 W, BOM_FINAL choice) | 15.0 V | 16.7 to 18.5 V | 24.4 V at 24.6 A | 14.6 V is 0.4 V under stand-off (less margin if a charger overshoots 14.8 V); clamp 3.1 V under 27.5 V |
+| P6KE18A (600 W) | 15.3 V | 17.1 to 18.9 V | 25.2 V at 24 A | 14.6 V is 0.7 V under stand-off: no leakage; clamp 4.8 V under 30 V |
+| SMBJ15A (600 W, BOM_FINAL choice) | 15.0 V | 16.7 to 18.5 V | 24.4 V at 24.6 A | 14.6 V is 0.4 V under stand-off (less margin if a charger overshoots 14.8 V); clamp 5.6 V under 30 V |
 | 1.5KE18A (1500 W, option) | 15.3 V | 17.1 to 18.9 V | 25.2 V at about 59 A | same voltages, 2.5 x the surge energy |
 
 Choice: **P6KE18A** (more stand-off margin, through-hole so it solders to a lug). The SMBJ15A of BOM_FINAL is acceptable; the clamp is about 0.8 V lower, the stand-off margin 0.3 V smaller. A TVS only absorbs short pulses: a sustained over-voltage (charger fault) can short it. F1 is the backup. Charge with a CV-limited 14.6 V charger (BOM charger: 14.6 V 5 A).
@@ -128,25 +128,25 @@ Choice: **P6KE18A** (more stand-off margin, through-hole so it solders to a lug)
 
 **Optional case capacitors.** Two 47 nF 100 V ceramics, one from each motor terminal to the motor case (C8 to C19, 12 in all) cut common-mode noise. OPTIONAL. Fit them only if the case is tied to chassis and the IMU or the ultrasonic echoes show noise.
 
-**Why NO diode across the motor.** One BTS7960 module is a full H-bridge: its outputs `M+` and `M-` are driven to both polarities (forward, reverse, and PWM). A diode across the motor is forward biased in one drive polarity, so it shorts the active output to the other and the supply sees a short through the bridge. The inductive current already has a path: each half bridge has a body diode to B+ and to B- (panel A of the figure). A flyback diode is for a motor driven in one direction by a single switch only.
+**Why NO diode across the motor.** The MD20Amp is an H-bridge on one channel: its outputs MA and MB are driven to both polarities (forward, reverse, and PWM by the PWM and DIR inputs). A diode across the motor is forward biased in one drive polarity, so it shorts the active output to the other and the supply sees a short through the bridge. The inductive current already has a path through the driver's own freewheel diodes (panel A of the figure is a generic H-bridge; the MD20Amp internal diodes are **UNVERIFIED**). A flyback diode is for a motor driven in one direction by a single switch only.
 
-## 5. Mega PWM pins 5, 2, 6, 7
+## 5. Mega PWM and DIR pins 5, 2, 6, 7
 
 ![Figure P4: PWM lines](diagrams/protection_04_pwm_lines.png)
 
-Pins (config.h): left RPWM 5 (`PIN_LEFT_PWM_R`), left LPWM 2, right RPWM 6 (`PIN_RIGHT_PWM_R`), right LPWM 7; 20 kHz, Timer3 and Timer4. Each pin drives 3 module inputs.
+Pins (config.h, Mega 2560): PWM left 5 (`PIN_LEFT_PWM`), DIR left 2 (`PIN_LEFT_DIR`), PWM right 6 (`PIN_RIGHT_PWM`), DIR right 7 (`PIN_RIGHT_DIR`). PWM is 20 kHz on Timer3 and Timer4 (`PWM_TOP` 400). Each pin drives ONE input of ONE MD20Amp (one driver per side, 3 motors in parallel). No fan-out.
 
-**Fan-out check (numbers).** The BTS7960 module input current is UNKNOWN in the repo. A bare BTN7960 input is a high-impedance input with an internal pull-down: assume 0.5 mA at 5 V (**UNVERIFIED**, from memory). Load per pin = 3 x 0.5 mA = **1.5 mA**, plus the 10 k pull-down R5 at 5 V: 0.5 mA, total 2 mA. The ATmega2560 recommended continuous pin current is 20 mA (absolute maximum 40 mA; UNVERIFIED from memory). Margin = 20 / 2 = 10 x. A module with an opto-coupler on the input could draw up to 10 mA per input; then 3 x 10 mA = 30 mA would NOT be safe. Read the module schematic or measure the input current first.
+**Load check (numbers).** The MD20Amp input current is NOT in the repo. Assume 0.5 mA at 5 V (**UNVERIFIED**, the same figure used before for the old module). Load per pin = 0.5 mA, plus the 10 k pull-down R5 at 5 V: 0.5 mA, total 1 mA. The ATmega2560 recommended continuous pin current is 20 mA (absolute maximum 40 mA; UNVERIFIED from memory). Margin = 20 / 1 = 20 x. Read the input current from the board or measure it before first power.
 **Edge check.** C load about 3 x 20 pF + 1 m x 50 pF = 110 pF (ASSUMED). With R1 = 330 ohm: tau = 330 x 110 pF = 36 ns, rise 2.2 tau = 80 ns against a 50 us period: no effect on 20 kHz PWM. Without R1 the edge current is C dV/dt = 110 pF x 5 V / 20 ns = 28 mA peak, above the 20 mA recommended: R1 caps it at 5 V / 330 = 15 mA.
-**Verdict: the SN74HC244 buffer is not needed** on the numbers (OPTIONAL). Use the bench check (section 14, step 11) to decide: add U7 only if the waveform at the third module is bad.
+**Verdict: the SN74HC244 buffer is not needed** on the numbers (OPTIONAL). Use the bench check (section 14, step 11) to decide: add U7 only if the waveform at the MD20Amp input is bad.
 
 **Series resistor R1 to R4 (330 ohm, 220 to 470 ohm range).** Limits the edge current and a short on the cable. RECOMMENDED.
 
-**Pull-down R5 to R8 (10 k) on the module side.** While the Mega resets or boots its pins float as inputs. A floating RPWM or LPWM could drive a bridge; the enable pins are held low by the E-stop only when pressed. 10 k holds each line low. At 5 V the series divider is 10 k / (10 k + 330) = 4.84 V high level: fine. RECOMMENDED.
+**Pull-down R5 to R8 (10 k) on the driver side.** While the Mega resets or boots its pins float as inputs. A floating PWM or DIR line could drive a motor side; PWM low brakes the motors (MD20Amp: PWM low = brake, **UNVERIFIED** on this board). 10 k holds each line low. At 5 V the series divider is 10 k / (10 k + 330) = 4.84 V high level: fine. RECOMMENDED.
 
 **Schottky clamps D2 to D5 (BAT85 to Mega 5V).** Catch an inductive or ESD spike on a long cable above 5.3 V. A clamp to GND is the same idea for negative spikes (BAT85 anode to GND): OPTIONAL, not drawn. D2 to D5 are rated OPTIONAL.
 
-**NO series diodes.** A series diode in a PWM line drops 0.3 V (Schottky) to 0.7 V (silicon) from the high level, narrows the logic margin and slows the falling edge (the line is released, then pulled down only by R5). It adds no protection a resistor does not give. The input of a BTS7960 module already has a clamp inside its chip. Use R1 to R4.
+**NO series diodes.** A series diode in a PWM line drops 0.3 V (Schottky) to 0.7 V (silicon) from the high level, narrows the logic margin and slows the falling edge (the line is released, then pulled down only by R5). It adds no protection a resistor does not give. The MD20Amp input protection is **UNVERIFIED** (read the board). Use R1 to R4.
 
 **Optional U7 (SN74HC244N).** One chip holds all 4 lines (two 4-bit groups, 8 gates). `1A1..1A4` from the 4 lines after R1 to R4, `1Y1..1Y4` to the 3 modules each; `/1OE` and `/2OE` to GND; unused inputs to GND (never float); VCC pin 20 from **5V-LOG** (not the Mega 5V), pin 10 to GND, 100 nF (C22) at the pins. R5 to R8 move to the buffer inputs. The HC family needs VIH 3.5 V at 5 V; the Mega VOH is 4.2 V or more: fine (UNVERIFIED). If 5V-LOG is on while the Mega is off, the pull-downs keep the inputs low.
 
@@ -169,11 +169,11 @@ Already in the harness: R20 30 k (top), R21 10 k (bottom to the Mega GND), C20 1
 
 ![Figure P6: E-stop as wired in the harness](diagrams/protection_06_estop.png)
 
-**As wired in the harness (WIRING_HARNESS section 7, already in harness, not doubled).** `5V-LOG` goes to switch `COM`; `NC` makes `EN-ESTOP`; `EN-ESTOP` goes to `R_EN` and `L_EN` of all 6 modules (12 pins) with a 10 k pull-down (R_PD). R_B (10 k) feeds the base of Q1; the collector is pin 30 (INPUT_PULLUP). Healthy: `EN-ESTOP` 5 V, Q1 on, pin 30 LOW. Pressed, wire cut, or logic buck dead: `EN-ESTOP` low, Q1 off, pin 30 HIGH = E-stop (`ESTOP_ACTIVE_LEVEL HIGH`).
+**As wired now (WIRING_HARNESS section 7, changed 2026-12-17).** `EN-ESTOP` goes to the `SLP` pin of both MD20Amp drivers (2 pins; the `SLP` pin is **UNVERIFIED** on this board) with a 10 k pull-down (R_PD). R_B (10 k) feeds the base of Q1; the collector is pin 30 (INPUT_PULLUP). The 5 V for the switch `COM` comes from the left driver's `5V` pin (net `5V-DRV`, **UNVERIFIED** for this use). Healthy: `EN-ESTOP` 5 V, Q1 on, pin 30 LOW. Pressed, wire cut, or driver 5 V dead: `EN-ESTOP` low, Q1 off, pin 30 HIGH = E-stop (`ESTOP_ACTIVE_LEVEL HIGH`).
 
-**How it cuts the drivers.** It cuts the ENABLE pins only. With `R_EN` = `L_EN` = low the module output stage is high impedance: the motors COAST. It does **not** cut battery power (B+, `M+`, `M-` stay live) and does not brake. The harness has **no hardware power cut**.
+**How it cuts the drivers.** It cuts the `SLP` (enable) pins only. The owner's note says the `SLP` path frees the motors (**UNVERIFIED**; PWM low alone brakes). It does **not** cut battery power (B+ stays live). The harness has **no hardware power cut** unless K1 is fitted (section 7, optional).
 
-**Check that the enable line goes below 0.8 V when pressed (with numbers).** The 0.8 V limit is UNVERIFIED (the BTS7960 input low threshold is not in the repo). The risk is a module with on-board pull-ups on `R_EN`/`L_EN`. If each of the 12 pins had a pull-up Rpu to 5V-LOG, with R_PD = 10 k:
+**Check that the SLP line goes low enough when pressed.** The `SLP` input threshold is **UNVERIFIED** (not in the repo). The risk is a driver board with a pull-up on `SLP`: with an open switch the line may stay high. Measure the voltage at TP1 with the switch open and pressed. If it does not go low enough, lower R_PD (1 k first) and measure again; if that is not enough, fit K1 below (it does not depend on the pin thresholds).
 * V(EN-ESTOP, open) = 5 V x R_PD / (R_PD + Rpu / 12).
 * Rpu = 10 k: Rpu / 12 = 833 ohm, V = 5 x 10 k / 10.83 k = **4.6 V**. That FAILS (the drivers stay enabled).
 * To reach 0.8 V you would need R_PD = 0.19 x Rpu / 12 = **159 ohm** (closed-switch current 5 V / 159 ohm = 31 mA, acceptable for the switch).
@@ -183,7 +183,7 @@ Already in the harness: R20 30 k (top), R21 10 k (bottom to the Mega GND), C20 1
 
 ![Figure P6b: optional contactor](diagrams/protection_06b_estop_contactor.png)
 
-K1 is a 12 V automotive relay, 80 A contacts, in the BUS+ feed of F2 to F7. Q2 (IRLZ44N, logic level) switches the coil low side from `EN-ESTOP`; D11 absorbs the coil kick. The logic buck tap (F8) and the divider tap (R20) stay before K1. Why: a shorted bridge output (a known BTS7960 failure mode) keeps a motor running with the enables low; only a power cut stops it. The Robofest 6.0 / IGVC E-stop wording was NOT read: **open question for the owner**.
+K1 is a 12 V automotive relay, 80 A contacts, in the BUS+ feed of F2 to F7. Q2 (IRLZ44N, logic level) switches the coil low side from `EN-ESTOP`; D11 absorbs the coil kick. The divider tap (R20) stays before K1; the logic buck tap (F8) is no longer fitted. Why: a shorted bridge output (a known H-bridge failure mode) keeps a motor running with the enables low; only a power cut stops it. The Robofest 6.0 / IGVC E-stop wording was NOT read: **open question for the owner**.
 * The two SRA-12VDC-CL 20 A relays of the INVENTORY are too small (45 A trunk worst case). One 80 A relay is the minimum.
 * Closing K1 charges C1: peak current about 12.8 V / (wire + contact resistance) = 100 A class for milliseconds. 80 A relays are made for lamp and motor loads; contact life under this inrush is UNVERIFIED. If the contacts weld, add a 10 ohm 5 W precharge path in a later revision.
 * Coil current 0.15 to 0.3 A (UNVERIFIED): Q2 does not need a heatsink.
@@ -193,9 +193,9 @@ K1 is a 12 V automotive relay, 80 A contacts, in the BUS+ feed of F2 to F7. Q2 (
 ![Figure P7: star ground](diagrams/protection_07_grounding.png)
 
 No parts to buy: this is wiring discipline (rating ESSENTIAL, cost Rs 0).
-* One star ground GS1 (BB2) next to the battery minus. Battery minus, the six `B-` returns, C1/D1, the buck 0 V and ONE logic wire from the Mega GND all meet there.
-* The harness today carries logic ground in H-L and H-R (black wire to the 3 modules each) AND the motor returns through `B-`. If the board ties logic `GND` to `B-` (the harness assumes so), the modules' grounds form loops through the thin logic wire. Voltage differences between the `B-` leads are tens of mV (one lead: 50 mV at 7.5 A, section 2), a 24 AWG ground wire at 84 mOhm/m is the weak path. The harness option O-3 (one 18 AWG wire Mega GND to the star stud) puts a strong path in parallel. Use equal-length `B-` leads.
-* **Check with a meter: does the BTS7960 logic GND connect to B- on the board?** (power off, ohms from module `GND` to `B-`). If NOT tied, the logic ground floats relative to the power ground and the PWM has no reference: stop.
+* One star ground GS1 (BB2) next to the battery minus. Battery minus, the two driver `B-` returns, C1/D1, the buck 0 V and ONE logic wire from the Mega GND all meet there.
+* The harness today carries the logic ground to each MD20Amp `GND` pin (pinout **UNVERIFIED**) AND the motor returns through `B-`. If the board ties logic `GND` to `B-` (to be checked), the driver grounds form loops through the thin logic wire. Voltage differences between the `B-` leads are tens of mV (one lead: 50 mV at 7.5 A, section 2), a 24 AWG ground wire at 84 mOhm/m is the weak path. The harness option O-3 (one 18 AWG wire Mega GND to the star stud) puts a strong path in parallel. Use equal-length `B-` leads.
+* **Check with a meter: does the MD20Amp logic GND connect to B- on the board?** (power off, ohms from the driver `GND` to its `B-`). If NOT tied, the logic ground floats relative to the power ground and the PWM has no reference: stop.
 * Motor returns never go through the logic harness. Signal wires stay 5 cm from motor leads.
 * The Pi has its own battery. Its only ground path is the USB cable U1 (with ferrite) to the Mega GND. No second wire between the two batteries (ground loop). Optional U9 isolator: section 9.
 
@@ -203,8 +203,8 @@ No parts to buy: this is wiring discipline (rating ESSENTIAL, cost Rs 0).
 
 ![Figure P8: logic rails](diagrams/protection_08_logic_rails.png)
 
-* **5V-LOG (module VCC, E-stop switch COM, optional U7).** A 12 V to 5.0 V buck from BB1, in the harness already as the recommended design (the reused buck 1 of the two owned 12 A bucks): **U8**. Set 5.0 V with a meter BEFORE any module is connected. Input fuse **F8 2 A** (ESSENTIAL: it is a thin 16 AWG tap on a 36 A bus; without a fuse a short in the buck burns the wire). Output: C21 100 uF 16 V and C23 100 nF (RECOMMENDED). Its input is taken before K1 when K1 is fitted (section 7).
-* **Kept apart from the Mega USB 5 V (5V-SENS).** The Mega is powered from the Pi USB (about 0.1 A). Six module VCC lines on that path would load the Pi supply; a short would pull the Pi down. Never join 5V-LOG to the Mega 5V pin (harness section 3.3).
+* **5V-LOG: the buck is NOT fitted (2026-12-17).** The MD20Amp drivers make their own 5 V (**UNVERIFIED** for use on this board). The E-stop switch `COM` and the optional U7 take their 5 V from the left driver's `5V` pin (net `5V-DRV`). The 12 V to 5.0 V buck U8 and its fuse F8 are removed. If a separate logic 5 V is ever added, it is a new decision and needs a 2 A fuse on its tap.
+* **Kept apart from the Mega USB 5 V (5V-SENS).** The Mega is powered from the Pi USB (about 0.1 A). Any driver logic 5 V line on that path would load the Pi supply; a short would pull the Pi down. Never join the driver 5 V net to the Mega 5V pin (harness section 3.3).
 * **Pi on its own pack.** The Pi has its 4-cell shield. Shield model and cell type are not stated (owner).
 * **U9 USB isolator (OPTIONAL).** The USB cable U1 is the only ground link between the Pi and the motor system. Motor noise rides on that ground into the Pi. An isolator (full-speed, with its own isolated 5 V for the Mega side) breaks it. Needed only if the bench shows Pi resets, USB drops or `vcgencmd get_throttled` flags with the motors running. Price is a wide estimate (Rs 1000 to 2500). The Mega then gets its 5 V through the isolator: check its output current covers the Mega plus the sensors (about 0.28 A estimate).
 
@@ -220,10 +220,10 @@ No parts to buy: this is wiring discipline (rating ESSENTIAL, cost Rs 0).
 
 1. **RESOLVED 2026-12-15: the worktree `config.h` now uses the Pi-tested pins** (ultrasonics 32 to 41, `MICOLINK_ENABLE 0`, MTF-02P on the Pi UART). Earlier text: the worktree copy had ultrasonic TRIG/ECHO on 27/29, 31/33, 35/37, 39/41, 43/45 and `MICOLINK_ENABLE 1`. Pi-tested copy (`/home/himayspc/pi_pull_2026-12-15/.../config.h`): ultrasonics on 32/33, 34/35, 36/37, 38/39, 40/41; `MICOLINK_ENABLE 0` and the MTF-02P wired straight to the Pi UART (`/dev/ttyAMA0`, 3.3 V LVTTL, no shifter). The PWM pins 5/2/6/7, pin 30, A1 and the I2C pins are the same in both. If the Pi-tested file is the real rover, figure P9 panel A is not needed and the ultrasonic pin numbers change. Applied: the Pi-tested pins. Figure P9 is regenerated with the new pins.
 2. **BOM_FINAL lists "2200 uF 25 V + SMBJ15A".** A 25 V capacitor is under the TVS clamp (24.4 to 25.2 V). Use 35 V. P6KE18A is preferred over SMBJ15A (section 3). The BOM says "3+3": one C1 plus one D1 is enough; more caps are optional.
-3. **Harness taps on BB1.** The logic buck (F8), the divider and the servo buck tap on the BUS+ bar. With K1 fitted they must move before K1, or the E-stop removes the logic supply and the divider reading.
+3. **Harness taps on BB1.** The divider tap and the servo buck tap on the BUS+ bar. With K1 fitted they must move before K1, or the E-stop removes the logic supply and the divider reading.
 4. **E-stop.** The harness E-stop is a drive disable only (no power cut). K1 adds a power cut: that conflicts with the "no relay" decision of 2026-12-09 and costs Rs 439. It is rated RECOMMENDED, not default.
-5. **Ground.** The harness ties the Mega GND to every module through H-L and H-R plus the module `B-` leads. Section 8 recommends one dedicated GND wire (harness option O-3), after the meter check.
-6. **R_PD 10 k** may be too weak if the modules have enable pull-ups (section 7). The harness already lists this as a bench item.
+5. **Ground.** The harness ties the Mega GND to each MD20Amp logic `GND` (pinout **UNVERIFIED**) plus the driver `B-` leads. Section 8 recommends one dedicated GND wire (harness option O-3), after the meter check.
+6. **R_PD 10 k** may be too weak if the drivers' `SLP` pin has a pull-up (section 7). The harness already lists this as a bench item.
 7. The harness says the 10 A inline fuse type is UNKNOWN (blade or glass). Fuse DC ratings must cover 14.6 V.
 
 ## 12. BOM

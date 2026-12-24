@@ -184,13 +184,13 @@ def d00():
         s.wire((11.1, y), (11.7, y), lw=1.6)
         s.box(11.7, y - 0.2, 0.8, 0.4, f"F{i+2}", fs=7)
         s.wire((12.5, y), (13.0, y), lw=1.6)
-        s.box(13.0, y - 0.28, 1.6, 0.56, f"{n} BTS7960", fs=8)
+        s.box(13.0, y - 0.28, 1.6, 0.56, f"{'LEFT' if n[0] == 'L' else 'RIGHT'} MD20Amp", fs=8)
         s.wire((14.6, y), (15.1, y), lw=1.6)
         s.box(15.1, y - 0.28, 1.5, 0.56, f"motor {n}", fs=8)
-    s.text(13.8, 3.95, "6 drive rows: 10 A fuse, XT60, module, XT60, motor", fs=8)
+    s.text(13.8, 3.95, "6 motor rows: 10 A fuse, XT60, MD20Amp (one per side, 3 motors in parallel), XT60, motor", fs=8)
     s.wire((13.8, 4.2), (13.8, 3.7)); 
     s.wire((13.8, 3.7), (13.8, 1.9), lw=1.6)
-    s.text(13.95, 2.8, "B- of all 6 modules\n14 AWG each", fs=8, ha="left")
+    s.text(13.95, 2.8, "B- of both MD20Amp\n14 AWG each", fs=8, ha="left")
     # surge
     s.box(9.9, 2.9, 1.9, 0.9, "C1 2200 uF\nD1 TVS", fs=8)
     s.wire((10.85, 3.8), (10.85, 4.2)); s.wire((10.85, 2.9), (10.85, 1.9), lw=1.6)
@@ -204,24 +204,24 @@ def d00():
     s.wire((6.6, 4.0), (7.6, 4.0), lw=1.6)
     s.text(7.1, 4.25, "5V-LOG", fs=9, bold=True)
     s.wire((7.6, 4.0), (7.6, 3.3))
-    s.text(7.8, 3.75, "VCC of 6 modules, SW2 COM", fs=8, ha="left")
-    s.box(6.0, 2.5, 3.5, 0.8, "SW2 E-stop: EN-ESTOP to R_EN / L_EN\nof all 6 modules", fs=8)
+    s.text(7.8, 3.75, "VCC of 2 MD20Amp, SW2 COM", fs=8, ha="left")
+    s.box(6.0, 2.5, 3.5, 0.8, "SW2 E-stop: EN-ESTOP to SLP\nof both MD20Amp (UNVERIFIED)", fs=8)
     s.wire((5.7, 3.5), (5.7, 1.9), lw=1.6)
     s.wire((1.3, 6.8), (1.3, 1.9), lw=2.8)
     s.text(1.5, 4.4, "P3 12 AWG", fs=8, ha="left")
-    s.box(0.3, 1.3, 16.3, 0.6, "GS1 star ground (BB2): battery minus, 6 x module B-, C1 / D1, buck 0 V, and ONE logic wire to the Mega GND", fs=8.5)
+    s.box(0.3, 1.3, 16.3, 0.6, "GS1 star ground (BB2): battery minus, 2 x MD20Amp B-, C1 / D1, buck 0 V, and ONE logic wire to the Mega GND", fs=8.5)
     s.box(0.3, 0.05, 3.2, 0.7, "Pi 5 + own 4-cell shield", fs=8)
-    s.box(4.2, 0.05, 3.6, 0.7, "Mega 2560: PWM 5 2 6 7, pin 30, A1", fs=8)
+    s.box(4.2, 0.05, 3.6, 0.7, "Mega 2560: PWM 5 6, DIR 2 7, pin 30, A1", fs=8)
     s.wire((3.5, 0.4), (4.2, 0.4))
     s.text(3.85, 0.62, "USB", fs=7.5)
     s.wire((6.0, 0.75), (6.0, 1.3))
-    s.text(8.1, 0.4, "PWM lines: R1-R4 330 ohm (U7 buffer opt.) to the modules; A1: R20/R21 divider from BB1; pin 30: Q1 from EN-ESTOP", fs=8, ha="left")
+    s.text(8.1, 0.4, "PWM and DIR lines: R1-R4 330 ohm (U7 buffer opt.) to the MD20Amp inputs; A1: R20/R21 divider from BB1; pin 30: Q1 from EN-ESTOP", fs=8, ha="left")
     s.save()
 
 
 # ============================================================ 01 power path
 def d01():
-    s = Sch(17, 8.2, "Figure P1: main power path (battery to BTS7960 B+)", "protection_01_power_path")
+    s = Sch(17, 8.2, "Figure P1: main power path (battery to MD20Amp B+, supply 6 to 30 V)", "protection_01_power_path")
     ym = 4.4
     s.box(0.3, 3.3, 1.9, 2.2, "BT1\n4S2P LiFePO4\n12.8 V nom\n14.6 V full\n12 Ah, 3C=36 A\nBMS 40 A", fs=8)
     s.text(2.3, ym - 0.3, "+", fs=11, bold=True, ha="left")
@@ -258,7 +258,7 @@ def d01():
         s.wire((12.0, y), (12.5, y), lw=1.8)
         s.box(12.5, y - 0.2, 0.7, 0.4, "XT60", fs=7)
         s.wire((13.2, y), (13.6, y), lw=1.8)
-        s.box(13.6, y - 0.3, 1.5, 0.6, f"{n} BTS7960", fs=8.5, bold=True)
+        s.box(13.6, y - 0.3, 1.5, 0.6, f"{'LEFT' if n[0] == 'L' else 'RIGHT'} MD20Amp", fs=8.5, bold=True)
         s.text(13.6 + 0.05, y + 0.45, "B+", fs=7.5, ha="left")
         s.wire((15.1, y), (15.9, y), lw=1.8)
         s.text(15.5, y + 0.2, "B-", fs=7.5)
@@ -288,7 +288,7 @@ def d02():
     s.text(7.8, yg - 0.3, "GS1 (BB2)", fs=8.5, ha="right", bold=True, va="top")
     s.text(0.8, yg - 0.3, "to BT1 minus", fs=8.5, ha="left", va="top")
     s.arrow((7.9, yp), (8.5, yp), lw=2)
-    s.text(8.55, yp, "to F2 to F7\nthen 6 modules", fs=8, ha="left")
+    s.text(8.55, yp, "to F2 to F7\nthen 2 MD20Amp", fs=8, ha="left")
     # C1
     s.dot(2.6, yp); s.dot(2.6, yg)
     s.two("CP", (2.6, yp), (2.6, yg), "C1", "2200 uF 35 V\nlow ESR, 105 C", side=-1, sub="ESSENTIAL")
@@ -300,27 +300,27 @@ def d02():
     s.box(6.55, 3.0, 0.7, 1.2, "", ls="--")
     s.wire((6.9, yp), (6.9, 4.2)); s.wire((6.9, 3.0), (6.9, yg))
     s.text(6.9, 3.6, "C", fs=9)
-    s.text(6.9, 2.6, "module\non-board\n? uF\nUNKNOWN", fs=7, va="top")
+    s.text(6.9, 2.6, "MD20Amp\non-board\n? uF\nUNKNOWN", fs=7, va="top")
     s.text(9.0, 1.3, "", fs=7)
     # voltage ladder on right
     x0 = 10.6
     s.wire((x0, 0.9), (x0, 6.9), lw=1.2)
     levels = [(14.6, "14.6 V  pack full"), (15.3, "15.3 V  P6KE18A stand-off (SMBJ15A: 15.0)"),
               (17.1, "17.1 V  P6KE18A breakdown min"), (25.2, "25.2 V  P6KE18A clamp @ 24 A"),
-              (27.5, "27.5 V  BTS7960 operating max (UNVERIFIED)"), (40.0, "about 40 V  abs max (UNVERIFIED)")]
+              (30.0, "30 V  MD20Amp supply max (manual; UNVERIFIED)")]
     def Y(v):
         return 0.9 + (v - 12) * (6.0 / 28.0)
     s.text(x0 - 0.1, 6.95, "Voltage ladder", fs=9, bold=True, ha="left")
     for v, t in levels:
         s.wire((x0 - 0.15, Y(v)), (x0 + 0.15, Y(v)), lw=1.4)
     # place labels with manual y to avoid overlap
-    labs = [(14.6, 1.0), (15.3, 1.55), (17.1, 2.1), (25.2, 3.9), (27.5, 4.6), (40.0, 6.6)]
+    labs = [(14.6, 1.0), (15.3, 1.55), (17.1, 2.1), (25.2, 3.9), (30.0, 4.6)]
     for (v, t), (_, ly) in zip(levels, labs):
         s.text(x0 + 0.3, ly, t, fs=7.5, ha="left")
         s.wire((x0 + 0.15, Y(v)), (x0 + 0.28, ly), lw=0.7)
-    s.text(0.8, 0.5, "Pack full 14.6 V sits below the TVS stand-off; the clamp (25.2 V) sits below the module operating maximum.", fs=8, ha="left")
+    s.text(0.8, 0.5, "Pack full 14.6 V sits below the TVS stand-off; the clamp (25.2 V) sits below the MD20Amp supply maximum (UNVERIFIED).", fs=8, ha="left")
     s.text(3.8, 6.9, "Energy check (ASSUMED L = 2 mH per motor): 6 x 1/2 x 2e-3 x 7.5^2 = 0.34 J\n"
-                    "With C1 alone and the battery cut: V = sqrt(12.8^2 + 2 x 0.34 / 2.2e-3) = 21.7 V (below 27.5 V)",
+                    "With C1 alone and the battery cut: V = sqrt(12.8^2 + 2 x 0.34 / 2.2e-3) = 21.7 V (below 30 V)",
            fs=8, ha="center")
     s.save()
 
@@ -328,7 +328,7 @@ def d02():
 # ============================================================ 03 motor noise
 def d03():
     s = Sch(16.5, 8.4, "Figure P3: motor noise parts and why there is NO diode across the motor", "protection_03_motor_noise")
-    s.text(0.4, 7.45, "A. Inside one BTS7960 module (H-bridge with body diodes)", fs=9.5, bold=True, ha="left")
+    s.text(0.4, 7.45, "A. Inside one H-bridge driver (generic; MD20Amp internals NOT in repo)", fs=9.5, bold=True, ha="left")
     xl, xr = 2.4, 5.4
     yvs, yg, yo = 6.5, 1.6, 4.1
     s.wire((0.8, yvs), (6.6, yvs), lw=2.2); s.text(0.8, yvs + 0.25, "B+ (VS)", fs=8.5, ha="left", bold=True)
@@ -361,7 +361,7 @@ def d03():
     # Panel B
     s.text(8.0, 7.45, "B. Motor end (one motor, same for all 6)", fs=9.5, bold=True, ha="left")
     ym1, ym2 = 5.4, 3.0
-    s.box(8.0, 2.6, 1.4, 3.2, "BTS7960\nmodule\nM+ / M-", fs=8.5)
+    s.box(8.0, 2.6, 1.4, 3.2, "MD20Amp\none side\nMA / MB", fs=8.5)
     s.wire((9.4, ym1), (10.3, ym1), lw=1.8); s.wire((9.4, ym2), (10.3, ym2), lw=1.8)
     s.box(10.3, ym1 - 0.2, 0.7, 0.4, "XT60", fs=7); s.box(10.3, ym2 - 0.2, 0.7, 0.4, "XT60", fs=7)
     s.wire((11.0, ym1), (14.4, ym1), lw=1.8); s.wire((11.0, ym2), (14.4, ym2), lw=1.8)
@@ -391,11 +391,11 @@ def d03():
 
 # ============================================================ 04 PWM lines
 def d04():
-    s = Sch(16, 10.2, "Figure P4: Mega PWM lines (pins 5, 2, 6, 7): series resistor, clamp, optional buffer", "protection_04_pwm_lines")
+    s = Sch(16, 10.2, "Figure P4: Mega PWM and DIR lines (PWM 5 and 6, DIR 2 and 7): series resistor, clamp, optional buffer", "protection_04_pwm_lines")
     # Panel A
     s.text(0.4, 9.35, "A. Minimum: series R + pull-down (+ optional Schottky clamps). One line shown; repeat for pins 5, 2, 6, 7.", fs=9.5, bold=True, ha="left")
     ya = 7.1
-    s.box(0.3, ya - 0.8, 1.9, 1.6, "Mega 2560\npin 5 (L RPWM)\npin 2 (L LPWM)\npin 6 (R RPWM)\npin 7 (R LPWM)\n20 kHz, 5 V", fs=7.5)
+    s.box(0.3, ya - 0.8, 1.9, 1.6, "Mega 2560\npin 5 (L PWM)\npin 2 (L DIR)\npin 6 (R PWM)\npin 7 (R DIR)\n20 kHz PWM, 5 V", fs=7.5)
     s.wire((2.2, ya), (3.2, ya))
     s.two("R", (3.2, ya), (4.8, ya), "R1..R4", "330 ohm", sub="RECOMMENDED")
     s.wire((4.8, ya), (7.0, ya)); s.dot(5.6, ya); s.dot(6.6, ya)
@@ -409,16 +409,12 @@ def d04():
     s.gnd(6.6, ya - 1.7)
     s.wire((7.0, ya), (8.6, ya))
     s.text(7.8, ya + 0.25, "cable, 0.4 to 1 m", fs=8)
-    for k, n in enumerate(("L1", "L2", "L3")):
-        y = ya + 0.9 - k * 0.9
-        s.wire((8.6, ya), (8.9, ya)) 
-        s.box(10.2, y - 0.3, 2.4, 0.6, f"{n} BTS7960 RPWM/LPWM in", fs=8)
-        s.wire((8.9, ya), (8.9, y), (10.2, y))
-    s.dot(8.9, ya)
-    s.text(13.3, ya, "3 inputs per pin", fs=9, ha="left", bold=True)
-    s.text(13.3, ya - 0.5, "(right side: R1 R2 R3)", fs=8, ha="left")
+    s.wire((8.6, ya), (10.2, ya))
+    s.box(10.2, ya - 0.3, 2.4, 0.6, "MD20Amp PWM or DIR in", fs=8)
+    s.text(13.3, ya, "1 input per pin (no fan-out)", fs=9, ha="left", bold=True)
+    s.text(13.3, ya - 0.5, "(one MD20Amp per side)", fs=8, ha="left")
     # Panel B
-    s.text(0.4, 4.7, "B. Optional: SN74HC244 buffer on 5V-LOG (use only if the bench waveform at the 3 modules is bad)", fs=9.5, bold=True, ha="left")
+    s.text(0.4, 4.7, "B. Optional: SN74HC244 buffer on 5V-LOG (use only if the bench waveform at the MD20Amp input is bad)", fs=9.5, bold=True, ha="left")
     yb = 2.6
     s.box(0.3, yb - 0.5, 1.5, 1.0, "Mega\npin 5/2/6/7", fs=8)
     s.wire((1.8, yb), (2.4, yb))
@@ -429,15 +425,15 @@ def d04():
     s.gnd(4.4, yb - 1.4)
     s.box(5.2, yb - 1.1, 2.2, 2.2, "U7\nSN74HC244N\n1A1..1A4 in\n1Y1..1Y4 out\n/1OE, /2OE to GND\nunused inputs to GND", fs=7.5)
     s.wire((7.4, yb), (9.6, yb))
-    s.text(8.5, yb + 0.25, "to 3 modules each", fs=8)
-    s.box(9.6, yb - 0.4, 2.6, 0.8, "L1 L2 L3  (or R1 R2 R3)", fs=8)
+    s.text(8.5, yb + 0.25, "to 1 MD20Amp input", fs=8)
+    s.box(9.6, yb - 0.4, 2.6, 0.8, "MD20Amp PWM or DIR input", fs=8)
     s.text(6.3, yb + 1.9, "VCC = 5V-LOG, not the Mega 5V", fs=8, bold=True)
     s.wire((6.3, yb + 1.1), (6.3, yb + 1.6))
     s.two("C", (5.7, yb + 1.45), (5.7, yb + 1.45 - 0.0001), "", "") if False else None
     s.text(7.0, yb + 1.6, "pin 20 = VCC, pin 10 = GND; C22 100 nF between them at the chip (OPTIONAL with U7)", fs=7.5, ha="left")
     s.text(12.6, yb, "U7 OPTIONAL", fs=9, bold=True, ha="left")
-    s.text(0.4, 0.45, "Fan-out numbers: 3 inputs x about 0.5 mA (UNVERIFIED) = 1.5 mA per pin, pin limit 20 mA (recommended): the buffer is NOT needed for DC load.\n"
-                      "Edge check: C about 3 x 20 pF + 1 m x 50 pF = 110 pF; tau = 330 ohm x 110 pF = 36 ns, 50 us PWM period: fine.", fs=8, ha="left", va="center")
+    s.text(0.4, 0.45, "Load numbers: 1 input x about 0.5 mA (UNVERIFIED, MD20Amp input current not in repo) + R5 0.5 mA = 1 mA per pin, pin limit 20 mA (recommended): the buffer is NOT needed for DC load.\n"
+                      "Edge check: C about 20 pF + 1 m x 50 pF = 70 pF (ASSUMED); tau = 330 ohm x 70 pF = 23 ns, 50 us PWM period: fine.", fs=8, ha="left", va="center")
     s.save()
 
 
@@ -483,7 +479,7 @@ def d06():
     s.wire((4.2, y), (8.8, y), lw=1.8)
     s.dot(4.6, y); s.dot(7.2, y)
     s.text(6.0, y + 0.3, "EN-ESTOP  (TP1)", fs=9, bold=True)
-    s.box(8.8, y - 0.6, 4.2, 1.2, "R_EN + L_EN of all 6 modules\n(12 pins, yellow wires, H-L and H-R)", fs=8.5)
+    s.box(8.8, y - 0.6, 4.2, 1.2, "SLP of both MD20Amp\n(2 pins; the SLP pin is UNVERIFIED on this board)", fs=8.5)
     # R_PD
     s.wire((7.2, y), (7.2, 7.4))
     s.two("R", (7.2, 7.4), (7.2, 6.2), "R_PD", "10 k pull-down", side=-1, sub="in harness", lab_off=0.5)
@@ -501,7 +497,7 @@ def d06():
     s.text(9.6, 6.9, "Does NOT cut battery power.\nDoes NOT brake (motors coast).\nOptional power cut: figure P6b.", fs=8.5, ha="left", bold=True)
     s.box(0.5, 0.4, 15.0, 1.9, "", ls=":", lw=0.8)
     s.text(0.7, 2.15, "Truth table. Limits are UNVERIFIED until the bench check (section 7 of the guide).", fs=8.5, bold=True, ha="left", va="top")
-    s.text(0.7, 1.8, "State                          SW2      EN-ESTOP (TP1)        Q1    pin 30 (TP2)   modules\n"
+    s.text(0.7, 1.8, "State                          SW2      EN-ESTOP (TP1)        Q1    pin 30 (TP2)   drivers\n"
                      "Healthy                        closed   5 V                   on    LOW            drive enabled\n"
                      "Pressed / wire cut             open     below 0.8 V (check)   off   HIGH           outputs off, motors COAST\n"
                      "Logic buck dead                -        0 V                   off   HIGH           outputs off", fs=7.8, ha="left", va="top", family="monospace")
@@ -540,7 +536,7 @@ def d06b():
     s.text(7.2, 4.95,
            "1. SW2 closed: EN-ESTOP = 5 V, Q2 on, K1 pulled in, BB1 live.\n"
            "2. SW2 pressed, wire cut or logic buck dead: EN-ESTOP 0 V, Q2 off,\n"
-           "    K1 drops, BB1 dead: modules, motors and F2..F7 lose power.\n"
+           "    K1 drops, BB1 dead: drivers, motors and F2..F7 lose power.\n"
            "3. 5V-LOG, Mega, Pi, sensors stay on (buck input is BEFORE K1).\n"
            "4. D11 absorbs the coil kick when Q2 turns off (cathode to BUS-SW).\n"
            "5. Contacts close into C1 (2200 uF): inrush about 12.8 V / (wire + contact\n"
@@ -573,14 +569,14 @@ def d07():
     s.wire((2.1, 1.4), (2.1, 3.9), lw=1.4)
     s.text(2.3, 2.6, "USB cable U1 (ferrite): the ONLY\nground path from the Pi", fs=8, ha="left")
     # right
-    s.box(10.5, 7.2, 5.0, 1.5, "6 x module B-  (XT60 black pole)\n14 AWG, EQUAL length\nmotor return, up to 6 x 7.5 A\nnever through the logic harness", fs=8.5)
+    s.box(10.5, 7.2, 5.0, 1.5, "2 x MD20Amp B-  (power GND)\n14 AWG, EQUAL length\nmotor return, up to 6 x 7.5 A\nnever through the logic harness", fs=8.5)
     s.wire((10.5, 7.95), (8.15, 7.95), lw=3.2)
     s.box(10.5, 5.6, 3.0, 1.0, "U8 buck 0 V\n(5V-LOG return)", fs=8.5)
     s.wire((10.5, 6.1), (8.15, 6.1), lw=1.8); s.text(9.3, 6.3, "16 AWG", fs=8)
-    s.box(10.5, 3.6, 5.0, 1.0, "H-L, H-R black wires to the 6 module logic GND pins", fs=8, ls="--")
+    s.box(10.5, 3.6, 5.0, 1.0, "logic GND of the 2 MD20Amp (pinout UNVERIFIED)", fs=8, ls="--")
     s.wire((3.7, 4.1), (10.5, 4.1), ls="--"); s.text(6.5, 3.8, "harness logic ground (already in harness)", fs=8, va="top")
     s.wire((14.8, 4.6), (14.8, 7.2), ls="--")
-    s.text(14.7, 5.05, "module board tie logic GND to B- ?\nCHECK WITH A METER", fs=8, ha="right", bold=True)
+    s.text(14.7, 5.05, "MD20Amp board: tie logic GND to B- ?\nCHECK WITH A METER", fs=8, ha="right", bold=True)
     s.text(0.5, 2.2, "", fs=8)
     s.text(8.0, 2.3, "Voltage drop check: 14 AWG = 8.3 mOhm/m;  0.8 m out and back x 7.5 A:\n8.3e-3 x 0.8 x 7.5 = 50 mV per B- lead (against a 5 V logic level: fine).\n"
                      "Circulating current check (3 B- leads differ by tens of mV): measure, do not assume.", fs=8, ha="left", va="top")
@@ -589,7 +585,7 @@ def d07():
 
 # ============================================================ 08 logic rails
 def d08():
-    s = Sch(16, 9.4, "Figure P8: logic rails. 5V-LOG (module logic) kept apart from the Mega USB 5 V", "protection_08_logic_rails")
+    s = Sch(16, 9.4, "Figure P8: logic rails. 5V-LOG (driver logic, if used) kept apart from the Mega USB 5 V", "protection_08_logic_rails")
     y = 7.4
     s.wire((0.6, y), (1.6, y), lw=2.2)
     s.text(0.6, y + 0.3, "BUS+ (before K1)", fs=8.5, bold=True, ha="left")
@@ -608,7 +604,7 @@ def d08():
     s.gnd(10.4, y - 1.7)
     s.dot(13.6, y)
     s.wire((13.6, y), (13.6, 6.2))
-    s.box(11.9, 4.9, 3.8, 1.3, "VCC of 6 modules (orange)\nSW2 COM (E-stop)\nU7 buffer (optional)", fs=8)
+    s.box(11.9, 4.9, 3.8, 1.3, "MD20Amp 5 V pin (use UNVERIFIED)\nSW2 COM (E-stop)\nU7 buffer (optional)", fs=8)
     s.wire((0.0, 4.4), (16.0, 4.4), ls="--", lw=1.0)
     s.text(8.0, 4.6, "NEVER JOIN these two rails. 5V-LOG and the Mega 5V pin are separate sources.", fs=9, bold=True)
     s.box(0.6, 0.6, 3.6, 1.4, "Pi 5\n4-cell shield, own pack\nno wire to the motor battery", fs=8)
@@ -620,7 +616,7 @@ def d08():
     s.text(11.7, 2.5, "5V-SENS (Mega 5V pin): sensors, level-shifter HV\n3V3 (Mega pin): BNO085, level-shifter LV", fs=8, ha="left")
     s.text(0.6, 3.7, "Pi island: shield model not stated (owner). The Mega takes about 0.1 A from the Pi USB;\n"
                      "the sensors take about 0.18 A (estimate) from the Mega 5 V pin (limit 0.5 A USB).", fs=8, ha="left", va="center")
-    s.text(0.6, 2.8, "Why separate: 6 module VCC lines on the Pi USB path would load the Pi supply;\na short on one module would pull the Pi down.", fs=8, ha="left", va="center")
+    s.text(0.6, 2.8, "Why separate: the driver logic lines on the Pi USB path would load the Pi supply;\na short on one driver would pull the Pi down.", fs=8, ha="left", va="center")
     s.save()
 
 
