@@ -36,7 +36,6 @@ checking that your bootloader clears it after reset.
 ## Design notes
 * Open loop, no encoders: duty = wheel speed / 0.628 m/s (60 RPM, 0.10 m wheel, nominal 12 V). The Mega does NOT compensate for battery
   voltage; the Pi motor model (`speed_fusion.py`) scales by V_batt / V_nom, so doing it here too would count it twice.
-* Each side uses one R/L PWM pair fanned out to its 3 BTS7960 modules (6 modules, one per motor, owner decision 2026-12-08; the fan-out of 3 inputs per pin is a bench check, `docs/bringup/WIRING_HARNESS.md` section 3.2); all motors on a side get the same duty. Tie each module's
-  R_EN and L_EN high (to the separate 5 V logic net, not the Mega 5 V pin). The firmware did not change. Keep motor PWM off pins 44-46 (Servo library uses Timer5) and 4/13 (Timer0 = millis).
+* Each side has one PWM pin and one DIR pin, going to ONE Rhino MD20Amp driver (2 drivers, one per side, owner decision 2026-12-17; the 3 motors of a side run in parallel on it). Pins (`config.h`): PWM left 5, DIR left 2, PWM right 6, DIR right 7. All motors on a side get the same duty. The drivers' `SLP` pins take the E-stop (**UNVERIFIED**). The 6 BTS7960 modules are spare. Keep motor PWM off pins 44-46 (Servo library uses Timer5) and 4/13 (Timer0 = millis).
 * `TRACK_WIDTH` and `WHEEL_RADIUS` in `config.h` must equal the values in `src/igvc_bringup/config` (the mech team's numbers go in one place,
   see archive/2026-12-06/docs/PLAN_NEXT_PHASE.md Phase H).

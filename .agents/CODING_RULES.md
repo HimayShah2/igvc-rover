@@ -8,7 +8,7 @@
 
 - RPi 5 has **NO GPU/CUDA**. Never write CUDA code, never reference `torch.cuda`, never assume GPU inference.
 - The low-level board is **one Arduino Mega 2560** (ATmega2560, 16 MHz, 8-bit AVR, **8 KB SRAM**, 5 V logic, 4 hardware UARTs). It is not Linux: no threads, no filesystem, no dynamic allocation, no large buffers, no ROS client library.
-- Mega pins are 5 V logic and drive signal inputs only (BTS7960 inputs, servo signal lines, divider into an analog pin). Never power a load from a pin. Level-shift any 3.3 V-only part (the MTF-02P goes through a level shifter).
+- Mega pins are 5 V logic and drive signal inputs only (MD20Amp PWM and DIR inputs, servo signal lines, divider into an analog pin). Never power a load from a pin. Level-shift any 3.3 V-only part (the MTF-02P goes through a level shifter).
 - Mega `analogWrite()` runs at 490/980 Hz. The 20 kHz motor PWM needs timer register setup (Timer3/Timer4). The Servo library takes Timer5: keep motor PWM off pins 44-46. Timer0 (pins 4, 13) is `millis`.
 - **There are NO wheel encoders.** Never write code that needs encoder ticks. Speed = MTF-02P flow sensor + IMU (`speed_source:=flow`); the heading is the BNO085 yaw only.
 - The real arm is 3-DOF + gripper and the PoC runs without it (`arm_enabled` default `false`).
