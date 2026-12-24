@@ -407,11 +407,13 @@ $$\mathrm{CHECKSUM} = \mathrm{MSG\_ID} \oplus \mathrm{LEN} \oplus \mathrm{PAYLOA
 | ID | Direction | Name | Rate | LEN | Payload (struct format) | Wire bytes |
 |---|---|---|---|---|---|---|
 | `0x01` | Mega to Pi | EncoderState | 50 Hz | 29 | `<6iIB`: 6 x int32 ticks (always 0), uint32 sequence, uint8 estop | 33 |
-| `0x02` | Mega to Pi | ArmFeedback | 10 Hz | 21 | `<4fBf`: 4 x float joint angle (rad), uint8 gripper, float grip current (A) | 25 |
+| `0x02` | Mega to Pi | ArmFeedback v2 | 20 Hz | 34 | `<4fBfHHHBBBI`: 4 x float joint ESTIMATE (rad), uint8 gripper, float grip current (A), uint16 gripper us, ADC raw, ADC zero, uint8 flags, queue pending, waypoints reached, uint32 mega_ms. The 21-byte v1 frame is still accepted | 38 |
 | `0x03` | Mega to Pi | BatteryVoltage | 5 Hz | 4 | `<f`: volts | 8 |
 | `0x04` | Mega to Pi | FlowSample | at most 25 Hz | 12 | `<IhhBBBB`: distance_mm, flow_vel_x, flow_vel_y (cm/s at 1 m), quality, flow_status, dis_status, strength | 16 |
 | `0x10` | Pi to Mega | CmdVel | 10 to 20 Hz | 8 | `<2f`: v (m/s), omega (rad/s) | 12 |
-| `0x11` | Pi to Mega | ArmCommand | event | 17 | `<4fB`: 4 x joint target (rad), gripper 0 open / 1 close | 21 |
+| `0x05` | Mega to Pi | Ultrasonic | about 6 Hz | 10 | `<5H`: range mm (FL, FR, RL, RR, REAR) | 14 |
+| `0x11` | Pi to Mega | ArmCommand | event, repeated at 5 Hz (arm on only) | 17 | `<4fB`: 4 x joint target (rad), gripper 0 open / 1 close | 21 |
+| `0x13` | Pi to Mega | ArmConfig | each Mega boot and every 5 s (arm on only) | 13 | `<4HHBBB`: ramp rate per joint (mrad/s), gripper rate (us/s), back-off (us), stall (0.05 A), dwell (10 ms) | 17 |
 | `0x12` | Pi to Mega | SoftEstop | on change, 2 Hz while latched | 1 | `<B`: 1 latch, 0 clear | 5 |
 | `0x20` | Mega to Pi | IMUData | up to 100 Hz | 40 | `<10f`: quaternion w,x,y,z; gyro x,y,z (rad/s); accel x,y,z (m/s^2) | 44 |
 

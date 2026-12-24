@@ -47,6 +47,7 @@ the slewed command at 10 Hz and the gripper state jumped with the command.
 
 * **Payload Length**: 34 Bytes (`<4fBfHHHBBBI`). The first 21 bytes are the old v1 layout (`<4fBf`); `serial_bridge_node` accepts
   both 21 and 34 during the transition (v1 leaves the new `ArmFeedback` fields at their defaults, `estimate_valid` false).
+* **Bridge**: `serial_bridge_node` publishes `/arm_feedback` from this frame only with `arm_enabled:=true`; with `arm_enabled` false it ignores `0x02`.
 * **Binary Layout**:
   ```c
   struct __attribute__((packed)) ArmFeedbackPacket {
@@ -82,7 +83,8 @@ Target joint angles (radians) and gripper state. **Each new pose is a waypoint**
 3 pending, fixed array) and ramps every joint toward the active waypoint at its rate. A waypoint is reached when every joint is at
 its target AND the gripper has settled (open, or closed and backed off); then the next queued pose becomes active. A repeat of the last
 received pose is ignored, so the Pi can stream its command (`serial_bridge_node` repeats the last 0x11 at 5 Hz). A full queue: the
-newest pose replaces the last pending one (flag bit6). Angles are clamped to the joint limits (`robot_geometry.yaml`).
+newest pose replaces the last pending one (flag bit6). Angles are clamped to the joint limits (`robot_geometry.yaml`). The bridge sends `0x11`
+only with `arm_enabled:=true` (the PoC has none).
 
 * **Payload Length**: 17 Bytes (`<4fB`)
 * **Binary Layout**:
@@ -95,7 +97,7 @@ newest pose replaces the last pending one (flag bit6). Angles are clamped to the
 * **Servo pulse**: `us = zero_us[i] + dir[i] * angle * 636.6 us/rad` (180 deg over 500..2500 us), per-joint `arm_servo_zero_us` /
   `arm_servo_dir` (owner measurement). The old map scaled the elbow -2..2 rad (229 deg) onto 180 deg: it turned 0.79x the command.
 
-### 2.6 `0x13`: ArmConfig (RPi 5 $\to$ Mega, after each Mega boot and every 5 s)
+### 2.6 `0x13`: ArmConfig (RPi 5 $\to$ Mega, after each Mega boot and every 5 s; only with `arm_enabled:=true`)
 * **Payload Length**: 13 Bytes (`<4HHBBB`)
   ```c
   struct __attribute__((packed)) ArmConfigPacket {
@@ -168,7 +170,7 @@ One Arduino Mega 2560 provides motor PWM, arm servos, the BNO085 IMU and the bat
 * **Payload Length**: 1 Byte: `1` = latch the software E-stop, `0` = clear. `serial_bridge_node` sends it on every `/estop` change and again at 2 Hz once `/estop` has been seen. The Mega latches on a `1` or on an open hardware circuit (pin 30), and clears only on a `0` frame while the pin reads healthy. To clear it from a terminal publish `true`, then `false` (a true to false edge is needed). Not bench-tested.
 
 ### 4.2 Link budget
-Mega -> Pi: 50 x 33 + 20 x 38 + 100 x 44 + 5 x 8 = 6,850 B/s (0x02 v2 at 20 Hz; 6,340 B/s with v1) against 11,520 B/s available at 115200 8N1 (55 %); with the flow frame (25 x 16 = 400 B/s) 6,740 B/s (58 %). Pi -> Mega: about 20 x 12 + a few arm commands = about 300 B/s. The two directions do not compete (full duplex). If the IMU rate is raised, move the link to 230400 baud on both ends.
+Mega -> Pi without the IMU frame (the default, `IMU_ENABLE 0`): 50 x 33 + 20 x 38 + 6 x 14 + 5 x 8 = 2,534 B/s (22 % of 11,520 B/s, 115200 8N1). With the IMU at 100 Hz (`IMU_ENABLE 1`) add 100 x 44 = 4,400 B/s, a total of 6,934 B/s (60 %). The flow frame, if the sensor is on the Mega, adds 25 x 16 = 400 B/s. Pi -> Mega: about 20 x 12 = 240 B/s for `0x10`, plus with the arm on 5 x 21 = 105 B/s for `0x11` and 17 B every 5 s for `0x13`. The two directions do not compete (full duplex). If the IMU rate is raised, move the link to 230400 baud on both ends.
 
 ### 4.3 Receive rules (verified by `tests/test_serial_bridge_single_port.py`)
 The bridge drops, without publishing and without losing the next good frame: bytes before a start byte, a frame with a bad checksum, an unknown MSG_ID, a known MSG_ID with the wrong length, and it reassembles a frame split across reads.

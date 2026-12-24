@@ -68,7 +68,7 @@ python3 tools/simulation/interactive_mission_controller.py
  [1] Autonomous Mode: Send Next Checkpoint Waypoint
  [2] Emergency Halt: Send Zero Velocity (v=0, w=0)
  [3] Inject Checkpoint QR Discovery (Simulate Vision Detection; a QR only selects the route, it does not correct the pose)
- [4] Trigger 4-DOF Robotic Arm Pick-and-Place Routine
+ [4] Trigger the arm pick-and-place routine (`/arm/execute_pickup`, the legacy `arm_manipulator_node` sequence)
  [5] Reset Arm to Stowed HOME Posture
  [T] Manual Keyboard Teleoperation (WASD Driving Mode)
  [Q] Quit Controller
@@ -109,12 +109,8 @@ python3 tools/simulation/interactive_mission_controller.py
   - The camera node detects the blue signboard, runs consensus verification, and selects the designated branch.
 
 ### Scenario 6: Robotic Arm Pick-and-Place Demonstration (arm off by default)
-* **Start with the arm on**: `ros2 launch igvc_simulation visual_simulation.launch.py arm_enabled:=true` (the default is `false`: no arm nodes and no payload stage; `[4]` publishes `/arm_cmd` directly and was not checked with the arm off).
-* **In the Controller**: Press `[4]`.
-* **What you see in Gazebo & RViz**:
-  - Rover stops adjacent to the pedestal ($x \approx 35.0, y \approx 0.0$).
-  - The arm reaches, closes the gripper on the red canister payload, lifts it and places it on the holding area beside the arm base on the deck (`grasp_plan.HOLDING_AREA`, ASSUMED; not "behind" the arm), then folds and stows. The sequence is the one-shot pick of `CLAUDE.md` section 4D (the older posture names `POSTURE_READY` / `POSTURE_LOW_REACH` are from the first version).
-
+* **Start with the arm on**: `ros2 launch igvc_simulation visual_simulation.launch.py arm_enabled:=true` (the default is `false`: no arm nodes and no payload stage). Menu `[4]` calls the `/arm/execute_pickup` service of `arm_manipulator_node`; it was not checked with the arm off.
+  - That node runs its own legacy sequence (IK guide waypoints, `/arm_cmd` in its own code). It is NOT the fixed-pose waypoint grab of `CLAUDE.md` section 4D, which the mission uses (`grasp_mode` `waypoint`, payload-area slots on the deck, rim). Its holding point is `grasp_plan.HOLDING_AREA` (ASSUMED, beside the arm base, not "behind" it).
 ---
 
 ## 5. Visual Telemetry Reference (Color Legend)
