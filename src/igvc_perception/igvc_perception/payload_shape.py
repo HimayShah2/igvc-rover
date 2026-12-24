@@ -67,6 +67,7 @@ class PayloadParams:
     colour_weight: float = 0.0                 # 0 = colour ignored (default)
     tol_taper: tuple = (0.6, 1.7)              # allowed ratio of top-third to bottom-third width of the payload part
     min_fill: float = 0.70
+    tape_width_m: float = 0.05                 # ASSUMED width of a ground marking (tape, painted line); 0 = no thin-line removal
 
 
 def _ang_row(cam, v):
@@ -155,6 +156,39 @@ def not_ground_mask(bgr, prm, rows=None, n_strips=6):
     return fg2 | cv2.morphologyEx(fg2.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 1), np.uint8)).astype(bool)
 
 
+# A ground line that runs across the view is w_t * cam_z * fx / R^2 px thick at range R. A slanted line measures thicker down a column, and blur
+# plus the mask's vertical close add a few pixels: hence the slant factor and the fixed margin (margin scales with fx: fx / TAPE_MARGIN_FX px).
+TAPE_SLANT = 2.0
+TAPE_MARGIN_FX = 150.0
+
+
+def _ground_line_limit(cam, prm, rows):
+    """For each global image row: the longest vertical run (px) ending there that a flat ground marking can make (0 above the horizon)."""
+    lim = np.zeros(len(rows), dtype=np.float32)
+    for i, v in enumerate(rows):
+        R = foot_range(cam, v)
+        if R is not None:
+            lim[i] = TAPE_SLANT * max(v - row_at(cam, R + prm.tape_width_m, cam.cam_z), 0.0) + cam.fx / TAPE_MARGIN_FX
+    return lim
+
+
+def _drop_ground_lines(fg, cam, prm, y0):
+    """Remove thin ground markings from the not-ground mask (whose first row is image row y0): a vertical run no taller than a taped line would
+    look at that range is dropped. An upright payload or pedestal makes tall runs and stays. Without this a line behind two objects joins them to
+    each other and to the image border, and the whole component is thrown away as cut off."""
+    if prm.tape_width_m <= 0.0:
+        return fg
+    h, w = fg.shape
+    d = np.diff(np.pad(fg.astype(np.int8), ((1, 1), (0, 0))), axis=0).T      # (w, h + 1): +1 = run start, -1 = first row after it
+    col, start = np.nonzero(d == 1)
+    _, end = np.nonzero(d == -1)                                             # same column-major order as the starts
+    drop = (end - start) <= _ground_line_limit(cam, prm, np.arange(y0, y0 + h) + 1)[end - 1]
+    mark = np.zeros((w, h + 1), dtype=np.int8)
+    mark[col[drop], start[drop]] = 1
+    mark[col[drop], end[drop]] = -1
+    return fg & ~(np.cumsum(mark, axis=1)[:, :h] > 0).T
+
+
 # ----------------------------------------------------------------------------------------------------------------------
 # candidates
 # ----------------------------------------------------------------------------------------------------------------------
@@ -222,7 +256,7 @@ def _split_by_width(cam, prm, comp, x, y, w, h):
     return out or one
 
 
-def _clipped_range(cam, prm, comp, h):
+def _clipped_range(cam, prm, comp, h, x=None):
     """Forward range (m) of a payload whose support runs off the BOTTOM of the image (payload closer than the nearest visible ground: the
     foot row is the image edge, so the foot gives no range). The payload sits on top of the component: its width (known diameter) gives the depth.
     None when the top rows are not a clean payload-width band."""
@@ -234,6 +268,9 @@ def _clipped_range(cam, prm, comp, h):
     if float(np.median(wd)) < 6 or float(wd.max()) > 1.5 * float(np.median(wd)) + 2:
         return None
     depth_c = 2.0 * prm.radius_m * cam.fx / float(np.median(wd))
+    if x is not None:          # a pinhole image stretches an upright object away from the centre column: sqrt(1 + (u/fx)^2) times wider
+        u = x + float(np.nonzero(rows)[1].mean()) - cam.img_w / 2.0
+        depth_c *= math.hypot(1.0, u / cam.fx)
     return max(depth_c - prm.radius_m, 0.0)
 
 
@@ -244,7 +281,7 @@ def _analyse(cam, prm, comp, x, y, w, h, img_w, img_h, clipped=False, clip_x_max
     h_full = h
     X = None
     if clipped:
-        X = _clipped_range(cam, prm, comp, h)
+        X = _clipped_range(cam, prm, comp, h, x)
         if X is None or X > clip_x_max:
             return None
     else:
@@ -453,6 +490,7 @@ def _detect_payloads(bgr, cam, prm, roi, exclude_polys, open_px, self_polys=None
             cv2.fillPoly(self_mask, [np.round(np.asarray(pl)).astype(np.int32)], 255)
         self_mask = self_mask > 0
         fg &= ~self_mask[y0:y1, x0:x1]
+    fg = _drop_ground_lines(fg, cam, prm, y0)
     fg_u8 = cv2.morphologyEx(fg.astype(np.uint8) * 255, cv2.MORPH_OPEN, np.ones((open_px, open_px), np.uint8))
     n, lab, stats, _ = cv2.connectedComponentsWithStats(fg_u8, connectivity=8)
     n = _merge_fragments(lab, stats, n, prm)

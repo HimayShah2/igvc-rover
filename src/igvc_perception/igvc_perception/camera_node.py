@@ -188,6 +188,7 @@ class CameraPerceptionNode(Node):
         self.declare_parameter('payload_ped_max_w_m', 0.18)           # widest support allowed under the payload (rejects barrels, cones, crates)
         self.declare_parameter('payload_ground_thr', 16.0)            # Lab distance from the ground palette that makes a pixel an object
         self.declare_parameter('payload_min_score', 0.30)
+        self.declare_parameter('payload_tape_width_m', 0.05)    # ASSUMED ground-marking width; thinner-than-that runs are removed from the mask (0 = off)
         self.declare_parameter('camera_x_m', geo('camera_x', 0.24))            # camera_link x in base_link (tape-measured 2026-12-17)
         self.declare_parameter('camera_y_m', geo('camera_y', 0.145))              # camera_link y in base_link (+ = left; the URDF mounts it here)
         self.declare_parameter('payload_self_mask', True)       # own-body occlusion (deck edge, rim walls) in the payload detector: arm_view.body_self_polygons
@@ -1173,7 +1174,7 @@ class CameraPerceptionNode(Node):
             min_area_px=float(gp('payload_min_area_px' if armed else 'payload_idle_min_area_px').value) * scale * scale,
             ground_thr=float(gp('payload_ground_thr').value), min_score=float(gp('payload_min_score').value),
             hue_ranges=tuple(int(v) for v in gp('payload_hue_ranges').value), hue_min_sat=int(gp('payload_min_sat').value),
-            colour_weight=float(gp('payload_colour_weight').value))
+            colour_weight=float(gp('payload_colour_weight').value), tape_width_m=float(gp('payload_tape_width_m').value))
         # ALL accepted candidates, best score first (multi-object pick uses the whole list); the best one is published as before
         cands_all = detect_payloads(work, cam, prm, roi=win, exclude_polys=ex_polys, self_polys=self_polys)
         if armed and self.grasp_lock is not None and len(cands_all) > 1:
