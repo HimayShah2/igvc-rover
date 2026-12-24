@@ -302,8 +302,8 @@ UNVERIFIED bench items: sensor baud (`MICOLINK_BAUD`), the 3.3 V TX level and th
 
 ### 4.4 Camera (to be procured)
 
-* `CLAUDE.md`: not bought; RPi Camera Module 3 Wide recommended (CSI-2). INVENTORY: one FINGERS 722 USB webcam owned, 720p, FOV not published.
-* `sensors.launch.py` has `camera_ros` (libcamera, CSI) behind `enable_camera_driver:=true` (default false). There is NO driver node for a USB webcam in the repo. `camera_device_id` in `rover_params.yaml` is not opened by `camera_node`. For a USB webcam you need a node that publishes `/camera/image_raw` (e.g. a `v4l2_camera` or `usb_cam` package: **ASSUMED** to exist for Jazzy, not tested).
+* `CLAUDE.md` section 1: two USB webcams (owner 2026-12-07). `docs/INVENTORY_FINAL.md` lists one FINGERS 722 (720p, FOV not published; 2026-12-01 quotation). The RPi Camera Module 3 Wide is only a recommendation, not bought.
+* `sensors.launch.py` has `camera_ros` (libcamera, CSI) behind `enable_camera_driver:=true` (default false). For a USB top webcam, `top_camera_usb:=true` (default `false`) starts `v4l2_camera` on `/dev/video_top` (`top_camera_device`) and publishes `/camera/image_raw`. It needs `ros-jazzy-v4l2-camera`. Not run on hardware. `camera_device_id` in `rover_params.yaml` is not opened by `camera_node`.
 * The perception code assumes: 640 x 360, `camera_link` at (0.325, 0, 0.40) m, pitch 0.0 rad (level; 0.08 rad nose down when only ONE camera does the lane, see 4.4a), focal 453.4 px, HFOV 1.229 rad. All **ASSUMED** (78 degree diagonal). Calibrate before trusting lane, sign or QR results (tuning guide section 9).
 
 ### 4.4a Downward front camera (second USB webcam, user decision 2026-12-07)
@@ -1039,7 +1039,7 @@ Exit 0 = pass, 1 = fail, 2 = inconclusive. A pass applies only to the property c
 11. Motor typical current 1.5 A each; IG32 stall current unknown.
 12. Gamepad buttons 4 and 5 for teleop.
 13. `icr_x` 0.04 m, `max_decel` 1.2, camera extrinsics, footprint: all sim- or CAD-derived.
-14. A `v4l2_camera` or `usb_cam` package for a USB webcam.
+14. The `v4l2_camera` launch for USB webcams (`top_camera_usb`, `down_camera`) exists but was never run on hardware (`ros-jazzy-v4l2-camera` not installed on the development PC).
 
 ### Appendix D. Contradictions in the repo
 

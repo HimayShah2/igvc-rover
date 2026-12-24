@@ -302,7 +302,7 @@ Fault it fixes (PoC map 2): the rover stood nose to nose with a barrel (nose gap
 
 ### 11d. Landmark fix gate (`checkpoint_correction_node`)
 
-A single LiDAR match can lock onto the wrong landmark (PoC maps 3 and 6: jumps of 2.2 m and 0.9 m with a correct estimate). The gate (`fix_gate.py`): a fix smaller than `scan_match_max_jump_m` (0.35 m) is applied; a bigger one needs `scan_match_confirm_k` (3) fixes in a row within `scan_match_confirm_tol_m` (0.25 m) of each other, then it is applied in steps of at most `scan_match_max_step_m` (0.25 m). A fix is refused when the scan plane is not level (`scan_match_max_tilt_deg` 2.5), the rover turns faster than `scan_match_max_gyro` (0.3 rad/s), another offset scores within `scan_match_ambig_ratio` (0.8) of the best, or only one direction is constrained and the offset exceeds `scan_match_one_axis_max_m` (0.6 m) without a long wall (`scan_match_one_axis_min_eig` 40). Heading is never touched. The landmark map is the ASSUMED simulator layout (`landmark_map.yaml`): on the real arena survey the fixed structures or set `scan_match_enabled:=false`.
+A single LiDAR match can lock onto the wrong landmark (PoC maps 3 and 6: jumps of 2.2 m and 0.9 m with a correct estimate). The gate (`fix_gate.py`): a fix smaller than `scan_match_max_jump_m` (0.35 m) is applied; a bigger one needs `scan_match_confirm_k` (3) fixes in a row within `scan_match_confirm_tol_m` (0.25 m) of each other, then it is applied in steps of at most `scan_match_max_step_m` (0.25 m). A fix is refused when the scan plane is not level (`scan_match_max_tilt_deg` 2.5), the rover turns faster than `scan_match_max_gyro` (0.3 rad/s), another offset scores within `scan_match_ambig_ratio` (0.8) of the best, or only one direction is constrained and the offset exceeds `scan_match_one_axis_max_m` (0.6 m) without a long wall (`scan_match_one_axis_min_eig` 40). Heading is never touched. The landmark map is the ASSUMED simulator layout (`landmark_map.yaml`): on the real arena survey the fixed structures or set `scan_match_enabled: false` in the params copy.
 
 ### 11e. Sensor-use counters
 
@@ -324,7 +324,7 @@ Five ultrasonic sensors on the top plate are read by the Mega (frame `0x05`, 10 
 
 | File | Now | What to do at the venue |
 |---|---|---|
-| `src/igvc_bringup/config/landmark_map.yaml` | the SIM arena (generated) | survey the real fixed structures, or set `scan_match_enabled:=false` |
+| `src/igvc_bringup/config/landmark_map.yaml` | the SIM arena (generated) | survey the real fixed structures, or set `scan_match_enabled: false` in the params copy |
 | `src/igvc_bringup/config/checkpoint_map.yaml` | empty (`checkpoints: {}`); nothing reads it: QR codes only select the route, never the pose | nothing to do. Do not enter QR tag positions: they are not used |
 | `start_yaw` (`pose_estimator_node`) | 0.0 | the rover heading at the start line in the course frame |
 | `route_file`, `require_route` (`task_state_machine_node`) | `route_file` empty, `require_route` false on master | write a route YAML (`waypoints: [[x, y, "description"], ...]`) from measured positions and set `route_file`. With `require_route` false and no route the node drives the built-in SIMULATOR arena course. The `real-rover` branch sets `require_route` true (no route = ERROR + IDLE). The `poc_bench_*` routes in `poc_routes/` fit the simulated maps only |

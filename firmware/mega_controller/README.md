@@ -1,7 +1,7 @@
 # Arduino Mega 2560 low-level controller
 
 One Mega is the only low-level board (decision 2026-11-27; the old ESP32 code is in `archive/esp32/`): motors, arm servos, BNO085 IMU and battery voltage over ONE USB-Serial link
-(`/dev/ttyMEGA`, 115200 8N1). Protocol: `docs/mega_protocol.md` section 4. Pi side: `serial_bridge_node` (`port:=/dev/ttyMEGA`).
+(`/dev/ttyMEGA`, 115200 8N1). Protocol: `docs/mega_protocol.md` section 4. Pi side: `serial_bridge_node` (node parameter `port`, default `/dev/ttyMEGA`).
 
 ## Build and flash
 ```bash

@@ -167,6 +167,8 @@ ros2 launch igvc_bringup rover_bringup.launch.py
 | `use_sim_time` | `false` | listed by `--show-args` (declared in the included `sensors.launch.py`) |
 | `enable_lidar` | `true` | start `sllidar_node` (also from `sensors.launch.py`) |
 | `enable_camera_driver` | `false` | start `camera_ros` (CSI camera; not a USB webcam driver) |
+| `top_camera_usb` | `false` | `true` = the top camera is a USB webcam: starts `v4l2_camera` on `/camera/image_raw` (needs `ros-jazzy-v4l2-camera`; not run on hardware). Use with `enable_camera_driver:=false` |
+| `top_camera_device` | `/dev/video_top` | video device of the top webcam (udev alias not in `tools/99-igvc-rover.rules` yet) |
 | `compress_camera` | `true` | JPEG republisher for `/camera/image_annotated/compressed` (on by default on the rover; `false` in `simulation.launch.py`) |
 | `camera_jpeg_quality` | `80` | JPEG quality |
 
