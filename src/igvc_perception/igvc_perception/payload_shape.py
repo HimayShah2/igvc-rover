@@ -514,7 +514,9 @@ def _detect_payloads(bgr, cam, prm, roi, exclude_polys, open_px, self_polys=None
             clipped = body_cut
         if (x == 0 or x + bw >= x1 - x0) and (clipped or not _payload_part_inside(cam, prm, comp, y, bh, bw, side_touch=(x == 0, x + bw >= x1 - x0))):
             continue
-        for (sc, sx, sy, sw, sh) in ([(comp, x, y, bw, bh)] if clipped else _split_by_width(cam, prm, comp, x, y, bw, bh)):
+        for (sc, sx, sy, sw, sh) in ([(comp, x, y, bw, bh)] if clipped and not body_cut else _split_by_width(cam, prm, comp, x, y, bw, bh)):
+            if body_cut:                     # a taller thing behind the support may be joined to it: each piece is judged by its own lowest row
+                clipped = _touches_self(self_mask, sc, sx + x0, sy + y0)
             c = _analyse(cam, prm, sc, sx + x0, sy + y0, sw, sh, w, h, clipped=clipped, clip_x_max=(prm.x_range_m[1] if body_cut else 1.3))
             if c is None:
                 continue

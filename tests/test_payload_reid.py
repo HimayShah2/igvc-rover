@@ -33,7 +33,7 @@ def test_second_payload_found_while_waiting(name):
     assert 0.8 <= found[0]['depth_m'] <= 1.1                 # sim ground truth 0.93 m
 
 
-@pytest.mark.parametrize('name, centres', [('00014.95', (446, 573)), ('00023.88', (548,))])
+@pytest.mark.parametrize('name, centres', [('00004.95', (418, 529)), ('00014.95', (446, 573)), ('00023.88', (548,))])
 def test_payloads_found_before_the_pick(name, centres):
     got = sorted(c['payload_box'][0] + c['payload_box'][2] / 2 for c in detect(name))
     assert len(got) == len(centres)
