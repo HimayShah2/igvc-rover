@@ -16,7 +16,7 @@ from igvc_planning import grasp_plan as gp  # noqa: E402
 Node = tsm.TaskStateMachineNode
 TARGET, NEIGHBOUR, ROVER = (2.50, 0.30), (2.50, 0.00), (1.5, 0.0, 0.0)
 PARAMS = {'grasp_stage_enable': True, 'grasp_stage_extra_m': 0.55, 'grasp_stage_margin_m': 0.06, 'grasp_stage_keep_radius_m': 1.2,
-          'pedestal_radius_m': gp.PEDESTAL_R, 'grasp_arm_x_m': 0.29}
+          'pedestal_radius_m': gp.PEDESTAL_R, 'grasp_arm_x_m': 0.29, 'grasp_stage_max': 2}
 
 
 def fake(circles, params=PARAMS):
@@ -26,12 +26,12 @@ def fake(circles, params=PARAMS):
     log = types.SimpleNamespace(info=lambda *a, **k: None, warn=lambda *a, **k: None, error=lambda *a, **k: None)
     return types.SimpleNamespace(get_parameter=lambda n: types.SimpleNamespace(value=params[n]), current_pose=object(),
                                  ledger=gp.PickLedger(), obs_mem=mem, get_clock=lambda: clock, get_logger=lambda: log,
-                                 _rover_xyyaw=lambda: ROVER)
+                                 _rover_xyyaw=lambda: ROVER, vg_recheck=False, vg_stage_n=0)
 
 
 def test_first_pick_stages_around_the_neighbour_pedestal():
-    goal = Node._plan_staging(fake([(*TARGET, gp.PEDESTAL_R), (*NEIGHBOUR, gp.PEDESTAL_R)]), TARGET)
-    assert goal is not None
+    status, goal = Node._plan_staging(fake([(*TARGET, gp.PEDESTAL_R), (*NEIGHBOUR, gp.PEDESTAL_R)]), TARGET)
+    assert status == 'stage'
     sx, sy, th = goal
     standoff = 0.29 + gp.ARM_BASE_X
     for k in range(int(round((0.55) / 0.05)) + 1):             # final pose and the whole run from the staging point
@@ -42,7 +42,7 @@ def test_first_pick_stages_around_the_neighbour_pedestal():
 
 
 def test_single_object_stays_direct():
-    assert Node._plan_staging(fake([(*TARGET, gp.PEDESTAL_R)]), TARGET) is None
+    assert Node._plan_staging(fake([(*TARGET, gp.PEDESTAL_R)]), TARGET) == ('go', None)
 
 
 @pytest.mark.parametrize('ticks, saved', [(20, True), (70, True), (20, False)])
@@ -52,10 +52,67 @@ def test_staged_first_object_stands_still(ticks, saved):
     n = fake([], params={'grasp_arm_x_m': 0.29, 'payload_arm_settle_s': 0.6, 'approach_min_samples': 4, 'grasp_relock_wait_s': 8.0,
                          'grasp_find_timeout_s': 36.0})
     n.__dict__.update(vg_ticks=ticks, vg_stage='FIND', vg_phase='BACK', vg_start=None, vg_staged=True, vg_saved=[1] if saved else None,
-                      vg_stage_n=1, current_pose=types.SimpleNamespace(pose=types.SimpleNamespace(position=types.SimpleNamespace(x=1.4, y=0.5))),
+                      vg_stage_n=1, vg_target_obj=None, current_pose=types.SimpleNamespace(pose=types.SimpleNamespace(position=types.SimpleNamespace(x=1.4, y=0.5))),
                       track=types.SimpleNamespace(estimate=lambda: None, count=0), cmd_pub=types.SimpleNamespace(publish=sent.append),
                       _arm_send=lambda *a: None, _arm_at=lambda q: True, _yaw_err_to=lambda w: 1.0, _station_yaw=lambda: 0.0,
                       _fwd_dist=lambda: 0.0)
     Node.execute_vision_grasp(n)
     assert n.vg_stage == 'FIND' and n.vg_phase == 'BACK'
     assert sent and all(c.linear.x == 0.0 and c.angular.z == 0.0 for c in sent)
+
+
+# ------------------------------------------------------------------- recorded run8: staging planned for the box, the cylinder taken afterwards
+BOX, CYL = (2.50, 0.30), (2.61, -0.04)
+KEEP = [(2.46, 0.04, 0.05), (2.47, 0.32, 0.06)]                      # logged keep-out circles of the second plan
+ARRIVED = (1.39, 0.56, -0.14)                                        # logged pose at the staging point
+STANDOFF = 0.34 + gp.ARM_BASE_X
+
+
+def test_no_second_staging_move_after_arrival():
+    status, goal = gp.approach_plan((1.39, 0.55, -0.07), (2.54, 0.30), KEEP, STANDOFF, staged=False)
+    assert status == 'stage' and gp.at_stage_goal(ARRIVED, goal)           # the logged second goal: already reached
+    assert gp.approach_plan((1.39, 0.55, -0.07), (2.54, 0.30), KEEP, STANDOFF, staged=True) == ('go', None)
+
+
+def test_blocked_with_no_staging_move_left_is_never_driven():
+    rover = (1.5, -0.6, 0.6)                                             # the straight line to the box runs over the cylinder's pedestal
+    assert gp.approach_plan(rover, BOX, [(2.30, 0.10, 0.06)], STANDOFF, stage_left=False) == ('blocked', None)
+
+
+def staged_node():
+    sent = dict(PARAMS, payload_turn_gate_rps=1.0, payload_lidar_enabled=False, camera_x_m=0.24, camera_y_m=0.145, camera_z_m=0.40,
+                payload_base_z_m=0.33, camera_focal_px=453.0)
+    n = fake([], params=sent)
+    n.__dict__.update(payload_hits=[], state=tsm.CompetitionState.PAYLOAD_GRASP, vg_stage='FIND', vg_enter_t=-10.0, track=gp.PayloadTrack(),
+                      vg_est_z=0.0, vg_target_obj=gp.StageTarget(BOX), _grasp_location_gate=lambda: (True, ''),
+                      yaw_rate=types.SimpleNamespace(turning=lambda r: False), _rover_xyyaw=lambda: ARRIVED,
+                      pose_hist=types.SimpleNamespace(at=lambda t: ARRIVED))
+    return n
+
+
+def see(n, world):
+    x, y = gp.world_to_arm(ARRIVED, world)
+    msg = types.SimpleNamespace(point=types.SimpleNamespace(x=x, y=y, z=0.04),
+                                header=types.SimpleNamespace(stamp=types.SimpleNamespace(sec=0, nanosec=0)))
+    Node.payload_cb(n, msg)
+
+
+def test_only_the_staged_object_feeds_the_track():
+    n = staged_node()
+    for _ in range(5):
+        see(n, BOX)
+    for _ in range(12):                                                   # more than PayloadTrack.reset_after: must not jump
+        see(n, CYL)
+    assert n.track.count == 5 and math.dist(n.track.estimate(), BOX) < 0.02
+    assert n.vg_target_obj.other.count == 12
+    assert not n.vg_target_obj.should_switch(n.track.count, 20.0, 8.0, 4)
+
+
+def test_other_object_is_taken_only_after_the_wait():
+    n = staged_node()
+    for _ in range(6):
+        see(n, CYL)
+    t = n.vg_target_obj
+    assert n.track.count == 0 and t.other_z == pytest.approx(0.04)
+    assert not t.should_switch(0, 3.0, 8.0, 4)
+    assert t.should_switch(0, 8.1, 8.0, 4) and math.dist(t.other.estimate(), CYL) < 0.02

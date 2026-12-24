@@ -559,6 +559,45 @@ def choose_approach(rover_xy, target_xy, keepouts, standoff, stage_m=0.55, step_
     return theta0, None
 
 
+STAGE_TOL_M, STAGE_TOL_RAD = 0.25, 0.2     # arrival tolerance at the staging point
+STAGE_RECHECK_MARGIN_M = 0.02              # margin of the check after the move: the larger planning margin is there for the arrival error
+
+
+def at_stage_goal(rover, goal, tol_m=STAGE_TOL_M, tol_rad=STAGE_TOL_RAD):
+    """rover = (x, y, yaw), goal = (x, y, theta)."""
+    return (math.hypot(rover[0] - goal[0], rover[1] - goal[1]) < tol_m
+            and abs(math.atan2(math.sin(goal[2] - rover[2]), math.cos(goal[2] - rover[2]))) < tol_rad)
+
+
+def approach_plan(rover, target_xy, keepouts, standoff, stage_m=0.55, margin=0.06, staged=False, stage_left=True):
+    """What to do before the final run at target_xy: ('go', None) drive straight at it, ('stage', (x, y, theta)) drive to the staging point
+    first, ('blocked', None) the footprint would hit a keep-out circle and there is no staging move left (never drive then).
+    staged: the rover has already moved to a staging point for this target."""
+    use = min(margin, STAGE_RECHECK_MARGIN_M) if staged else margin
+    theta, st = choose_approach((rover[0], rover[1]), target_xy, keepouts, standoff, stage_m=stage_m, margin=use)
+    if st is not None and stage_left and not at_stage_goal(rover, (st[0], st[1], theta)):
+        return 'stage', (st[0], st[1], theta)
+    theta0 = math.atan2(target_xy[1] - rover[1], target_xy[0] - rover[0])
+    return ('go' if approach_clear(target_xy, theta0, keepouts, standoff, margin=0.0) else 'blocked'), None
+
+
+class StageTarget:
+    """The object a staging move was planned for (odom). Afterwards only payload samples near it may feed the payload track; samples of any
+    other object are collected apart (.other), so that a different one is only taken deliberately, with its own approach planning."""
+
+    def __init__(self, xy, gate_m=0.18):
+        self.xy, self.gate_m = (float(xy[0]), float(xy[1])), float(gate_m)
+        self.other = PayloadTrack()
+        self.other_z = None
+
+    def accepts(self, world_xy):
+        return math.hypot(world_xy[0] - self.xy[0], world_xy[1] - self.xy[1]) <= self.gate_m
+
+    def should_switch(self, planned_count, waited_s, wait_s, min_samples):
+        """The planned object stayed unseen for wait_s while another one gave min_samples samples."""
+        return planned_count == 0 and waited_s >= wait_s and self.other.count >= min_samples
+
+
 class PoseHistory:
     """Short history of (t, x, y, yaw) from /pose. A camera sample is placed with the pose interpolated at the stamp of its image, not with the
     newest pose: the frame arrives about 0.3 s late (+0.035 m forward error at 0.12 m/s, up to 0.10 m sideways while turning)."""

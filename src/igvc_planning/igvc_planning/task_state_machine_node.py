@@ -17,7 +17,7 @@ from std_srvs.srv import Trigger
 from igvc_msgs.msg import ObstacleList, SlipRatio, ArmCommand, ArmFeedback, QRDetection
 from igvc_msgs.srv import SolveIK
 from igvc_planning.grasp_plan import (world_to_rover, PayloadTrack, PoseHistory, range_sigma_m, approach_command, arm_to_world, world_to_arm, reach_poses,
-                                      build_stages, ReachRunner, payload_gone, STOW, HOLDING_AREA, PickLedger, wait_for_more, more_search_command, YawRate,
+                                      build_stages, ReachRunner, approach_plan, at_stage_goal, StageTarget, payload_gone, STOW, HOLDING_AREA, PickLedger, wait_for_more, more_search_command, YawRate,
                                       choose_approach, PEDESTAL_R, lidar_to_world, ObstacleMemory)
 from igvc_perception.arm_view import payload_visibility
 from igvc_planning.qr_route import parse_route, route_applies
@@ -326,6 +326,7 @@ class TaskStateMachineNode(Node):
         # Vision-guided grasp (closed loop on /payload_target; falls back to the fixed-pose sequence when the payload is not seen)
         self.vg_stage = 'FIND'
         self.vg_staged, self.vg_goal, self.vg_stage_n, self.vg_saved = False, None, 0, None
+        self.vg_target_obj, self.vg_recheck, self.vg_switched = None, False, False
         self.vg_ticks = 0
         self.vg_lost = 0
         self.vg_hist = []
@@ -421,6 +422,7 @@ class TaskStateMachineNode(Node):
         self.declare_parameter('grasp_stage_extra_m', 0.55)      # staging point this far behind the standoff pose
         self.declare_parameter('grasp_stage_margin_m', 0.06)     # footprint clearance to a known pedestal on the final run (the arrival at the staging point is off by about 0.1 m / 0.15 rad)
         self.declare_parameter('grasp_stage_timeout_s', 60.0)
+        self.declare_parameter('grasp_stage_gate_m', 0.18)       # after a staging move only payload samples this close (odom) to the planned object count
         self.declare_parameter('grasp_stage_keep_radius_m', 1.2)    # only known objects this close to the payload count
         self.declare_parameter('grasp_stage_max', 2)              # staging moves per pick (after each one the payload is locked again and the side checked again)
         self.declare_parameter('grasp_relock_wait_s', 8.0)        # at the staging point: no new lock within this long = use the lock from before the move
@@ -621,16 +623,24 @@ class TaskStateMachineNode(Node):
                 return
             cam_y = float(gp('camera_y_m').value)
             cam_w = arm_to_world(rover, (float(gp('camera_x_m').value) - ARM_BASE_X, cam_y))
+            track, mine = self.track, self.vg_target_obj is None or self.vg_target_obj.accepts(world)
+            if not mine:
+                track = self.vg_target_obj.other
+                self.get_logger().info(f'Vision grasp: sample at ({world[0]:.2f}, {world[1]:.2f}) is not the staged object; kept apart.',
+                                       throttle_duration_sec=2.0)
             depth = math.hypot(p[0] + ARM_BASE_X - float(gp('camera_x_m').value), p[1] - cam_y)
             fx = float(gp('camera_focal_px').value)
             dz = float(gp('camera_z_m').value) - float(gp('payload_base_z_m').value)
             if lidar_sample is not None:
                 sg = float(gp('payload_lidar_sigma_m').value)
                 cam_w = arm_to_world(self._rover_xyyaw(), (float(gp('camera_x_m').value) - ARM_BASE_X, cam_y))
-                if self.track.add(now, world, cam_w, sg, sg):
-                    self.vg_est_z = float(msg.point.z)
-            elif self.track.add(now, world, cam_w, range_sigma_m(depth, fx, dz), max(0.005, depth / fx)):
+                used = track.add(now, world, cam_w, sg, sg)
+            else:
+                used = track.add(now, world, cam_w, range_sigma_m(depth, fx, dz), max(0.005, depth / fx))
+            if used and mine:
                 self.vg_est_z = float(msg.point.z)
+            elif used:
+                self.vg_target_obj.other_z = float(msg.point.z)
 
     def _payload_from_lidar(self, p_arm, rover_img):
         """World (odom) xy of the pedestal under the camera read p_arm (arm frame, image-time rover pose rover_img), from the LiDAR cluster
@@ -1656,6 +1666,7 @@ class TaskStateMachineNode(Node):
         self.grasp_timer = 0
         self.vg_stage, self.vg_ticks, self.vg_lost, self.vg_hist, self.vg_start = 'FIND', 0, 0, [], None
         self.vg_staged, self.vg_goal, self.vg_stage_n, self.vg_saved = False, None, 0, None
+        self.vg_target_obj, self.vg_recheck, self.vg_switched = None, False, False
         self.vg_prepose, self.vg_prepose_future = None, None
         self.vg_pickup_future = None
         self.vg_ik, self.vg_runner, self.vg_target, self.vg_fail, self.vg_done_ticks = {}, None, None, '', 0
@@ -1738,6 +1749,7 @@ class TaskStateMachineNode(Node):
         """Back to FIND for the next object: same pause, arm already at the stow pose, no creep (see execute_vision_grasp)."""
         self.vg_stage, self.vg_ticks, self.vg_lost, self.vg_hist, self.vg_start = 'FIND', 0, 0, [], None
         self.vg_staged, self.vg_goal, self.vg_stage_n, self.vg_saved = False, None, 0, None
+        self.vg_target_obj, self.vg_recheck, self.vg_switched = None, False, False
         self.vg_prepose, self.vg_prepose_future, self.vg_pickup_future = None, None, None
         self.vg_ik, self.vg_runner, self.vg_target, self.vg_fail, self.vg_done_ticks = {}, None, None, '', 0
         self.vg_enter_t = self.get_clock().now().nanoseconds * 1e-9
@@ -1769,24 +1781,23 @@ class TaskStateMachineNode(Node):
             self.get_logger().error(f'Payload NOT secured ({why}). Resuming navigation.')
 
     def _plan_staging(self, est):
-        """Staging point and final heading (sx, sy, theta) when a known pedestal (seen by the LiDAR or already picked from) blocks the
-        straight approach to the payload at `est` (odom), else None (nothing known beside the target: the single-object path is unchanged)."""
+        """('go' | 'stage' | 'blocked', (sx, sy, theta) | None) for the final run at `est` (odom), given the known pedestals (seen by the LiDAR or
+        already picked from). Nothing known beside the target = 'go' (the single-object path is unchanged)."""
         gp = self.get_parameter
         if not bool(gp('grasp_stage_enable').value) or self.current_pose is None:
-            return None
+            return 'go', None
         r = float(gp('pedestal_radius_m').value)
         keep = [(e[1][0], e[1][1], r) for e in self.ledger.entries]
         keep += self.obs_mem.circles(self.get_clock().now().nanoseconds * 1e-9)     # unpicked neighbours (and the picked pedestals again)
         near = [c for c in keep if math.hypot(c[0] - est[0], c[1] - est[1]) <= float(gp('grasp_stage_keep_radius_m').value)]
         if not near:
-            return None
-        keep = near
-        rover = self._rover_xyyaw()
-        theta, st = choose_approach((rover[0], rover[1]), est, keep, float(gp('grasp_arm_x_m').value) + ARM_BASE_X,
-                                    stage_m=float(gp('grasp_stage_extra_m').value), margin=float(gp('grasp_stage_margin_m').value))
-        if st is not None:
-            self.get_logger().info('Vision grasp: keep-out circles near the payload: ' + ', '.join(f'({c[0]:.2f}, {c[1]:.2f}, r {c[2]:.2f})' for c in keep))
-        return None if st is None else (st[0], st[1], theta)
+            return 'go', None
+        status, goal = approach_plan(self._rover_xyyaw(), est, near, float(gp('grasp_arm_x_m').value) + ARM_BASE_X,
+                                     stage_m=float(gp('grasp_stage_extra_m').value), margin=float(gp('grasp_stage_margin_m').value),
+                                     staged=self.vg_recheck, stage_left=self.vg_stage_n < int(gp('grasp_stage_max').value))
+        if status != 'go':
+            self.get_logger().info('Vision grasp: keep-out circles near the payload: ' + ', '.join(f'({c[0]:.2f}, {c[1]:.2f}, r {c[2]:.2f})' for c in near))
+        return status, goal
 
     def _publish_stage_goal(self, x, y, yaw):
         from geometry_msgs.msg import Vector3
@@ -1861,11 +1872,25 @@ class TaskStateMachineNode(Node):
             if self.vg_ticks <= settle or not (self._arm_at(STOW) or self.vg_ticks > 60):
                 self.cmd_pub.publish(Twist())      # settle dwell: arm stowed, camera ARMED and locking before anything moves
                 return
+            sw = self.vg_target_obj
+            if sw is not None and not self.vg_switched and sw.should_switch(self.track.count, self.vg_ticks / 10.0, float(gp('grasp_relock_wait_s').value),
+                                                                           int(gp('approach_min_samples').value)):
+                self.track, self.vg_est_z = sw.other, sw.other_z
+                est = self.track.estimate()
+                self.vg_target_obj = StageTarget(est, float(gp('grasp_stage_gate_m').value))
+                self.vg_switched, self.vg_recheck, self.vg_saved = True, False, None
+                self.vg_stage_n = max(0, int(gp('grasp_stage_max').value) - 1)        # one staging move for the new object
+                self.get_logger().warn(f'Vision grasp: staged object not seen again; taking the one at ({est[0]:.2f}, {est[1]:.2f}), planning its approach.')
             if est is not None and self.track.count >= int(gp('approach_min_samples').value):
                 self.cmd_pub.publish(Twist())
                 self.vg_saved = None
-                goal = None if self.vg_stage_n >= int(gp('grasp_stage_max').value) else self._plan_staging(est)
-                if goal is not None:
+                status, goal = self._plan_staging(est)
+                if status == 'blocked':
+                    recover('no clear approach to the payload (the footprint would hit a pedestal)')
+                    return
+                if status == 'stage':
+                    if self.vg_target_obj is None:
+                        self.vg_target_obj = StageTarget(est, float(gp('grasp_stage_gate_m').value))
                     self.vg_goal, self.vg_stage, self.vg_ticks = goal, 'STAGE', 0
                     self.vg_stage_n += 1
                     self._set_planner_pause(False)          # the planner drives to the staging point (it knows the pedestals from the LiDAR)
@@ -1934,13 +1959,13 @@ class TaskStateMachineNode(Node):
             if self.vg_ticks % 10 == 1:
                 self._publish_stage_goal(sx, sy, th)
             rx, ry, ryaw = self._rover_xyyaw()
-            arrived = math.hypot(rx - sx, ry - sy) < 0.25 and abs(math.atan2(math.sin(th - ryaw), math.cos(th - ryaw))) < 0.2
+            arrived = at_stage_goal((rx, ry, ryaw), (sx, sy, th))
             timed_out = self.vg_ticks > float(gp('grasp_stage_timeout_s').value) * 10.0
             if arrived or timed_out:
                 self._set_planner_pause(True)
                 self.cmd_pub.publish(Twist())
                 self.get_logger().info('Vision grasp: ' + ('at the staging point' if arrived else 'staging timed out') + f' ({rx:.2f}, {ry:.2f}, yaw {ryaw:.2f}); approaching the locked payload.')
-                self.vg_staged = True
+                self.vg_staged, self.vg_recheck = True, True
                 self.vg_stage, self.vg_ticks, self.vg_start, self.vg_phase = 'FIND', 0, None, 'BACK'
                 self.vg_enter_t = now
                 # lock again from the new place: the wheel odometry drifts over the move (S4b: 0.1-0.2 m after 2 m with turns), so the old track
