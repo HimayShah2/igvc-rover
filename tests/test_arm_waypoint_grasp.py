@@ -164,3 +164,56 @@ def test_station_gap_threshold():
     lon = pytest.importorskip('igvc_perception.lidar_obstacle_node')
     assert lon.station_gap(0.25, 0.12, True) == 0.12 and lon.station_gap(0.25, 0.12, False) == 0.25
     assert lon.station_gap(0.25, 0.0, True) == 0.25
+
+
+def slip_run(slip_stage, recovers=False, regrip_max=1):
+    """Drop the grip current once in slip_stage. Returns (runner, status, trace of (name, q, close, arm_q))."""
+    arm = Arm(sensor=True)
+    runner = awg.WaypointGraspRunner(stages_for(awg.DEFAULT_SLOTS[0]), regrip_max=regrip_max)
+    trace, status, dropped = [], 'RUNNING', False
+    for _ in range(3000):
+        fb, _ = arm.fb()
+        q, close, status, name = runner.step(fb)
+        trace.append((name, list(q), close, list(fb.q)))
+        if name == slip_stage and not dropped:
+            arm.drop_at, dropped = arm.t, True
+        if (name == 'SET_OPEN') or (recovers and runner.slip_stage and name == 'PLACE'):
+            arm.drop_at = None
+        if status != 'RUNNING':
+            break
+        arm.tick(q, close)
+    return runner, status, trace
+
+
+def test_slip_in_lift_sets_back_closed_then_opens_at_the_grasp_pose():
+    runner, status, trace = slip_run('LIFT')
+    grasp = runner.stages[runner._index('REACH')].q
+    names = [n for k, (n, *_) in enumerate(trace) if k == 0 or trace[k - 1][0] != n]
+    assert status == 'DONE' and runner.regrips == 1
+    i = names.index('SET_BACK')
+    assert names[i - 1:i + 3] == ['LIFT', 'SET_BACK', 'SET_OPEN', 'PRE']
+    for k in range(1, len(trace)):
+        name, q, close, arm_q = trace[k]
+        if not close and trace[k - 1][2]:                  # every open command: at the grasp pose or at the place pose
+            assert name in ('SET_OPEN', 'RELEASE'), name
+            want = grasp if name == 'SET_OPEN' else runner.stages[runner._index('PLACE')].q
+            assert max(abs(a - b) for a, b in zip(arm_q, want)) <= runner.tol
+
+
+def test_slip_in_lift_without_regrips_left_fails_closed():
+    _, status, trace = slip_run('LIFT', regrip_max=0)
+    assert status.startswith('FAILED: slip in LIFT') and trace[-1][2]
+
+
+@pytest.mark.parametrize('stage', ['TRANSIT', 'HOLD_PRE', 'PLACE'])
+def test_slip_while_swinging_stays_closed_and_reports_the_loss(stage):
+    runner, status, trace = slip_run(stage)
+    assert status.startswith('FAILED: payload lost') and runner.regrips == 0
+    after = trace[[n for n, *_ in trace].index(stage):]
+    assert all(close for name, _, close, _ in after if name in awg.CARRY_STAGES)
+    assert [n for n, *_ in after].count('PRE') == 0 and after[-1][0] == 'STOW'
+
+
+def test_slip_that_recovers_by_the_place_pose_is_done():
+    runner, status, _ = slip_run('TRANSIT', recovers=True)
+    assert status == 'DONE' and any('slip in TRANSIT' in e for e in runner.events)

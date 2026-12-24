@@ -9,7 +9,11 @@ Sequence per object: APPROACH (above and behind) -> PRE -> REACH -> CLOSE (grip 
 RELEASE -> RETREAT -> SWING -> STOW. Each object goes to its own slot of the payload area on the deck and is carried there to the end.
 Grip check: grip current where a sensor is fitted (current >= grip_min_a or a Mega current-stall contact), else time (the close
 dwell). Slip: while carrying (LIFT, TRANSIT, HOLD_PRE, PLACE) the current drops below slip_a for slip_ticks (sensor only).
-A failed grip or a slip re-grips from PRE, at most regrip_max times (default 1); after that the pick FAILS.
+A failed grip re-grips from PRE, at most regrip_max times (default 1); after that the pick FAILS.
+A slip never opens the gripper in the air. In LIFT the arm goes back to the grasp pose closed (SET_BACK), opens there (SET_OPEN, so a
+payload still held is set back on its pedestal) and re-grips from PRE (counts as a re-grip; none left = FAILED, gripper stays closed).
+In TRANSIT, HOLD_PRE or PLACE the gripper stays closed and the sequence goes on to the place pose; if the current is still low when
+PLACE ends, the run ends 'FAILED: payload lost' after STOW instead of 'DONE'.
 """
 import math
 
@@ -164,9 +168,14 @@ class WaypointGraspRunner:
         self.i, self.ticks, self.ok_ticks, self.low_ticks, self.regrips, self.status = 0, 0, 0, 0, 0, 'RUNNING'
         self.grip_mode = ''        # 'current' or 'time', set at the CLOSE check
         self.events = []           # log lines (re-grip, slip, grip mode)
+        self.detour = []           # SET_BACK / SET_OPEN after a slip in LIFT, then back to PRE
+        self.slip_stage = ''       # first carry stage past LIFT with a slip
+        self.lost = False          # the grip was still empty when PLACE ended
 
     @property
     def stage(self):
+        if self.detour:
+            return self.detour[0]
         return self.stages[min(self.i, len(self.stages) - 1)]
 
     def _index(self, name):
@@ -180,6 +189,18 @@ class WaypointGraspRunner:
         self.events.append(f'{why}: re-grip {self.regrips} of {self.regrip_max} (open, back to PRE)')
         self.i, self.ticks, self.ok_ticks, self.low_ticks = self._index('PRE'), 0, 0, 0
 
+    def _set_back(self, why):
+        """Slip in LIFT: return to the grasp pose with the gripper closed, open there, then re-grip from PRE."""
+        if self.regrips >= self.regrip_max:
+            self.status = f'FAILED: {why} (re-grips used: {self.regrips} of {self.regrip_max})'
+            return
+        self.regrips += 1
+        self.events.append(f'{why}: re-grip {self.regrips} of {self.regrip_max} (set back closed, open at the grasp pose, then PRE)')
+        grasp, lift, release = (self.stages[self._index(n)] for n in ('REACH', 'LIFT', 'RELEASE'))
+        self.detour = [Stage('SET_BACK', grasp.q, True, dwell=3, timeout=lift.timeout),
+                       Stage('SET_OPEN', grasp.q, False, dwell=release.dwell, timeout=release.timeout)]
+        self.ticks = self.ok_ticks = self.low_ticks = 0
+
     def step(self, fb):
         st = self.stage
         if self.status != 'RUNNING':
@@ -189,8 +210,13 @@ class WaypointGraspRunner:
         if st.name in CARRY_STAGES and fb.current_valid:
             self.low_ticks = self.low_ticks + 1 if fb.grip_a < self.slip_a else 0
             if self.low_ticks >= self.slip_ticks:
-                self._regrip(f'slip in {st.name} (grip current {fb.grip_a:.2f} A < {self.slip_a:.2f} A)')
-                return self.stage.q, self.stage.close, self.status, self.stage.name
+                why = f'slip in {st.name} (grip current {fb.grip_a:.2f} A < {self.slip_a:.2f} A)'
+                if st.name == 'LIFT':
+                    self._set_back(why)
+                    return self.stage.q, self.stage.close, self.status, self.stage.name
+                if not self.slip_stage:
+                    self.slip_stage = st.name
+                    self.events.append(f'{why}: keeping the gripper closed, continuing to the place pose')
         err = max(abs(float(a) - float(b)) for a, b in zip(fb.q, st.q))
         settled = err <= self.tol and not (fb.estimate_valid and fb.moving)
         self.ok_ticks = self.ok_ticks + 1 if settled else 0
@@ -205,11 +231,19 @@ class WaypointGraspRunner:
                 if not good:
                     self._regrip(f'grip check failed (current {fb.grip_a:.2f} A, held {fb.grip_closed})')
                     return self.stage.q, self.stage.close, self.status, self.stage.name
-            self.i += 1
+            if st.name == 'PLACE' and self.low_ticks >= min(self.slip_ticks, st.dwell):    # before RELEASE opens
+                self.lost = True
+                self.events.append('grip still empty at the place pose: payload lost')
+            if self.detour:
+                self.detour.pop(0)
+                if not self.detour:
+                    self.i = self._index('PRE')
+            else:
+                self.i += 1
             self.ticks = self.ok_ticks = self.low_ticks = 0
             if self.i >= len(self.stages):
                 self.i = len(self.stages) - 1
-                self.status = 'DONE'
+                self.status = f"FAILED: payload lost in {self.slip_stage or 'PLACE'}" if self.lost else 'DONE'
         elif self.ticks >= st.timeout and not fb.frozen:
             self.status = f'FAILED: arm not at {st.name} in {st.timeout / 10.0:.1f} s (joint error {err:.2f} rad)'
         return self.stage.q, self.stage.close, self.status, self.stage.name

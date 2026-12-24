@@ -388,7 +388,8 @@ class SimulatedMegaBridgeNode(Node):
             r = self.ramp
             r.set_frozen(self.estop)          # the sim has no Pi link to lose: only the E-stop freezes the arm
             closing = bool(r.active[1])       # gripper commanded closed (the current model follows the real fingers)
-            amps = self.grip_sensor.update(self.get_clock().now().nanoseconds * 1e-9, closing, self.finger_pos)
+            amps = self.grip_sensor.update(self.get_clock().now().nanoseconds * 1e-9, closing, self.finger_pos,
+                                           0.40 + (-0.45 - 0.40) * r.grip_fraction())
             for _ in range(5):                # the Mega ramps every 20 ms
                 r.step(20, int(amps * 20.0 + 0.5))
             self.arm_positions = r.joints_rad()

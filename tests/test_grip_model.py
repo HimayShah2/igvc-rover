@@ -33,3 +33,40 @@ def test_still_closing_reads_low_and_open_reads_low():
 
 def test_without_joint_state_old_behaviour():
     assert run([None] * 5) == CURRENT_HOLD_A
+
+
+def currents(positions, cmd=None, dt=0.1):
+    g = GripSensor()
+    return [g.update(k * dt, True, p, None if cmd is None else cmd[k]) for k, p in enumerate(positions)]
+
+
+HELD = [0.4 - 0.08 * k for k in range(4)] + [0.125] * 10
+
+
+def test_held_fingers_wobbling_under_motion_stay_hold():
+    out = currents(HELD + [0.125 + (0.02 if k % 2 else -0.02) for k in range(30)])
+    assert all(a == CURRENT_HOLD_A for a in out[-30:])
+
+
+def test_real_drop_closes_fully_and_reads_free():
+    out = currents(HELD + [0.0, -0.2, -0.38, -0.4, -0.4])
+    assert out[len(HELD) - 1] == CURRENT_HOLD_A and out[-1] == CURRENT_FREE_A
+
+
+def test_drop_with_the_command_held_short_of_closed_reads_free():
+    """Contact can freeze the command above FINGER_FREE_CLOSED_RAD: fingers that reach the command are not blocked."""
+    pos = HELD + [-0.1, -0.2, -0.2, -0.2, -0.2, -0.2, -0.2, -0.2]
+    assert currents(pos, cmd=[-0.2] * len(pos))[-1] == CURRENT_FREE_A
+
+
+def test_lag_at_open_after_the_close_command_is_not_a_grip():
+    out = currents([0.4] * 10 + [0.2, 0.0, -0.2, -0.4, -0.4, -0.4])
+    assert all(a == CURRENT_FREE_A for a in out)
+
+
+def test_opening_releases_the_latch():
+    g = GripSensor()
+    for k, p in enumerate(HELD):
+        g.update(k * 0.1, True, p)
+    assert g.update(2.0, False, 0.125) == CURRENT_FREE_A
+    assert g.update(2.1, True, 0.125) == CURRENT_FREE_A

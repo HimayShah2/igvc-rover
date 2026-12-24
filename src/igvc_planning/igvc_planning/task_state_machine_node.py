@@ -1769,11 +1769,11 @@ class TaskStateMachineNode(Node):
             self.get_logger().error(f'Payload NOT secured ({why}). Resuming navigation.')
 
     def _plan_staging(self, est):
-        """Staging point and final heading (sx, sy, theta) when a known pedestal (an object already picked) blocks the straight approach to
-        the payload at `est` (odom), else None (nothing known beside the target: the single-object path is unchanged)."""
+        """Staging point and final heading (sx, sy, theta) when a known pedestal (seen by the LiDAR or already picked from) blocks the
+        straight approach to the payload at `est` (odom), else None (nothing known beside the target: the single-object path is unchanged)."""
         gp = self.get_parameter
-        if not bool(gp('grasp_stage_enable').value) or self.current_pose is None or not self.ledger.entries:
-            return None                     # nothing picked yet: the first object keeps the direct approach (the single-object path is unchanged)
+        if not bool(gp('grasp_stage_enable').value) or self.current_pose is None:
+            return None
         r = float(gp('pedestal_radius_m').value)
         keep = [(e[1][0], e[1][1], r) for e in self.ledger.entries]
         keep += self.obs_mem.circles(self.get_clock().now().nanoseconds * 1e-9)     # unpicked neighbours (and the picked pedestals again)
@@ -1855,7 +1855,7 @@ class TaskStateMachineNode(Node):
             if self.vg_start is None and self.current_pose is not None:
                 self.vg_start = (self.current_pose.pose.position.x, self.current_pose.pose.position.y)
                 self.vg_phase = 'BACK'              # search order: stand, back up grasp_back_m (a payload closer than the detector's range), then creep forward
-                if self.ledger.count == 0 and abs(self._yaw_err_to(self._station_yaw())) > 0.2:
+                if self.ledger.count == 0 and not self.vg_staged and abs(self._yaw_err_to(self._station_yaw())) > 0.2:
                     self.vg_phase = 'TURN'          # S9 run 12: the planner could not turn to west at the station (tape): face the bay first
             settle = 10.0 * float(gp('payload_arm_settle_s').value)
             if self.vg_ticks <= settle or not (self._arm_at(STOW) or self.vg_ticks > 60):
@@ -1880,6 +1880,11 @@ class TaskStateMachineNode(Node):
                 self.track.samples.extend(self.vg_saved)
                 self.track.last_t = now
                 self.vg_saved = None
+                return
+            if self.vg_staged and self.ledger.count == 0:
+                self.cmd_pub.publish(Twist())       # first object, at the staging point: stand and lock (no back-up, no creep)
+                if self.vg_ticks > 10.0 * float(gp('grasp_find_timeout_s').value):
+                    to_legacy('payload not seen at the staging point')
                 return
             if self.ledger.count > 0:
                 # next object: stand still (no creep, no LEGACY); no new payload confirmed within payload_more_wait_s = done
