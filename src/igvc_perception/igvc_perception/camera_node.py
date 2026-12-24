@@ -11,7 +11,7 @@ from geometry_msgs.msg import PointStamped, Vector3
 from igvc_msgs.msg import QRDetection, ArmFeedback
 from cv_bridge import CvBridge
 from igvc_perception.arm_view import (arm_points_base, project_base_point, arm_mask_polygon, point_in_polygon, body_self_polygons,  # noqa: F401
-                                       rect_touches_polys, payload_visibility)
+                                       rect_touches_polys, payload_visibility, box_polygon, DeckLoad)
 from igvc_perception.payload_shape import CameraModel, PayloadParams, detect_payloads
 from igvc_perception import sign_detect
 from igvc_perception import camera_exposure_calib as expcal
@@ -284,6 +284,7 @@ class CameraPerceptionNode(Node):
         self.declare_parameter('stop_min_confidence', 0.6)
         self.arm_enabled = bool(self.declare_parameter('arm_enabled', False).value)   # False (PoC round): no arm in view, no arm mask, no payload check
         self.arm_joints = None                                  # last /arm_feedback joint_positions
+        self.deck_load = None                                   # payloads set down on the own deck (arm_view.DeckLoad), made on the first feedback
         self._arm_hist = collections.deque(maxlen=40)          # (monotonic t, rounded joints) of recent /arm_feedback, for the sign arm mask
         self._arm_rest = None                                   # joint_positions when the camera went ARMED (the stowed pose)
         self._last_box = None                                   # last payload object incl. support (x, y, w, h) in full-image pixels
@@ -370,6 +371,13 @@ class CameraPerceptionNode(Node):
 
     def arm_fb_cb(self, msg: ArmFeedback):
         self.arm_joints = [float(q) for q in msg.joint_positions]
+        if self.deck_load is None:
+            gp = self.get_parameter
+            self.deck_load = DeckLoad(geo('chassis_length', 0.75), geo('chassis_width', 0.45), float(gp('payload_radius_m').value),
+                                      float(gp('payload_height_m').value), (float(gp('arm_base_x_m').value), 0.0, float(gp('arm_base_z_m').value)))
+        if self.deck_load.update(self.arm_joints, msg.gripper_state, msg.grip_current, msg.current_valid):
+            b = self.deck_load.boxes[-1]
+            self.get_logger().info(f'Payload set down on the deck at ({0.5 * (b[0] + b[1]):.2f}, {0.5 * (b[2] + b[3]):.2f}) m (base_link): masked as own body.')
         self._arm_hist.append((time.monotonic(), tuple(round(q, 2) for q in self.arm_joints)))
         if self.planner_paused and self._arm_rest is None:
             self._arm_rest = list(self.arm_joints)
@@ -1271,12 +1279,13 @@ class CameraPerceptionNode(Node):
         return bgr, gray
 
     def _self_polys(self, width, height, scale):
-        """Image polygons (working-image px) of the rover's own deck and rim walls in the top camera view, or None when the parameter is off.
-        Static: cached per (image size, scale, camera mount)."""
+        """Image polygons (working-image px) of the rover's own deck, rim walls and the payloads set down on it in the top camera view, or
+        None when the parameter is off. Cached per (image size, scale, camera mount, deck load)."""
         if not self.get_parameter('payload_self_mask').value:
             return None
         cp = self._cam_params(width, height)
-        key = (width, height, scale, cp['fx'], cp['pitch'], cp['cam_pos'], cp['yaw'])
+        load = tuple(self.deck_load.boxes) if self.deck_load is not None else ()
+        key = (width, height, scale, cp['fx'], cp['pitch'], cp['cam_pos'], cp['yaw'], load)
         if getattr(self, '_self_polys_key', None) != key:
             rim = None
             if geo('deck_rim_enabled', True):
@@ -1284,6 +1293,7 @@ class CameraPerceptionNode(Node):
                        'thickness': geo('deck_rim_thickness', 0.005), 'x_min': geo('deck_rim_x_min', 0.255),
                        'x_max': geo('deck_rim_x_max', 0.375), 'y_inner': geo('deck_rim_y_inner', 0.11)}
             polys = body_self_polygons(cp, geo('chassis_length', 0.75), geo('chassis_width', 0.45), cp['arm_base'][2], rim)
+            polys += [pl for pl in (box_polygon(cp, *b) for b in load) if pl]
             self._self_polys_cache = [np.asarray(pl) * scale for pl in polys] or None
             self._self_polys_key = key
         return self._self_polys_cache

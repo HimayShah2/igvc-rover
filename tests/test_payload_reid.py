@@ -5,6 +5,7 @@ import os
 import sys
 
 import pytest
+import numpy as np
 
 cv2 = pytest.importorskip('cv2')
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src', 'igvc_perception'))
@@ -18,10 +19,10 @@ SELF = arm_view.body_self_polygons({'fx': FX, 'cx': 320.0, 'cy': 180.0, 'pitch':
                                     'arm_base': (0.275, 0, 0.35), 'pad_px': 6}, 0.75, 0.45, 0.35, RIM)
 
 
-def detect(name):
+def detect(name, extra=()):
     img = cv2.imread(os.path.join(os.path.dirname(__file__), 'data', 'payload_reid', name + '.png'))
     assert img is not None
-    return detect_payloads(img, CAM, PayloadParams(min_area_px=600), self_polys=SELF)
+    return detect_payloads(img, CAM, PayloadParams(min_area_px=600), self_polys=SELF + list(extra))
 
 
 @pytest.mark.parametrize('name', ['00052.58', '00055.31', '00058.41', '00058.94'])
@@ -38,3 +39,46 @@ def test_payloads_found_before_the_pick(name, centres):
     got = sorted(c['payload_box'][0] + c['payload_box'][2] / 2 for c in detect(name))
     assert len(got) == len(centres)
     assert all(abs(g - e) < 15 for g, e in zip(got, centres))
+
+
+CP = {'fx': FX, 'cx': 320.0, 'cy': 180.0, 'pitch': 0.0, 'cam_pos': (0.24, 0.145, 0.40), 'yaw': 0.0}
+STOW = [0.0, 1.309, -1.9199, -1.0472]
+PLACE = [1.3397, 1.1937, -1.7295, -1.0472]                  # recorded arm joints at the release on the deck (run7)
+
+
+def deck_load(seq):
+    d = arm_view.DeckLoad(0.75, 0.45, 0.035, 0.12)
+    for joints, closed, amps in seq:
+        d.update(joints, closed, amps, True)
+    return d
+
+
+def test_deck_latch_fires_only_on_a_release_over_the_deck():
+    far = [0.0, 0.4922, -0.7373, -1.0472]                    # recorded pick pose at the pedestal
+    assert deck_load([(STOW, True, 0.1), (far, False, 0.1), (far, True, 0.85)]).boxes == []
+    assert deck_load([(far, True, 0.85), (far, False, 0.1)]).boxes == []
+    assert deck_load([(PLACE, True, 0.1), (PLACE, False, 0.1)]).boxes == []            # closed on nothing
+    d = deck_load([(far, True, 0.85), (PLACE, True, 0.85), (PLACE, False, 0.1), (PLACE, True, 0.85), (PLACE, False, 0.1)])
+    assert len(d.boxes) == 1
+    x0, x1, y0, y1, z0, z1 = d.boxes[0]
+    assert abs(0.5 * (x0 + x1) - 0.316) < 0.02 and abs(0.5 * (y0 + y1) - 0.183) < 0.02      # sim: the object rested at (0.316, 0.183)
+
+
+@pytest.mark.parametrize('name', ['00045.42', '00048.05', '00048.59', '00049.09'])
+def test_next_payload_found_past_the_one_on_the_deck(name):
+    d = deck_load([(PLACE, True, 0.85), (PLACE, False, 0.1)])
+    found = detect(name, [arm_view.box_polygon(CP, *b) for b in d.boxes])
+    assert len(found) == 1                                   # neither the object on the deck nor the empty pedestal
+    x, _, w, _ = found[0]['payload_box']
+    assert 500 < x + w / 2 < 560 and 0.85 <= found[0]['depth_m'] <= 1.1
+
+
+def test_palette_ignores_hidden_pixels_but_a_narrow_object_stays_foreground():
+    from igvc_perception.payload_shape import not_ground_mask
+    img = np.full((360, 640, 3), (90, 150, 110), np.uint8)
+    img[300:, 300:352] = (40, 40, 40)                        # a pedestal in a narrow visible gap
+    hidden = np.zeros((360, 640), dtype=bool)
+    hidden[300:, :250] = True
+    hidden[300:, 400:] = True
+    fg = not_ground_mask(img, PayloadParams(), hidden=hidden)
+    assert fg[320:, 305:345].all() and not fg[320:, 260:290].any()
