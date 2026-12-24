@@ -370,7 +370,7 @@ class LocalPlannerNode(Node):
       1. keeps obstacles in a world-frame memory (the 230 deg LiDAR only sees ahead of the rover, so an
          obstacle that is beside the body must not be forgotten),
       2. rolls out candidate constant-(v, w) arcs over a short horizon,
-      3. rejects arcs whose swept rover footprint (0.954 x 0.733 m rectangle) would hit an obstacle
+      3. rejects arcs whose swept rover footprint (0.98 x 0.71 m rectangle) would hit an obstacle
          or that cannot be stopped before the contact point,
       4. picks the arc with the best weighted score of goal progress, end-heading, clearance, speed and a small obstacle-repulsion
          term (the apf_* parameters; they only rank safe arcs, never veto one).
@@ -379,7 +379,7 @@ class LocalPlannerNode(Node):
     waypoint for the local-minimum case (report section 4.4).
     """
 
-    # rover footprint in base_link (wheels outermost). Overall 0.954 x 0.733 m (document, p.3)
+    # rover footprint in base_link (wheels outermost). Overall 0.98 x 0.71 m (robot_geometry footprint_length / footprint_width; was the 0.954 x 0.733 m document footprint)
     HALF_L = geo('footprint_length', 0.98) / 2.0
     HALF_W = geo('footprint_width', 0.71) / 2.0
     LIDAR_X = geo('lidar_x', 0.28)         # lidar_link offset ahead of base_link
@@ -391,7 +391,7 @@ class LocalPlannerNode(Node):
         self.HALF_L = float(self.declare_parameter('footprint_length', geo('footprint_length', 0.98)).value) / 2.0
         self.HALF_W = float(self.declare_parameter('footprint_width', geo('footprint_width', 0.71)).value) / 2.0
         self.LIDAR_X = float(self.declare_parameter('lidar_x', geo('lidar_x', 0.28)).value)
-        self.declare_parameter('max_v', 0.6)               # m/s (60 RPM x r 0.10 m = 0.628 m/s ceiling)
+        self.declare_parameter('max_v', 0.6)               # m/s (firmware full-duty speed 0.74 m/s, V_FULL_DUTY_M_S; was 0.628 m/s at r 0.10 m)
         self.declare_parameter('max_w', 1.4)               # rad/s
         # approach slow-down: v_cap = max(approach_v_min, approach_gain * goal distance). Was 0.12 / 0.9: the rover crawled into
         # every intermediate waypoint (S9 e00 2026-12-02: mean 0.21 m/s). Precise stops (pick, parking) set /speed_limit or drive themselves.

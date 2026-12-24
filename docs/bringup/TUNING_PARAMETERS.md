@@ -2732,9 +2732,9 @@ Front axle to rear axle. (rover_params.yaml has a stale wheel_base 0.720: no nod
 
 #### `chassis_length`
 
-Body length (the box, without wheels). Also places the ultrasonic sensors (corner insets are measured from its edge). Unit: m.
+Length of the top plate / deck (without wheels; the box under it is body_length). Also places the ultrasonic sensors (corner insets are measured from its edge). Unit: m.
 
-1. **What it does.** Length of the body box (without wheels). The URDF and simulator use it, and the planner uses it to place the ultrasonic sensors (their insets are measured from this box).
+1. **What it does.** Length of the top plate / deck (without wheels). The URDF and simulator use it, and the planner uses it to place the ultrasonic sensors (their insets are measured from this plate edge; the electronics box under it is body_length).
 2. **How to find it.** Tape-measure the body (TG 1).
 3. **How to set it.** Live on: local_planner_node (press Apply to running nodes). Restart needed: URDF (restart robot_state_publisher). Editor range 0.2 to 1.5 m (not a hard limit). Change by steps of 0.005 m. Save to YAML writes robot_geometry.yaml (diff and .bak).
 

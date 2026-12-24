@@ -58,7 +58,7 @@ robot_geometry:
   # ---------------------------------------------------------------- second, DOWNWARD-looking front camera (tape / lane only; added 2026-12-07, user OK)
   # The main camera sees the ground only 1.15-2.41 m ahead: in tight bends the inner tape is in its blind zone. This camera looks at the ground just ahead of the
   # nose (flat ground: x 0.57-2.2 m, wider than 1.0 m each side from x 1.4 m). The main camera stays for signs, traffic light and QR. ALL values ASSUMED (no real mount yet).
-  # Mount: ahead of the chassis front (0.375 m), 0.30 m high: low enough that the main camera (z 0.40, 0.075 m behind) looks over its body, and the LiDAR (x 0.425, z 0.15) is outside its view.
+  # Mount: on the front top bar at x 0.24 (next to the top camera), 0.30 m high. The LiDAR is at x 0.28, z 0.30 (lidar_x / lidar_z).
   camera_down_x: 0.24       # camera_down_link ahead of base_link: front top bar, next to the top camera (owner 2026-12-17)
   camera_down_y: 0.145      # left of base_link (owner 2026-12-17)
   camera_down_z: 0.30       # height above the ground (base_link). NOT measured: owner says 1 cm below the top camera

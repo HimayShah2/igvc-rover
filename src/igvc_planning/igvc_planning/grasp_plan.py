@@ -457,7 +457,7 @@ def more_search_command(fwd_m, back_m, v=0.08):
 
 # ------------------------------------------------------------------------------------------------- approach side
 # S4b 2026-12-02 (2 and 3 objects, measured with Gazebo truth): after pick 1 the EMPTY pedestal of that object stands 0.25..0.40 m beside the
-# next object. The rover footprint (0.954 x 0.733 m, wheels at +-0.29..0.37 m) touches such a pedestal when it drives straight at the
+# next object. The rover footprint (0.98 x 0.71 m, wheels at +-0.29..0.37 m) touches such a pedestal when it drives straight at the
 # object, stops 0.07-0.2 m short, the wheel odometry keeps counting, /pose runs ahead, the state machine reads 'aligned' and the arm closes on
 # air. The pedestals the rover has already picked from are known (PickLedger), so the side of the final approach is chosen so that the footprint
 # stays clear of them.

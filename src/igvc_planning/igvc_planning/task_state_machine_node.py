@@ -1282,7 +1282,7 @@ class TaskStateMachineNode(Node):
             if needs_heading:       # entered head-on (Decision Zone: face the -x-facing QR board on the signpost): turn on the spot to +x first (planner does it inside 0.30 m of the goal)
                 tolerance = 0.30
                 want_yaw = self._approach_yaw(desc)
-                # Bridge Entry: the 1.2 m deck leaves the 0.733 m rover only +-0.23 m, so 15 deg is too loose (S9 2026-12-04: entered at
+                # Bridge Entry: the 1.2 m deck leaves the 0.71 m rover only +-0.23 m, so 15 deg is too loose (S9 2026-12-04: entered at
                 # -14 deg, right wheels off the deck). 0.12 rad: the planner stops its on-the-spot turn at 6 deg (0.105 rad).
                 yaw_tol = 0.12 if 'Bridge Entry' in desc else 0.26
                 head_on = abs(math.atan2(math.sin(self._pose_yaw() - want_yaw), math.cos(self._pose_yaw() - want_yaw))) < yaw_tol

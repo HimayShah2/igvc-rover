@@ -11,7 +11,7 @@ Each case forces the cheapest detour towards the edge (the goal lies 0.6 m from 
   mover_crossing_edge a mover crosses the lane and parks at y = -1.1 next to the fence, in the lane; the way round is on the inside.
   corner_escape       a 5-cone wall (x = 12.5, y 0.2..1.4) closes the +y side up to the fence, the goal is behind it: a stall escape
                       waypoint at +60..100 deg off the goal bearing would be outside the arena; the only way round is the -y end.
-Pass per case = the Gazebo ground-truth footprint (0.954 x 0.733 m) never leaves the polygon (min corner distance to every edge >= 0)
+Pass per case = the Gazebo ground-truth footprint (0.98 x 0.71 m) never leaves the polygon (min corner distance to every edge >= 0)
 AND the rover is within 0.45 m of the goal before the timeout. Also reported (not gated): the minimum distance to the fence (the planner
 keeps 0.10 m), the minimum clearance to the cones / mover, and the goal error and time.
 

@@ -11,7 +11,7 @@ ASSUMED VALUES (the owner's arena sizes are approximate; replace them when the r
   * Roof clearance above the channel floor: 1.52 m (5 ft, same as the 15 x 4 x 5 ft tunnel), and 0.70 m to show the stowed rover (0.635 m) fits.
   * Sweep ramps: plateau height SWEEP_H = 0.60 m (not given), flat plateau 1.5 m long, ramp 1.22 m wide, same ramp up and down.
   * Ramp surface friction mu = 0.7 (the arena's bridge ramps; S10_MU overrides). Ground plane mu = 0.9 as in the arena.
-  * Rover footprint 0.954 x 0.733 m, stowed height 0.635 m. Rover top = height 0.635 above the flat ground: the model-origin height on flat
+  * Rover footprint 0.98 x 0.71 m, stowed height 0.635 m. Rover top = height 0.635 above the flat ground: the model-origin height on flat
     ground is measured at run time (z_flat), so the top corners are placed from the ground-truth orientation.
 
 Pass:

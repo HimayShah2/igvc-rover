@@ -25,7 +25,7 @@ SCAN_FIX_ID = 200        # checkpoint_id of a LiDAR landmark fix (tests use 99)
 
 
 def slip_is_bad(ratio, traction_loss, ratio_limit):
-    """One /slip_ratio sample says the wheels are slipping or stalled (encoders count, the IMU does not move)."""
+    """One /slip_ratio sample says the wheels are slipping or stalled (no encoders: wheel speed comes from the motor model; the IMU does not move)."""
     return bool(traction_loss) or float(ratio) >= float(ratio_limit)
 
 

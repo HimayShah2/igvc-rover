@@ -119,7 +119,7 @@ def judge(d):
     S.update(completed=bool(res.get('completed')), time_s=round(res.get('duration_sim_s', 0), 1))
     # --- clearance / contact
     rp = G['ramp']; cyr = (rp['y0'] + rp['y1']) / 2; hy = (rp['y1'] - rp['y0']) / 2
-    # the ramp is only a side obstacle where it is higher than a wheel climbs without a push (0.05 m): the toe of the slopes (height < 0.05 m) is ground level for a 0.10 m wheel
+    # the ramp is only a side obstacle where it is higher than a wheel climbs without a push (0.05 m): the toe of the slopes (height < 0.05 m) is ground level for a 0.09 m wheel
     k_ = 0.05 / rp['h']
     ramp_rect = (rp['x0'] + k_ * rp['up'], rp['y0'], rp['x1'] - k_ * rp['down'], rp['y1'])
     worst = dict(box=9.9, pole=9.9, ramp=9.9)

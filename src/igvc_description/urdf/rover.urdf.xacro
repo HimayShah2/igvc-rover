@@ -660,10 +660,10 @@
       <tf_topic>model/igvc_rover/tf</tf_topic>
       <frame_id>odom</frame_id>
       <child_frame_id>base_footprint</child_frame_id>
-      <!-- 2026-12-03 user: faster response. SIM value; the real RMCS-5030 + BTS7960 acceleration is not measured yet -->
+      <!-- 2026-12-03 user: faster response. SIM value; the real Rhino IG32 + MD20Amp acceleration is not measured yet -->
       <max_linear_acceleration>2.5</max_linear_acceleration>
       <max_angular_acceleration>3.0</max_angular_acceleration>
-      <!-- RMCS-5030: 60 RPM x r 0.10 m = 0.628 m/s per side; in-place spin ceiling = 2 x 0.628 / 0.653 = 1.92 rad/s -->
+      <!-- Real drive (Rhino IG32, 60 RPM, r 0.09 m): full duty 0.74 m/s per side (firmware V_FULL_DUTY_M_S); in-place spin ceiling = 2 x 0.74 / 0.63 = 2.35 rad/s (track_width 0.63) -->
       <max_linear_velocity>0.63</max_linear_velocity>
       <min_linear_velocity>-0.63</min_linear_velocity>
       <max_angular_velocity>1.9</max_angular_velocity>

@@ -1,4 +1,4 @@
-# Cumulative quadrature encoder tick counts for 6 drive motors
+# Cumulative encoder tick counts for 6 drive motors. Always 0: the rover has NO wheel encoders (Mega frame 0x01 carries seq and E-stop only)
 # Indices:
 # 0: Front-Left,  1: Middle-Left,  2: Rear-Left
 # 3: Front-Right, 4: Middle-Right, 5: Rear-Right
