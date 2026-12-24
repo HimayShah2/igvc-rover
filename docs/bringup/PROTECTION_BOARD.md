@@ -57,7 +57,7 @@ Summary of every item and its rating:
 | 6 | E-stop | SW2, R_PD, R_B, Q1 | ESSENTIAL (already in harness) | drive disable and pin 30 sense |
 | 7 | Ground | star ground, one Mega GND wire, meter check | ESSENTIAL (no parts) | wrong ground paths cause noise and resets |
 | 8 | Logic rails | U8 buck, F8 2 A: NOT fitted (2026-12-17) | see section 9 | the MD20Amp makes its own 5 V (UNVERIFIED) |
-| 8 | Logic rails | C21, C23 | RECOMMENDED | rail reservoir and decoupling |
+| 8 | Logic rails | C21, C23 | not needed (no 5V-LOG rail) | removed 2026-12-24 |
 | 8 | Logic rails | U9 USB isolator | OPTIONAL | breaks the Pi-to-motor ground path |
 | 9 | Sensors | U10 level shifter for the BNO085 | ESSENTIAL unless the breakout is 5 V tolerant | Wire library pulls SDA/SCL to 5 V |
 | 9 | Sensors | U10 for the MTF-02P TX | RECOMMENDED | 0.3 V logic margin only |
@@ -84,10 +84,10 @@ Summary of every item and its rating:
 | P1 BT1+ to J1 to F1 | 12 AWG | 37 to 45 A | 0.3 m | part of the total below |
 | P2 F1 to SW1 to BB1 | 12 AWG | 37 to 45 A | 0.5 m | |
 | P3 BT1 minus to GS1 | 12 AWG | 37 to 45 A | 0.8 m | total path 1.6 m x 5.21 mOhm/m = 8.3 mOhm; x 37 A = 0.31 V; x 45 A = 0.38 V |
-| BB1 to F2..F7 to XT60 to module `B+` | 14 AWG | 7.5 A | 0.4 m | 0.8 m (out and back) x 8.28 mOhm/m x 7.5 A = 50 mV |
+| BB1 to F_DRV_L/R to driver `VCC` (and F2..F7 to motors) | 14 AWG | 7.5 A | 0.4 m | 0.8 m (out and back) x 8.28 mOhm/m x 7.5 A = 50 mV |
 | Module `M+`/`M-` to motor | 14 AWG | 7.5 A | per chassis | same order |
 | C1 and D1 to BB1/BB2 | 14 AWG, under 10 cm | TVS peak 24 A | 0.1 m | keep short: wire inductance adds to the clamp voltage |
-| F8 to U8 buck input | 16 AWG | 2 A fuse | 0.5 m | |
+| F8 to U8 buck input | 16 AWG | (removed, no buck) | - | |
 | R20 divider tap | solder R20 directly at the BB1 lug | 0.4 mA | 0 | no unprotected wire between the bar and R20 |
 | E-stop, EN-ESTOP, PWM, sensors | 22 to 26 AWG | mA | | |
 
@@ -237,18 +237,20 @@ All prices are **estimates** (INR). "Qty to buy" includes spares for small parts
 | F1s | Blade fuse kit 7.5/10/15/30 A (spares for F1 and F2-F7) | 1 | 1 | RECOMMENDED | a blown fuse in the field needs a spare | 150 | 150 | BOM_FINAL 7.1 |
 | SW1 | Master switch, 40 A or more, rated for DC at 14.6 V | 1 | 1 | ESSENTIAL | isolation for service; whole bus off | 350 | 350 | BOM_FINAL 7.1 |
 | BB1, BB2 | Bus bar 60 A (BUS+) and star ground bar/stud 60 A | 2 | 2 | ESSENTIAL | one + node, one star ground node | 150 | 300 | BOM_FINAL 7.1 (2 x 150) |
-| F2-F7 | 10 A inline fuse with holder, one per module | 6 | 0 | ESSENTIAL | one motor or module fault never takes the bus | 0 | 0 | OWNED |
+| F2-F7 | 10 A inline fuse with holder, one per motor lead (after the driver MA output) | 6 | 0 | ESSENTIAL | one motor-lead fault never takes the bus | 0 | 0 | OWNED |
+| DRV_L, DRV_R | Rhino MD20Amp single-channel motor driver (Robokits), 6-30 V, 20 A continuous, PWM + DIR, NO reverse-polarity protection | 2 | 2 (check: the repo does not say if bought) | ESSENTIAL | one driver per side, 3 motors in parallel | not in repo | not priced | UNVERIFIED board pinout and price |
+| F_DRV_L, F_DRV_R | Fuse 30 A blade + inline holder, 12 AWG (size ASSUMED, owner decides) | 2 | 2 | RECOMMENDED | driver supply fuse | not in repo | not priced | NEW |
 | C1 | Electrolytic 2200 uF 35 V, low ESR, 105 C, radial (ripple 2 A or more) | 1 | 2 | ESSENTIAL | bus bulk and surge absorption | 60 | 120 | BOM_FINAL lists 25 V: change to 35 V |
-| D1 | TVS P6KE18A, 600 W, unidirectional (SMBJ15A is the alternate) | 1 | 3 | ESSENTIAL | clamps spikes below the module limit | 12 | 36 | BOM_FINAL lists SMBJ15A |
-| SW2 | E-stop mushroom switch, latching, COM + NC | 1 | 1 | ESSENTIAL | hardware drive disable (EN pins) | 300 | 300 | BOM_FINAL 7.1 / INVENTORY |
+| D1 | TVS P6KE18A, 600 W, unidirectional (SMBJ15A is the alternate) | 1 | 3 | ESSENTIAL | clamps spikes below the MD20Amp limit (30 V) | 12 | 36 | BOM_FINAL lists SMBJ15A |
+| SW2 | E-stop mushroom switch, latching, COM + NC | 1 | 1 | ESSENTIAL | hardware drive disable (SLP pins, UNVERIFIED) | 300 | 300 | BOM_FINAL 7.1 / INVENTORY |
 | R_PD, R_B, Q1 | 2 x 10 k resistor + 2N2222 or BC547 NPN | 1 | 1 | ESSENTIAL | E-stop pull-down, base resistor, pin-30 inverter | 20 | 20 | BOM_FINAL 7.1 (set) |
-| U8 | Logic buck 12 V to 5.0 V (one of the 2 owned 12 A bucks) | 1 | 0 | ESSENTIAL | 5V-LOG for module VCC and the E-stop | 0 | 0 | OWNED (reused) |
-| F8 | Fuse 2 A + inline holder (blade or glass) | 1 | 1 | ESSENTIAL | a thin tap on a 36 A bus must have its own fuse | 40 | 40 | NEW (BOM kit starts at 7.5 A) |
+| U8 | Logic buck: NOT fitted (2026-12-24: the MD20Amp makes its own 5 V; the 2 owned bucks stay spare) | 0 | 0 | removed | none | 0 | 0 | removed |
+| F8 | Fuse 2 A: NOT fitted (no logic buck) | 0 | 0 | removed | none | 40 | 0 | removed |
 | R20, R21 | Resistor 30 k and 10 k, 1 %, metal film | 2 | 4 | ESSENTIAL | battery divider, ratio 4.0 | 2 | 8 | in harness |
 | U10 | Level shifter BSS138 2-ch, 3.3/5 V (2 boards owned) | 2 | 0 | ESSENTIAL | BNO085 I2C (ESSENTIAL unless 5 V tolerant); MTF-02P TX (RECOMMENDED) | 0 | 0 | OWNED |
 | C2-C7 | Ceramic 100 nF 50 V X7R across each motor at the motor | 6 | 6 | RECOMMENDED | motor brush noise | 3 | 18 | harness has 0.1 uF: already in harness |
-| C20, C22, C23 | Ceramic 100 nF 50 V X7R (A1 filter, U7 decoupling, 5V-LOG) | 3 | 6 | RECOMMENDED | filter and decoupling | 3 | 18 | C20 in harness |
-| C21 | Electrolytic 100 uF 16 V low ESR | 1 | 2 | RECOMMENDED | 5V-LOG reservoir | 6 | 12 | NEW |
+| C20, C22 | Ceramic 100 nF 50 V X7R (A1 filter, U7 decoupling; C23 for the dropped 5V-LOG buck is not needed) | 2 | 4 | RECOMMENDED | filter and decoupling | 3 | 12 | C20 in harness |
+| C21 | Electrolytic 100 uF 16 V: NOT fitted (no 5V-LOG rail) | 0 | 0 | removed | none | 6 | 0 | removed |
 | R1-R4 | Resistor 330 ohm 1/4 W, PWM series | 4 | 10 | RECOMMENDED | edge damping, pin short protection | 1 | 10 | NEW |
 | R5-R8 | Resistor 10 k 1/4 W, PWM pull-down | 4 | 10 | RECOMMENDED | holds PWM low while the Mega resets | 1 | 10 | NEW |
 | D10 | Schottky BAT85 (or 1N5819), A1 clamp to Mega 5V | 1 | 2 | RECOMMENDED | keeps A1 below 5.3 V during a bus spike | 6 | 12 | NEW |
@@ -261,7 +263,7 @@ All prices are **estimates** (INR). "Qty to buy" includes spares for small parts
 | Q2 | N-MOSFET IRLZ44N (logic level, TO-220) | 1 | 2 | RECOMMENDED | drives the K1 coil from EN-ESTOP (with K1) | 40 | 80 | NEW (with K1) |
 | D11 | Diode 1N5408 (or 1N4007) across the K1 coil | 1 | 3 | RECOMMENDED | coil flyback (with K1) | 3 | 9 | NEW (with K1) |
 
-Totals (estimate, INR): ESSENTIAL **1,474**; RECOMMENDED **669** (of which K1, Q2, D11 = 439, so 230 without the power cut); OPTIONAL **1,644** (of which U9 = 1,500); all rows **3,787**.
+Totals (estimate, INR; recomputed 2026-12-24 without the dropped F8, C21 and U8, and WITHOUT the 2 MD20Amp drivers and 2 driver fuses, whose prices are not in the repo): ESSENTIAL **1,434**; RECOMMENDED **657** (of which K1, Q2, D11 = 439, so 218 without the power cut); OPTIONAL **1,644** (of which U9 = 1,500); all rows **3,735**.
 
 Not repeated here because they are already in BOM_FINAL and the harness: XT60 pairs (14), wire (12/14/16 AWG), ring terminals and ferrules, the USB cable with ferrite, the ultrasonic 100 uF capacitor, the divider capacitor C20 (counted once above), the 0.1 uF motor capacitors (counted as C2 to C7).
 
@@ -279,12 +281,12 @@ Not repeated here because they are already in BOM_FINAL and the harness: XT60 pa
 | SW2 | E-stop mushroom | 1 | 300 | yes |
 | R_PD, R_B, Q1 | 2 x 10 k + NPN | 1 set | 20 | yes |
 | U8 | logic buck (owned) | 0 | 0 | owned |
-| F8 | 2 A fuse + holder | 1 | 40 | **no, new** |
+| F8 | 2 A fuse: dropped with the logic buck | 0 | 0 | removed |
 | R20, R21 | 30 k and 10 k 1 % (4 incl. spares) | 4 | 8 | in harness |
 | U10 | level shifter BSS138 (owned 2) | 0 | 0 | owned |
-| | **Total ESSENTIAL** | | **1,474** | |
+| | **Total ESSENTIAL** (excludes the 2 MD20Amp drivers: price not in the repo) | | **1,434** | |
 
-Of the 1,474: Rs 1,270 (J1, F1, SW1, bars, SW2, E-stop set) and Rs 156 (C1, D1) are already in BOM_FINAL (its "rail caps + TVS" line is Rs 180). **New money beyond BOM_FINAL: Rs 48** (F8 Rs 40, R20/R21 Rs 8). The fuse kit (Rs 150), K1 set (Rs 439) and other RECOMMENDED parts (Rs 80) are extra, see section 12.
+Of the 1,434: Rs 1,270 (J1, F1, SW1, bars, SW2, E-stop set) and Rs 156 (C1, D1) are already in BOM_FINAL (its "rail caps + TVS" line is Rs 180). **New money beyond BOM_FINAL: Rs 8** (R20/R21). The fuse kit (Rs 150), K1 set (Rs 439) and other RECOMMENDED parts (Rs 68) are extra, see section 12. The MD20Amp drivers and their 30 A fuses are not priced.
 
 ## 14. Bench checks (ordered)
 
@@ -294,18 +296,18 @@ Needs a multimeter and, for the first power-on, a bench supply with a current li
 2. **C1 polarity.** The `-` stripe on BB2 side, `+` on BB1 side.
 3. **D1 (diode test, meter on diode range).** Cathode band to BB1, anode to BB2. Forward (anode +): about 0.5 to 0.8 V. Reverse: OL. If both ways read about 0.6 V or 0 V the part is shorted: replace.
 4. **Divider.** BB1 to A1 node: 30 k (+/- 1 %); A1 node to Mega GND: 10 k; BB1 to GND: about 40 k.
-5. **PWM resistors.** Each Mega pin 5, 2, 6, 7 to the module header: about 330 ohm (+ the cable). Each header pin to GND: about 10 k.
-6. **Module GND tie.** Module `GND` to `B-` of the same module: below 1 ohm (closed). If open, stop (section 8).
-7. **Enable and E-stop continuity.** SW2 released: `5V-LOG` to `EN-ESTOP` closed; pressed: open. `EN-ESTOP` to GND: 10 k (R_PD) read as a resistor.
-8. **Fuses.** F2 to F7 blades or glass in the holders, check the rating mark: 10 A. F1 30 A. F8 2 A.
+5. **PWM and DIR resistors.** Each Mega pin 5 (PWM left), 2 (DIR left), 6 (PWM right), 7 (DIR right) to its MD20Amp input: about 330 ohm (+ the cable). Each input to GND: about 10 k.
+6. **Driver GND tie.** Each MD20Amp `GND` to its `B-`: below 1 ohm (closed). If open, stop (section 8).
+7. **Enable and E-stop continuity.** SW2 released: driver `5V` pin (`5V-DRV`) to `EN-ESTOP` closed; pressed: open. `EN-ESTOP` to GND: 10 k (R_PD) read as a resistor.
+8. **Fuses.** F2 to F7 blades or glass in the holders, check the rating mark: 10 A. F1 30 A. F_DRV_L and F_DRV_R 30 A (size ASSUMED, owner decides).
 9. **K1 (if fitted).** Coil resistance 40 to 80 ohm (12 V / 0.15 to 0.3 A). Contacts open with no power.
-10. **First power, bench supply at 12.8 V, limit 2 A, modules NOT connected to B+.** Logic buck (F8 in): measure 5.0 V at the output and set it before connecting anything. Mega 5V pin: 5 V. 3V3: 3.3 V.
-11. **PWM at the module header (fan-out).** Connect the 3 modules of one side to H-L, B+ OFF. At low `/cmd_vel`: 20 kHz, 5 V swing at the third module, clean edges. Full duty: pin voltage within 0.1 V of the one-module value. If not: fit U7.
+10. **First power, bench supply at 12.8 V, limit 2 A, drivers NOT connected to B+ (F_DRV out).** Measure the MD20Amp `5V` output with the driver powered and no motor connected (value UNVERIFIED). Mega 5V pin: 5 V. 3V3: 3.3 V.
+11. **PWM and DIR at the driver inputs** (B+ OFF, the 3 motors of one side connected). At low `/cmd_vel`: 20 kHz PWM, 5 V swing at the MD20Amp input, clean edges. If not: fit U7. Check the direction of each side; if one side runs backwards, swap MA/MB of its motors (preferred) or flip the DIR level in `config.h`.
 12. **EN-ESTOP.** Released: `EN-ESTOP` = 5 V (TP1), pin 30 LOW (TP2, under 1 V). Pressed: TP1 **below 0.8 V**, TP2 HIGH (above 4 V). If TP1 is above 0.8 V: lower R_PD (section 7).
 13. **A1.** Bench supply 12.0 V at BB1: A1 = 3.00 V. At 14.6 V: 3.65 V (under 3.7 V). Firmware battery topic (`/battery_voltage`) agrees within 0.2 V once `BATTERY_DIVIDER_RATIO` matches the measured ratio.
 14. **J1 and the bus.** Battery connected through J1: the arc must be small; F1 in, SW1 on: BB1 = 12.2 to 13.2 V (harness). C1 voltage the same. No heat on D1 after 1 minute (touch).
-15. **K1 (if fitted).** SW2 released: coil 12 V, BB1 live. Pressed: coil 0 V, BB1 below 0.5 V, `5V-LOG` and the Mega still on. Release: K1 closes, listen for a single click.
-16. **One module at a time** (harness section 8 step 8): insert F2, then F3, and so on. Current at the bench supply: no-load 0.8 A per motor (listing), do not go on above that with the wheel in the air.
+15. **K1 (if fitted).** SW2 released: coil 12 V, BB1 live. Pressed: coil 0 V, BB1 below 0.5 V, the driver `5V` and the Mega still on. Release: K1 closes, listen for a single click.
+16. **One motor at a time** (harness section 8 step 8): insert F2, then F3, and so on. Current at the bench supply: no-load 0.8 A per motor (listing), do not go on above that with the wheel in the air.
 17. **Stall measure (once, wheel blocked 1 s, bench limit 15 A).** Write the stall current on the card; set F2 to F7 and F1 from it.
 18. **Noise check.** Motors at 0.3 m/s: scope A1 and pin 19 (RX1): no spikes above 5.5 V on A1; USB link to the Pi stays up for 5 minutes.
 
@@ -315,7 +317,7 @@ Needs a multimeter and, for the first power-on, a bench supply with a current li
 2. Does the Robofest 6.0 / IGVC rulebook need an E-stop that cuts power? If yes, K1 becomes ESSENTIAL (Rs 439).
 3. Main fuse: 30 A (trips on a long 50 deg climb) or 40 A (matches the BMS)? Needs the measured motor current and stall current.
 4. Is the BNO085 breakout 5 V tolerant on SDA/SCL? (decides if U10 is ESSENTIAL for I2C)
-5. Module data: enable-pin pull-ups, PWM input current, on-board caps, voltage rating (marking), and logic GND to `B-` tie. All UNKNOWN; each is a meter or data-sheet check.
+5. MD20Amp data: `SLP` pin and its threshold, PWM and DIR input current, the `5V` output value, the board pinout (exact page not found), and the logic GND to `B-` tie. All UNKNOWN; each is a meter or data-sheet check.
 6. Charger: confirm it is CV-limited at 14.6 V (a TVS cannot survive a charger fault).
 7. Inline fuse type (blade or glass) and the Pi shield model.
 8. Is U9 (Rs 1000 to 2500) wanted before a bench test shows a Pi problem? (the default is no)
