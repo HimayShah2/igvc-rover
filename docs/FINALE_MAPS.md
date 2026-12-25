@@ -167,6 +167,10 @@ of the start and kept starting detours. The LiDAR scans there held about two sin
 The likely cause (not isolated by a test) is that the planner acts on single returns. This is a finding about the rover code; the rain
 level itself is ASSUMED and has not been compared with a real RPLiDAR in rain.
 
+**Observed (one 60 s headless start of F9):** the route loaded with its alternate, and the narrow zones and map were set. Inside the
+1.22 m underpass the blocked-route check reported `ROUTE BLOCKED` although nothing blocks it, found no alternate for that leg and
+drove on. The likely cause (not tested) is that the check treats LiDAR wall clusters as circles. This is rover code, not changed here.
+
 ## Sensor noise (`--noise low|nominal|high`, default nominal)
 
 `low` = the values used before these maps. Nothing goes below it. Set by `IGVC_SIM_NOISE`.
@@ -193,7 +197,9 @@ python3 tools/validation/robust/finale_bench.py F9 --layout park --weather fog -
 python3 tools/validation/robust/finale_bench.py --judge /tmp/claude-1000/finale_bench/finale_F2_nominal
 ```
 
-Results: `<out>/<case>[_sNN]_<noise>/judge.txt`, and `<out>/summary.json` with seed, noise, layout, lighting, weather and verdicts.
+In the base set (no `--seed`, no `--lighting`) F2 and F4 also run once in `dim`.
+
+Results: `<out>/<case>[_sNN]_<noise>[_layout][_lighting][_weather]/judge.txt`, and `<out>/summary.json` with seed, noise, layout, lighting, weather and verdicts.
 Judge limits: completed; 2 cm footprint gap to every solid and mover; inside the boundary; on the ramp and bridge; no red-light crossing;
 a halt of 1.5 s at STOP; the right decision branch; bypass driven; footprint inside the bay and finish zone; in F5 every object on the
 rover at the end. The F5 check is on position only: it does not measure grip force or small slip.

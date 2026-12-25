@@ -199,6 +199,7 @@ class Layout:
         self.extra_points = []           # other points the boundary must contain
         self.extremities, self.impossible = [], []
         self.item_count = {}
+        self.item_solids = []            # judge solids that came from scattered items (never LiDAR landmarks)
         self.stubs, self.zebras, self.breakers = [], [], []    # side streets (road centre lines), zebra (point, heading), bumps
         self.targets = []                # camera-visible things for the dataset labels: dict(cls, x, y, z, yaw (faces -yaw), w, h)
         self.solids3d = []               # every visual volume for the labels' occlusion test: ('box', cx, cy, hx, hy, yaw, z0, z1) / ('cyl', x, y, r, z0, z1)
@@ -1059,7 +1060,7 @@ class Layout:
             if self.rng.random() >= prob:
                 continue
             for _ in range(self.rng.randint(lo, hi)):
-                before = (len(self.sdf), len(self.statics), len(self.circles), len(self.walls), len(self.solids3d))
+                before = (len(self.sdf), len(self.statics), len(self.circles), len(self.walls), len(self.solids3d), len(self.targets), len(self.extra_points))
                 desc = getattr(self, f'_item_{name}')()
                 if desc is None:
                     self.impossible.append(f'{name}: no legal place found (seed {self.seed})')
@@ -1067,8 +1068,12 @@ class Layout:
                 # every solid item must leave the route passable (two legal items can close a road together): otherwise take it out and say so
                 if len(self.statics) > before[1] and self.reachable() is not None:
                     del self.sdf[before[0]:], self.statics[before[1]:], self.circles[before[2]:], self.walls[before[3]:], self.solids3d[before[4]:]
+                    del self.targets[before[5]:], self.extra_points[before[6]:]
                     self.impossible.append(f'{name}: would block the route, removed (seed {self.seed}): {desc}')
                     continue
+                # a scattered item is unknown to the venue survey: never a localisation landmark
+                del self.circles[before[2]:], self.walls[before[3]:]
+                self.item_solids += self.statics[before[1]:]
                 self.item_count[name] = self.item_count.get(name, 0) + 1
                 self.extremities.append(f'{name}: {desc}')
 

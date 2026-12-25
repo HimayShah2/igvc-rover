@@ -162,3 +162,114 @@ def test_bench_environment(built):
     assert env['IGVC_DOWN_CAMERA'] == '0' and 'IGVC_ARM' not in env or os.environ.get('IGVC_ARM')
     f5 = FB.mission_env(built[('F5', 0)], dict(world='w', route='r', map='m', landmarks='l'), '/tmp/x', 'high', 3, None)
     assert f5['IGVC_ARM'] == '1' and f5['IGVC_SIM_NOISE'] == 'high'
+
+
+# ------------------------------------------------------------------------------------------ the judge on synthetic drives
+def _drive(L, poly, halt_before=None, speed=0.3):
+    """A trace along a polyline; halt_before = (x, y, h, metres): stand 3 s with the nose that far before the point."""
+    import comp_bench as CB
+    pts = FM._densify(poly, 0.05)
+    t, x, y, yaw, out = 0.0, [], [], [], []
+    halted = False
+    for k, p in enumerate(pts):
+        q = pts[min(k + 1, len(pts) - 1)]
+        h = math.atan2(q[1] - p[1], q[0] - p[0]) if q != p else (yaw[-1] if yaw else 0.0)
+        reps = 1
+        if halt_before and not halted:
+            sx, sy, sh, m = halt_before
+            ahead = (sx - p[0]) * math.cos(sh) + (sy - p[1]) * math.sin(sh) - CB.HL
+            if 0 <= ahead <= m and math.hypot(sx - p[0], sy - p[1]) < 3.0:
+                reps, halted = 60, True
+        for _ in range(reps):
+            x.append(p[0]); y.append(p[1]); yaw.append(h); out.append(t)
+            t += 0.05 / speed
+    z = np.zeros(len(x))
+    return dict(t=np.array(out), x=np.array(x), y=np.array(y), yaw=np.array(yaw), roll=z, pitch=z, ex=z, ey=z, pe=z)
+
+
+def _verdict(L, tr, events=(), completed=True):
+    import finale_bench as FB
+    rows = FB.rows_of(L, '', dict(completed=completed, duration_sim_s=1.0, final_state='COMPLETED'), tr,
+                      [dict(t=str(t), source=s, text=x) for t, s, x in events], [])
+    return {r[0]: r[3] for r in rows}
+
+
+def _ok(v):
+    bad = {k: s for k, s in v.items() if s == 'FAIL'}
+    assert not bad, bad
+
+
+@pytest.mark.parametrize('case', ['F1', 'F6a', 'F6b', 'F6c', 'F8'])
+def test_judge_passes_a_clean_drive(built, case):
+    L = built[(case, 0)]
+    poly = list(L.path)
+    if L.parking:                                     # end in the bay with the bay heading
+        poly += [L.parking['slot']]
+    _ok(_verdict(L, _drive(L, poly)))
+
+
+def test_judge_traffic_stop_and_red(built):
+    L = built[('F2', 0)]
+    stop = L.stops[0]
+    tr = _drive(L, L.path, halt_before=(stop[0], stop[1], stop[2], 1.0))
+    green = [(0.0, 'signal', 'cycle start: red'), (0.1, 'signal', 'green')]
+    _ok(_verdict(L, tr, green))
+    assert _verdict(L, tr, [(0.0, 'signal', 'cycle start: red')])['traffic light'] == 'FAIL'
+    assert _verdict(L, _drive(L, L.path), green)['STOP sign 1'] == 'FAIL'
+
+
+def test_judge_decision_and_alternate(built):
+    L = built[('F4qr', 0)]
+    zone = L.decision['zone']
+    i = min(range(len(L.path)), key=lambda k: math.dist(L.path[k], zone))
+    end = (zone[0] + 7.0, zone[1])
+    j = min(range(len(L.path)), key=lambda k: math.dist(L.path[k], end))
+    poly = L.path[:i] + [zone] + [w[:2] for w in L.branches['LEFT']] + L.path[j:]
+    log = [(1.0, 'task_state_machine_node', 'Decision zone: LEFT from QR (route=LEFT)')]
+    _ok(_verdict(L, _drive(L, poly), log))
+    assert _verdict(L, _drive(L, L.path), log)['decision zone'] == 'FAIL'
+    L = built[('F7', 0)]
+    a = L.alternates[0]
+    names = [w[2] for w in L.wps]
+    k, m = names.index(a['alt_for']), names.index(a['rejoin'])
+    start = min(range(len(L.path)), key=lambda n: math.dist(L.path[n], L.wps[k][:2]))
+    end = min(range(len(L.path)), key=lambda n: math.dist(L.path[n], L.wps[m][:2]))
+    poly = L.path[:start] + [L.wps[k][:2]] + [w[:2] for w in a['waypoints']] + [L.wps[m][:2]] + L.path[end:]
+    _ok(_verdict(L, _drive(L, poly)))
+    v = _verdict(L, _drive(L, L.path))                 # straight through the barrier
+    assert v['solid contact'] == 'FAIL' and v['alternate route'] == 'FAIL'
+
+
+def test_judge_parking_off_by_30_cm(built):
+    L = built[('F6a', 0)]
+    s = L.parking['slot']
+    poly = list(L.path)[:-5] + [(s[0], s[1] + 0.3)]
+    assert _verdict(L, _drive(L, poly))['parking'] == 'FAIL'
+
+
+def test_items_are_not_landmarks_and_rollback_is_complete(built):
+    for (c, s), L in built.items():
+        for o in L.item_solids:
+            if o[0] == 'circle':
+                assert not any(math.hypot(o[2] - x, o[3] - y) < 0.01 for x, y, _ in L.circles), (c, s, o[1])
+        qr = sum(t['cls'] == 'qr' for t in L.targets)
+        assert qr >= L.item_count.get('off_route_qr', 0)
+        assert qr <= L.item_count.get('off_route_qr', 0) + (2 if L.decision else 0), (c, s)
+
+
+def test_frame_pose_is_taken_at_the_image_stamp():
+    import comp_hooks as CH
+
+    class Q:
+        w, x, y, z = 1.0, 0.0, 0.0, 0.0
+    poses = [(1.0, (0.0, 0.0, 0.0, 0.0, Q())), (1.2, (0.2, 0.0, 0.0, 0.4, Q()))]
+    p = CH.pose_at(poses, 1.1)
+    assert p[0] == pytest.approx(0.1) and p[3] == pytest.approx(0.2)
+    assert CH.pose_at(poses, 0.5) is None and CH.pose_at(poses, 2.0) is None
+
+
+def test_run_names_do_not_collide():
+    import finale_bench as FB
+    base = dict(noise='nominal', layout=None, weather=None, lighting=None)
+    names = {FB.run_name('F2', 0, base, v) for v in FB.variants_of('F2', 0, base)} | {FB.run_name('F2', 0, dict(base, weather='fog'), None)}
+    assert len(names) == 3

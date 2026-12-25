@@ -16,6 +16,19 @@ BAG_TOPICS = ['/scan', '/imu/data', '/vo_speed', '/cmd_vel', '/pose', '/odometry
               '/estop', '/obstacle_list', '/planner_pause', '/battery_voltage', '/clock', '/tf_static']
 
 
+def pose_at(poses, stamp):
+    """(x, y, z, yaw, roll, pitch) at `stamp`, interpolated in [(t, (x, y, z, yaw, quaternion))]; None outside the buffer."""
+    if not poses or stamp < poses[0][0] or stamp > poses[-1][0] + 0.05:
+        return None
+    from common import rpy_of
+    i = next((k for k in range(len(poses)) if poses[k][0] >= stamp), len(poses) - 1)
+    (t0, a), (t1, b) = poses[max(i - 1, 0)], poses[i]
+    f = min(max((stamp - t0) / (t1 - t0), 0.0), 1.0) if t1 > t0 else 1.0
+    yaw = a[3] + f * math.atan2(math.sin(b[3] - a[3]), math.cos(b[3] - a[3]))
+    ra, rb = rpy_of(a[4]), rpy_of(b[4])
+    return (a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1]), a[2] + f * (b[2] - a[2]), yaw, ra[0] + f * (rb[0] - ra[0]), ra[1] + f * (rb[1] - ra[1]))
+
+
 class Hooks:
     def __init__(self, sim, node, now, out, events):
         self.sim, self.node, self.now, self.events = sim, node, now, events
@@ -30,6 +43,8 @@ class Hooks:
         self.cloud_next, self.rng = 0.0, random.Random(int(os.environ.get('IGVC_SIM_NOISE_SEED') or 1))
         self.models = [m for m in os.environ.get('COMP_GT_MODELS', '').split(',') if m]
         self.obj_next = self.frame_next = 0.0
+        self.poses = []                  # (absolute sim time, ground-truth pose): a frame is paired with the pose at ITS OWN stamp
+        self.sig_hist = []               # (absolute sim time, phase)
         self.obj_f = self.obj_w = None
         if self.models:
             self.obj_f = open(os.path.join(out, 'objects.csv'), 'w', newline='')
@@ -72,8 +87,11 @@ class Hooks:
 
     def step(self, g, image):
         t = self.now()
+        clock = self.node.get_clock().now().nanoseconds * 1e-9
         if self.tsm:
             self._signal(g)
+            if self.sig_state and (not self.sig_hist or self.sig_hist[-1][1] != self.sig_state):
+                self.sig_hist.append((clock, self.sig_state))
         if self.clouds and t >= self.cloud_next:
             self.cloud_next = t + self.clouds
             self._sun()
@@ -83,16 +101,24 @@ class Hooks:
                 p = self.sim.gt.get(m)
                 if p is not None:
                     self.obj_w.writerow([f'{t:.2f}', m, f'{p[0]:.3f}', f'{p[1]:.3f}', f'{p[2]:.3f}', f'{p[3]:.3f}'])
-        if self.data and g is not None and image is not None and t >= self.frame_next:
-            self.frame_next = t + FRAME_PERIOD
-            import cv2
-            import numpy as np
-            from common import rpy_of
-            a = np.frombuffer(image.data, np.uint8).reshape(image.height, image.width, -1)
-            name = f'{int(round(t * 10)):06d}.jpg'
-            cv2.imwrite(os.path.join(self.data, 'frames', name), cv2.cvtColor(a, cv2.COLOR_RGB2BGR) if image.encoding == 'rgb8' else a)
-            roll, pitch = rpy_of(g[4])
-            self.frames_w.writerow([f'{t:.2f}', name, f'{g[0]:.3f}', f'{g[1]:.3f}', f'{g[2]:.3f}', f'{g[3]:.4f}', f'{roll:.4f}', f'{pitch:.4f}', self.sig_state or ''])
+        if self.data and g is not None:
+            self.poses.append((clock, g))
+            del self.poses[:-400]
+        if self.data and image is not None and len(self.poses) > 1:
+            stamp = image.header.stamp.sec + 1e-9 * image.header.stamp.nanosec
+            pose = pose_at(self.poses, stamp)
+            if pose is not None and stamp >= self.frame_next:
+                self.frame_next = stamp + FRAME_PERIOD
+                self._save(image, stamp, stamp - (clock - t), pose)
+
+    def _save(self, image, stamp, t, pose):
+        import cv2
+        import numpy as np
+        a = np.frombuffer(image.data, np.uint8).reshape(image.height, image.width, -1)
+        name = f'{int(round(t * 10)):06d}.jpg'
+        cv2.imwrite(os.path.join(self.data, 'frames', name), cv2.cvtColor(a, cv2.COLOR_RGB2BGR) if image.encoding == 'rgb8' else a)
+        signal_now = next((s for c, s in reversed(self.sig_hist) if c <= stamp), '')
+        self.frames_w.writerow([f'{t:.2f}', name] + [f'{v:.4f}' for v in pose] + [signal_now])
 
     def close(self):
         for f in (self.obj_f, self.frames_f):

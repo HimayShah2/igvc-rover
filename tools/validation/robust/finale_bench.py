@@ -258,19 +258,32 @@ def report(d):
 
 
 # ---------------------------------------------------------------------------------------------------------------- run
-def run_case(case, seed, a):
-    name = FM.stem(case, seed)
-    d = os.path.join(a['out'], f'{name}_{a["noise"]}')
+def run_name(case, seed, a, lighting):
+    """Every override is in the name: one run never deletes another."""
+    extra = ''.join(f'_{v.replace("+", "_")}' for v in (a['layout'], lighting, a['weather']) if v)
+    return f'{FM.stem(case, seed)}_{a["noise"]}{extra}'
+
+
+def variants_of(case, seed, a):
+    """The lighting overrides of one case: the camera tasks also run dim in the base set (no --lighting given)."""
+    if a['lighting']:
+        return [a['lighting']]
+    return [None, 'dim'] if not seed and case in FM.DIM_CASES else [None]
+
+
+def run_case(case, seed, a, lighting=None):
+    name = run_name(case, seed, a, lighting)
+    d = os.path.join(a['out'], name)
     shutil.rmtree(d, ignore_errors=True)
     for sub in ('logs', 'worlds'):
         os.makedirs(os.path.join(d, sub))
     os.symlink(FM.TEXTURES, os.path.join(d, 'textures'))          # the worlds name their textures ../textures/
-    L, paths = FM.write(case, seed, a['lighting'], os.path.join(d, 'worlds'), a['layout'], a['weather'])
-    meta = dict(case=case, seed=seed, noise=a['noise'], light=L.light, weather=L.weather, layout=L.family, light_arg=a['lighting'],
+    L, paths = FM.write(case, seed, lighting, os.path.join(d, 'worlds'), a['layout'], a['weather'])
+    meta = dict(case=case, seed=seed, noise=a['noise'], light=L.light, weather=L.weather, layout=L.family, light_arg=lighting,
                 weather_arg=a['weather'], layout_arg=a['layout'], git_commit=git_commit(), world=os.path.basename(paths['world']),
                 extremities=L.extremities, impossible=L.impossible, date=time.strftime('%Y-%m-%dT%H:%M:%S'))
     json.dump(meta, open(os.path.join(d, 'case.json'), 'w'), indent=1)
-    data = os.path.join(a['data'], f'{name}_{a["noise"]}') if a['data'] else None
+    data = os.path.join(a['data'], name) if a['data'] else None
     if data:
         shutil.rmtree(data, ignore_errors=True)
         os.makedirs(data)
@@ -353,8 +366,8 @@ def main():
     a['period'] = float(a['period'])
     results = []
     for s in seeds:
-        for c in cases:
-            results.append(run_case(c, s, a))
+        for c, light in [(c, v) for c in cases for v in variants_of(c, s, a)]:
+            results.append(run_case(c, s, a, light))
             json.dump(results, open(os.path.join(a['out'], 'summary.json'), 'w'), indent=1)
     for r in results:
         print(f'{r["case"]} seed {r["seed"]} noise {r["noise"]} {r["layout"]}/{r["light"]}/{r["weather"]}: {r["verdict"]} {r["failed"]}')
