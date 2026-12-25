@@ -6,6 +6,7 @@ from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import Command, FindExecutable, LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
+from igvc_simulation import sim_noise
 from launch_ros.parameter_descriptions import ParameterValue
 
 
@@ -23,9 +24,12 @@ def generate_launch_description():
 
     # Process Xacro into robot_description XML. with_arm follows arm_enabled: the PoC rover (arm_enabled false) has no arm links,
     # joints, gripper or Gazebo arm controllers in the simulated model.
+    # sim sensor noise level (IGVC_SIM_NOISE = low | nominal | high; unset = low = the values used before). See igvc_simulation/sim_noise.py.
+    noise = sim_noise.level_from_env()
+    xacro_noise_args = [a for k, v in sim_noise.xacro_args(noise).items() for a in (f' {k}:=', str(v))]
     robot_description = {
         'robot_description': ParameterValue(
-            Command([FindExecutable(name='xacro'), ' ', xacro_file, ' with_arm:=', LaunchConfiguration('arm_enabled'), ' with_down_camera:=', LaunchConfiguration('down_camera')]), **{'value_type': str}),
+            Command([FindExecutable(name='xacro'), ' ', xacro_file, ' with_arm:=', LaunchConfiguration('arm_enabled'), ' with_down_camera:=', LaunchConfiguration('down_camera')] + xacro_noise_args), **{'value_type': str}),
         'use_sim_time': True}
 
     # Launch Arguments
@@ -139,6 +143,26 @@ def generate_launch_description():
             yaml.safe_dump(entries, f)
         os.replace(tmp, relay_config)
         bridge_config = relay_config
+    relayed = sim_noise.relayed_topics(noise)
+    if relayed:
+        import tempfile
+        import yaml
+        with open(bridge_config) as f:
+            entries = yaml.safe_load(f)
+        for e in entries:
+            if e.get('gz_topic_name') in relayed and e.get('direction') == 'GZ_TO_ROS':
+                e['gz_topic_name'] = relayed[e['gz_topic_name']]
+        fd, bridge_config = tempfile.mkstemp(prefix='igvc_bridge_noise_', suffix='.yaml')
+        with os.fdopen(fd, 'w') as f:
+            yaml.safe_dump(entries, f)
+    sensor_noise = Node(
+        package='igvc_simulation',
+        executable='sim_sensor_noise',
+        name='sim_sensor_noise',
+        output='screen',
+        arguments=['--level', noise],
+        condition=IfCondition('true' if relayed else 'false'),
+    )
     bridge = Node(
         package='ros_gz_bridge',
         executable='parameter_bridge',
@@ -285,7 +309,8 @@ def generate_launch_description():
         parameters=[{'use_sim_time': True,
                      'flow_pos_x': float(os.environ.get('IGVC_SIM_FLOW_POS_X', '0.0')),
                      'flow_pos_y': float(os.environ.get('IGVC_SIM_FLOW_POS_Y', '0.0')),
-                     'compensate_flow': os.environ.get('IGVC_SIM_FLOW_COMP', '1') != '0'}],
+                     'compensate_flow': os.environ.get('IGVC_SIM_FLOW_COMP', '1') != '0',
+                     **sim_noise.flow_params(noise)}],
         condition=IfCondition(PythonExpression(
             ["'", LaunchConfiguration('sim_flow'), "' == 'true' and '", os.environ.get('IGVC_SIM_FLOW', '1'), "' != '0'"])),
     )
@@ -352,6 +377,7 @@ def generate_launch_description():
         robot_state_publisher,
         spawn_rover,
         bridge,
+        sensor_noise,
         mega_bridge,
         pose_estimator,
         checkpoint_correction,

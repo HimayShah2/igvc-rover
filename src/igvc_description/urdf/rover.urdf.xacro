@@ -5,6 +5,13 @@
   <xacro:arg name="with_arm" default="true"/>
   <!-- with_down_camera:=false removes the downward-looking front camera (camera_down_link, tape / lane only; default true) -->
   <xacro:arg name="with_down_camera" default="true"/>
+  <!-- sim sensor noise (igvc_simulation/sim_noise.py, launch env IGVC_SIM_NOISE). The defaults are the values used before these args existed. -->
+  <xacro:arg name="lidar_noise" default="0.015"/>
+  <xacro:arg name="cam_noise" default="0.007"/>
+  <xacro:arg name="gyro_noise" default="0.0002"/>
+  <xacro:arg name="gyro_bias" default="0.0"/>
+  <xacro:arg name="gyro_bias_drift" default="0.0"/>
+  <xacro:arg name="accel_noise" default="0.017"/>
 
   <!-- ================= PROPERTIES ================= -->
   <!-- geometry numbers live in ../config/robot_geometry.yaml (single source; edit there) -->
@@ -501,7 +508,7 @@
         <noise>
           <type>gaussian</type>
           <mean>0.0</mean>
-          <stddev>0.015</stddev>
+          <stddev>$(arg lidar_noise)</stddev>
         </noise>
       </ray>
     </sensor>
@@ -574,14 +581,14 @@
       <topic>imu/data</topic>
       <imu>
         <angular_velocity>
-          <x><noise type="gaussian"><mean>0.0</mean><stddev>0.0002</stddev></noise></x>
-          <y><noise type="gaussian"><mean>0.0</mean><stddev>0.0002</stddev></noise></y>
-          <z><noise type="gaussian"><mean>0.0</mean><stddev>0.0002</stddev></noise></z>
+          <x><noise type="gaussian"><mean>0.0</mean><stddev>$(arg gyro_noise)</stddev><bias_mean>0.0</bias_mean><bias_stddev>$(arg gyro_bias)</bias_stddev><dynamic_bias_stddev>$(arg gyro_bias_drift)</dynamic_bias_stddev><dynamic_bias_correlation_time>60.0</dynamic_bias_correlation_time></noise></x>
+          <y><noise type="gaussian"><mean>0.0</mean><stddev>$(arg gyro_noise)</stddev><bias_mean>0.0</bias_mean><bias_stddev>$(arg gyro_bias)</bias_stddev><dynamic_bias_stddev>$(arg gyro_bias_drift)</dynamic_bias_stddev><dynamic_bias_correlation_time>60.0</dynamic_bias_correlation_time></noise></y>
+          <z><noise type="gaussian"><mean>0.0</mean><stddev>$(arg gyro_noise)</stddev><bias_mean>0.0</bias_mean><bias_stddev>$(arg gyro_bias)</bias_stddev><dynamic_bias_stddev>$(arg gyro_bias_drift)</dynamic_bias_stddev><dynamic_bias_correlation_time>60.0</dynamic_bias_correlation_time></noise></z>
         </angular_velocity>
         <linear_acceleration>
-          <x><noise type="gaussian"><mean>0.0</mean><stddev>0.017</stddev></noise></x>
-          <y><noise type="gaussian"><mean>0.0</mean><stddev>0.017</stddev></noise></y>
-          <z><noise type="gaussian"><mean>0.0</mean><stddev>0.017</stddev></noise></z>
+          <x><noise type="gaussian"><mean>0.0</mean><stddev>$(arg accel_noise)</stddev></noise></x>
+          <y><noise type="gaussian"><mean>0.0</mean><stddev>$(arg accel_noise)</stddev></noise></y>
+          <z><noise type="gaussian"><mean>0.0</mean><stddev>$(arg accel_noise)</stddev></noise></z>
         </linear_acceleration>
       </imu>
     </sensor>
@@ -609,7 +616,7 @@
         <noise>
           <type>gaussian</type>
           <mean>0.0</mean>
-          <stddev>0.007</stddev>
+          <stddev>$(arg cam_noise)</stddev>
         </noise>
       </camera>
     </sensor>
@@ -637,7 +644,7 @@
         <noise>
           <type>gaussian</type>
           <mean>0.0</mean>
-          <stddev>0.007</stddev>
+          <stddev>$(arg cam_noise)</stddev>
         </noise>
       </camera>
     </sensor>
