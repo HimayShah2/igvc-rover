@@ -222,7 +222,7 @@ def test_judge_decision_and_alternate(built):
     L = built[('F4qr', 0)]
     zone = L.decision['zone']
     i = min(range(len(L.path)), key=lambda k: math.dist(L.path[k], zone))
-    end = (zone[0] + 7.0, zone[1])
+    end = L.decision['rejoin']
     j = min(range(len(L.path)), key=lambda k: math.dist(L.path[k], end))
     poly = L.path[:i] + [zone] + [w[:2] for w in L.branches['LEFT']] + L.path[j:]
     log = [(1.0, 'task_state_machine_node', 'Decision zone: LEFT from QR (route=LEFT)')]
@@ -231,7 +231,7 @@ def test_judge_decision_and_alternate(built):
     L = built[('F7', 0)]
     a = L.alternates[0]
     names = [w[2] for w in L.wps]
-    k, m = names.index(a['alt_for']), names.index(a['rejoin'])
+    k, m = names.index(a['alt_for']) - 1, names.index(a['rejoin'])          # the alternate drops alt_for and starts before it
     start = min(range(len(L.path)), key=lambda n: math.dist(L.path[n], L.wps[k][:2]))
     end = min(range(len(L.path)), key=lambda n: math.dist(L.path[n], L.wps[m][:2]))
     poly = L.path[:start] + [L.wps[k][:2]] + [w[:2] for w in a['waypoints']] + [L.wps[m][:2]] + L.path[end:]
@@ -273,3 +273,141 @@ def test_run_names_do_not_collide():
     base = dict(noise='nominal', layout=None, weather=None, lighting=None)
     names = {FB.run_name('F2', 0, base, v) for v in FB.variants_of('F2', 0, base)} | {FB.run_name('F2', 0, dict(base, weather='fog'), None)}
     assert len(names) == 3
+
+
+# ------------------------------------------------------------------------------------------ the street network
+def _near(a, p):
+    return float(np.hypot(a[:, 0] - p[0], a[:, 1] - p[1]).min())
+
+
+def test_route_stays_on_the_drivable_network(built):
+    for key, L in built.items():
+        roads, junctions = L.net.samples(), L.net.junctions()
+        for x, y in (list(L.path) + [q for leg in L.side_legs for q in leg])[::3]:
+            on_road = _near(roads, (x, y)) <= L.hw - FM.FOOT_W / 2 + 0.05
+            m = FM.FOOT_W / 2 + 0.05
+            paved = any(r[0] - m <= x <= r[2] + m and r[1] - m <= y <= r[3] + m for r in L.patches)      # lay-by, bay
+            corner = any(math.hypot(x - a, y - b) < 2 * L.hw for a, b in junctions)
+            assert on_road or paved or corner, (key, L.family, round(x, 2), round(y, 2))
+
+
+@pytest.mark.parametrize('family', FM.FAMILIES)
+def test_network_is_connected_and_every_end_is_closed(family):
+    for case in ('F1', 'F2', 'F4qr'):
+        L = FM.build(case, 0, family=family)
+        roads = L.net.roads
+        h = FM.FN.Hash(roads)
+        group = list(range(len(roads)))
+
+        def root(i):
+            while group[i] != i:
+                i = group[i]
+            return i
+        for k, r in enumerate(roads):
+            for p in r.a:
+                rows, _ = h.near(p, 0.5)
+                for other in set(rows[:, 4].astype(int)):
+                    group[root(other)] = root(k)
+            for x, y, rr in L.net.discs:                       # streets meet on a roundabout
+                if min(abs(_near(r.a, (x, y)) - rr), 1.0) < 0.5:
+                    circle = next(i for i, c in enumerate(roads) if c.kind == 'circle')
+                    group[root(k)] = root(circle)
+        assert len({root(i) for i in range(len(roads))}) == 1, (case, family)
+        barriers = [o for o in L.statics if o[1].startswith('dead_end_barrier')]
+        assert len(barriers) == len(L.net.dead_ends()), (case, family)
+        assert len(L.net.junctions()) >= 4, (case, family)
+
+
+def _assert_lines_continuous(L, key):
+    """Along every street each of the three lines has paint every metre, except where the line lies in another street's surface."""
+    h = FM.FN.Hash(L.net.roads)
+    for k, (got, road) in enumerate(zip(L.lines, L.net.roads)):
+        for name in ('left', 'centre', 'right'):
+            pts, keep = got[name]
+            run = 0.0
+            for i in range(len(pts)):
+                missing = not keep[i] and not got['dup'][i] and not got['box'][i]
+                if missing:                                   # junction box: within another street's half width
+                    rows, _ = h.near(pts[i], L.hw + 0.1)
+                    missing = not (rows[:, 4] != k).any()
+                run = run + FM.FN.STEP if missing else 0.0
+                assert run <= 1.0, (key, road.kind, name, tuple(np.round(road.a[i], 2)))
+
+
+def test_lane_lines_are_continuous(built):
+    for key, L in built.items():
+        if key[1] == 0:
+            _assert_lines_continuous(L, key)
+
+
+@pytest.mark.parametrize('family', FM.FAMILIES)
+def test_lane_lines_are_continuous_in_every_family(family):
+    for case in ('F1', 'F4qr'):
+        _assert_lines_continuous(FM.build(case, 0, family=family), (case, family))
+
+
+def test_zebras_lie_across_streets_at_junctions(built):
+    for key, L in built.items():
+        junctions = L.net.junctions() + [(x, y) for x, y, _ in L.net.discs]
+        roads = L.net.samples()
+        for p, _ in L.zebras:
+            if L.item_count.get('pedestrian_crossing'):
+                continue
+            assert _near(roads, p) < 0.3, (key, p)
+            assert min(math.dist(p, j) for j in junctions) < 2 * L.hw + 4.0, (key, p)
+
+
+def test_kerb_height_and_building_size(built):
+    assert 0.08 <= FM.KERB_H <= 0.12
+    seen_kerbs = 0
+    for key, L in built.items():
+        text = L.world_text()
+        if L.kerbs:
+            block = text[text.index('name="road_kerbs"'):].split('</model>')[0]
+            heights = {float(m.group(1)) for m in re.finditer(r'<size>[\d.]+ [\d.]+ ([\d.]+)</size>', block)}
+            assert heights and all(0.08 <= h <= 0.12 for h in heights), (key, heights)
+            seen_kerbs += 1
+        for m in re.finditer(r'<model name="building_\d+">.*?<size>([\d.]+) ([\d.]+) ([\d.]+)</size>', text):
+            sx, sy, h = (float(v) for v in m.groups())
+            assert min(sx, sy) >= 3.0 and max(sx, sy) <= 8.0 and 2.0 <= h <= 6.0, (key, sx, sy, h)
+    assert seen_kerbs > 10
+    assert all(L.buildings >= 3 for (c, s), L in built.items() if FM.STYLE[L.family][0] == 'buildings')
+
+
+@pytest.mark.parametrize('family', FM.FAMILIES)
+def test_corridor_check_passes_on_seeds_1_to_8(family):
+    """build() raises on a solid in the corridor or a missing legal gap. Every family x seed, the case rotating through all of them
+    (the full case x family x seed product is over 1000 builds)."""
+    cases = FM.cases()
+    for seed in range(1, 9):
+        case = cases[(FM.FAMILIES.index(family) * 8 + seed) % len(cases)]
+        L = FM.build(case, seed, family=family)
+        assert FM.corridor_problems(L) == [] and L.reachable() is None, (case, seed, family)
+
+
+def test_corridor_check_rejects_a_box_in_the_lane_and_a_low_bar():
+    L = FM.build('F2', 0)
+    assert FM.corridor_problems(L) == []
+    x, y = L.path[len(L.path) // 2]
+    L.box('stray', x, y, 0.0, 0.2, 0.2, 0.5, '1 0 0')
+    assert any('stray' in t for t in FM.corridor_problems(L))
+    L = FM.build('F2', 0)
+    L.box('low_bar', x, y, 0.5, 0.05, 2.0, 0.2, '1 0 0', solid=False)
+    assert any('overhang' in t for t in FM.corridor_problems(L))
+    with pytest.raises(RuntimeError):
+        L.finalize()
+
+
+def test_warehouse_seed_21_has_nothing_low_in_the_aisle():
+    """The owner's fault: an overhang bar and poles in the travel aisle (F1 seed 21)."""
+    L = FM.build('F1', 21)
+    assert FM.corridor_problems(L) == []
+
+
+def test_renderer_draws_a_world(built, tmp_path):
+    import render_topdown as R
+    w = tmp_path / 'w.sdf'
+    w.write_text(built[('F4qr', 0)].world_text())
+    assert set(R.routes(str(w))) >= {'main', 'side 0', 'side 1'}
+    R.render(str(w), str(tmp_path / 'w.png'), 400)
+    assert (tmp_path / 'w.png').stat().st_size > 5000
