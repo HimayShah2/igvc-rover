@@ -105,7 +105,7 @@ def judge(out):
     last = {}
     with open(os.path.join(out, 'objects.csv')) as f:
         for r in csv.DictReader(f):
-            last[r['model']] = r
+            last[r.get('model') or r.get('name')] = r
     on_deck = 0
     for o in OBJECTS:
         r = last.get(o['name'])

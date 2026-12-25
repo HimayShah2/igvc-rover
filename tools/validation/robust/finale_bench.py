@@ -239,7 +239,7 @@ def judge(d):
     events = CB.load_events(os.path.join(d, 'events.csv'))
     objects = []
     if os.path.exists(os.path.join(d, 'objects.csv')):
-        objects = [(float(r['t']), r['name'], float(r['x']), float(r['y']), float(r['z'])) for r in csv.DictReader(open(os.path.join(d, 'objects.csv')))]
+        objects = [(float(r['t']), r.get('name') or r.get('model'), float(r['x']), float(r['y']), float(r['z'])) for r in csv.DictReader(open(os.path.join(d, 'objects.csv')))]
     return rows_of(L, d, res, tr, events, objects)
 
 
