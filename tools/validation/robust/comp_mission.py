@@ -82,6 +82,13 @@ def main():
         import competition_world as CW
         world = os.path.join(os.path.dirname(WORLD), f'_variant_comp_box_{os.getpid()}.sdf')
         open(world, 'w').write(CW.build())
+    extra_sdf = os.environ.get('COMP_WORLD_EXTRA')               # an SDF snippet (e.g. payload pedestals and objects) inserted into the world
+    if extra_sdf:
+        base = open(world).read()
+        world = os.path.join(os.path.dirname(WORLD), f'_variant_comp_extra_{os.getpid()}.sdf')
+        open(world, 'w').write(base.replace('</world>', open(extra_sdf).read() + '</world>', 1))
+    gt_models = [m for m in os.environ.get('COMP_GT_MODELS', '').split(',') if m]   # models whose ground truth is logged (objects.csv) and reported
+    obj_rows = []
     sim = Sim(stack=True, log_dir=logs, extra_nodes=extra, skip=('lane_estimator_node',), world_file=world, node_params=np_)
     res = dict(box_dy=float(os.environ.get('COMP_BOX_DY', '0')), case=os.environ.get('COMP_CASE', ''), spawn=sp, start=st, setup=setup, fixes=fixes, route_len_m=length, timeout_s=timeout, completed=False)
     rows, evs, fixlog = [], [], []
@@ -133,6 +140,11 @@ def main():
                 m_ = img[0]; a_ = np.frombuffer(m_.data, np.uint8).reshape(m_.height, m_.width, -1)
                 cv2.imwrite(os.path.join(out, 'frames', f'top_camera_x{g[0]:.1f}_sign{5.5 - g[0]:.1f}m_ahead.png'), cv2.cvtColor(a_, cv2.COLOR_RGB2BGR) if m_.encoding == 'rgb8' else a_)
                 shot_at.pop(0)
+            if gt_models and g is not None and (not obj_rows or now() - obj_rows[-1][0] >= 0.5):
+                for mname in gt_models:
+                    q = sim.gt.get(mname)
+                    if q is not None:
+                        obj_rows.append((now(), mname, q[0], q[1], q[2], g[0], g[1], g[2], g[3]))
             if g is None or now() - last_row < 0.1: continue
             last_row = now()
             roll, pitch = rpy_of(g[4])
@@ -157,6 +169,10 @@ def main():
         with open(os.path.join(out, 'events.csv'), 'w', newline='') as f:
             w = csv.writer(f); w.writerow(['t', 'source', 'text', 'gt_x', 'gt_y'])
             for r in sorted(evs, key=lambda q: q[0]): w.writerow(r)
+        if obj_rows:
+            with open(os.path.join(out, 'objects.csv'), 'w', newline='') as f:
+                w = csv.writer(f); w.writerow(['t', 'model', 'x', 'y', 'z', 'rover_x', 'rover_y', 'rover_z', 'rover_yaw'])
+                for r in obj_rows: w.writerow([f'{v:.4f}' if isinstance(v, float) else v for v in r])
         if scans:
             np.savez_compressed(os.path.join(out, 'scans.npz'), t=[q[0] for q in scans], pose=[q[1:4] for q in scans], amin=scans[0][4], ainc=scans[0][5], ranges=np.array([q[6] for q in scans]))
         res['checkpoint_msgs'] = [dict(t=round(a, 2), id=b, x=round(c, 3), y=round(d, 3)) for a, b, c, d in fixlog]

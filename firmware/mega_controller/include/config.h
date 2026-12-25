@@ -39,8 +39,15 @@
 // Calibrated 2026-12-17: multimeter 13.3 V while the Mega reported 13.14 V with 4.0303 -> 4.0303 * 13.3 / 13.14 = 4.079
 // (also absorbs the USB 5 V reference error of the ADC; re-check if the Mega is powered differently).
 #define BATTERY_DIVIDER_RATIO 4.079f
-// ACS712-style / shunt amp scaling: amps = volts / 0.5 (UNVERIFIED for the real sensor).
-#define GRIP_AMPS_PER_VOLT    2.0f
+// Grip current sensor (ACS712-class, NOT bought): amps = (ADC - zero) * 5 V / 1023 / GRIP_SENSOR_V_PER_A (geometry_gen.h,
+// robot_geometry.yaml grip_sensor_v_per_a). The zero (about 2.5 V = 512 counts at 0 A) is measured at boot with the gripper idle
+// (the old code had no zero offset and read about 5 A at rest). A zero outside the window below, or a noisy pin (nothing wired),
+// marks the sensor ABSENT: 0x02 then carries NaN amps and the Pi grip check falls back to time.
+#define GRIP_ZERO_MIN_COUNTS  410   // 2.0 V
+#define GRIP_ZERO_MAX_COUNTS  614   // 3.0 V
+#define GRIP_ZERO_MAX_SPREAD  12    // max - min of the boot samples (a floating pin wanders more)
+#define ARM_STEP_MS           20    // arm ramp period (the measured dt is used, so a longer loop pass keeps the average rate)
+#define ARM_FEEDBACK_MS       50    // 0x02 at 20 Hz
 
 // --- E-stop input (I2C on 20/21 and USART1 on 18/19 are left free) ---
 // ASSUMPTION (hardware team, please wire to this): a NORMALLY-CLOSED (NC) mushroom switch between PIN_ESTOP and GND, with the
@@ -137,6 +144,7 @@ const float V_FULL_DUTY_M_S = (60.0f / 60.0f) * 2.0f * PI * WHEEL_RADIUS * MOTOR
 #define MSG_CMD_VEL         0x10
 #define MSG_ARM_CMD         0x11
 #define MSG_ESTOP_SW        0x12   // Pi -> Mega, LEN 1: 1 = latch software E-stop, 0 = clear (ignored while the pin is active)
+#define MSG_ARM_CONFIG      0x13   // Pi -> Mega, LEN 13: ramp rates + gripper squeeze (docs/mega_protocol.md 2.6)
 #define MSG_ULTRASONIC      0x05   // Mega -> Pi, LEN 10: uint16_t range_mm[5] (FL, FR, RL, RR, REAR)
 #define MSG_IMU_DATA        0x20
 #define IMU_STALE_MS        100    // no BNO085 report for this long: stop sending 0x20 so the Pi sees the loss

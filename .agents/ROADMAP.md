@@ -43,7 +43,7 @@
 | 1.2 | Verify BNO085 quaternion data on the Pi | ⬜ | — | `ros2 topic echo /imu/data`. Check the 5 V I2C tolerance of the breakout first. |
 | 1.3 | RPLiDAR ROS 2 driver | 🟡 | — | `src/sllidar_ros2` is in the workspace (C1 launch exists); not run on the real LiDAR |
 | 1.4 | Verify LiDAR scan | ⬜ | — | `ros2 topic echo /scan --once` |
-| 1.5 | Drive one motor channel open loop (PWM pair) | ⬜ | — | **No encoders**: there is no PID loop and no tick test. Check direction and duty = speed / 0.74 m/s. |
+| 1.5 | Drive one motor channel open loop (PWM pair) | ⬜ | — | **No encoders**: there is no PID loop and no tick test. Check direction and duty = speed / 0.74 m/s (full duty, V_FULL_DUTY_M_S). |
 | 1.6 | Bench-test the MTF-02P flow sensor | ⬜ | — | Baud, level shifter, axis signs UNVERIFIED (`enable_flow_vo:=true`) |
 | 1.7 | `serial_bridge_node` against the real Mega | 🧪 | — | Frame layer tested on the host (`tests/test_mega_firmware_protocol.py`, `tests/test_serial_bridge_single_port.py`); not run with a wired board |
 | 1.8 | Camera node bring-up on the real camera | 🔴 | — | Blocked until the camera arrives |

@@ -19,7 +19,8 @@ def node():
         rclpy.init()
     n = CameraNode()
     n.set_parameters([rclpy.parameter.Parameter('camera_pitch_rad', value=0.08),    # the synthetic scene is the 85 deg camera at pitch 0.08
-                      rclpy.parameter.Parameter('camera_x_m', value=0.325)])     # ... at x 0.325 (test_payload_shape CAM_X), not the real mount
+                      rclpy.parameter.Parameter('camera_x_m', value=0.325),      # ... at x 0.325 (test_payload_shape CAM_X), not the real mount
+                      rclpy.parameter.Parameter('camera_y_m', value=0.0)])       # ... on the centreline (the old mount was 0.145 m left; real camera_y is now 0.005)
     n.focal_length = 350.5                    # the synthetic frames (test_payload_shape) are 640x480 at fx 350.5, not the sim camera default
     yield n
     n.destroy_node()
@@ -71,3 +72,13 @@ def test_red_tape_only_publishes_nothing(node):
     assert node._payload_run('IDLE', noisy(img), 640, 480, None) is None
     assert node._payload_run('ARMED', noisy(img), 640, 480, None) is None
     assert got == []
+
+
+def test_planner_pause_pulse_releases_the_payload_lock(node):
+    """Re-find between picks: the state machine pulses /planner_pause False -> True; camera_node drops its lock on the old object."""
+    from std_msgs.msg import Bool
+    node.pause_cb(Bool(data=True))
+    node.grasp_lock = ((0.44, 0.05, 0.04), 1.0)
+    node.pause_cb(Bool(data=False))
+    node.pause_cb(Bool(data=True))
+    assert node.grasp_lock is None and node.planner_paused

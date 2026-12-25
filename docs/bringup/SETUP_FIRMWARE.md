@@ -73,7 +73,7 @@ Edit `include/config.h`, then build and flash again. Options with `#ifndef` can 
 | `PIN_*` | see [wiring](WIRING_HARNESS.md) section 2 | pin map. PROPOSED, not verified | only if the wiring differs. Keep PWM off pins 44 to 46, 4, 13 |
 | `PWM_TOP` | 400 | 20 kHz = 16 MHz / (2 x 400) | do not change. MD20Amp limit is 20 kHz (RMCS-2313 manual and MD20A data sheet; board page not found: UNVERIFIED) |
 | `BATTERY_DIVIDER_RATIO` | 4.0 (placeholder) | battery volts = ADC volts x ratio | set to the measured ratio (bring-up guide section 2.3) |
-| `GRIP_AMPS_PER_VOLT` | 2.0 | grip current scale (ACS712-style) | arm only. Sensor not bought |
+| `grip_sensor_v_per_a` (robot_geometry.yaml -> geometry_gen.h) | 0.185 | grip current scale (ACS712-05B); the 0 A zero is measured at boot, no sensor = NaN | arm only. Sensor not bought |
 | `ARM_HAS_WRIST` | 0 | 1 = also use pin 25 | real arm has no wrist: leave 0 |
 | `IMU_USE_GAME_ROTATION_VECTOR` | 0 | 0 = full fusion with the magnetometer, 1 = game rotation vector | try 1 only if the heading jumps near steel (tuning guide section 4) |
 | `BNO_ADDR_PRIMARY` / `_ALTERNATE` | 0x4A / 0x4B | both tried at start | |

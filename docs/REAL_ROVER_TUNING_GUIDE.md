@@ -256,7 +256,7 @@ See step 1 above and BRINGUP_GUIDE section (k2). Order: intrinsics, then mount, 
 2. Direction: a positive command must move each joint the way the URDF says.
 3. Limits: drive each joint slowly to its limit (`arm_*_min` / `arm_*_max` in `robot_geometry.yaml`). The arm must not hit the deck, the camera or the LiDAR.
 4. Stow pose (`arm_stow_deg`): check it from the camera. The arm and the closed gripper must be OUT of the camera view.
-5. Grip current: `GRIP_AMPS_PER_VOLT` (`config.h`, 2.0, UNVERIFIED for the real sensor). Measure the current with nothing in
+5. Grip current: `grip_sensor_v_per_a` (`robot_geometry.yaml`, 0.185 V/A ACS712-05B, zero offset measured at boot; UNVERIFIED for the real sensor). Measure the current with nothing in
    the gripper, and with the payload gripped. Set `grip_min_current_a` (`task_state_machine_node`, now 0.30 A) halfway
    between the two.
 6. Servo rail: measure the voltage under load (all arm servos moving: the 3-DOF arm + gripper uses 4 of the 5 bought). It must stay ≥ 6.0 V.

@@ -68,7 +68,7 @@ def test_new_sensor_pose_keys_default_to_zero():
     for name, keys in G.SENSORS.items():
         for k in keys:
             if k.endswith(('_y', '_roll', '_yaw')) or (name != 'camera' and k.endswith('_pitch')):
-                if k not in ('imu_y', 'camera_y'):     # camera_y tape-measured 2026-12-17 (0.145 m left)
+                if k not in ('imu_y', 'camera_y'):     # camera_y tape-measured (robot_geometry.yaml)
                     assert GEO[k] == 0.0, k
 
 

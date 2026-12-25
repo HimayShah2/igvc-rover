@@ -120,7 +120,7 @@ def read_bearing(x, y):
 def pole_candidates(obstacles, lidar_x=0.0, camera_x=0.0, max_width_m=0.25, max_range_m=8.0, with_xy=False, camera_y=0.0, fov_deg=360.0):
     """[(range from base_link, bearing seen from the CAMERA)] of every pole-sized LiDAR cluster up to max_range_m. The bearing is taken
     from the camera position (parallax between camera_x and lidar_x is removed), so it compares directly with the read bearing.
-    with_xy: (range, bearing, (x, y) in base_link). camera_y = camera left of base_link (owner geometry 0.145 m). fov_deg = LiDAR field of
+    with_xy: (range, bearing, (x, y) in base_link). camera_y = camera left of base_link (robot_geometry camera_y). fov_deg = LiDAR field of
     view (scan_fov_deg, 230 on the real rover): a cluster outside +-fov/2 (LiDAR bearing) is not used."""
     out = []
     half = math.radians(float(fov_deg)) / 2.0

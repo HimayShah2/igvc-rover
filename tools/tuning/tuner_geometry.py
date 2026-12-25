@@ -156,7 +156,8 @@ SENSORS = {
 # Keys of robot_geometry.yaml that are NOT sensor or body mounts on purpose (arm joint limits, gripper, payload model): tests/test_tuner_geometry.py
 # checks that every other sensor key (lidar_, imu_, camera_, ultrasonic_) has a GeoItem.
 UNEDITED_PREFIXES = ('arm_dof', 'arm_wrist_fixed', 'arm_waist_', 'arm_shoulder_min', 'arm_shoulder_max', 'arm_elbow_', 'arm_wrist_min', 'arm_wrist_max',
-                     'servo_effort_nm', 'arm_stow_deg', 'gripper_', 'holding_', 'payload_')
+                     'servo_effort_nm', 'arm_stow_deg', 'gripper_', 'holding_', 'payload_',
+                     'arm_ramp_', 'arm_servo_', 'grip_sensor_', 'deck_rim_')   # arm ramp and servo calibration: firmware build values (geometry_gen.h)
 
 # Hard-coded values that stay fixed on purpose (listed in the GUI help and the report).
 LEFT_FIXED = [

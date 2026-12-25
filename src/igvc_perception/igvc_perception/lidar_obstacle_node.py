@@ -5,6 +5,8 @@ from igvc_description.geometry import geo, lidar_self_mask
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rcl_interfaces.msg import SetParametersResult
+from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy
+from std_msgs.msg import Bool
 from sensor_msgs.msg import LaserScan
 from igvc_msgs.msg import Obstacle, ObstacleList, ArmFeedback
 
@@ -40,6 +42,10 @@ class LidarObstacleNode(Node):
         self.self_margin = float(self.get_parameter('lidar_self_margin').value)
 
         self.gap_th = float(self.get_parameter('gap_threshold').value)
+        # Payload station (2026-12-23): pedestals 0.30 m apart merge at gap 0.25 m. While /planner_pause is True (the grasp drives the rover)
+        # the smaller station_gap_threshold splits them. <= 0 = off (the normal gap_threshold everywhere).
+        self.station_gap_th = float(self.declare_parameter('station_gap_threshold', 0.12).value)
+        self.paused = False
         self.min_pts = int(self.get_parameter('min_cluster_points').value)
         self.max_r = float(self.get_parameter('max_range').value)
         self.min_r = float(self.get_parameter('min_range').value)
@@ -61,6 +67,8 @@ class LidarObstacleNode(Node):
         self.arm_sub = self.create_subscription(
             ArmFeedback, '/arm_feedback', self.arm_callback, 10)
         self.obs_pub = self.create_publisher(ObstacleList, '/obstacle_list', 10)
+        self.pause_sub = self.create_subscription(Bool, '/planner_pause', self._pause_cb, QoSProfile(
+            depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
 
         self.get_logger().info(
             f'LidarObstacleNode initialized (FoV: {self.scan_fov_deg}°, '
@@ -76,6 +84,13 @@ class LidarObstacleNode(Node):
             self.min_angle = math.radians(min_deg)
             self.max_angle = math.radians(max_deg)
 
+    def _pause_cb(self, msg: Bool):
+        self.paused = bool(msg.data)
+
+    def cluster_gap(self):
+        """Cluster gap in use: station_gap_threshold while the grasp holds /planner_pause, else gap_threshold."""
+        return station_gap(self.gap_th, self.station_gap_th, self.paused)
+
     def parameters_callback(self, params):
         fov = self.scan_fov_deg
         min_d = math.degrees(self.min_angle)
@@ -84,6 +99,8 @@ class LidarObstacleNode(Node):
         for param in params:
             if param.name == 'gap_threshold':
                 self.gap_th = float(param.value)
+            elif param.name == 'station_gap_threshold':
+                self.station_gap_th = float(param.value)
             elif param.name == 'min_cluster_points':
                 self.min_pts = int(param.value)
             elif param.name == 'max_range':
@@ -172,7 +189,7 @@ class LidarObstacleNode(Node):
             x, y = pts[i]
             dist = math.hypot(x - prev_x, y - prev_y)
             span = math.hypot(x - curr[0][0], y - curr[0][1])
-            if dist < self.gap_th and span < 0.45:
+            if dist < self.cluster_gap() and span < 0.45:
                 curr.append((x, y))
             else:
                 if len(curr) >= self.min_pts:
@@ -199,6 +216,10 @@ class LidarObstacleNode(Node):
             obs_list.obstacles.append(ob)
 
         self.obs_pub.publish(obs_list)
+
+
+def station_gap(gap_th, station_gap_th, paused):
+    return station_gap_th if (paused and station_gap_th > 0.0) else gap_th
 
 
 def main(args=None):

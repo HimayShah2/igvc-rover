@@ -133,14 +133,18 @@ $$\theta_2 = \text{atan2}(z_w, r_w) - \text{atan2}(L_2\sin\theta_3, L_1 + L_2\co
 
 $|D| > 1$ = out of reach. The waist is limited to +-1.57 rad.
 
-### 5.2 One-shot pick and place
+### 5.2 Payload pick and place (fixed-pose waypoint grab)
 
-The arm is always partly in the fixed camera's view. `igvc_perception/arm_view.py` predicts the arm mask in the image from the arm forward kinematics and `/arm_feedback`, so the camera knows when the payload is hidden by the arm.
+The arm is always partly in the fixed camera's view. `igvc_perception/arm_view.py` predicts the arm mask in the image from the arm forward kinematics and `/arm_feedback`, and the payload detector masks the rover's own body, so the camera knows when the payload is hidden by the arm.
 
 - The arm stows at start with the **gripper closed** (open fingers swing into the camera view; this caused the S2 regression fixed in 6db845a).
-- `PAYLOAD_GRASP`: FIND -> APPROACH (one continuous move, payload tracked in the odom frame) -> SETTLE -> IK -> REACH (pre-grasp, reach, close, lift, carry to the holding area, release, fold, stow).
-- Holding area (ASSUMED): x 0.02, y 0.19 m in `arm_base_link` (`robot_geometry.yaml` `holding_x` / `holding_y`), beside the arm on the deck. No rim exists yet.
-- Only a real failure aborts the pick (low grip current, stalled arm, payload gone); the mission then continues.
+- `PAYLOAD_GRASP` (default `grasp_mode` `waypoint`): FIND -> APPROACH and SETTLE (camera gives the bearing, LiDAR gives the range) -> fixed joint poses from the nominal spot, sent as waypoints to the Mega, which ramps the joints and reports its position estimate on `/arm_feedback` -> REACH, CLOSE, LIFT, TRANSIT, PLACE, RELEASE, STOW.
+- Every object is picked and placed in its own payload-area slot on the deck (`payload_slots_xy`, ASSUMED (0.04, +-0.17) m in `arm_base_link`). After each pick the rover backs up and re-finds the next object. One re-grip per object (`regrip_max`).
+- Payload-area rim (ASSUMED, owner-planned, not built): 3 cm walls, 1.5 cm front lip, `robot_geometry.yaml` `deck_rim_*`, URDF arg `with_rim`.
+- Only a real failure aborts a pick (low grip current, slip, payload gone); the mission then continues.
+- Open item (2026-12-24): the second object is not re-found after the first pick. The competition-map run carried 1 of 2 objects.
+
+Full rules: [CLAUDE.md](CLAUDE.md) section 4D.
 
 Full rules: [CLAUDE.md](CLAUDE.md) section 4D.
 
@@ -157,11 +161,13 @@ One USB serial link, `/dev/ttyMEGA`, 115200 baud. `serial_bridge_node` opens tha
 | ID | Direction | Name | Payload |
 | :--- | :--- | :--- | :--- |
 | `0x01` | Mega -> Pi | EncoderState | `int32 ticks[6]` (all 0: no encoders), `uint32 seq`, `uint8 estop` |
-| `0x02` | Mega -> Pi | ArmFeedback | `float32 joints[4]`, `uint8 gripper`, `float32 current` |
+| `0x02` | Mega -> Pi | ArmFeedback v2 (20 Hz) | 34 B: `float32 joints[4]` (ramp ESTIMATE), `uint8 gripper`, `float32 current`, `uint16 gripper_us`, `uint16 adc_raw`, `uint16 adc_zero`, `uint8 flags`, `uint8 queue_pending`, `uint8 waypoints_reached`, `uint32 mega_ms`; 21 B v1 still accepted |
 | `0x03` | Mega -> Pi | Battery voltage | `float32` V, about 5 Hz (published on `/battery_voltage`) |
 | `0x04` | Mega -> Pi | Flow sample (MTF-02P) | 12 bytes `<IhhBBBB`, at most 25 Hz (`/vo_speed` only with `enable_flow_vo:=true`) |
 | `0x10` | Pi -> Mega | CmdVel | `float32 linear_x`, `float32 angular_z` |
-| `0x11` | Pi -> Mega | ArmCmd | `float32 angles[4]`, `uint8 gripper` |
+| `0x05` | Mega -> Pi | Ultrasonic (5 sensors) | `uint16 range_mm[5]`, about 6 Hz |
+| `0x11` | Pi -> Mega | ArmCmd (one waypoint per new pose) | `float32 angles[4]`, `uint8 gripper`; repeated at 5 Hz, sent only with `arm_enabled:=true` |
+| `0x13` | Pi -> Mega | ArmConfig | `uint16 rate_mrad_s[4]`, `uint16 grip_rate_us_s`, `uint8 grip_backoff_us`, `uint8 grip_stall_ca`, `uint8 grip_dwell_10ms`; after each Mega boot and every 5 s |
 | `0x12` | Pi -> Mega | SoftEstop | `uint8` 1 = latch, 0 = clear; sent on change and at 2 Hz |
 | `0x20` | Mega -> Pi | IMUData | quaternion, gyro, accel; not sent when the IMU is silent > 100 ms |
 

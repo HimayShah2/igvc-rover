@@ -122,6 +122,26 @@ robot_geometry:
   servo_effort_nm: 1.52     # RKI-1248 stall torque 15.5 kg.cm at 6 V (datasheet; 19.5 at 8.4 V): URDF effort, grasp torque check.
                             # 6 V value = floor for a servo rail set anywhere from 6 to 8.4 V (was 1.1, MG996R)
   arm_stow_deg: [0.0, 75.0, -110.0, 35.0]   # stow pose [waist, shoulder, elbow, wrist] in DEGREES (above the camera view)
+  # ---------------------------------------------------------------- arm servo ramp and pulse calibration (Mega firmware + sim bridge)
+  # Generated into firmware/mega_controller/include/geometry_gen.h (tools/geometry/gen_firmware_geometry.py) and read by
+  # simulated_mega_bridge (igvc_simulation/arm_ramp.py, the Python mirror of the firmware ramp): sim and Mega ramp the same way.
+  # Ramp rate per joint [waist, shoulder, elbow, wrist] in rad/s. The Mega's position ESTIMATE is this ramp, so the rate must stay
+  # BELOW the loaded servo speed (RKI-1248: 0.17 s/60 deg = 6.2 rad/s no-load at 6 V; loaded speed NOT measured). OWNER: measure.
+  arm_ramp_rad_s: [1.2, 1.0, 1.0, 1.0]
+  # Pulse (us) that puts each joint at 0 rad, and direction (+1/-1). 180 deg servo over 500..2500 us = 636.6 us/rad. The defaults put
+  # the middle of each joint range at 1500 us (the elbow range -2.09..0.52 = 150 deg fits a 180 deg servo only off-centre).
+  # OWNER: measure with the horns fitted (pulse at 0 rad, direction).
+  arm_servo_zero_us: [1500, 1249, 2000, 1500]
+  arm_servo_dir: [1, 1, 1, 1]
+  arm_servo_us_per_rad: 636.6
+  # Gripper servo: pulses fully open / fully closed, ramp rate, back-off after the close (relieves the stall squeeze). ASSUMED.
+  gripper_open_us: 1000
+  gripper_close_us: 2200
+  gripper_rate_us_s: 1200
+  gripper_backoff_us: 60
+  gripper_stall_a: 0.60     # grip current that counts as contact (stall) while closing; only with a current sensor fitted
+  gripper_dwell_ms: 300     # stall time before contact counts / dwell at the closed pulse before the back-off
+  grip_sensor_v_per_a: 0.185  # ACS712-05B datasheet 185 mV/A (sensor NOT bought: UNVERIFIED)
 
   # ---------------------------------------------------------------- gripper fingers (3 fingers, 120 deg apart)
   gripper_finger_radius: 0.025    # finger joint distance from the gripper axis
@@ -134,6 +154,19 @@ robot_geometry:
   gripper_finger_max: 0.6
   gripper_finger_effort_nm: 1.0
 
+  # ---------------------------------------------------------------- payload-area retaining rim (owner 2026-12-23: PLANNED on the real rover)
+  # ASSUMED 3 cm high, 5 mm thick. base_link frame. Per side a U open toward the centre: outer wall along the deck edge from x_min to x_max,
+  # cross walls at both ends from |y| = y_inner to the edge. Slots (arm_waypoint_grasp.DEFAULT_SLOTS) sit inside: (0.04, +-0.17) in
+  # arm_base_link = base x 0.315. URDF arg with_rim (default true).
+  deck_rim_enabled: true
+  deck_rim_height: 0.03
+  # Front walls (ahead of the top camera, camera_x/y/z): kept to a 1.5 cm lip. The audit (comp5 2026-12-23, old mount 14.5 cm to the side) got no
+  # payload lock inside 1.4 m with a full 3 cm front wall. NOT re-tested with the centred camera. ASSUMED.
+  deck_rim_front_height: 0.015
+  deck_rim_thickness: 0.005
+  deck_rim_x_min: 0.255
+  deck_rim_x_max: 0.375
+  deck_rim_y_inner: 0.11
   # ---------------------------------------------------------------- holding area on the deck (ASSUMED, in arm_base_link, z 0 = deck top)
   holding_x: 0.02           # payload centre (3-DOF arm, mount -60 deg: one of the few deck spots it reaches; recheck with the real lengths)
   holding_y: 0.19

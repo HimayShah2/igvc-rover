@@ -57,10 +57,10 @@ def bridge_parse(stream):
     return [(mid, payload) for mid, _len, payload in SerialBridgeNode._drain_frames(None, bytearray(stream))]
 
 
-OUTBOUND = {                                    # what the Mega sends: id -> payload length
-    0x01: 29, 0x02: 21, 0x20: 40, 0x03: 4, 0x04: 12, 0x05: 10,
-}
-INBOUND = {0x10: 8, 0x11: 17}                  # what the bridge sends to the Mega
+OUTBOUND = [                                    # what the Mega sends: (id, payload length); 0x02 v1 (21) and v2 (34, 2026-12-23)
+    (0x01, 29), (0x02, 21), (0x02, 34), (0x20, 40), (0x03, 4), (0x04, 12), (0x05, 10),
+]
+INBOUND = {0x10: 8, 0x11: 17, 0x12: 1, 0x13: 13}   # what the bridge sends to the Mega (0x13 ArmConfig added 2026-12-23)
 
 
 def payload_of(n, seed):
@@ -68,7 +68,7 @@ def payload_of(n, seed):
     return bytes(rng.randrange(256) for _ in range(n))
 
 
-@pytest.mark.parametrize('msg_id,n', sorted(OUTBOUND.items()))
+@pytest.mark.parametrize('msg_id,n', OUTBOUND)
 def test_firmware_frames_are_identical_to_python_and_accepted_by_the_bridge(host, msg_id, n):
     payload = payload_of(n, msg_id)
     frame = fw_build(host, msg_id, payload)

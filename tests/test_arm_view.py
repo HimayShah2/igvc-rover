@@ -59,3 +59,13 @@ def test_payload_visible_at_grasp_distance_with_stowed_arm():
     # the payload at its grasp position (0.25 m ahead of the arm base) stays in the image and clear of the stowed arm
     st, hidden, inside = payload_visibility((0.525, 0.0), STOW, CAM, W, H, 0.33, 0.12, 0.035)
     assert st == 'visible' and inside >= 0.5, (st, hidden, inside)
+
+
+def test_projection_uses_the_camera_y_offset():
+    """A point straight ahead of an off-centre camera (cam_pos y = 0.145) projects to the image centre column."""
+    from igvc_perception.arm_view import project_base_point
+    cam = {'fx': 300.0, 'cx': 320.0, 'cy': 180.0, 'pitch': 0.0, 'cam_pos': (0.24, 0.145, 0.40)}
+    u, v, d = project_base_point((1.24, 0.145, 0.40), cam)
+    assert abs(u - 320.0) < 1e-9 and abs(d - 1.0) < 1e-9
+    u2, _, _ = project_base_point((1.24, 0.0, 0.40), cam)      # the rover centreline is to the RIGHT of this camera
+    assert u2 > 320.0

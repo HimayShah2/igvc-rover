@@ -61,7 +61,8 @@ def test_idle_scale_range_within_5_percent():
     from test_payload_shape import blank, payload_on_pedestal     # shape detector: payload on its pedestal on green ground
     img = blank()
     payload_on_pedestal(img, 1.2, 0.05, (30, 30, 220))             # 1.2 m: still 5 x 9 px at scale 0.25
-    node = make_node(publish_debug_image=False, payload_idle_every_n=1, camera_pitch_rad=0.08)
+    node = make_node(publish_debug_image=False, payload_idle_every_n=1, camera_pitch_rad=0.08,
+                     payload_self_mask=False)      # the synthetic scene has no rover body and the node's mount (robot_geometry camera_y) is not the scene's (y 0)
     node.focal_length = 350.5          # synthetic scene = the 85 deg 640x480 camera
     got = {}
     node._publish_payload_target = lambda cand: got.setdefault('c', cand)

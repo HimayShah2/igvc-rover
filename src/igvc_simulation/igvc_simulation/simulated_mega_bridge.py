@@ -12,6 +12,7 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Imu, JointState, LaserScan, Range
 from igvc_simulation.grip_model import GripSensor
+from igvc_simulation.arm_ramp import Ramp, defaults_from_geometry
 try:
     from igvc_description.geometry import geo
 except ImportError:  # geometry yaml package not installed: keep the built-in defaults
@@ -141,10 +142,14 @@ class SimulatedMegaBridgeNode(Node):
 
         # Arm joint positions
         self.arm_enabled = bool(self.get_parameter('arm_enabled').value)
+        self.ramp = None
         if self.arm_enabled:
-            self.arm_positions = [0.0, 0.0, 0.0, 0.0]
-            self.arm_targets = [0.0, 0.0, 0.0, 0.0]
-            self.gripper_closed = False
+            # The Mega's ramp, waypoint queue and estimate, mirrored bit for bit (igvc_simulation/arm_ramp.py): same rates as the
+            # firmware (robot_geometry.yaml arm_ramp_rad_s), starts at the stow pose with the gripper closed like the Mega.
+            self.ramp = Ramp(**defaults_from_geometry(geo))
+            self.arm_positions = self.ramp.joints_rad()
+            self.arm_targets = list(self.arm_positions)
+            self.gripper_closed = True
         else:   # held in the stow pose (out of the camera view), gripper closed
             self.arm_positions = [math.radians(a) for a in geo('arm_stow_deg', [0.0, 75.0, -110.0, 35.0])]
             self.arm_targets = list(self.arm_positions)
@@ -323,8 +328,7 @@ class SimulatedMegaBridgeNode(Node):
     def arm_cmd_callback(self, msg: ArmCommand):
         if not self.arm_enabled:
             return
-        self.arm_targets = list(msg.joint_angles)
-        self.gripper_closed = msg.gripper_close
+        self.ramp.command(list(msg.joint_angles), bool(msg.gripper_close))
 
     def _enforce_watchdog(self, now_ns: int):
         if self.estop:
@@ -379,19 +383,32 @@ class SimulatedMegaBridgeNode(Node):
             self.finger_pos = max(pos)
 
     def publish_arm_feedback(self):
-        for i in range(4):
-            diff = self.arm_targets[i] - self.arm_positions[i]
-            step = 0.15
-            if abs(diff) > step:
-                self.arm_positions[i] += math.copysign(step, diff)
-            else:
-                self.arm_positions[i] = self.arm_targets[i]
-
-        if self.arm_enabled:
+        finger_angle = -0.45 if self.gripper_closed else 0.40
+        if self.ramp is not None:
+            r = self.ramp
+            r.set_frozen(self.estop)          # the sim has no Pi link to lose: only the E-stop freezes the arm
+            closing = bool(r.active[1])       # gripper commanded closed (the current model follows the real fingers)
+            amps = self.grip_sensor.update(self.get_clock().now().nanoseconds * 1e-9, closing, self.finger_pos,
+                                           0.40 + (-0.45 - 0.40) * r.grip_fraction())
+            for _ in range(5):                # the Mega ramps every 20 ms
+                r.step(20, int(amps * 20.0 + 0.5))
+            self.arm_positions = r.joints_rad()
+            self.gripper_closed = closing
+            finger_angle = 0.40 + (-0.45 - 0.40) * r.grip_fraction()   # finger joint follows the ramped gripper pulse
             arm_fb = ArmFeedback()
             arm_fb.joint_positions = [float(p) for p in self.arm_positions]
-            arm_fb.gripper_state = self.gripper_closed
-            arm_fb.grip_current = self.grip_sensor.update(self.get_clock().now().nanoseconds * 1e-9, self.gripper_closed, self.finger_pos)
+            arm_fb.gripper_state = r.grip_closed_state()
+            arm_fb.grip_current = float(amps)
+            arm_fb.estimate_valid = True
+            arm_fb.gripper_position = float(r.grip_fraction())
+            arm_fb.moving = r.moving()
+            arm_fb.frozen = r.frozen
+            arm_fb.grip_contact = r.grip_contact
+            arm_fb.grip_held = r.grip_closed_state()
+            arm_fb.current_valid = True
+            arm_fb.queue_pending = len(r.pending)
+            arm_fb.waypoints_reached = r.wp_seq
+            arm_fb.mega_ms = int(self.get_clock().now().nanoseconds // 1_000_000) & 0xFFFFFFFF
             self.arm_fb_pub.publish(arm_fb)
 
         for i in range(4):
@@ -400,7 +417,6 @@ class SimulatedMegaBridgeNode(Node):
             self.gz_arm_pubs[i].publish(f_msg)
 
         # Finger axis is +Y at radial +0.025 m: negative angle closes inward, positive opens outward
-        finger_angle = -0.45 if self.gripper_closed else 0.40
         for pub in self.gz_gripper_pubs:
             g_msg = Float64()
             g_msg.data = finger_angle

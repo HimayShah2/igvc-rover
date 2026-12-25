@@ -40,6 +40,8 @@ class CameraModel:
     pitch: float = 0.0           # rad, optical axis points this far BELOW horizontal
     cam_z: float = 0.40          # camera height above the ground, m
     cam_x: float = 0.24          # camera ahead of base_link, m
+    cam_y: float = 0.0           # camera LEFT of base_link, m (robot_geometry.yaml camera_y; the URDF mounts it there)
+    cam_yaw: float = 0.0         # camera yaw in base_link, rad (+ = turned left)
     arm_base_x: float = 0.0      # arm_base_link in base_link, m
     arm_base_z: float = 0.0
 
@@ -65,6 +67,7 @@ class PayloadParams:
     colour_weight: float = 0.0                 # 0 = colour ignored (default)
     tol_taper: tuple = (0.6, 1.7)              # allowed ratio of top-third to bottom-third width of the payload part
     min_fill: float = 0.70
+    tape_width_m: float = 0.05                 # ASSUMED width of a ground marking (tape, painted line); 0 = no thin-line removal
 
 
 def _ang_row(cam, v):
@@ -87,46 +90,76 @@ def row_at(cam, fwd_m, drop_m):
 # ----------------------------------------------------------------------------------------------------------------------
 # ground model
 # ----------------------------------------------------------------------------------------------------------------------
-def _strip_palette(lab_small, share, cover):
+# The rover's own body, the arm and objects on the deck can hide most of a strip, so the ground no longer reaches the share / column cover of the
+# full strip. Its share is then counted over the visible pixels (never over less than MIN_VISIBLE of the strip). A colour that passes only because
+# part is hidden must span HIDDEN_COVER of the visible columns: ground does, one pedestal or box in the visible gap does not.
+MIN_VISIBLE = 0.35
+HIDDEN_COVER = 0.6
+
+
+def _strip_palette(lab_small, share, cover, valid=None):
     """Dominant colours of one strip (Lab, uint8 image): list of float32 [L, a, b] centres. A colour counts when it covers
-    `share` of the strip and appears in `cover` of the columns."""
-    n = lab_small.shape[0] * lab_small.shape[1]
+    `share` of the strip and appears in `cover` of the columns.
+    valid: bool mask of the pixels not hidden by the own body (None = all), see MIN_VISIBLE."""
+    h, w = lab_small.shape[:2]
+    n = h * w
     if n == 0:
         return []
     q = lab_small >> 4
     idx = ((q[..., 0].astype(np.int32) << 4) + q[..., 1]) * 16 + q[..., 2]
     flat = idx.ravel()
+    n_vis, w_vis = n, w
+    if valid is not None:
+        flat = flat[valid.ravel()]
+        n_vis = max(int(valid.sum()), int(MIN_VISIBLE * n))
+        w_vis = max(int(valid.any(axis=0).sum()), int(MIN_VISIBLE * w))
     cnt = np.bincount(flat, minlength=4096)
     out = []
     for b in np.argsort(cnt)[::-1]:
-        if cnt[b] < share * n:
+        if cnt[b] < share * n_vis:
             break
         m = idx == b
-        if m.any(axis=0).mean() < cover:
-            continue
-        out.append(lab_small[m].mean(axis=0).astype(np.float32))
+        if valid is not None:
+            m &= valid
+        cols = m.any(axis=0).sum()
+        if cnt[b] >= share * n and cols >= cover * w:        # passes on the full strip
+            out.append(lab_small[m].mean(axis=0).astype(np.float32))
+        elif valid is not None and cols >= max(cover, HIDDEN_COVER) * w_vis:
+            out.append(lab_small[m].mean(axis=0).astype(np.float32))
     return out
 
 
-def not_ground_mask(bgr, prm, rows=None, n_strips=6):
-    """Boolean mask (rows r0:r1 of the image) of pixels that do not look like ground/background. rows = (r0, r1) or None."""
+def not_ground_mask(bgr, prm, rows=None, n_strips=6, hidden=None, cache=None):
+    """Boolean mask (rows r0:r1 of the image) of pixels that do not look like ground/background. rows = (r0, r1) or None.
+    hidden: full-image bool mask of pixels that show the rover itself (body, arm, objects on the deck); they do not count in the palettes.
+    cache: a dict that keeps the Lab conversions of this image for another call."""
     h, w = bgr.shape[:2]
     r0, r1 = (0, h) if rows is None else rows
     k = max(1, w // 160)
-    lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)
+    cache = {} if cache is None else cache
+    if 'lab' not in cache:
+        cache['lab'] = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)
+        cache['lab_f'] = cv2.GaussianBlur(cache['lab'], (3, 3), 0).astype(np.float32)
+    lab = cache['lab']
     small = lab[::k, ::k]
     sh = small.shape[0]
     edges = np.linspace(0, h, n_strips + 1).astype(int)
     fg = np.zeros((r1 - r0, w), dtype=bool)
     sh_all = np.zeros((r1 - r0, w), dtype=np.uint8)
-    lab_f = cv2.GaussianBlur(lab, (3, 3), 0).astype(np.float32)
+    lab_f = cache['lab_f']
     wl = np.float32(0.7)
+    valid = None if hidden is None else ~hidden[::k, ::k]
+    last_pal = []
     for i in range(n_strips):
         s0, s1 = edges[i], edges[i + 1]
         a0, a1 = max(s0, r0), min(s1, r1)
         if a1 <= a0:
             continue
-        pal = _strip_palette(small[s0 // k:max(s0 // k + 1, -(-s1 // k))], prm.palette_share, prm.palette_cover)
+        sr = slice(s0 // k, max(s0 // k + 1, -(-s1 // k)))
+        pal = _strip_palette(small[sr], prm.palette_share, prm.palette_cover, None if valid is None else valid[sr])
+        if valid is not None:
+            pal = pal or last_pal            # too little of this strip is visible: keep the ground colours of the strip above
+            last_pal = pal
         part = lab_f[a0:a1]
         if not pal:
             fg[a0 - r0:a1 - r0] = True
@@ -151,6 +184,39 @@ def not_ground_mask(bgr, prm, rows=None, n_strips=6):
     # the shadow rule can leave a 1-2 row gap where a ground-hued object meets a dark one (blend pixels): close vertical gaps of that size
     fg2 = fg & (sh_all == 0)
     return fg2 | cv2.morphologyEx(fg2.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 1), np.uint8)).astype(bool)
+
+
+# A ground line that runs across the view is w_t * cam_z * fx / R^2 px thick at range R. A slanted line measures thicker down a column, and blur
+# plus the mask's vertical close add a few pixels: hence the slant factor and the fixed margin (margin scales with fx: fx / TAPE_MARGIN_FX px).
+TAPE_SLANT = 2.0
+TAPE_MARGIN_FX = 150.0
+
+
+def _ground_line_limit(cam, prm, rows):
+    """For each global image row: the longest vertical run (px) ending there that a flat ground marking can make (0 above the horizon)."""
+    lim = np.zeros(len(rows), dtype=np.float32)
+    for i, v in enumerate(rows):
+        R = foot_range(cam, v)
+        if R is not None:
+            lim[i] = TAPE_SLANT * max(v - row_at(cam, R + prm.tape_width_m, cam.cam_z), 0.0) + cam.fx / TAPE_MARGIN_FX
+    return lim
+
+
+def _drop_ground_lines(fg, cam, prm, y0):
+    """Remove thin ground markings from the not-ground mask (whose first row is image row y0): a vertical run no taller than a taped line would
+    look at that range is dropped. An upright payload or pedestal makes tall runs and stays. Without this a line behind two objects joins them to
+    each other and to the image border, and the whole component is thrown away as cut off."""
+    if prm.tape_width_m <= 0.0:
+        return fg
+    h, w = fg.shape
+    d = np.diff(np.pad(fg.astype(np.int8), ((1, 1), (0, 0))), axis=0).T      # (w, h + 1): +1 = run start, -1 = first row after it
+    col, start = np.nonzero(d == 1)
+    _, end = np.nonzero(d == -1)                                             # same column-major order as the starts
+    drop = (end - start) <= _ground_line_limit(cam, prm, np.arange(y0, y0 + h) + 1)[end - 1]
+    mark = np.zeros((w, h + 1), dtype=np.int8)
+    mark[col[drop], start[drop]] = 1
+    mark[col[drop], end[drop]] = -1
+    return fg & ~(np.cumsum(mark, axis=1)[:, :h] > 0).T
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -220,7 +286,7 @@ def _split_by_width(cam, prm, comp, x, y, w, h):
     return out or one
 
 
-def _clipped_range(cam, prm, comp, h):
+def _clipped_range(cam, prm, comp, h, x=None):
     """Forward range (m) of a payload whose support runs off the BOTTOM of the image (payload closer than the nearest visible ground: the
     foot row is the image edge, so the foot gives no range). The payload sits on top of the component: its width (known diameter) gives the depth.
     None when the top rows are not a clean payload-width band."""
@@ -232,17 +298,21 @@ def _clipped_range(cam, prm, comp, h):
     if float(np.median(wd)) < 6 or float(wd.max()) > 1.5 * float(np.median(wd)) + 2:
         return None
     depth_c = 2.0 * prm.radius_m * cam.fx / float(np.median(wd))
+    if x is not None:          # a pinhole image stretches an upright object away from the centre column: sqrt(1 + (u/fx)^2) times wider
+        u = x + float(np.nonzero(rows)[1].mean()) - cam.img_w / 2.0
+        depth_c *= math.hypot(1.0, u / cam.fx)
     return max(depth_c - prm.radius_m, 0.0)
 
 
-def _analyse(cam, prm, comp, x, y, w, h, img_w, img_h, clipped=False):
+def _analyse(cam, prm, comp, x, y, w, h, img_w, img_h, clipped=False, clip_x_max=1.3):
     """Geometry of one component (bool mask over its bounding box). Returns a candidate dict or None.
-    clipped: the component runs off the bottom of the image (see _clipped_range): range from the payload width, no shadow trim."""
+    clipped: the component runs off the bottom of the image (see _clipped_range): range from the payload width, no shadow trim.
+    clip_x_max: farthest range (m) accepted for a clipped component (1.3 at the image bottom; the whole range when the cut is the rover's own body)."""
     h_full = h
     X = None
     if clipped:
-        X = _clipped_range(cam, prm, comp, h)
-        if X is None or X > 1.3:
+        X = _clipped_range(cam, prm, comp, h, x)
+        if X is None or X > clip_x_max:
             return None
     else:
         h = _trim_shadow(cam, prm, comp, y, h)
@@ -327,8 +397,10 @@ def _analyse(cam, prm, comp, x, y, w, h, img_w, img_h, clipped=False):
     # --- position in arm_base_link (same convention as the HSV pipeline it replaces)
     u = cx_px - img_w / 2.0
     fwd = X + r_axis
-    lateral = -depth * u / cam.fx
-    px = cam.cam_x + fwd - cam.arm_base_x
+    lat_c = -depth * u / cam.fx                              # left of the optical axis, in the camera's horizontal frame
+    cy_, sy_ = math.cos(cam.cam_yaw), math.sin(cam.cam_yaw)
+    px = cam.cam_x + cy_ * fwd - sy_ * lat_c - cam.arm_base_x  # camera mount (x, y, yaw) in base_link -> arm_base_link (on the centreline)
+    lateral = cam.cam_y + sy_ * fwd + cy_ * lat_c
     pz = (prm.base_z_m - cam.arm_base_z) + 0.5 * prm.height_m
     row_m = X * X / (cam.cam_z * cam.fx)                     # range change for a one-row shift of the foot
     return {'score': float(s), 'box': (int(x), int(y), int(w), int(n_part)), 'payload_box': (int(cols[0] + x + x_lo), int(y), w_px, int(n_part)),
@@ -402,28 +474,71 @@ def _payload_part_inside(cam, prm, comp, y, h, w, side_touch, margin=3):
     return not ((side_touch[0] and strong[0] < margin) or (side_touch[1] and strong[-1] > w - 1 - margin))
 
 
-def detect_payloads(bgr, cam, prm, roi=None, exclude_polys=None):
+SELF_TOUCH_PX = 3        # a component ends within this many rows above the own-body mask: it continues behind the body
+
+
+def _touches_self(self_mask, comp, gx, gy):
+    """True when at least half of the pixels in the lowest row of the component (bool mask, top-left at global gx, gy) have an own-body
+    pixel within SELF_TOUCH_PX rows below them."""
+    cols = np.nonzero(comp[-1])[0]
+    if cols.size == 0:
+        return False
+    r = gy + comp.shape[0] - 1
+    below = self_mask[r + 1:r + 1 + SELF_TOUCH_PX, gx + cols]
+    return float(below.any(axis=0).mean()) >= 0.5
+
+
+DECK_ROWS = 8            # an object on the deck stands a few cm from the lens: its columns are occupied at the image top AND at mid height
+DECK_EDGE_PX = 4
+
+
+def detect_payloads(bgr, cam, prm, roi=None, exclude_polys=None, self_polys=None, deck_polys=None):
     """3x3 opening first; when that finds nothing, again with 5x5. A lane tape line 3-5 px thick that touches a pedestal foot joins
     the object to the whole ground-line network in one component (S4b 2 objects, second box 1 m ahead: never seen); the larger opening cuts it."""
-    out = _detect_payloads(bgr, cam, prm, roi, exclude_polys, 3)
-    return out or _detect_payloads(bgr, cam, prm, roi, exclude_polys, 5)
+    out = _detect_payloads(bgr, cam, prm, roi, exclude_polys, 3, self_polys, deck_polys)
+    return out or _detect_payloads(bgr, cam, prm, roi, exclude_polys, 5, self_polys, deck_polys)
 
 
-def _detect_payloads(bgr, cam, prm, roi, exclude_polys, open_px):
+def _detect_payloads(bgr, cam, prm, roi, exclude_polys, open_px, self_polys=None, deck_polys=None):
     """All payload-like objects in a BGR image, best first (list of dicts, see _analyse; boxes in working-image pixels).
     roi = (x0, y0, x1, y1): only that window is segmented (the ground model still uses the whole image); components that touch the
-    window edge are cut off and ignored. exclude_polys: polygons (Nx2, working-image px) to ignore, e.g. the predicted arm."""
+    window edge are cut off and ignored. exclude_polys: polygons (Nx2, working-image px) to ignore, e.g. the predicted arm.
+    self_polys: polygons of the rover's own static body in the image (deck edge, rim walls; arm_view.body_self_polygons). Those pixels are
+    removed too, and a component whose lowest rows end at such a polygon (<= SELF_TOUCH_PX above it) is cut off by the body, like one cut
+    by the image bottom: range from the payload width, no foot range. None = no own-body input (behaviour unchanged).
+    deck_polys: where payloads set down on the own deck may appear (projected, padded boxes). Only the columns inside them that the image shows
+    occupied at its top are removed (the padded box a few cm from the lens is far wider than the object), and a candidate that borders those
+    columns is cut off by it sideways and dropped."""
     h, w = bgr.shape[:2]
     x0, y0, x1, y1 = (0, 0, w, h) if roi is None else (max(0, roi[0]), max(0, roi[1]), min(w, roi[2]), min(h, roi[3]))
     if x1 - x0 < 8 or y1 - y0 < 8:
         return []
-    fg = not_ground_mask(bgr, prm, rows=(y0, y1))[:, x0:x1]
-    if exclude_polys:
-        ex = np.zeros((h, w), dtype=np.uint8)
-        for pl in exclude_polys:
-            cv2.fillPoly(ex, [np.round(np.asarray(pl)).astype(np.int32)], 255)
-        fg &= ex[y0:y1, x0:x1] == 0
+    def poly_mask(polys):
+        m = np.zeros((h, w), dtype=np.uint8)
+        for pl in polys:                     # one call per polygon: a single fillPoly leaves the overlaps of polygons unfilled
+            cv2.fillPoly(m, [np.round(np.asarray(pl)).astype(np.int32)], 255)
+        return m > 0
+
+    ex = poly_mask(exclude_polys) if exclude_polys else None
+    self_mask = poly_mask(self_polys) if self_polys else None
+    deck = poly_mask(deck_polys) if deck_polys else None
+    masks = [m for m in (ex, self_mask) if m is not None]
+    hidden = np.logical_or.reduce(masks) if masks else None
+    deck_cols = np.zeros(w, dtype=bool)
+    lab_cache = {}
+    if deck is not None:                     # only what the image really shows inside the padded box: columns occupied from the top down
+        deck_cols = deck[:DECK_ROWS].any(axis=0)
+        for r in (0, h // 2):
+            deck_cols = deck_cols & not_ground_mask(bgr, prm, rows=(r, r + DECK_ROWS), hidden=hidden, cache=lab_cache).all(axis=0)
+        if deck_cols.any():
+            deck_cols = np.convolve(deck_cols, np.ones(2 * DECK_EDGE_PX + 1), 'same') > 0
+            masks.append(deck & deck_cols)
+            hidden = np.logical_or.reduce(masks)
+    fg = not_ground_mask(bgr, prm, rows=(y0, y1), hidden=hidden, cache=lab_cache)[:, x0:x1]
     # a colour step between two ground colours (horizon, carpet edge) leaves a 1-2 px line of mixed colour: opening removes it
+    if hidden is not None:
+        fg &= ~hidden[y0:y1, x0:x1]
+    fg = _drop_ground_lines(fg, cam, prm, y0)
     fg_u8 = cv2.morphologyEx(fg.astype(np.uint8) * 255, cv2.MORPH_OPEN, np.ones((open_px, open_px), np.uint8))
     n, lab, stats, _ = cv2.connectedComponentsWithStats(fg_u8, connectivity=8)
     n = _merge_fragments(lab, stats, n, prm)
@@ -441,11 +556,20 @@ def _detect_payloads(bgr, cam, prm, roi, exclude_polys, open_px):
         if clipped and y1 < h:
             continue                         # cut by the search window, not by the image: truly cut off
         comp = lab[y:y + bh, x:x + bw] == i
+        body_cut = False
+        if not clipped and self_mask is not None:
+            body_cut = _touches_self(self_mask, comp, x + x0, y + y0)
+            clipped = body_cut
         if (x == 0 or x + bw >= x1 - x0) and (clipped or not _payload_part_inside(cam, prm, comp, y, bh, bw, side_touch=(x == 0, x + bw >= x1 - x0))):
             continue
-        for (sc, sx, sy, sw, sh) in ([(comp, x, y, bw, bh)] if clipped else _split_by_width(cam, prm, comp, x, y, bw, bh)):
-            c = _analyse(cam, prm, sc, sx + x0, sy + y0, sw, sh, w, h, clipped=clipped)
+        for (sc, sx, sy, sw, sh) in ([(comp, x, y, bw, bh)] if clipped and not body_cut else _split_by_width(cam, prm, comp, x, y, bw, bh)):
+            if body_cut:                     # a taller thing behind the support may be joined to it: each piece is judged by its own lowest row
+                clipped = _touches_self(self_mask, sc, sx + x0, sy + y0)
+            c = _analyse(cam, prm, sc, sx + x0, sy + y0, sw, sh, w, h, clipped=clipped, clip_x_max=(prm.x_range_m[1] if body_cut else 1.3))
             if c is None:
+                continue
+            bx, _, bw_, _ = c['payload_box']
+            if deck_cols[max(0, bx - DECK_EDGE_PX):bx + bw_ + DECK_EDGE_PX].any():
                 continue
             if prm.colour_weight > 0.0 and prm.hue_ranges:
                 c['score'] *= (1.0 - prm.colour_weight) + prm.colour_weight * _colour_prior(bgr, c, prm)

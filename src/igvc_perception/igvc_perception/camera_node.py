@@ -10,8 +10,8 @@ from sensor_msgs.msg import Image
 from geometry_msgs.msg import PointStamped, Vector3
 from igvc_msgs.msg import QRDetection, ArmFeedback
 from cv_bridge import CvBridge
-from igvc_perception.arm_view import (arm_points_base, project_base_point, arm_mask_polygon, point_in_polygon,  # noqa: F401
-                                       rect_touches_polys, payload_visibility)
+from igvc_perception.arm_view import (arm_points_base, project_base_point, arm_mask_polygon, point_in_polygon, body_self_polygons,  # noqa: F401
+                                       rect_touches_polys, payload_visibility, box_polygon, DeckLoad)
 from igvc_perception.payload_shape import CameraModel, PayloadParams, detect_payloads
 from igvc_perception import sign_detect
 from igvc_perception import camera_exposure_calib as expcal
@@ -188,7 +188,11 @@ class CameraPerceptionNode(Node):
         self.declare_parameter('payload_ped_max_w_m', 0.18)           # widest support allowed under the payload (rejects barrels, cones, crates)
         self.declare_parameter('payload_ground_thr', 16.0)            # Lab distance from the ground palette that makes a pixel an object
         self.declare_parameter('payload_min_score', 0.30)
+        self.declare_parameter('payload_tape_width_m', 0.05)    # ASSUMED ground-marking width; thinner-than-that runs are removed from the mask (0 = off)
         self.declare_parameter('camera_x_m', geo('camera_x', 0.24))            # camera_link x in base_link (tape-measured 2026-12-17)
+        self.declare_parameter('camera_y_m', geo('camera_y', 0.005))              # camera_link y in base_link (+ = left; the URDF mounts it here)
+        self.declare_parameter('payload_self_mask', True)       # own-body occlusion (deck edge, rim walls) in the payload detector: arm_view.body_self_polygons
+        self.declare_parameter('camera_yaw_rad', geo('camera_yaw', 0.0))        # camera_link yaw in base_link
         self.declare_parameter('camera_z_m', geo('camera_z', 0.40))             # camera_link z in base_link
         self.declare_parameter('camera_pitch_rad', geo('camera_pitch', 0.0))       # nose-down pitch
         # Red mask is blanked below the row where flat ground this far ahead appears (floor tape). 1.39 m was 'bottom 35 %' of the 85 deg
@@ -280,6 +284,7 @@ class CameraPerceptionNode(Node):
         self.declare_parameter('stop_min_confidence', 0.6)
         self.arm_enabled = bool(self.declare_parameter('arm_enabled', False).value)   # False (PoC round): no arm in view, no arm mask, no payload check
         self.arm_joints = None                                  # last /arm_feedback joint_positions
+        self.deck_load = None                                   # payloads set down on the own deck (arm_view.DeckLoad), made on the first feedback
         self._arm_hist = collections.deque(maxlen=40)          # (monotonic t, rounded joints) of recent /arm_feedback, for the sign arm mask
         self._arm_rest = None                                   # joint_positions when the camera went ARMED (the stowed pose)
         self._last_box = None                                   # last payload object incl. support (x, y, w, h) in full-image pixels
@@ -366,6 +371,13 @@ class CameraPerceptionNode(Node):
 
     def arm_fb_cb(self, msg: ArmFeedback):
         self.arm_joints = [float(q) for q in msg.joint_positions]
+        if self.deck_load is None:
+            gp = self.get_parameter
+            self.deck_load = DeckLoad(geo('chassis_length', 0.75), geo('chassis_width', 0.45), float(gp('payload_radius_m').value),
+                                      float(gp('payload_height_m').value), (float(gp('arm_base_x_m').value), 0.0, float(gp('arm_base_z_m').value)))
+        if self.deck_load.update(self.arm_joints, msg.gripper_state, msg.grip_current, msg.current_valid, msg.grip_contact):
+            b = self.deck_load.boxes[-1]
+            self.get_logger().info(f'Payload set down on the deck at ({0.5 * (b[0] + b[1]):.2f}, {0.5 * (b[2] + b[3]):.2f}) m (base_link): masked as own body.')
         self._arm_hist.append((time.monotonic(), tuple(round(q, 2) for q in self.arm_joints)))
         if self.planner_paused and self._arm_rest is None:
             self._arm_rest = list(self.arm_joints)
@@ -1157,9 +1169,11 @@ class CameraPerceptionNode(Node):
         if self.arm_joints is not None:          # IDLE too: the stowed arm is red and, straight ahead, can hide the payload at range
             arm_polys = arm_mask_polygon(self.arm_joints, self._cam_params(width, height)) or []
             ex_polys = [np.asarray(pl) * scale for pl in arm_polys] or None
+        self_polys = self._self_polys(width, height, scale)
         fx_w = float(self.focal_length) * scale if self.focal_length > 1.0 else (img_w / 2.0) / math.tan(CAMERA_HFOV / 2.0)
         cam = CameraModel(fx=fx_w, img_w=img_w, img_h=img_h, pitch=float(gp('camera_pitch_rad').value),
                           cam_z=float(gp('camera_z_m').value), cam_x=float(gp('camera_x_m').value),
+                          cam_y=float(gp('camera_y_m').value), cam_yaw=float(gp('camera_yaw_rad').value),
                           arm_base_x=float(gp('arm_base_x_m').value), arm_base_z=float(gp('arm_base_z_m').value))
         prm = PayloadParams(
             radius_m=float(gp('payload_radius_m').value), height_m=float(gp('payload_height_m').value),
@@ -1168,9 +1182,10 @@ class CameraPerceptionNode(Node):
             min_area_px=float(gp('payload_min_area_px' if armed else 'payload_idle_min_area_px').value) * scale * scale,
             ground_thr=float(gp('payload_ground_thr').value), min_score=float(gp('payload_min_score').value),
             hue_ranges=tuple(int(v) for v in gp('payload_hue_ranges').value), hue_min_sat=int(gp('payload_min_sat').value),
-            colour_weight=float(gp('payload_colour_weight').value))
+            colour_weight=float(gp('payload_colour_weight').value), tape_width_m=float(gp('payload_tape_width_m').value))
         # ALL accepted candidates, best score first (multi-object pick uses the whole list); the best one is published as before
-        cands_all = detect_payloads(work, cam, prm, roi=win, exclude_polys=ex_polys)
+        cands_all = detect_payloads(work, cam, prm, roi=win, exclude_polys=ex_polys, self_polys=self_polys,
+                                    deck_polys=None if self_polys is None else getattr(self, '_deck_polys_cache', None))
         if armed and self.grasp_lock is not None and len(cands_all) > 1:
             # one object at a time: while a lock is fresh only the candidate at the locked position counts; every other object in view is
             # ignored (it must not move the lock, the search window or the published target)
@@ -1264,11 +1279,32 @@ class CameraPerceptionNode(Node):
             cv2.fillPoly(gray, pts, 128)
         return bgr, gray
 
+    def _self_polys(self, width, height, scale):
+        """Image polygons (working-image px) of the rover's own deck and rim walls in the top camera view, or None when the parameter is off;
+        also sets _deck_polys_cache (where the payloads set down on the deck may appear). Cached per (image size, scale, camera mount, deck load)."""
+        if not self.get_parameter('payload_self_mask').value:
+            return None
+        cp = self._cam_params(width, height)
+        load = tuple(self.deck_load.boxes) if self.deck_load is not None else ()
+        key = (width, height, scale, cp['fx'], cp['pitch'], cp['cam_pos'], cp['yaw'], load)
+        if getattr(self, '_self_polys_key', None) != key:
+            rim = None
+            if geo('deck_rim_enabled', True):
+                rim = {'height': geo('deck_rim_height', 0.03), 'front_height': geo('deck_rim_front_height', 0.015),
+                       'thickness': geo('deck_rim_thickness', 0.005), 'x_min': geo('deck_rim_x_min', 0.255),
+                       'x_max': geo('deck_rim_x_max', 0.375), 'y_inner': geo('deck_rim_y_inner', 0.11)}
+            polys = body_self_polygons(cp, geo('chassis_length', 0.75), geo('chassis_width', 0.45), cp['arm_base'][2], rim)
+            self._deck_polys_cache = [np.asarray(pl) * scale for pl in (box_polygon(cp, *b) for b in load) if pl]
+            self._self_polys_cache = [np.asarray(pl) * scale for pl in polys] or None
+            self._self_polys_key = key
+        return self._self_polys_cache
+
     def _cam_params(self, width, height):
         gp = self.get_parameter
         fx = float(self.focal_length) if self.focal_length > 1.0 else (width / 2.0) / math.tan(CAMERA_HFOV / 2.0)
         return {'fx': fx, 'cx': width / 2.0, 'cy': height / 2.0, 'pitch': float(gp('camera_pitch_rad').value),
-                'cam_pos': (float(gp('camera_x_m').value), 0.0, float(gp('camera_z_m').value)),
+                'cam_pos': (float(gp('camera_x_m').value), float(gp('camera_y_m').value), float(gp('camera_z_m').value)),
+                'yaw': float(gp('camera_yaw_rad').value),
                 'arm_base': (float(gp('arm_base_x_m').value), 0.0, float(gp('arm_base_z_m').value)),
                 'pad_px': int(gp('arm_mask_pad_px').value)}
 

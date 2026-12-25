@@ -154,12 +154,13 @@ Frame: `[0xAA] [MSG_ID] [LEN] [PAYLOAD (LEN bytes)] [CHECKSUM]`. `CHECKSUM` = XO
 | MSG_ID | Direction | Content | LEN | Rate |
 |---|---|---|---|---|
 | `0x01` | Mega to Pi | EncoderState `<6iIB` (ticks always 0; `seq`, estop) | 29 | 50 Hz |
-| `0x02` | Mega to Pi | ArmFeedback `<4fBf` | 21 | 10 Hz |
+| `0x02` | Mega to Pi | ArmFeedback v2 `<4fBf` + `<HHHBBBI` | 34 (21 = old firmware) | 20 Hz |
 | `0x03` | Mega to Pi | Battery voltage `<f` (V) | 4 | 5 Hz |
 | `0x04` | Mega to Pi | MTF-02P flow + ToF sample (`<IhhBBBB`) | 12 | at most 25 Hz |
 | `0x10` | Pi to Mega | CmdVel `<2f` (v m/s, omega rad/s) | 8 | 10-20 Hz |
 | `0x11` | Pi to Mega | ArmCommand `<4fB` | 17 | Event |
 | `0x12` | Pi to Mega | SoftEstop (1 = latch, 0 = clear) | 1 | On change and 2 Hz |
+| `0x13` | Pi to Mega | ArmConfig `<4HHBBB` (ramp rates, gripper rate, back-off, stall) | 13 | After each Mega boot and periodically |
 | `0x20` | Mega to Pi | IMUData `<10f` (quaternion w,x,y,z; gyro; accel). NOT sent while the BNO085 is silent for more than 100 ms | 40 | 100 Hz |
 
 The Mega applies a 500 ms watchdog on `0x10`: no valid frame in 500 ms sets all motor PWM to 0. The hardware E-stop is a normally-closed switch on pin 30 to GND; an open circuit latches it.
@@ -186,11 +187,11 @@ Retired ESP32 pin map (GPIO25/26/..., input-only GPIO34-39): see `archive/esp32/
 Single source: `src/igvc_description/config/robot_geometry.yaml`. Do not copy these numbers into code; read them with `igvc_description.geometry.geo()`. `tests/test_geometry_consistency.py` fails if files disagree.
 
 ```yaml
-wheel_radius: 0.10          # m (200 mm wheels; the report said 0.075)
-track_width: 0.63           # m, left-to-right wheel centre distance
-wheelbase: 0.80             # m
-footprint: 0.98 x 0.71       # m, planner footprint
-max_wheel_speed: 0.74       # m/s = V_FULL_DUTY_M_S (firmware; 2*pi*0.09*60/60 = 0.565 without the gain 1.31); open-loop duty = speed / 0.74
+wheel_radius: 0.09          # m (180 mm wheels; was 0.10, the report said 0.075)
+track_width: 0.63           # m, left-to-right wheel centre distance (widest; was 0.653)
+wheelbase: 0.80             # m (was 0.754)
+footprint: 0.98 x 0.71      # m, planner footprint (was 0.954 x 0.733)
+max_wheel_speed: 0.74       # m/s at full duty (firmware V_FULL_DUTY_M_S); 60 RPM x r 0.09 = 0.565 m/s at no load before the motor gain; open-loop duty = speed / 0.74
 planner_limits: v <= 0.6 m/s, |omega| <= 1.4 rad/s   # rollout planner, CLAUDE.md section 4.C
 ```
 Measure the real wheels and track on the real rover and change the YAML only. Hardware facts must come from the real part, not from CAD or a report.

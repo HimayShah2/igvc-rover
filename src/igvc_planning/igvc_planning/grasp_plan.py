@@ -4,7 +4,7 @@ Used by task_state_machine_node (PAYLOAD_GRASP). Parts:
   * payload track: the payload position kept in the odom frame from /payload_target samples, each weighted by its range accuracy,
     so a later occlusion by the arm (or the payload leaving the image) does not lose it;
   * approach controller: one continuous move that puts the payload at the wanted distance ahead of the arm base;
-  * IK mirror and gravity torque of the 4-DOF arm (the closed form of arm_ik_solver_node, used for planning checks and tests);
+  * IK mirror and gravity torque of the 4-joint arm (the closed form of arm_ik_solver_node; the sim URDF is 4-DOF, the real arm 3-DOF, used for planning checks and tests);
   * the HOLDING AREA on the deck and the pose list pre-grasp -> grasp -> lift -> hold -> release -> reset;
   * ReachRunner: steps through the pose list on /arm_feedback and reports a real failure (grip current, stalled arm).
 
@@ -377,14 +377,19 @@ def clearance_to_cylinder(q, axis_xy, z_lo, z_hi, radius, steps=12):
     return best
 
 
-def slew_path(q_from, q_to, step=0.15):
-    """Joint angles every 0.1 s when each joint moves at up to `step` rad per tick toward its target (the simulated bridge)."""
+ARM_RAMP_RAD_S = tuple(geo('arm_ramp_rad_s', [1.2, 1.0, 1.0, 1.0]))   # the Mega ramp (and the sim mirror): rad/s per joint
+
+
+def slew_path(q_from, q_to, step=None):
+    """Joint angles every 0.1 s when each joint moves at its Mega ramp rate (ARM_RAMP_RAD_S x 0.1 s per tick, or `step` rad for every
+    joint) toward its target."""
+    steps = [0.1 * r for r in ARM_RAMP_RAD_S] if step is None else [float(step)] * 4
     q = list(q_from)
     out = [list(q)]
     for _ in range(400):
         if max(abs(a - b) for a, b in zip(q, q_to)) < 1e-6:
             break
-        q = [b if abs(b - a) <= step else a + math.copysign(step, b - a) for a, b in zip(q, q_to)]
+        q = [b if abs(b - a) <= st else a + math.copysign(st, b - a) for a, b, st in zip(q, q_to, steps)]
         out.append(list(q))
     return out
 
@@ -552,6 +557,45 @@ def choose_approach(rover_xy, target_xy, keepouts, standoff, stage_m=0.55, step_
                 return th, (sx, sy)
         k += 1
     return theta0, None
+
+
+STAGE_TOL_M, STAGE_TOL_RAD = 0.25, 0.2     # arrival tolerance at the staging point
+STAGE_RECHECK_MARGIN_M = 0.02              # margin of the check after the move: the larger planning margin is there for the arrival error
+
+
+def at_stage_goal(rover, goal, tol_m=STAGE_TOL_M, tol_rad=STAGE_TOL_RAD):
+    """rover = (x, y, yaw), goal = (x, y, theta)."""
+    return (math.hypot(rover[0] - goal[0], rover[1] - goal[1]) < tol_m
+            and abs(math.atan2(math.sin(goal[2] - rover[2]), math.cos(goal[2] - rover[2]))) < tol_rad)
+
+
+def approach_plan(rover, target_xy, keepouts, standoff, stage_m=0.55, margin=0.06, staged=False, stage_left=True):
+    """What to do before the final run at target_xy: ('go', None) drive straight at it, ('stage', (x, y, theta)) drive to the staging point
+    first, ('blocked', None) the footprint would hit a keep-out circle and there is no staging move left (never drive then).
+    staged: the rover has already moved to a staging point for this target."""
+    use = min(margin, STAGE_RECHECK_MARGIN_M) if staged else margin
+    theta, st = choose_approach((rover[0], rover[1]), target_xy, keepouts, standoff, stage_m=stage_m, margin=use)
+    if st is not None and stage_left and not at_stage_goal(rover, (st[0], st[1], theta)):
+        return 'stage', (st[0], st[1], theta)
+    theta0 = math.atan2(target_xy[1] - rover[1], target_xy[0] - rover[0])
+    return ('go' if approach_clear(target_xy, theta0, keepouts, standoff, margin=STAGE_RECHECK_MARGIN_M) else 'blocked'), None
+
+
+class StageTarget:
+    """The object a staging move was planned for (odom). Afterwards only payload samples near it may feed the payload track; samples of any
+    other object are collected apart (.other), so that a different one is only taken deliberately, with its own approach planning."""
+
+    def __init__(self, xy, gate_m=0.18):
+        self.xy, self.gate_m = (float(xy[0]), float(xy[1])), float(gate_m)
+        self.other = PayloadTrack()
+        self.other_z = None
+
+    def accepts(self, world_xy):
+        return math.hypot(world_xy[0] - self.xy[0], world_xy[1] - self.xy[1]) <= self.gate_m
+
+    def should_switch(self, planned_count, waited_s, wait_s, min_samples):
+        """The planned object stayed unseen for wait_s while another one gave min_samples samples."""
+        return planned_count == 0 and waited_s >= wait_s and self.other.count >= min_samples
 
 
 class PoseHistory:
