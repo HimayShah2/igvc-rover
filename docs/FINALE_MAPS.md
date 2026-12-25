@@ -105,6 +105,7 @@ Pictures of every base map and one seed per family: [`finale_maps_topdown/`](fin
   them.** The rover knows them only from the venue map (`segments`, soft walls); the judge counts a kerb as a solid.
 * Buildings: 3-8 m x 3-6 m, 2-6 m high, 0.6-1.5 m behind the kerb line. Asphalt is dark, pavement light grey, lots coloured by family.
 * The payload station is a lay-by; the parking bays are off the street (F6a in a lay-by).
+* Two cross streets that would end facing each other are joined by a gentle S; no street stops within 4 m of its junction.
 * The judge and the generator use one corridor rule: footprint width + 0.10 m each side. `build()` raises an error when a solid that is
   not a deliberate obstacle is in that corridor of the driven line or of a straight waypoint leg, when something hangs lower than 0.65 m
   over it, or when an obstacle leaves no legal gap.

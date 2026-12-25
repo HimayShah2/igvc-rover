@@ -346,6 +346,81 @@ class Network:
                     break
                 r.a = a[i:] if end == 0 else a[i:][::-1]
         self.roads = [r for k, r in enumerate(self.roads) if k not in gone]
+        self.join()
+        self.lengthen()
+
+    def _run(self, h, k, end):
+        """Length of the dead-end leg at one end of street k: from the barrier back to the edge of the first other street."""
+        r = self.roads[k]
+        a = r.a if end == 0 else r.a[::-1]
+        run = 0.0
+        for p in a:
+            rows, _ = h.near(p, self.hw)
+            if (rows[:, 4] != k).any() or any(math.hypot(p[0] - x, p[1] - y) <= c + 0.1 for x, y, c in self.discs):
+                break
+            run += STEP
+        return run
+
+    def _open_ends(self):
+        out = []
+        for point, heading in self.dead_ends():
+            k, end = min(((k, e) for k, r in enumerate(self.roads) for e in (0, -1)), key=lambda ke: math.dist(self.roads[ke[0]].a[ke[1]], point))
+            out.append((k, end, np.array(point), np.array((math.cos(heading), math.sin(heading)))))
+        return out
+
+    def join(self, along_max=14.0, lat_max=3.0):
+        """Two dead ends that face each other, a little offset, become one street through a gentle S."""
+        again = True
+        while again:
+            again = False
+            ends = self._open_ends()
+            for i, (k, e, p, t) in enumerate(ends):
+                for m, f, q, u in ends[i + 1:]:
+                    d = q - p
+                    along, lat = float(d @ t), float(d @ np.array((-t[1], t[0])))
+                    if m == k or float(t @ u) > -0.9 or not 0.3 < along <= along_max or abs(lat) > min(lat_max, along):
+                        continue
+                    n = max(int(along / STEP), 2)
+                    x = np.arange(1, n) / n
+                    bend = p + np.outer(x * along, t) + np.outer(lat * x * x * (3 - 2 * x), np.array((-t[1], t[0])))
+                    if any(self.in_keep(b) for b in bend):
+                        continue
+                    first = self.roads[k].a if e != 0 else self.roads[k].a[::-1]
+                    second = self.roads[m].a if f == 0 else self.roads[m].a[::-1]
+                    self.roads[k].a = np.vstack([first, bend, second])
+                    del self.roads[m]
+                    again = True
+                    break
+                if again:
+                    break
+
+    def lengthen(self, want=4.5):
+        """A dead end that barely leaves its junction is carried on to `want` m (or to the next street it then meets)."""
+        h = Hash(self.roads)
+        for k, end, p, t in self._open_ends():
+            run = self._run(h, k, end)
+            if run >= want - 0.4:
+                continue
+            new = []
+            for n in range(1, int((want - run + 6.0) / STEP)):
+                q = p + t * n * STEP
+                rows, d = h.near(q, self.hw + 0.8)
+                other = rows[:, 4] != k
+                if self.in_keep(q):
+                    break
+                if len(d) and other.any():
+                    if d[other].min() < 0.12:               # reached the other street: a junction, not a stub
+                        new.append(q)
+                        break
+                    new.append(q)
+                    continue
+                new.append(q)
+                if n * STEP >= want - run:
+                    break
+            if new:
+                a = self.roads[k].a
+                self.roads[k].a = np.vstack([new[::-1], a]) if end == 0 else np.vstack([a, new])
+                h = Hash(self.roads)
 
     # -------------------------------------------------------------------------------------------- derived geometry
     def dead_ends(self):

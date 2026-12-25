@@ -757,6 +757,9 @@ class Layout:
         psi = math.atan2(math.sin(h0 + math.radians(rel_deg)), math.cos(h0 + math.radians(rel_deg)))
         yaw_deg = round(math.degrees(psi))
         approach_from = 4.5 if rel_deg < 0 else 2.0
+        if rel_deg < 0:                              # crossing the road to the right: far enough that the whole bay is off the street
+            t = math.radians(-rel_deg)
+            approach_from = max(approach_from, (self.rw + self.hw + 0.25 + ((FOOT_W + 0.49) / 2 + 0.3) * math.cos(t)) / math.sin(t))
         u = (math.cos(psi), math.sin(psi))
         slot = (turn_in[0] + approach_from * u[0], turn_in[1] + approach_from * u[1])
         d = PARK_STANDOFF + FOOT_L / 2
@@ -781,7 +784,7 @@ class Layout:
         xs, ys = [p[0] for p in ring], [p[1] for p in ring]
         area = (min(xs) - 1.0, min(ys) - 1.0, max(xs) + 1.0, max(ys) + 1.0)
         self.kerb_drops.append(area)
-        self.keep_rects.append(area)
+        self.keep_rects.append((area[0] - self.hw, area[1] - self.hw, area[2] + self.hw, area[3] + self.hw))   # streets have width
         mouth = (turn_in[0] + self.rw * u[0], turn_in[1] + self.rw * u[1])      # pave from the street edge to the slot
         self.patches.append((min(slot[0] - 1.0, mouth[0] - 0.7), min(slot[1] - 1.0, mouth[1] - 0.7),
                              max(slot[0] + 1.0, mouth[0] + 0.7), max(slot[1] + 1.0, mouth[1] + 0.7)))

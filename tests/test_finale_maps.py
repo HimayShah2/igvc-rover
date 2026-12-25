@@ -281,14 +281,39 @@ def _near(a, p):
 
 
 def test_route_stays_on_the_drivable_network(built):
+    """Both sides of the rover (+-half footprint width) lie on a street, a paved area (lay-by, bay) or a junction corner."""
     for key, L in built.items():
         roads, junctions = L.net.samples(), L.net.junctions()
-        for x, y in (list(L.path) + [q for leg in L.side_legs for q in leg])[::3]:
-            on_road = _near(roads, (x, y)) <= L.hw - FM.FOOT_W / 2 + 0.05
-            m = FM.FOOT_W / 2 + 0.05
-            paved = any(r[0] - m <= x <= r[2] + m and r[1] - m <= y <= r[3] + m for r in L.patches)      # lay-by, bay
-            corner = any(math.hypot(x - a, y - b) < 2 * L.hw for a, b in junctions)
-            assert on_road or paved or corner, (key, L.family, round(x, 2), round(y, 2))
+        for line in [L.path] + list(L.side_legs):
+            for i in range(1, len(line) - 1, 3):
+                (ax, ay), (x, y), (bx, by) = line[i - 1], line[i], line[i + 1]
+                n = math.hypot(bx - ax, by - ay) or 1.0
+                for s in (-FM.FOOT_W / 2, FM.FOOT_W / 2):
+                    q = (x - (by - ay) / n * s, y + (bx - ax) / n * s)
+                    on_road = _near(roads, q) <= L.hw + 0.05
+                    paved = any(r[0] - 0.05 <= q[0] <= r[2] + 0.05 and r[1] - 0.05 <= q[1] <= r[3] + 0.05 for r in L.patches)
+                    corner = any(math.dist(q, c) < 1.6 * L.hw for c in junctions)
+                    assert on_road or paved or corner, (key, L.family, round(q[0], 2), round(q[1], 2))
+
+
+@pytest.mark.parametrize('family', (None,) + FM.FAMILIES)
+def test_no_cross_street_ends_in_a_stub(family):
+    """The owner's fault: a street that leaves a junction and stops after a metre or two."""
+    for case in FM.cases():
+        L = FM.build(case, 0, family=family)
+        h = FM.FN.Hash(L.net.roads)
+        for k, end, p, _ in L.net._open_ends():
+            assert L.net._run(h, k, end) >= 4.0, (case, family, tuple(np.round(p, 1)))
+
+
+def test_parking_bay_furniture_is_off_the_streets(built):
+    for key, L in built.items():
+        if not L.parking:
+            continue
+        roads = L.net.samples()
+        for o in L.statics:
+            if o[1].startswith('slot_side'):
+                assert _near(roads, o[2:4]) >= L.hw + 0.1, (key, o[1])
 
 
 @pytest.mark.parametrize('family', FM.FAMILIES)
