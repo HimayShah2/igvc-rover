@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Grand finale test maps (2026-12-25). ASSUMED: the competition has NO published layout; every map here is invented from the official grand
-finale task brief (copied in docs/FINALE_MAPS.md, which also describes the layouts, items and ranges). Maps look URBAN: kerbed and taped roads,
-zebra crossings, speed breakers and street fronts, in one of eight
-layout families: four urban (grid city, roundabout town, organic old town, arterial road with side streets) and four others (open arena,
-loop track, park path, warehouse yard). Seeded maps also draw lighting and weather (rain, fog). Every map is enclosed by a SOFT perimeter wall on the hard boundary (ASSUMED foam / fabric, 0.40 m high, 3 cm thick).
+finale task brief (copied in docs/FINALE_MAPS.md, which also describes the layouts, items and ranges). Every map is a CONNECTED road network
+(finale_net.py): two-lane streets (left-hand traffic, the route drives in the left lane) with continuous lane lines, junctions, zebra
+crossings, kerbs and dead-end barriers, in one of eight layout families: four urban (grid, ring, organic, arterial) and four others (open,
+loop, park, warehouse). Seeded maps also draw lighting and weather (rain, fog). build() raises when the finished world has a solid in the
+route corridor (corridor_problems). Every map is enclosed by a SOFT perimeter wall on the hard boundary (ASSUMED foam / fabric, 0.40 m high, 3 cm thick).
 World name igvc_arena (the harness expects it), world frame = route frame, the rover starts at (0, 0) facing +x. Rover dimensions come from
 robot_geometry.yaml.
 
@@ -34,7 +35,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, '..', 'sim2d'))
+import numpy as np                      # noqa: E402
+
 import competition_world as CW          # noqa: E402
+import finale_net as FN                  # noqa: E402
 from gen_block1_world import LIGHTS     # noqa: E402
 from scan2d import geometry as _geometry  # noqa: E402
 
@@ -55,12 +59,18 @@ PASSAGE = dict(L=10 * FT, W=4 * FT, H=0.6)
 BRIDGE = dict(W=1.2, H=0.15, run=0.85, deck=2.0, rail=0.55)
 RAMP = dict(H=round(LIDAR_Z - 0.05, 3), top=1.2, W=1.5)   # below the LiDAR plane: a level rover never sees the ramp as a wall
 PERIM = dict(H=0.40, T=0.03)            # ASSUMED soft perimeter wall
-KERB_H = 0.04                           # ASSUMED kerb (drivable for the wheels, below the LiDAR plane)
+KERB_H = 0.10                           # ASSUMED kerb. BELOW the LiDAR plane (lidar_z 0.30): the rover knows it only from the venue map
+KERB_W = 0.08
+GAP = FOOT_W / 2 + 0.10                 # legal gap: footprint plus 0.10 m each side
+OVER_H = max(0.6, ROVER_TOP)            # nothing may hang lower than this over the route
+R_LEFT, R_RIGHT = 1.2, 2.2              # corner radius of the driven line (left = tight turn, right = across the road)
+ASPHALT, PAVEMENT = '0.17 0.17 0.18', '0.68 0.68 0.66'
 BUMP = dict(H=0.06, W=0.35)             # ASSUMED speed breaker (rounded)
 POLE_R = 0.045                          # 9 cm sign / signal poles on a 0.35 m base plate (owner 2026-12-23)
 PLATE = 0.35
 
 # Items a seeded map scatters: name -> (probability that the seed has it, smallest count, largest count). Sizes are drawn in _item_<name>.
+IN_ROAD = ('clutter_box', 'clutter_barrel', 'clutter_pole', 'cone_group', 'lane_closure')    # deliberate: must leave a legal gap
 ITEMS = {
     # road surface (drivable)
     'kerb_bump': (0.6, 1, 2), 'friction_patch': (0.6, 1, 2), 'cross_slope': (0.4, 1, 1), 'manhole': (0.6, 1, 3), 'pothole': (0.5, 1, 3),
@@ -100,10 +110,16 @@ F6_YAW = dict(a=0, b=90, c=-45)
 BASE_CASES = ['F1', 'F1S', 'F2', 'F3'] + ['F4' + k for k in F4_SCEN] + ['F5'] + ['F6' + k for k in F6_YAW] + ['F7', 'F8', 'F9']
 DIM_CASES = ['F2'] + ['F4' + k for k in F4_SCEN]       # camera tasks also get a dim world in the base set
 FAMILIES = ('grid', 'ring', 'organic', 'arterial', 'open', 'loop', 'park', 'warehouse')
-# layout family: what fills the ground between the roads, whether the road has a kerb (else painted lines only), ground colour
-STYLE = dict(grid=('buildings', True, '0.30 0.30 0.31'), ring=('buildings', True, '0.30 0.30 0.31'), organic=('buildings', True, '0.33 0.30 0.28'),
-             arterial=('buildings', True, '0.28 0.28 0.29'), open=('drums', False, '0.34 0.42 0.34'), loop=('tyres', True, '0.24 0.24 0.25'),
-             park=('trees', False, '0.30 0.46 0.22'), warehouse=('racks', False, '0.55 0.54 0.51'))
+# layout family: what stands on the lots, whether the streets are kerbed (else painted lines only), lot ground colour, street surface
+STYLE = dict(grid=('buildings', True, '0.56 0.54 0.48', ASPHALT), ring=('buildings', True, '0.56 0.54 0.48', ASPHALT),
+             organic=('buildings', True, '0.60 0.52 0.42', ASPHALT), arterial=('buildings', True, '0.53 0.53 0.50', ASPHALT),
+             open=('drums', False, '0.40 0.52 0.32', '0.28 0.27 0.26'), loop=('tyres', True, '0.34 0.50 0.30', ASPHALT),
+             park=('trees', False, '0.30 0.48 0.22', '0.40 0.34 0.26'), warehouse=('racks', False, '0.66 0.65 0.62', '0.30 0.30 0.31'))
+# filler streets of a family: (axis: 0 = north-south, gap in m, sideways wave in m, probability of a dead-end stub)
+FILL = dict(grid=((0, 13.0, 0.0, 0.0), (1, 13.0, 0.0, 0.0)), ring=((0, 16.0, 0.0, 0.0), (1, 16.0, 0.0, 0.0)),
+            organic=((0, 12.0, 1.6, 0.7), (1, 15.0, 1.6, 0.7)), arterial=((0, 12.0, 0.0, 1.0),), open=((0, 16.0, 0.8, 0.0), (1, 18.0, 0.8, 0.0)),
+            loop=((0, 20.0, 0.0, 0.0),), park=((0, 13.0, 1.5, 0.4), (1, 15.0, 1.5, 0.4)), warehouse=((0, 7.5, 0.0, 0.0), (1, 9.0, 0.0, 0.0)))
+BLOCK = dict(warehouse=4.5, loop=10.0)     # clear width a filler street leaves beside itself (default 7.5 m)
 # Weather (ASSUMED levels). The world only changes the sky, the light and, in rain, the ground (friction below, darker and shinier).
 # Drops and haze are added to the sensor data by igvc_simulation/sim_noise.py (env IGVC_SIM_WEATHER): with the ogre renderer of these
 # worlds Gazebo particles change neither camera nor LiDAR, and gz-rendering has no fog.
@@ -153,29 +169,32 @@ def solid_dist(p, o):
     return rect_point_dist(p, o) if o[0] == 'box' else math.hypot(p[0] - o[2], p[1] - o[3]) - o[4]
 
 
-def _densify(seq, step=0.1):
-    pts = [tuple(seq[0])]
-    for a, b in zip(seq, seq[1:]):
-        n = max(1, int(math.hypot(b[0] - a[0], b[1] - a[1]) / step))
-        pts += [(a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n) for k in range(1, n + 1)]
-    return pts
+def solid_dists(x, y, o):
+    """solid_dist for arrays of x and y."""
+    if o[0] != 'box':
+        return np.hypot(x - o[2], y - o[3]) - o[4]
+    _, _, cx, cy, hx, hy, yaw = o
+    c, s = math.cos(yaw), math.sin(yaw)
+    return np.hypot(np.maximum(np.abs(c * (x - cx) + s * (y - cy)) - hx, 0.0), np.maximum(np.abs(-s * (x - cx) + c * (y - cy)) - hy, 0.0))
 
 
-def _simplify(run):
-    """A polyline as few straight segments [x0, y0, x1, y1] that keep within 2 cm of it."""
-    out, i = [], 0
-    while i < len(run) - 1:
-        j = i + 1
-        while j + 1 < len(run):
-            a, b = run[i], run[j + 1]
-            d = math.hypot(b[0] - a[0], b[1] - a[1])
-            if d < 1e-6 or any(abs((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) / d > 0.02 for p in run[i + 1:j + 1]):
-                break
-            j += 1
-        if math.hypot(run[j][0] - run[i][0], run[j][1] - run[i][1]) > 0.05:
-            out.append([run[i][0], run[i][1], run[j][0], run[j][1]])
-        i = j
-    return out
+def _corners(cx, cy, hx, hy, yaw):
+    c, s = math.cos(yaw), math.sin(yaw)
+    return [(cx + c * a - s * b, cy + s * a + c * b) for a, b in ((-hx, -hy), (hx, -hy), (hx, hy), (-hx, hy))]
+
+
+def _overlap(a, b):
+    """Two convex quadrilaterals overlap (separating axis test)."""
+    for poly in (a, b):
+        for i in range(2):
+            nx, ny = poly[i + 1][1] - poly[i][1], poly[i][0] - poly[i + 1][0]
+            pa, pb = [nx * x + ny * y for x, y in a], [nx * x + ny * y for x, y in b]
+            if max(pa) < min(pb) or max(pb) < min(pa):
+                return False
+    return True
+
+
+_densify = FN.densify
 
 
 class Layout:
@@ -189,6 +208,7 @@ class Layout:
         self.path = [(0.0, 0.0)]         # every point of the driven centre line
         self.sdf = []
         self.statics = []                # solids the judge checks: ('box', name, cx, cy, hx, hy, yaw) / ('circle', name, x, y, r)
+        self.keep_rects, self.streets_extra = [], []
         self.walls = []                  # tall faces for the LiDAR landmarks: [x0, y0, x1, y1]
         self.circles = []                # posts for the LiDAR landmarks: (x, y, r)
         self.soft = []                   # soft-map segments
@@ -200,7 +220,15 @@ class Layout:
         self.extremities, self.impossible = [], []
         self.item_count = {}
         self.item_solids = []            # judge solids that came from scattered items (never LiDAR landmarks)
-        self.stubs, self.zebras, self.breakers = [], [], []    # side streets (road centre lines), zebra (point, heading), bumps
+        self.zebras, self.breakers = [], []                   # zebra (road-centre point, heading), bumps
+        self.lane = [(0.0, 0.0)]                              # driven line of the current street
+        self.off_lane = False                                 # True while the path leaves its street (lay-by, roundabout)
+        self.streets, self.crosses, self.circles_road = [], [], []   # finished street lanes, cross streets (centre line, T side), roundabouts
+        self.kerb_drops, self.patches = [], []                # rectangles without kerb, paved areas off the street
+        self.net, self.lines, self.kerbs = None, None, []
+        self.obstacles = set()                                # names of solids that are deliberate obstacles in the road
+        self.side_legs = []                                   # driven lines of the decision branches and the route alternate
+        self.rise = 10.0                                      # sideways offset of the parallel street of a block
         self.targets = []                # camera-visible things for the dataset labels: dict(cls, x, y, z, yaw (faces -yaw), w, h)
         self.solids3d = []               # every visual volume for the labels' occlusion test: ('box', cx, cy, hx, hy, yaw, z0, z1) / ('cyl', x, y, r, z0, z1)
         self.clear_areas = []            # (x, y, r): no kerb, tape or building here (bays, stations, boards)
@@ -209,7 +237,12 @@ class Layout:
         self.n = 0
         self.family = DEFAULT_FAMILY.get(case if case in DEFAULT_FAMILY else case[:2], 'grid')
         self.weather = 'clear'
-        self.rw = 0.8 if not seed else round(self.rng.uniform(0.65, 1.0), 2)    # half road width (ASSUMED 1.3-2.0 m roads)
+        self.rw = 0.8 if not seed else round(self.rng.uniform(0.70, 0.90), 2)    # half LANE width; a street has two lanes (ASSUMED)
+
+    @property
+    def hw(self):
+        """Half road width: two lanes."""
+        return 2 * self.rw
 
     def v(self, lo, hi):
         """A value of the range: the middle in the base map, random in a seeded one."""
@@ -226,6 +259,8 @@ class Layout:
         n = max(1, int(L / 0.1))
         pts = [self.at(L * k / n) for k in range(1, n + 1)]
         self.path += pts
+        if not self.off_lane:
+            self.lane += pts
         self.pos = pts[-1]
 
     def arc(self, R, deg, wp_step=1.3, name='Bend', markers=False):
@@ -237,13 +272,16 @@ class Layout:
         h0 = self.h
         pt = lambda rr, a: (cx + sgn * rr * math.sin(a), cy - sgn * rr * math.cos(a))
         n = max(2, int(L / 0.1))
-        self.path += [pt(R, h0 + sgn * total * k / n) for k in range(1, n + 1)]
+        pts = [pt(R, h0 + sgn * total * k / n) for k in range(1, n + 1)]
+        self.path += pts
+        if not self.off_lane:
+            self.lane += pts
         m = max(1, int(math.ceil(L / wp_step)))
         for k in range(1, m + 1):
             self.wp(pt(R, h0 + sgn * total * k / m), name)
         if markers:
             for side in (-1.0, 1.0):
-                rr = R - sgn * side * (self.rw + 0.2)
+                rr = R - sgn * (self.rw + 0.3 if side > 0 else -(3 * self.rw + 0.3))
                 q = max(2, int(rr * total / 1.2) + 1)
                 for k in range(q + 1):
                     p = pt(rr, h0 + sgn * total * k / q)
@@ -260,6 +298,51 @@ class Layout:
         """Drive straight L with a waypoint at the end."""
         self.straight(L)
         self.wp(self.pos, name)
+
+    def go_to(self, x, name='Lane'):
+        """Drive (east or west) to the given world x."""
+        d = (x - self.pos[0]) * math.cos(self.h)
+        assert d > 0.0, (self.case, x, self.pos)
+        self.go(d, name)
+
+    def turn(self, sgn, name='Turn'):
+        """90 degree corner (sgn +1 left, -1 right) from one street into the next. The corner itself is R ahead."""
+        R = R_LEFT if sgn > 0 else R_RIGHT
+        corner, n = self.at(R), len(self.lane)
+        self.arc(R, 90 * sgn, name=name)
+        self.streets.append(self.lane[:n] + [corner])
+        self.lane = [corner, self.pos]
+
+    def offroad(self):
+        """The path leaves its street from here (lay-by) until onroad()."""
+        self.off_lane = True
+
+    def onroad(self, lane_point):
+        self.off_lane = False
+        self.lane.append(lane_point)
+
+    def reserve(self, fwd0, fwd1, lat0=None, lat1=None):
+        """No filler street and no street extension may cross this part of the route."""
+        lat0 = -(3 * self.rw + 0.3) if lat0 is None else lat0
+        lat1 = self.rw + 0.3 if lat1 is None else lat1
+        ps = [self.at(f, l) for f in (fwd0, fwd1) for l in (lat0, lat1)]
+        r = (min(p[0] for p in ps), min(p[1] for p in ps), max(p[0] for p in ps), max(p[1] for p in ps))
+        self.keep_rects.append(r)
+        return r
+
+    def cross(self, fwd, side=0, reach=None):
+        """A real cross street fwd m ahead (side 0 = four-way, +1 / -1 = T to the left / right) with zebras across its legs. reach: how far
+        it runs at least, m from the junction."""
+        c = self.at(fwd, -self.rw)
+        reach = self.hw + 2.0 if reach is None else reach
+        h = self.h + math.pi / 2
+        end = lambda s: (c[0] + s * reach * math.cos(h), c[1] + s * reach * math.sin(h))
+        self.crosses.append(([end(-1), c, end(1)] if not side else [c, end(side)], side))
+        for s in ((1, -1) if not side else (side,)):
+            self.zebra((c[0] + s * (self.hw + 0.55) * math.cos(h), c[1] + s * (self.hw + 0.55) * math.sin(h)), h)
+        for s in (-1, 1):
+            self.zebra(self.at(fwd + s * (self.hw + 0.55), -self.rw), self.h)
+        return c
 
     # ------------------------------------------------------------------------------------------------ primitives
     def _name(self, base):
@@ -325,11 +408,13 @@ class Layout:
                 f'<material><diffuse>1 1 1 1</diffuse>{e}{sp}<pbr><metal><albedo_map>../textures/{tex}</albedo_map></metal></pbr></material></visual>')
 
     def side_lat(self):
-        return max(self.rw + 0.1, 0.75)
+        """Signs stand on the pavement left of the route (left-hand traffic)."""
+        return self.rw + 0.3
 
     def sign(self, kind, fwd, speed=30):
         """Sign on the right of the road, face toward the approaching rover. kind: 'stop' | 'speed'."""
-        x, y = self.at(fwd, -self.side_lat())
+        x, y = self.at(fwd, self.side_lat())
+        self.reserve(fwd - 3.0, fwd + 1.0)
         glare = 0.8 if self.seed and self.light in ('harsh', 'evening', 'morning') else 0.0
         if kind == 'stop':
             self.post('stop_sign', x, y, 1.5, self.face('sign_stop.png', 0.45, -0.10, glare=glare), yaw=self.h)
@@ -342,7 +427,8 @@ class Layout:
     def traffic_signal(self, fwd):
         """3-lamp signal of Block 1 (tools/simulation/traffic_signal_controller.py moves the lamp models). Eastbound only."""
         assert abs(self.h) < 1e-3 and self.signal is None, 'one signal per world, on an eastbound straight'
-        x, y = self.at(fwd, -self.side_lat())
+        x, y = self.at(fwd, self.side_lat())
+        self.reserve(fwd - 3.0, fwd + 0.5)
         lens = ''.join(f'<visual name="{c}_off"><pose>-0.105 0 {z} 0 1.5708 0</pose><geometry><cylinder><radius>0.075</radius><length>0.02</length></cylinder></geometry>{_mat("0.12 0.12 0.12")}</visual>'
                        for c, z in (('red_lens', -0.16), ('amber_lens', -0.32), ('green_lens', -0.48)))
         housing = f'<visual name="housing"><pose>0 0 -0.32 0 0 0</pose><geometry><box><size>0.22 0.24 0.56</size></box></geometry>{_mat("0.08 0.08 0.08")}</visual>'
@@ -385,6 +471,7 @@ class Layout:
     # ------------------------------------------------------------------------------------------------ finale elements
     def tunnel(self, dims=None, name='Tunnel', base='tunnel_wall', rgb='0.35 0.35 0.40', roof=True):
         d = dims or TUNNEL
+        self.reserve(0.0, d['L'] + 2.5)
         self.go(0.2, f'{name} Lane')
         self.go(1.0, 'Tunnel Entry')
         self.straight(0.3)
@@ -395,7 +482,6 @@ class Layout:
             x, y = self.at(d['L'] / 2)
             self.box(base + '_roof', x, y, d['H'], d['L'], d['W'] + 0.3, 0.10, rgb, yaw=self.h, solid=False)
         a, b = self.at(0.0, -d['W'] / 2 - 0.2), self.at(d['L'], d['W'] / 2 + 0.2)
-        self.clear_areas += [(*self.at(f), max(self.rw, d['W'] / 2) + 0.12) for f in (0.3, d['L'] / 2, d['L'] - 0.3)]
         self.extra_points += [a, b]
         self.go(d['L'] / 2, f'{name} Mid')
         self.go(d['L'] / 2 + 0.9, f'{name} Exit')
@@ -408,6 +494,7 @@ class Layout:
 
     def bridge(self):
         b = BRIDGE
+        self.reserve(0.0, 2 * b['run'] + b['deck'] + 2.7)
         self.go(0.4, 'Bridge Lane')
         self.go(0.9, 'Bridge Entry')
         self.straight(0.4)
@@ -426,6 +513,7 @@ class Layout:
     def ramp(self, angle_deg):
         h, top, width = RAMP['H'], RAMP['top'], RAMP['W']
         run = h / math.tan(math.radians(angle_deg))
+        self.reserve(0.0, 2 * run + top + 2.7)
         self.go(0.5, 'Ramp Lane')
         self.go(0.8, 'Bridge Entry Ramp')
         self.straight(0.4)
@@ -449,121 +537,99 @@ class Layout:
         self.narrow.append(rect)
         self.ramps.append(dict(kind=kind, rect=rect, along='x' if abs(math.cos(self.h)) > 0.9 else 'y', **kw))
 
-    # ------------------------------------------------------------------------------------------------ urban elements and layout families
-    def stub(self, p, heading, length, dead_end=False):
-        """A side street from p: road markings and kerbs only; a dead end gets a low wall across it."""
-        pts = _densify([p, (p[0] + math.cos(heading) * length, p[1] + math.sin(heading) * length)])
-        self.stubs.append(pts)
-        self.extra_points.append(pts[-1])
-        x, y = pts[-1]
-        if dead_end and all(math.hypot(x - q[0], y - q[1]) > self.rw + 0.8 for q in self.path):
-            self.box('dead_end_wall', x, y, 0.0, 0.08, 2 * self.rw, 0.4, '0.8 0.5 0.2', yaw=heading)
-
+    # ------------------------------------------------------------------------------------------------ road elements and layout families
     def zebra(self, p, heading):
-        n = int((2 * self.rw - 0.1) / 0.28)
+        """Stripes across the whole street at road-centre point p (heading = the street's direction); the kerbs drop at both ends."""
+        n = int((2 * self.hw - 0.5) / 0.4)
         for k in range(n + 1):
-            lat = -(n * 0.28) / 2 + k * 0.28
-            self.tape(p[0] - math.sin(heading) * lat, p[1] + math.cos(heading) * lat, 0.5, 0.14, '0.95 0.95 0.95', yaw=heading)
+            lat = -(n * 0.4) / 2 + k * 0.4
+            self.tape(p[0] - math.sin(heading) * lat, p[1] + math.cos(heading) * lat, 0.55, 0.20, '0.97 0.97 0.97', yaw=heading, z=0.005)
         self.zebras.append((p, heading))
-
-    def junction(self, kind='cross', name='Junction'):
-        """4-way ('cross') or T ('left' / 'right') junction with zebra crossings; the route goes straight through."""
-        self.go(1.2, f'{name} ahead')
-        centre = self.at(self.rw + 0.7)
-        for s in dict(cross=(1, -1), left=(1,), right=(-1,))[kind]:
-            self.stub(centre, self.h + s * math.pi / 2, self.rw + self.v(2.0, 3.5))
-            self.zebra(self.at(self.rw + 0.7, s * (self.rw + 0.5)), self.h + math.pi / 2)
-        self.zebra(self.at(0.1), self.h)
-        self.zebra(self.at(2 * self.rw + 1.3), self.h)
-        self.go(2 * self.rw + 1.9, f'{name} passed')
 
     def speed_breaker(self):
         """Rounded bump across the road (a mostly buried horizontal cylinder)."""
+        self.reserve(0.0, 2.4)
         self.go(0.8, 'Breaker ahead')
         R = (BUMP['W'] ** 2 / 4 + BUMP['H'] ** 2) / (2 * BUMP['H'])
-        x, y = self.at(0.6)
-        geom = f'<geometry><cylinder><radius>{R:.4f}</radius><length>{2 * self.rw - 0.05:.3f}</length></cylinder></geometry>'
+        x, y = self.at(0.6, -self.rw)
+        geom = f'<geometry><cylinder><radius>{R:.4f}</radius><length>{2 * self.hw - 0.1:.3f}</length></cylinder></geometry>'
         self.sdf.append(f'    <model name="{self._name("speed_breaker")}"><static>true</static><pose>{_f(x)} {_f(y)} {BUMP["H"] - R:.4f} 1.5708 0 {self.h:.5f}</pose><link name="l">'
                         f'<collision name="c">{geom}</collision><visual name="v">{geom}{_mat("0.95 0.8 0.05")}</visual></link></model>\n')
-        self.breakers.append((x, y))
+        self.breakers.append(self.at(0.6))
         self.go(1.6, 'Breaker passed')
 
     def roundabout(self):
-        """Ring town: the route goes round a central island; radial roads leave the ring. Heading and line are kept."""
-        R1, R2 = 1.8, 2.6
-        self.go(0.8, 'Ring ahead')
-        h_road = self.h
-        self.arc(R1, -60, name='Ring')
-        centre = self.at(0.0, R2)
-        island = R2 - self.rw - 0.35
-        if island > 0.5:
-            self.cyl('roundabout_island', centre[0], centre[1], island, 0.4, '0.35 0.6 0.3')
-        self.stubs.append(_densify([(centre[0] + R2 * math.cos(k / 60 * math.tau), centre[1] + R2 * math.sin(k / 60 * math.tau)) for k in range(61)]))
-        for rel in (math.pi / 2, 0.25 * math.pi, 0.75 * math.pi):       # radial roads on the far side of the island
-            a = h_road + rel
-            self.stub((centre[0] + R2 * math.cos(a), centre[1] + R2 * math.sin(a)), a, self.v(2.0, 3.0))
-        self.arc(R2, 120, name='Ring')
-        self.arc(R1, -60, name='Ring')
-        self.go(0.8, 'Ring passed')
+        """A roundabout with spokes: the route goes clockwise (left-hand traffic) half way round; heading and line are kept."""
+        rr = self.hw + 1.9                              # road centre radius
+        R1, R2 = 2.6, rr + self.rw
+        th = math.acos((R1 + self.rw) / (R1 + R2))
+        half = (R1 + R2) * math.sin(th)
+        self.go(self.hw + 2.0, 'Ring ahead')
+        h = self.h
+        centre = self.at(half, -self.rw)
+        self.streets.append(self.lane + [self.at(half - rr, 0.0)])
+        for s in (-1, 1):
+            self.zebra((centre[0] + s * (rr + self.hw + 0.7) * math.cos(h), centre[1] + s * (rr + self.hw + 0.7) * math.sin(h)), h)
+        after = self.at(half + rr, 0.0)
+        self.offroad()
+        self.arc(R1, math.degrees(th), name='Ring')
+        self.arc(R2, -2 * math.degrees(th), name='Ring')
+        self.arc(R1, math.degrees(th), name='Ring')
+        self.off_lane = False
+        self.lane = [after, self.pos]
+        circle = [(centre[0] + rr * math.cos(k / 120 * math.tau), centre[1] + rr * math.sin(k / 120 * math.tau)) for k in range(121)]
+        spokes = []
+        for rel in (math.pi / 2, -math.pi / 2, math.pi / 4, -3 * math.pi / 4):
+            a = h + rel
+            spokes.append([(centre[0] + d * math.cos(a), centre[1] + d * math.sin(a)) for d in (rr, rr + self.hw + 1.5)])
+        self.circles_road.append((centre, rr, circle, spokes))
+        self.cyl('roundabout_island', centre[0], centre[1], rr - self.hw - 0.2, 0.3, '0.30 0.55 0.25')
+        self.extra_points += [(centre[0] + sx * (rr + self.hw), centre[1] + sy * (rr + self.hw)) for sx in (-1, 1) for sy in (-1, 1)]
+        self.go(self.hw + 2.0, 'Ring passed')
+
+    def jog(self, side):
+        """Round a block: up to the parallel street `rise` m to the side and on along it."""
+        self.go(2.0, 'Block')
+        self.turn(side)
+        self.go(self.rise - (R_LEFT + R_RIGHT), 'Cross street')
+        self.turn(-side)
+        self.go(2.0, 'Block')
 
     def connector(self):
-        """A stretch of city between task zones, shaped by the layout family. Keeps the heading."""
+        """A stretch of town between the start and the task zones, shaped by the layout family. Keeps the heading."""
         side = self.rng.choice((-1, 1)) if self.seed else 1
-        if self.family == 'ring':
+        fam = self.family
+        if fam == 'ring':
             self.roundabout()
-        elif self.family == 'grid':
-            self.junction('cross')
-            self.go(0.6, 'Block')
-            self.stub(self.pos, self.h, 2.5)
-            self.arc(1.4, 90 * side, name='Corner')
-            self.go(self.v(1.0, 2.5), 'Cross street')
-            self.stub(self.pos, self.h, 2.0)
-            self.arc(1.4, -90 * side, name='Corner')
-            self.go(0.8, 'Block')
-        elif self.family == 'organic':
-            a, R = self.v(35, 60), self.v(1.5, 2.3)
-            self.go(0.8, 'Old town')
-            self.arc(R, a * side, name='Old town bend')
-            self.stub(self.pos, self.h + side * math.pi / 2, self.v(1.8, 3.0), dead_end=True)
-            self.arc(R, -2 * a * side, name='Old town bend')
-            self.stub(self.pos, self.h - side * math.pi / 3, self.v(1.8, 3.0), dead_end=True)
-            self.arc(R, a * side, name='Old town bend')
-            self.go(0.8, 'Old town')
-        elif self.family == 'open':                     # competition-like arena: drums beside a straight taped lane
-            self.go(0.8, 'Open ground')
-            for k in range(self.rng.randint(2, 3) if self.seed else 2):
-                q = self.at(1.0 + 1.5 * k, side * (-1) ** k * (CLEAR + 0.3))
-                self.cyl('course_drum', q[0], q[1], 0.2, 0.6, '0.95 0.45 0.05')
-            self.go(5.0, 'Open ground')
-        elif self.family == 'loop':                     # wide track bends; an oval is painted beside them
-            a = self.v(30, 45)
-            self.go(0.8, 'Track')
-            self.arc(3.0, a * side, name='Track bend')
-            mx, my = self.pos
-            self.stubs.append(_densify([(mx + 3.0 * math.cos(k / 48 * math.tau), my + side * 2.6 + 2.2 * math.sin(k / 48 * math.tau)) for k in range(49)]))
-            self.arc(3.0, -2 * a * side, name='Track bend')
-            self.arc(3.0, a * side, name='Track bend')
-            self.go(0.8, 'Track')
-        elif self.family == 'park':
-            a, R = self.v(20, 45), self.v(2.0, 3.2)
-            self.go(0.8, 'Path')
-            self.arc(R, a * side, name='Path bend')
-            self.stub(self.pos, self.h + side * math.pi / 2.5, self.v(2.0, 3.5))
-            self.arc(R, -2 * a * side, name='Path bend')
-            self.arc(R, a * side, name='Path bend')
-            self.go(0.8, 'Path')
-        elif self.family == 'warehouse':                # aisles crossing the drive lane
-            self.junction('cross', 'Aisle crossing')
-            self.go(1.0, 'Aisle')
-            self.junction('left' if side > 0 else 'right', 'Aisle end')
-        else:
-            self.junction('left' if side > 0 else 'right', 'Side street')
-            self.go(self.v(0.8, 2.0), 'Main road')
-            self.junction('right' if side > 0 else 'left', 'Side street')
+        elif fam == 'grid':
+            self.jog(side)
+        elif fam == 'warehouse':
+            self.cross(4.0)
+            self.go(8.0, 'Aisle crossing')
+            self.jog(side)
+        elif fam == 'arterial':
+            self.cross(4.0, side)
+            self.go(8.0, 'Main road')
+            self.cross(3.0, -side)
+            self.go(7.0, 'Main road')
+        else:                       # curved streets: organic (tight), park (gentle), loop (wide), open (slight, drums beside)
+            a, R = dict(organic=(self.v(35, 50), 3.4), park=(self.v(25, 40), 4.0), loop=(self.v(28, 36), 6.0), open=(self.v(15, 25), 5.0))[fam]
+            self.go(1.5, 'Street')
+            for k, deg in enumerate((a, -2 * a, a)):
+                self.arc(R, deg * side, name='Street bend')
+            if fam == 'open':
+                for k in range(3):
+                    q = self.at(0.8 + 1.6 * k, self._lat(0.4, (-1) ** k))
+                    self.cyl('course_drum', q[0], q[1], 0.2, 0.6, '0.95 0.45 0.05')
+                self.go(4.0, 'Street')
+            self.cross(4.0, -side)
+            self.go(9.0, 'Street')
 
-    def mover(self, fwd, speed, half=1.3, r=0.20, h=0.8, rgb='0.6 0.1 0.7', phase=1, at=None, heading=None, base='dynamic_obstacle'):
-        """Kinematic cylinder that walks across the road (tools/simulation/mover_driver.py drives the <igvc:patrol>)."""
-        a, b = (self.at(fwd, half * s * phase, pos=at, h=heading) for s in (1, -1))
+    def mover(self, fwd, speed, half=None, r=0.20, h=0.8, rgb='0.6 0.1 0.7', phase=1, at=None, heading=None, base='dynamic_obstacle'):
+        """Kinematic cylinder that walks across the street (tools/simulation/mover_driver.py drives the <igvc:patrol>). at = road centre."""
+        half = self.hw + 0.3 if half is None else half
+        p = self.at(fwd, -self.rw) if at is None else at
+        a, b = (self.at(0.0, half * s * phase, pos=p, h=heading) for s in (1, -1))
         name = f'{base}_{len(self.movers) + 1}' if self.movers or base != 'dynamic_obstacle' else base
         geom = f'<geometry><cylinder><radius>{r:.3f}</radius><length>{h:.3f}</length></cylinder></geometry>'
         self.sdf.append(f'    <model name="{name}"><pose>{_f(a[0])} {_f(a[1])} {h / 2:.3f} 0 0 0</pose><link name="link"><gravity>false</gravity><kinematic>true</kinematic>'
@@ -574,45 +640,91 @@ class Layout:
         self.movers.append(dict(name=name, r=r, h=h, speed=speed, a=a, b=b))
         self.extra_points += [a, b]
 
+    def _block(self, j1, j2):
+        """Two cross streets and the parallel streets that close a block on the given side(s). Returns the lane-frame helper."""
+        base, h = self.pos, self.h
+        for f in (j1, j2):
+            self.cross(f, reach=self.rise)                  # exactly onto the parallel street
+        return lambda f, l: self.at(f, l, pos=base, h=h)
+
+    def _parallel(self, q, j1, j2, side):
+        lat = side * self.rise - self.rw
+        self.streets_extra.append([q(j1, lat), q(j2, lat)])
+        self.extra_points += [q(j1, lat), q(j2, lat)]
+
+    def _around(self, q, j1, j2, side, start=0.0, end=None):
+        """The driven line round the block on one side: (points, waypoints)."""
+        r = self.rw
+        lf, rf = (j1 - r, j2 + r) if side > 0 else (j1 + r, j2 - r)
+        end = rf + (R_LEFT if side > 0 else R_RIGHT) + 0.2 if end is None else end
+        corners = [q(start, 0.0), q(lf, 0.0), q(lf, side * self.rise), q(rf, side * self.rise), q(rf, 0.0), q(end, 0.0)]
+        return FN.lane_path(corners, R_LEFT, R_RIGHT)
+
     def blocked_route(self, rejoin_name='Main rejoin'):
-        """Block 5: a block on the alternate side, a barrier closes the lane, the route alternate goes round the block."""
+        """Block 5: a barrier closes the street; the route alternate goes round the block."""
+        j1, j2 = 6.0, 6.0 + max(12.0, self.rise + 2.0)
         self.go(1.0, 'Main 1')
-        lane_from = self.pos
-        self.go(2.0, 'Main 2')
-        a = lambda f, l: self.at(f, l, pos=lane_from)
-        self.box('island_wall', *a(4.0, 1.25), 0.0, 6.0, 0.5, 0.5, '0.55 0.55 0.6', yaw=self.h)
-        self.box('median_wall', *a(3.25, -1.25), 0.0, 8.5, 0.5, 0.5, '0.55 0.55 0.6', yaw=self.h)
-        self.box('barrier', *a(4.9, 0.0), 0.0, 0.2, 2.0, 0.6, '0.85 0.15 0.1', yaw=self.h, landmark=False)
-        self.clear_areas += [(*a(f, 1.25), 0.45) for f in (1.5, 3.0, 4.5, 6.5)]
-        alt = [a(0.3, 0.0), a(0.3, 2.6), a(4.0, 2.6), a(7.7, 2.6)]
-        self.straight(5.7)
-        self.wp(self.pos, rejoin_name)
-        self.alternates.append(dict(name='North bypass', alt_for=self.wps[-2][2], rejoin=rejoin_name,
-                                    waypoints=[(round(p[0], 3), round(p[1], 3), f'Alt N{i}') for i, p in enumerate(alt)]))
-        self.extra_points += [a(0.3, 3.6), a(7.7, 3.6)]
+        q = self._block(j1 - 1.0, j2 - 1.0)
+        j1, j2 = j1 - 1.0, j2 - 1.0
+        self._parallel(q, j1, j2, 1)
+        x, y = q(j1 + 4.0, -self.rw)
+        self.box('barrier', x, y, 0.0, 0.2, 2 * self.hw + 0.8, 0.6, '0.85 0.15 0.1', yaw=self.h, landmark=False)
+        self.obstacles.add(self.statics[-1][1])
+        pts, wps = self._around(q, j1, j2, 1)
+        self.reserve(j1 + 2.0, j2 - 2.0)
+        self.go(j1 + 6.0, 'Main 2')
+        self.go(j2 + 4.0 - (j1 + 6.0), rejoin_name)
+        self.side_legs.append(pts)
+        self.alternates.append(dict(name='Block bypass', alt_for='Main 2', rejoin=rejoin_name, goal=q((j1 + j2) / 2, self.rise),
+                                    waypoints=[(round(p[0], 3), round(p[1], 3), f'Alt N{i}') for i, p in enumerate(wps[:-1])]))
 
     def decision_zone(self, scen):
-        """Block 3: stop at 'Decision Zone Entry', boards 2 m ahead, three branches that rejoin."""
+        """Block 3: stop at 'Decision Zone Entry', boards 2 m ahead, then a real fork: left round one block, right round the other."""
         boards, side, src = F4_SCEN[scen]
+        self.reserve(0.0, 6.5)
         self.go(1.5, 'Decision Lane')
         self.go(1.5, 'Decision Zone Entry')
         for tex, sgn in boards:
-            self.board(tex, 2.0, sgn * 0.8)
-        zone = self.pos
-        q = lambda f, l, n: (round(self.at(f, l)[0], 3), round(self.at(f, l)[1], 3), n)
-        self.branches = dict(LEFT=[q(2.0, 2.4, 'Branch Left A'), q(5.0, 2.4, 'Branch Left B')],
-                             RIGHT=[q(2.0, -2.4, 'Branch Right A'), q(5.0, -2.4, 'Branch Right B')],
-                             STRAIGHT=[q(4.0, 0.0, 'Branch Straight A')])
-        self.decision = dict(scenario=scen, side=side, source=src, zone=zone, h=self.h)
-        self.clear_areas.append((*self.at(2.0), 2.0))
-        self.extra_points += [self.at(2.0, 3.6), self.at(5.0, -3.6)]
-        self.go(7.0, 'Decision Rejoin')
+            self.board(tex, 2.0, self.rw + 0.3 if sgn > 0 else -(self.rw + 0.05))
+        zone, j1, j2 = self.pos, 6.0, 6.0 + max(10.0, self.rise)
+        q = self._block(j1, j2)
+        goal = {}
+        for name, s in (('LEFT', 1), ('RIGHT', -1)):
+            self._parallel(q, j1, j2, s)
+            pts, wps = self._around(q, j1, j2, s)
+            self.side_legs.append(pts)
+            self.branches[name] = [(round(p[0], 3), round(p[1], 3), f'Branch {name.title()} {i + 1}') for i, p in enumerate(wps)]
+            goal[name] = q((j1 + j2) / 2, s * self.rise)
+        goal['STRAIGHT'] = q((j1 + j2) / 2, 0.0)
+        self.branches['STRAIGHT'] = [(round(goal['STRAIGHT'][0], 3), round(goal['STRAIGHT'][1], 3), 'Branch Straight 1')]
+        self.decision = dict(scenario=scen, side=side, source=src, zone=zone, h=self.h, goal=goal, rejoin=q(j2 + 4.0, 0.0))
+        self.go(j2 + 4.0, 'Decision Rejoin')
+
+    def layby(self, offset_m, R):
+        """S-bend from the lane into a bay offset_m to the left, off the street. Returns (angle in deg, forward length of one S)."""
+        a = math.acos(1.0 - offset_m / (2 * R))
+        self.offroad()
+        self.arc(R, math.degrees(a), name='Lay-by')
+        self.arc(R, -math.degrees(a), name='Lay-by')
+        return math.degrees(a), 2 * R * math.sin(a)
+
+    def _paved(self, fwd0, fwd1, lat0, lat1):
+        """Paved area off the street, without kerb."""
+        r = self.reserve(fwd0, fwd1, lat0, lat1)
+        self.patches.append(r)
+        self.kerb_drops.append((r[0] - 0.1, r[1] - 0.1, r[2] + 0.1, r[3] + 0.1))
 
     def payload_station(self):
-        """Block 7 station en route (layout of comp_arm_carry, objects 0.50 m apart so the rover passes the other pedestal)."""
+        """Block 7 station in a lay-by beside the road (objects 0.50 m apart so the rover passes the other pedestal)."""
+        off, R = 1.3, 1.6
+        a = math.acos(1.0 - off / (2 * R))
+        s_len = 2 * R * math.sin(a)
+        self.go(1.0, 'Lay-by ahead')
+        self._paved(0.0, 2 * s_len + 4.0, self.rw, off + 1.0)
+        self.reserve(0.0, 2 * s_len + 4.0)
+        deg, _ = self.layby(off, R)
         self.go(1.5, 'CP: Payload Station yaw=%d' % round(math.degrees(self.h)))
         spot = self.pos
-        self.clear_areas.append((*self.at(1.0), 2.0))
         for k, (lat, kind) in enumerate(((0.0, 'cyl'), (0.5, 'box')), start=1):
             x, y = self.at(1.0, lat, pos=spot)
             self.cyl('payload_pedestal', x, y, 0.05, 0.33, '0.2 0.2 0.2')
@@ -624,36 +736,65 @@ class Layout:
                             '<inertial><mass>0.15</mass><inertia><ixx>0.0002</ixx><ixy>0</ixy><ixz>0</ixz><iyy>0.0002</iyy><iyz>0</iyz><izz>0.0002</izz></inertia></inertial>'
                             f'<collision name="c">{geom}</collision><visual name="v">{geom}{_mat("0.9 0.1 0.1")}</visual></link></model>\n')
             self.payloads.append(dict(name=name, x=x, y=y))
-        self.wp(self.at(1.0, -(CLEAR + 0.4), pos=spot), 'Pass the pedestals')
-        self.straight(2.4)
-        self.wp(self.pos, 'Station Exit')
+        by, out = self.at(1.0, -(CLEAR + 0.4), pos=spot), self.at(2.4, pos=spot)
+        self.wp(by, 'Pass the pedestals')
+        self.path += _densify([spot, by, out])[1:]
+        self.pos = out
+        self.wp(out, 'Station Exit')
+        self.arc(R, -deg, name='Lay-by')
+        self.arc(R, deg, name='Lay-by')
+        self.onroad(self.pos)
+        self.go(1.0, 'Lay-by passed')
 
-    def parking_bay(self, yaw_deg, approach_from=2.0, exit_back=True):
-        """Block 4: P pole, marked slot in front of it. The rover is at the turn-in point; the bay heading is yaw_deg."""
-        turn_in = self.pos
-        psi = math.radians(yaw_deg)
+    def parking_bay(self, rel_deg, exit_back=True):
+        """Block 4: P pole, marked slot in front of it, off the street. rel_deg = bay direction relative to the street; 0 = in a lay-by."""
+        layby = rel_deg == 0
+        if layby:
+            off, R = 2.3, 2.2
+            self._paved(0.0, 9.0, self.rw, off + 1.2)
+            self.layby(off, R)
+        turn_in, h0 = self.pos, self.h
+        psi = math.atan2(math.sin(h0 + math.radians(rel_deg)), math.cos(h0 + math.radians(rel_deg)))
+        yaw_deg = round(math.degrees(psi))
+        approach_from = 4.5 if rel_deg < 0 else 2.0
         u = (math.cos(psi), math.sin(psi))
         slot = (turn_in[0] + approach_from * u[0], turn_in[1] + approach_from * u[1])
         d = PARK_STANDOFF + FOOT_L / 2
         pole = (slot[0] + d * u[0], slot[1] + d * u[1])
         self.wp(turn_in, f'Parking Approach yaw={yaw_deg}')
         self.wps[-1] = (self.wps[-1][0], self.wps[-1][1], f'Parking Approach yaw={yaw_deg}')   # if it was already a lane waypoint: rename
-        off = (slot[0] - 0.4 * u[1], slot[1] + 0.4 * u[0])           # placeholder deliberately off: the P sign corrects it
-        self.wp(off, f'Parking Bay yaw={yaw_deg}')
+        off_ = (slot[0] - 0.4 * u[1], slot[1] + 0.4 * u[0])          # placeholder deliberately off: the P sign corrects it
+        self.wp(off_, f'Parking Bay yaw={yaw_deg}')
         self.post('parking_sign', pole[0], pole[1], 1.0, self.face('b4_sign_parking.png', 0.35, 0.15), yaw=psi)
         self.target('parking_sign', pole[0], pole[1], 0.5 + 0.15, psi, 0.35, 0.35)
         size = (round(FOOT_L + 0.32, 2), round(FOOT_W + 0.49, 2))    # ASSUMED marked bay
-        self.tape(slot[0], slot[1], size[0], size[1], '0.85 0.85 0.85', yaw=psi, z=0.002)
+        for side in (-1, 1):                                          # bay outline
+            x, y = slot[0] - side * size[1] / 2 * u[1], slot[1] + side * size[1] / 2 * u[0]
+            self.tape(x, y, size[0], 0.06, '0.97 0.97 0.97', yaw=psi, z=0.005)
+            x, y = slot[0] + side * size[0] / 2 * u[0], slot[1] + side * size[0] / 2 * u[1]
+            self.tape(x, y, 0.06, size[1], '0.97 0.97 0.97', yaw=psi, z=0.005)
         for side in (-1, 1):
             x, y = slot[0] - side * (size[1] / 2 + 0.3) * u[1], slot[1] + side * (size[1] / 2 + 0.3) * u[0]
             self.box('slot_side', x, y, 0.0, 0.5, 0.3, 0.5, '0.75 0.55 0.3', yaw=psi)
         self.parking = dict(slot=slot, yaw=psi, size=size, pole=pole)
+        ring = [turn_in, slot, pole]
+        xs, ys = [p[0] for p in ring], [p[1] for p in ring]
+        area = (min(xs) - 1.0, min(ys) - 1.0, max(xs) + 1.0, max(ys) + 1.0)
+        self.kerb_drops.append(area)
+        self.keep_rects.append(area)
+        mouth = (turn_in[0] + self.rw * u[0], turn_in[1] + self.rw * u[1])      # pave from the street edge to the slot
+        self.patches.append((min(slot[0] - 1.0, mouth[0] - 0.7), min(slot[1] - 1.0, mouth[1] - 0.7),
+                             max(slot[0] + 1.0, mouth[0] + 0.7), max(slot[1] + 1.0, mouth[1] + 0.7)))
         self.clear_areas.append((*slot, 2.0))
         self.extra_points += [pole, slot]
         self.path += _densify([turn_in, slot])[1:]
         if exit_back:
             self.path += _densify([slot, turn_in])[1:]
             self.wp(turn_in, 'Parking Exit')
+        if layby:
+            self.onroad(self.at(4.0, -2.3, pos=turn_in, h=h0))
+        elif not exit_back:
+            self.lane.append(self.at(5.0, pos=turn_in, h=h0))        # the street goes on past the bay mouth
 
     def finish_zone(self, target, via):
         """Block 6: finish zone rectangle 1.8 x 1.6 m round `target` with 3 posts; `via` is the return route."""
@@ -662,28 +803,22 @@ class Layout:
         x0, y0, x1, y1 = self.finish['rect']
         self.clear_areas.append((tx, ty, 1.8))
         for x, y, sx, sy in (((x0 + x1) / 2, y0, 1.85, 0.05), ((x0 + x1) / 2, y1, 1.85, 0.05), (x0, (y0 + y1) / 2, 0.05, 1.6), (x1, (y0 + y1) / 2, 0.05, 1.6)):
-            self.tape(x, y, sx, sy)
+            self.tape(x, y, sx, sy, z=0.005)
         for px, py in ((x0 - 0.7, y1 - 0.1), (x0 - 0.7, y0 + 0.1), (x1 + 1.0, y0 - 0.15)):
             self.post('finish_post', px, py, 1.0, rgb='0.9 0.9 0.9')
-        self.path += _densify([self.wps[-1][:2]] + [(v[0], v[1]) for v in self.finish['via']] + [tuple(target)])
+        self.keep_rects.append((x0 - 1.0, y0 - 0.5, x1 + 1.3, y1 + 0.5))
+        way = _densify([self.wps[-1][:2]] + [(v[0], v[1]) for v in self.finish['via']] + [tuple(target)])
+        self.path += way
+        self.lane += way
         self.extra_points += [(x0 - 0.9, y0 - 0.4), (x1 + 1.2, y1 + 0.4)]
 
     # ------------------------------------------------------------------------------------------------ scattered items (seed > 0 only)
     def route_points(self):
-        """Centre line plus the decision branches and the alternate, densified."""
+        """The driven line plus the decision branches and the alternate, densified."""
         pts = list(self.path)
-        for leg in self._side_legs():
+        for leg in self.side_legs:
             pts += leg
         return pts
-
-    def _side_legs(self):
-        """Decision branches and the route alternate as road centre lines."""
-        legs = []
-        if self.decision:
-            back = self.at(7.0, 0.0, pos=self.decision['zone'], h=self.decision['h'])
-            legs = [[self.decision['zone']] + [(w[0], w[1]) for w in v] + [back] for v in self.branches.values()]
-        legs += [[(w[0], w[1]) for w in a['waypoints']] for a in self.alternates]
-        return [_densify(seq) for seq in legs]
 
     def _open_index(self, margin=2.0):
         """A random route point on open straight road: away from narrow zones, movers, signs, bay, decision zone, station and start."""
@@ -709,22 +844,32 @@ class Layout:
         return None
 
     def _free(self, p, r, road_clear, solid_clear=0.2, wp_clear=0.8):
-        """True when a disc (p, r) stays road_clear from every road centre line and away from waypoints and other solids."""
-        for road in [self.route_points()] + (self.stubs if road_clear >= self.rw else []):
-            if any(math.hypot(p[0] - q[0], p[1] - q[1]) - r < road_clear for q in road):
-                return False
+        """True when a disc (p, r) is off every street (road_clear >= rw) or road_clear from the route, away from waypoints and solids."""
+        if road_clear >= self.rw:
+            a, need = self.road_samples, self.hw
+        else:
+            a, need = self.route_samples, road_clear
+        if np.hypot(a[:, 0] - p[0], a[:, 1] - p[1]).min() - r < need:
+            return False
+        d = self.drive_samples                            # also clear of the driven line where it leaves the street (lay-by, bay)
+        if road_clear >= self.rw and np.hypot(d[:, 0] - p[0], d[:, 1] - p[1]).min() - r < GAP + 0.05:
+            return False
         if any(math.hypot(p[0] - w[0], p[1] - w[1]) < wp_clear + r for w in self.wps):
             return False
         return all(solid_dist(p, o) >= r + solid_clear for o in self.statics)
 
+    def _lat(self, extra, side):
+        """Lateral offset from the route of a point `extra` m beyond the left (side +1) or right road edge."""
+        return self.rw + extra if side > 0 else -(3 * self.rw + extra)
+
     def _beside(self, r, extra_lo, extra_hi, **kw):
-        """A free spot beside the road: (point, heading, lateral) or None. The disc radius r clears the kerb by extra_lo..extra_hi."""
+        """A free spot on the pavement or lot: (point, heading, lateral) or None; the disc is extra_lo..extra_hi beyond the road edge."""
         for _ in range(40):
             got = self._open_index(1.5)
             if got is None:
                 return None
             p, h = got
-            lat = (self.rw + r + self.rng.uniform(extra_lo, extra_hi)) * self.rng.choice((-1, 1))
+            lat = self._lat(r + KERB_W + self.rng.uniform(extra_lo, extra_hi), self.rng.choice((-1, 1)))
             q = (p[0] - math.sin(h) * lat, p[1] + math.cos(h) * lat)
             if self._free(q, r, self.rw, **kw):
                 return q, h, lat
@@ -902,7 +1047,7 @@ class Layout:
             if not got:
                 return None
             p, h = got
-            lat = (self.rw + 0.05 + W / 2 + self.rng.uniform(0.0, 0.15)) * self.rng.choice((-1, 1))
+            lat = self._lat(KERB_W + 0.05 + W / 2 + self.rng.uniform(0.0, 0.15), self.rng.choice((-1, 1)))
             q = (p[0] - math.sin(h) * lat, p[1] + math.cos(h) * lat)
             ends = [(q[0] + s * L / 2 * math.cos(h), q[1] + s * L / 2 * math.sin(h)) for s in (-1, 0, 1)]
             if all(self._free(e, W / 2, self.rw, solid_clear=0.05, wp_clear=0.5) for e in ends):
@@ -971,7 +1116,7 @@ class Layout:
         spots = [(p, hd) for p, hd in self.zebras]
         for p, hd in self.rng.sample(spots, len(spots)):      # waiting at a zebra crossing when there is one
             s = self.rng.choice((-1, 1))
-            q = (p[0] - math.sin(hd) * s * (self.rw + r + 0.1), p[1] + math.cos(hd) * s * (self.rw + r + 0.1))
+            q = (p[0] - math.sin(hd) * s * (self.hw + r + 0.15), p[1] + math.cos(hd) * s * (self.hw + r + 0.15))
             if self._free(q, r, self.rw, solid_clear=0.05, wp_clear=0.5):
                 break
         else:
@@ -1013,15 +1158,20 @@ class Layout:
         return None
 
     def _overhead(self, base, z0, depth):
-        got = self._open_index()
-        if not got:
+        for _ in range(25):
+            got = self._open_index()
+            if not got:
+                return None
+            p, h = got
+            ends = [(p[0] - math.sin(h) * l, p[1] + math.cos(h) * l) for l in (self._lat(0.35, 1), self._lat(0.35, -1))]
+            if all(self._free(q, PLATE / 2, self.rw, solid_clear=0.05, wp_clear=0.3) for q in ends):
+                break                                     # never a bar without both posts, never a post in the road
+        else:
             return None
-        p, h = got
-        for side in (-1, 1):
-            q = (p[0] - math.sin(h) * side * (self.rw + 0.4), p[1] + math.cos(h) * side * (self.rw + 0.4))
-            if self._free(q, PLATE / 2, self.rw, solid_clear=0.05, wp_clear=0.3):
-                self.post(base + '_post', q[0], q[1], z0 + depth)
-        self.box(base, p[0], p[1], z0, 0.05, 2 * self.rw + 0.9, depth, self._colour(), yaw=h, solid=False)
+        for q in ends:
+            self.post(base + '_post', q[0], q[1], z0 + depth)
+        c = (p[0] + math.sin(h) * self.rw, p[1] - math.cos(h) * self.rw)
+        self.box(base, c[0], c[1], z0, 0.05, 2 * self.hw + 0.9, depth, self._colour(), yaw=h, solid=False)
         return f'underside {z0:.2f} m at ({p[0]:.2f}, {p[1]:.2f})'
 
     def _item_hanging_board(self):
@@ -1033,9 +1183,9 @@ class Layout:
     def _item_pedestrian_crossing(self):
         """A person who walks to and fro across a zebra crossing on the route (one is painted if the map has none free)."""
         def usable(p, h):
-            half = self.rw + 0.45
+            half = self.hw + 0.45
             ends = [(p[0] - math.sin(h) * s * half, p[1] + math.cos(h) * s * half) for s in (-1, 1)]
-            return (math.hypot(*p) > 3.0 and min(math.hypot(p[0] - q[0], p[1] - q[1]) for q in self.path) < 0.2
+            return (math.hypot(*p) > 3.0 and min(math.hypot(p[0] - q[0], p[1] - q[1]) for q in self.path) < self.rw + 0.2
                     and all(math.hypot(p[0] - (m['a'][0] + m['b'][0]) / 2, p[1] - (m['a'][1] + m['b'][1]) / 2) > 2.5 for m in self.movers)
                     and all(solid_dist(e, o) > 0.25 for e in ends for o in self.statics))
         clear = [z for z in self.zebras if usable(*z)]
@@ -1044,18 +1194,23 @@ class Layout:
         else:
             for _ in range(20):
                 got = self._open_index(2.5)
-                if got and usable(*got):
-                    p, h = got
+                if not got:
+                    continue
+                (q, h) = got
+                p = (q[0] + math.sin(h) * self.rw, q[1] - math.cos(h) * self.rw)
+                if usable(p, h):
                     self.zebra(p, h)
                     break
             else:
                 return None
         speed = self.rng.uniform(0.1, 0.35)
-        self.mover(0.0, speed, half=self.rw + 0.45, r=self.rng.uniform(0.14, 0.2), h=self.rng.uniform(1.4, 1.8), rgb=self._colour(),
+        self.mover(0.0, speed, half=self.hw + 0.45, r=self.rng.uniform(0.14, 0.2), h=self.rng.uniform(1.4, 1.8), rgb=self._colour(),
                    phase=self.rng.choice((-1, 1)), at=p, heading=h, base='pedestrian')
         return f'{speed:.2f} m/s at ({p[0]:.2f}, {p[1]:.2f})'
 
     def add_items(self):
+        self.road_samples, self.route_samples = self.net.samples(), np.asarray(self.route_points())
+        self.drive_samples = np.asarray(self.route_points() + [q for seq in self.legs() for u, v in zip(seq, seq[1:]) for q in _densify([u, v])])
         for name, (prob, lo, hi) in ITEMS.items():
             if self.rng.random() >= prob:
                 continue
@@ -1074,44 +1229,49 @@ class Layout:
                 # a scattered item is unknown to the venue survey: never a localisation landmark
                 del self.circles[before[2]:], self.walls[before[3]:]
                 self.item_solids += self.statics[before[1]:]
+                if name in IN_ROAD:
+                    self.obstacles |= {o[1] for o in self.statics[before[1]:]}
                 self.item_count[name] = self.item_count.get(name, 0) + 1
                 self.extremities.append(f'{name}: {desc}')
 
-    def reachable(self, res=0.1):
-        """Grid search: every leg start -> waypoint -> waypoint (also each branch and the alternate) has a way for a disc of the footprint
-        half width + 3 cm through the static solids. Movers, decision branches not taken and the deliberate barrier are handled: the barrier
-        route is checked through its alternate. Returns None or the first blocked leg."""
-        r = FOOT_W / 2 + 0.03
-        blocked = set()
-        for o in self.statics:
-            cx, cy = o[2], o[3]
-            ext = (math.hypot(o[4], o[5]) if o[0] == 'box' else o[4]) + r
-            for i in range(int((cx - ext) / res) - 1, int((cx + ext) / res) + 2):
-                for j in range(int((cy - ext) / res) - 1, int((cy + ext) / res) + 2):
-                    if solid_dist((i * res, j * res), o) < r:
-                        blocked.add((i, j))
-        pts = [w[:2] for w in self.wps] + [p[:2] for v in self.branches.values() for p in v]
-        if self.finish:
-            pts += [w[:2] for w in self.finish['via']] + [tuple(self.finish['target'])]
-        xs, ys = [p[0] for p in pts] + [0.0], [p[1] for p in pts] + [0.0]
-        lo = (int((min(xs) - 4) / res), int((min(ys) - 4) / res))
-        hi = (int((max(xs) + 4) / res), int((max(ys) + 4) / res))
-        # the parking placeholder waypoint is deliberately off the bay (the P sign corrects it): check the real slot instead
+    def legs(self):
+        """Every driven sequence of waypoints: the main route (with the alternate in place of the closed stretch), each branch, finish."""
+        # the parking placeholder waypoint is deliberately off the bay (the P sign corrects it): use the real slot
         spot = lambda w: self.parking['slot'] if self.parking and w[2].startswith('Parking Bay') else w[:2]
         seqs = [[(0.0, 0.0)] + [spot(w) for w in self.wps]]
-        for a in self.alternates:           # replace the closed stretch by the alternate
-            names = [w[2] for w in self.wps]
+        names = [w[2] for w in self.wps]
+        for a in self.alternates:
             i, j = names.index(a['alt_for']), names.index(a['rejoin'])
-            seqs[0] = [(0.0, 0.0)] + [spot(w) for w in self.wps[:i + 1]] + [w[:2] for w in a['waypoints']] + [spot(w) for w in self.wps[j:]]
+            seqs.append([spot(w) for w in self.wps[i - 1:i]] + [w[:2] for w in a['waypoints']] + [self.wps[j][:2]])
+            seqs[0] = [(0.0, 0.0)] + [spot(w) for w in self.wps[:i]] + [w[:2] for w in a['waypoints']] + [spot(w) for w in self.wps[j:]]
         if self.decision:
-            seqs += [[self.decision['zone']] + [w[:2] for w in v] for v in self.branches.values()]
+            seqs += [[self.decision['zone']] + [w[:2] for w in v] + [self.decision['rejoin']] for v in self.branches.values()]
         if self.finish:
             seqs.append([self.wps[-1][:2]] + [w[:2] for w in self.finish['via']] + [tuple(self.finish['target'])])
-        cell = lambda p: (round(p[0] / res), round(p[1] / res))
+        return seqs
+
+    def reachable(self, res=0.1):
+        """Grid search: every leg of every sequence has a way for the footprint plus 0.10 m each side (GAP) through the static solids, the
+        obstacles included (their legal gap). The barrier is handled through its alternate. Returns None or the first blocked leg."""
+        seqs = self.legs()
+        pts = np.array([p for s in seqs for p in s])
+        lo = pts.min(axis=0) - 5.0
+        nx, ny = (int(v) for v in (pts.max(axis=0) + 5.0 - lo) / res + 1)
+        blocked = np.zeros((nx, ny), bool)
+        for o in self.statics:
+            ext = (abs(o[4] * math.cos(o[6])) + abs(o[5] * math.sin(o[6])), abs(o[4] * math.sin(o[6])) + abs(o[5] * math.cos(o[6]))) if o[0] == 'box' else (o[4], o[4])
+            i0, i1 = (max(0, int((o[2] + s * (ext[0] + GAP) - lo[0]) / res)) for s in (-1, 1))
+            j0, j1 = (max(0, int((o[3] + s * (ext[1] + GAP) - lo[1]) / res)) for s in (-1, 1))
+            gx, gy = np.meshgrid(lo[0] + res * np.arange(i0, min(i1 + 2, nx)), lo[1] + res * np.arange(j0, min(j1 + 2, ny)), indexing='ij')
+            if gx.size:
+                blocked[i0:i0 + gx.shape[0], j0:j0 + gx.shape[1]] |= solid_dists(gx, gy, o) < GAP
+        cell = lambda p: (int(round((p[0] - lo[0]) / res)), int(round((p[1] - lo[1]) / res)))
         for seq in seqs:
             for a, b in zip(seq, seq[1:]):
                 s, g = cell(a), cell(b)
-                if g in blocked:
+                if blocked[g]:
+                    if any(o[1] in self.obstacles and solid_dist(b, o) < GAP for o in self.statics):
+                        continue                          # a waypoint beyond or in the barrier: driven through the alternate
                     return (a, b)
                 near = max(abs(s[0] - g[0]), abs(s[1] - g[1]))
                 seen, todo = {s}, deque([s])
@@ -1120,7 +1280,7 @@ class Layout:
                     for d in ((1, 0), (-1, 0), (0, 1), (0, -1)):
                         n = (c[0] + d[0], c[1] + d[1])
                         # a detour, not a different way round the city: stay near the leg
-                        if (n in seen or n in blocked or not (lo[0] <= n[0] <= hi[0] and lo[1] <= n[1] <= hi[1])
+                        if (n in seen or not (0 <= n[0] < nx and 0 <= n[1] < ny) or blocked[n]
                                 or max(abs(n[0] - g[0]), abs(n[1] - g[1])) > near + int(2.0 / res)):
                             continue
                         seen.add(n)
@@ -1129,125 +1289,244 @@ class Layout:
                     return (a, b)
         return None
 
-    # ------------------------------------------------------------------------------------------------ city dressing, perimeter and outputs
-    def add_buildings(self):
-        """What stands between the roads, by family: buildings, drums, tyre stacks, trees and hedges, or storage racks; set back from the road
-        (ASSUMED 0.5-1.2 m), so the LiDAR sees real fronts."""
-        x0, y0, x1, y1 = self.bnd
-        kind = STYLE[self.family][0]
-        step = dict(buildings=(2.3, 2.3), drums=(4.5, 4.5), tyres=(3.2, 3.2), trees=(2.6, 2.6), racks=(3.0, 2.0))[kind]
-        pts = self.route_points() + [p for s in self.stubs for p in s]
-        rng = random.Random(f'blocks:{self.case}:{self.seed}')
-        movers = [p for m in self.movers for p in _densify([m['a'], m['b']])]
-        x = x0 + 1.2
-        while x < x1 - 1.0:
-            y = y0 + 1.2
-            while y < y1 - 1.0:
-                jit = 0.0 if kind == 'racks' else 0.4
-                c = (x + rng.uniform(-jit, jit), y + rng.uniform(-jit, jit))
-                y += step[1]
-                round_one = kind in ('drums', 'tyres') or (kind == 'trees' and rng.random() < 0.6)
-                if kind == 'buildings':
-                    sx, sy, h = rng.uniform(0.8, 1.7), rng.uniform(0.8, 1.7), rng.uniform(0.8, 2.2)
-                    tone = rng.choice(('0.62 0.42 0.32', '0.75 0.70 0.58', '0.50 0.55 0.62', '0.70 0.55 0.45', '0.55 0.60 0.50'))
-                elif kind == 'racks':
-                    sx, sy, h, tone = 2.2, 0.55, rng.uniform(1.2, 1.9), rng.choice(('0.15 0.25 0.55', '0.75 0.40 0.08', '0.45 0.45 0.47'))
-                elif round_one:
-                    r = dict(drums=rng.uniform(0.2, 0.3), tyres=0.3, trees=rng.uniform(0.045, 0.12))[kind]
-                    h = dict(drums=rng.uniform(0.6, 0.9), tyres=rng.uniform(0.4, 0.55), trees=rng.uniform(1.0, 1.4))[kind]
-                    tone = dict(drums='0.15 0.30 0.70', tyres='0.06 0.06 0.06', trees='0.35 0.22 0.10')[kind]
-                    sx = sy = 2 * r
-                else:                                        # hedge
-                    sx, sy, h, tone = rng.uniform(0.6, 1.8), rng.uniform(0.3, 0.6), rng.uniform(0.35, 0.6), '0.12 0.38 0.12'
-                need = self.rw + rng.uniform(0.5, 1.2)
-                o = ('box', '', c[0], c[1], sx / 2, sy / 2, 0.0)
-                if not (c[0] - sx / 2 > x0 + 0.2 and c[0] + sx / 2 < x1 - 0.2 and c[1] - sy / 2 > y0 + 0.2 and c[1] + sy / 2 < y1 - 0.2):
-                    continue
-                if any(rect_point_dist(p, o) < need for p in pts) or any(rect_point_dist(p, o) < 0.5 for p in movers):
-                    continue
-                if any(rect_point_dist((a, b), o) < r_ for a, b, r_ in self.clear_areas):
-                    continue
-                if any(rect_point_dist((s[2], s[3]), o) < (s[4] if s[0] == 'circle' else math.hypot(s[4], s[5])) + 0.3 for s in self.statics):
-                    continue
-                if round_one:
-                    self.cyl('building', c[0], c[1], sx / 2, h, tone)
-                    if kind == 'trees':
-                        self.cyl('tree_crown', c[0], c[1], rng.uniform(0.3, 0.55), rng.uniform(0.4, 0.7), '0.1 0.45 0.12', z0=h, solid=False, collide=False)
-                else:
-                    self.box('building', c[0], c[1], 0.0, sx, sy, h, tone)
-                self.buildings += 1
-            x += step[0]
+    # ------------------------------------------------------------------------------------------------ the street network and what is on the lots
+    def build_network(self):
+        """Streets from the driven line, cross streets, the roundabout, the perimeter road, the family's filler streets, barriers, kerbs."""
+        net = self.net = FN.Network(self.hw)
+        net.keep = list(self.keep_rects)
+        streets = self.streets + [self.lane]
+        route = [net.add(FN.offset(_densify(s), -self.rw), 'route') for s in streets if len(s) > 1 and math.dist(s[0], s[-1]) > 0.5]
+        extra = [net.add(s, 'route') for s in self.streets_extra]
+        cross = [(net.add(p, 'cross'), side) for p, side in self.crosses]
+        spokes = []
+        for centre, rr, circle, sp in self.circles_road:
+            net.add(circle, 'circle')
+            net.discs.append((centre[0], centre[1], rr))
+            spokes += [net.add(s, 'cross') for s in sp]
+        pts = self.route_points() + self.extra_points + [tuple(p) for r in net.roads for p in r.a]
+        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+        rng = random.Random(f'net:{self.case}:{self.seed}')
+        box = (min(xs), min(ys), max(xs), max(ys))
+        arterial = self.family == 'arterial'
+        curve = dict(organic=2.2, park=2.0).get(self.family, 0.0)
+        if arterial:                                     # no perimeter road: a main road with side streets that end at barriers
+            net.bbox = (box[0] - 12.0, box[1] - 9.0, box[2] + 12.0, box[3] + 9.0)
+            for r in route + extra:
+                if abs(FN.tangents(r.a)[:, 1]).mean() < 0.3:
+                    r.kind = 'main'
+        else:
+            radius = 0.45 * min(box[2] - box[0] + 14.0, box[3] - box[1] + 14.0) if self.family == 'loop' else 4.0
+            net.ring_road(box, 7.0, radius=radius, wobble=3.0 if curve else 0.0, rng=rng)
+        h = FN.Hash(net.roads)
 
-    def add_road_edges(self):
-        """Lane tape / kerb on both sides of every road; points inside another road (junctions) and in clear areas are dropped. Seeded maps
-        also get faded, broken and missing stretches."""
-        roads = [self.path] + self.stubs + self._side_legs()
-        cell = {}
-        for p in (p for road in roads for p in road):
-            cell.setdefault((int(p[0] // 1.5), int(p[1] // 1.5)), []).append(p)
-
-        def on_road(q):
-            cx, cy = int(q[0] // 1.5), int(q[1] // 1.5)
-            return any((q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2 < (self.rw - 0.03) ** 2
-                       for i in (-1, 0, 1) for j in (-1, 0, 1) for p in cell.get((cx + i, cy + j), ()))
-
-        walls = [o for o in self.statics if o[0] == 'box']
-        kerbed = STYLE[self.family][1]
-        segs = []
-        for road in roads:
-            for side in (-1, 1):
-                run = []
-                for i in range(len(road)):
-                    a, b = road[max(i - 1, 0)], road[min(i + 1, len(road) - 1)]
-                    d = math.hypot(b[0] - a[0], b[1] - a[1])
-                    q = None
-                    if d > 1e-6:
-                        q = (road[i][0] - side * self.rw * (b[1] - a[1]) / d, road[i][1] + side * self.rw * (b[0] - a[0]) / d)
-                        if (on_road(q) or any((q[0] - x) ** 2 + (q[1] - y) ** 2 < r * r for x, y, r in self.clear_areas)
-                                or any(rect_dist(q, z) < 0.15 for z in self.narrow) or any(rect_point_dist(q, w) < 0.12 for w in walls)):
-                            q = None
-                    if q:
-                        run.append(q)
-                    if (not q or i == len(road) - 1) and run:
-                        segs += _simplify(run)
-                        run = []
-        rng = random.Random(f'marks:{self.case}:{self.seed}')
-        link = []
-        for k, (x0, y0, x1, y1) in enumerate(segs):
-            L, a = math.hypot(x1 - x0, y1 - y0), math.atan2(y1 - y0, x1 - x0)
-            roll = rng.random() if self.seed else 1.0
-            if roll < 0.06 and L > 0.8:                     # missing stretch: no tape, no kerb, no soft wall
-                continue
-            rgb = '0.5 0.5 0.47' if roll < 0.2 else '0.92 0.92 0.88'          # faded paint
-            parts = [(x0, y0, x1, y1)]
-            if 0.2 <= roll < 0.3 and L > 1.0:               # broken (dashed) line
-                n = int(L / 0.5)
-                parts = [(x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n, x0 + (x1 - x0) * (i + 0.6) / n, y0 + (y1 - y0) * (i + 0.6) / n) for i in range(n)]
-            for j, (ax, ay, bx, by) in enumerate(parts):
-                if self.family == 'park':                      # irregular, worn path edge
-                    ax, ay, bx, by = (v + rng.uniform(-0.08, 0.08) for v in (ax, ay, bx, by))
-                hz = KERB_H if kerbed else 0.004
-                pose = f'<pose>{_f((ax + bx) / 2)} {_f((ay + by) / 2)} {hz / 2} 0 0 {math.atan2(by - ay, bx - ax):.5f}</pose>'
-                geom = f'<geometry><box><size>{math.hypot(bx - ax, by - ay) + 0.02:.3f} 0.06 {hz}</size></box></geometry>'
-                col = f'<collision name="c{k}_{j}">{pose}{geom}</collision>' if kerbed else ''
-                link.append(f'{col}<visual name="v{k}_{j}">{pose}{geom}{_mat(rgb)}</visual>')
-            self.soft.append([x0, y0, x1, y1])
-        self.sdf.append('    <model name="road_kerbs"><static>true</static><link name="l">' + ''.join(link) + '</link></model>\n')
-
-    def finalize(self):
-        """Hard boundary = bounding box of everything + margin; buildings, kerbs and tape; a soft wall stands just outside the boundary."""
-        xs = [p[0] for p in self.path + self.extra_points] + [w[0] for w in self.wps] + [-1.0]
-        ys = [p[1] for p in self.path + self.extra_points] + [w[1] for w in self.wps]
-        x0, y0, x1, y1 = self.bnd = (round(min(xs) - 1.6, 2), round(min(ys) - 2.0, 2), round(max(xs) + 1.6, 2), round(max(ys) + 2.0, 2))
-        self.add_buildings()
-        self.add_road_edges()
-        blocked = self.reachable()
-        if blocked:
-            self.impossible.append(f'ROUTE BLOCKED in the grid check between {blocked[0]} and {blocked[1]} (seed {self.seed})')
-        t, h = PERIM['T'], PERIM['H']
+        def grow(road, end):
+            limit = (14.0 if road.kind == 'main' else 10.0) if arterial else 400.0
+            net.extend(road, end, h, 2 * self.hw + 0.3, limit=limit, curve=curve)
+            h.add(road.a, net.roads.index(road))
+        for r in route + extra:
+            grow(r, 0)
+            grow(r, -1)
+        for r, side in cross:
+            if not side:
+                grow(r, 0)
+            grow(r, -1)
+        for r in spokes:
+            grow(r, -1)
+        if arterial:
+            ends = np.vstack([r.a for r in net.roads])
+            net.ring = None
+            x0, y0, x1, y1 = (*ends.min(axis=0), *ends.max(axis=0))
+        else:
+            x0, y0, x1, y1 = net.ring
+        for axis, step, curve, stub in FILL[self.family]:
+            lo, hi, span = (y0, y1, (x0, x1)) if axis == 0 else (x0, x1, (y0, y1))
+            net.fill(step, h, rng, axis, lo, hi, span, curve=curve, stub=stub, block=BLOCK.get(self.family, 7.5))
+        net.trim()
+        for p, hd in net.dead_ends():
+            self.box('dead_end_barrier', p[0], p[1], 0.0, 0.12, 2 * self.hw, 0.5, '0.85 0.12 0.10', yaw=hd)
+            self.tape(p[0] - 0.5 * math.cos(hd), p[1] - 0.5 * math.sin(hd), 0.25, 2 * self.hw - 0.2, '0.97 0.97 0.97', yaw=hd, z=0.005)
+        t = PERIM['T']
+        ring = np.vstack([r.a for r in net.roads if arterial or r.kind == 'ring'] + [np.asarray(self.extra_points)])
+        m = (6.0 if arterial else 0.0) + self.hw + 1.6
+        x0, y0, x1, y1 = self.bnd = (round(float(ring[:, 0].min()) - m, 2), round(float(ring[:, 1].min()) - m, 2),
+                                     round(float(ring[:, 0].max()) + m, 2), round(float(ring[:, 1].max()) + m, 2))
         for cx, cy, sx, sy in (((x0 + x1) / 2, y0 - t / 2, x1 - x0 + 2 * t, t), ((x0 + x1) / 2, y1 + t / 2, x1 - x0 + 2 * t, t),
                                (x0 - t / 2, (y0 + y1) / 2, t, y1 - y0), (x1 + t / 2, (y0 + y1) / 2, t, y1 - y0)):
-            self.box('perimeter_wall', cx, cy, 0.0, sx, sy, h, '0.75 0.75 0.80')
+            self.box('perimeter_wall', cx, cy, 0.0, sx, sy, PERIM['H'], '0.75 0.75 0.80')
+        self.lines = net.lines()
+        if STYLE[self.family][1]:
+            self.add_kerbs()
+
+    def add_kerbs(self):
+        """Kerb along both road edges; dropped at junctions, zebras, lay-bys and the bay. Judge solids, and soft walls of the venue map."""
+        mouths = [(p[0] - math.sin(h) * s * self.hw, p[1] + math.cos(h) * s * self.hw, 0.5) for p, h in self.zebras for s in (-1, 1)]
+        route = np.asarray(self.route_points())
+        for run in self.net.kerbs(self.kerb_drops, mouths):
+            for x0, y0, x1, y1 in FN.simplify(run):
+                cx, cy, L, a = (x0 + x1) / 2, (y0 + y1) / 2, math.hypot(x1 - x0, y1 - y0), math.atan2(y1 - y0, x1 - x0)
+                o = ('box', f'kerb_{len(self.kerbs) + 1}', cx, cy, L / 2, KERB_W / 2, a)
+                self.kerbs.append(o)
+                self.statics.append(o)
+                if solid_dists(route[:, 0], route[:, 1], o).min() < 4.0:
+                    self.soft.append([x0, y0, x1, y1])
+
+    def add_buildings(self):
+        """What stands on the lots, by family: blocks of houses or storage racks fronting the streets (set back ASSUMED 0.5-1.5 m, so the
+        LiDAR sees real fronts), else drums, tyre stacks, trees and hedges."""
+        kind = STYLE[self.family][0]
+        rng = random.Random(f'blocks:{self.case}:{self.seed}')
+        x0, y0, x1, y1 = self.bnd
+        samples = np.vstack([self.net.samples(), np.asarray(self.route_points())])
+        movers = [p for m in self.movers for p in _densify([m['a'], m['b']])]
+        placed = []                                       # (corners) of every block
+
+        def free(cx, cy, hx, hy, yaw, road_gap, gap):
+            o = ('box', '', cx, cy, hx, hy, yaw)
+            cs = _corners(cx, cy, hx, hy, yaw)
+            if any(not (x0 + 0.2 < px < x1 - 0.2 and y0 + 0.2 < py < y1 - 0.2) for px, py in cs):
+                return False
+            if solid_dists(samples[:, 0], samples[:, 1], o).min() < road_gap:
+                return False
+            if movers and min(rect_point_dist(p, o) for p in movers) < 0.5:
+                return False
+            if any(rect_point_dist((a, b), o) < r for a, b, r in self.clear_areas):
+                return False
+            grown = _corners(cx, cy, hx + gap, hy + gap, yaw)
+            if any(_overlap(grown, q) for q in placed) or any(_overlap(grown, _corners((r[0] + r[2]) / 2, (r[1] + r[3]) / 2, (r[2] - r[0]) / 2, (r[3] - r[1]) / 2, 0.0)) for r in self.patches):
+                return False
+            reach = math.hypot(hx, hy) + 0.3
+            return all(rect_point_dist((s[2], s[3]), o) >= (s[4] if s[0] == 'circle' else math.hypot(s[4], s[5])) + 0.3 for s in self.statics
+                       if not s[1].startswith(('kerb', 'perimeter', 'dead_end')) and math.hypot(s[2] - cx, s[3] - cy) < reach + 6.0)
+
+        if kind == 'racks':                               # warehouse: parallel rows of racks filling the floor between the aisles
+            for gy in np.arange(y0 + 1.0, y1 - 1.0, 1.9):
+                gx = x0 + 2.0
+                while gx < x1 - 2.0:
+                    for w in (3.6, 2.0):
+                        if free(gx + w / 2, gy, w / 2, 0.35, 0.0, self.hw + 0.5, 0.15):
+                            self.box('rack', gx + w / 2, gy, 0.0, w, 0.7, rng.uniform(1.2, 1.9), rng.choice(('0.15 0.25 0.55', '0.75 0.40 0.08', '0.45 0.45 0.47')))
+                            placed.append(_corners(gx + w / 2, gy, w / 2, 0.35, 0.0))
+                            self.buildings += 1
+                            gx += w + 0.5
+                            break
+                    else:
+                        gx += 0.5
+            return
+        if kind == 'buildings':
+            for road in [r for r in self.net.roads if r.kind != 'circle']:
+                a = road.a
+                t = FN.tangents(a)
+                for side in (1, -1):
+                    s = rng.uniform(0.0, 2.0)
+                    while s < len(a) * FN.STEP:
+                        w, d = rng.uniform(3.0, 8.0), rng.uniform(3.0, 6.0)
+                        done = False
+                        for w_, d_ in ((w, d), (3.2, 3.2)):
+                            i = min(len(a) - 1, int((s + w_ / 2) / FN.STEP))
+                            yaw = math.atan2(t[i, 1], t[i, 0])
+                            out = self.hw + rng.uniform(0.6, 1.5) + d_ / 2
+                            cx, cy = a[i, 0] - side * t[i, 1] * out, a[i, 1] + side * t[i, 0] * out
+                            if free(cx, cy, w_ / 2, d_ / 2, yaw, self.hw + 0.5, 0.4):
+                                tone = rng.choice(('0.72 0.40 0.30', '0.86 0.78 0.60', '0.45 0.55 0.70', '0.80 0.60 0.48', '0.55 0.66 0.52'))
+                                self.box('building', cx, cy, 0.0, w_, d_, rng.uniform(2.0, 6.0), tone, yaw=yaw)
+                                placed.append(_corners(cx, cy, w_ / 2, d_ / 2, yaw))
+                                self.buildings += 1
+                                s += w_ + rng.uniform(0.8, 2.5)
+                                done = True
+                                break
+                        if not done:
+                            s += 1.0
+            return
+        step = dict(drums=5.5, tyres=4.0, trees=3.8)[kind]
+        for gx in np.arange(x0 + 1.2, x1 - 1.0, step):
+            for gy in np.arange(y0 + 1.2, y1 - 1.0, step):
+                cx, cy = gx + rng.uniform(-0.6, 0.6), gy + rng.uniform(-0.6, 0.6)
+                if kind == 'trees' and rng.random() > 0.65:
+                    sx, sy = rng.uniform(0.8, 2.0), rng.uniform(0.3, 0.6)
+                    if free(cx, cy, sx / 2, sy / 2, 0.0, self.hw + 0.5, 0.2):
+                        self.box('hedge', cx, cy, 0.0, sx, sy, rng.uniform(0.35, 0.6), '0.12 0.38 0.12')
+                        self.buildings += 1
+                    continue
+                r = dict(drums=rng.uniform(0.2, 0.3), tyres=0.3, trees=rng.uniform(0.045, 0.12))[kind]
+                h = dict(drums=rng.uniform(0.6, 0.9), tyres=rng.uniform(0.4, 0.55), trees=rng.uniform(1.0, 1.4))[kind]
+                if free(cx, cy, r, r, 0.0, self.hw + 0.5, 0.2):
+                    self.cyl(dict(drums='drum', tyres='tyre_stack', trees='tree_trunk')[kind], cx, cy, r, h,
+                             dict(drums='0.15 0.30 0.70', tyres='0.06 0.06 0.06', trees='0.35 0.22 0.10')[kind])
+                    if kind == 'trees':
+                        self.cyl('tree_crown', cx, cy, rng.uniform(0.4, 0.8), rng.uniform(0.4, 0.7), '0.1 0.45 0.12', z0=h, solid=False, collide=False)
+                    self.buildings += 1
+
+    def road_text(self):
+        """Pavement, asphalt, lane lines and kerbs as four static models (visual only, except the kerbs)."""
+        kerbed, surface = STYLE[self.family][1], STYLE[self.family][3]
+        if self.rain_fog()[0]:
+            surface = ' '.join(f'{float(c) * 0.6:.2f}' for c in surface.split())
+
+        def model(name, parts, collide=False):
+            out = []
+            for k, (cx, cy, z0, a, L, w, h, rgb) in enumerate(parts):
+                pose = f'<pose>{_f(cx)} {_f(cy)} {z0 + h / 2:.5f} 0 0 {a:.5f}</pose>'
+                geom = f'<geometry><box><size>{L:.3f} {w:.3f} {h:.4f}</size></box></geometry>'
+                col = f'<collision name="c{k}">{pose}{geom}</collision>' if collide else ''
+                out.append(f'{col}<visual name="v{k}">{pose}{geom}{_mat(rgb)}</visual>')
+            return f'    <model name="{name}"><static>true</static><link name="l">' + ''.join(out) + '</link></model>\n' if out else ''
+
+        def strips(width, z0, h, rgb):
+            boxes, joints = [], []
+            for r in self.net.roads:
+                segs = FN.simplify(r.a, 0.03)
+                prev = None
+                for x0, y0, x1, y1 in segs:
+                    a = math.atan2(y1 - y0, x1 - x0)
+                    boxes.append(((x0 + x1) / 2, (y0 + y1) / 2, z0, a, math.hypot(x1 - x0, y1 - y0) + 0.02, width, h, rgb))
+                    if prev is not None and abs(math.atan2(math.sin(a - prev), math.cos(a - prev))) > 0.02:
+                        joints.append((x0, y0))
+                    prev = a
+            return boxes, [(x, y, z0, width / 2, h, rgb) for x, y in joints]
+
+        def discs(name, parts):
+            out = []
+            for k, (x, y, z0, r, h, rgb) in enumerate(parts):
+                geom = f'<geometry><cylinder><radius>{r:.3f}</radius><length>{h:.4f}</length></cylinder></geometry>'
+                out.append(f'<visual name="d{k}"><pose>{_f(x)} {_f(y)} {z0 + h / 2:.5f} 0 0 0</pose>{geom}{_mat(rgb)}</visual>')
+            return f'    <model name="{name}"><static>true</static><link name="l">' + ''.join(out) + '</link></model>\n' if out else ''
+        pave, pave_j = strips(2 * self.hw + 2.0, 0.0, 0.0004, PAVEMENT) if kerbed else ([], [])
+        road, road_j = strips(2 * self.hw, 0.0, 0.001, surface)
+        for x0, y0, x1, y1 in self.patches:
+            road.append(((x0 + x1) / 2, (y0 + y1) / 2, 0.0, 0.0, x1 - x0, y1 - y0, 0.0011, surface))
+        rng = random.Random(f'marks:{self.case}:{self.seed}')
+        lines = []
+        for got in self.lines:
+            parts = [(name, *got[name]) for name in ('left', 'centre', 'right')]
+            if got['kind'] == 'main':                         # the arterial main road: double solid yellow
+                pts, keep = got['centre']
+                parts[1:2] = [('double', FN.offset(pts, d), keep) for d in (0.08, -0.08)]
+            for name, pts, keep in parts:
+                on = keep.copy()
+                if name == 'centre':                          # dashed: 0.7 m of paint, 0.4 m gap
+                    on &= (np.arange(len(pts)) * FN.STEP) % 1.1 < 0.7
+                rgb = '0.95 0.80 0.15' if name == 'double' else '0.95 0.95 0.92'
+                run = []
+                for i in range(len(pts) + 1):
+                    if i < len(pts) and on[i]:
+                        run.append(pts[i])
+                        continue
+                    for x0, y0, x1, y1 in FN.simplify(run) if len(run) > 1 else ():
+                        c = '0.62 0.62 0.58' if self.seed and rng.random() < 0.15 else rgb      # faded paint
+                        lines.append(((x0 + x1) / 2, (y0 + y1) / 2, 0.0011, math.atan2(y1 - y0, x1 - x0), math.hypot(x1 - x0, y1 - y0) + 0.02, 0.07, 0.003, c))
+                    run = []
+        kerbs = [(o[2], o[3], 0.0, o[6], 2 * o[4] + 0.02, KERB_W, KERB_H, '0.85 0.83 0.75') for o in self.kerbs]
+        return (model('road_pavement', pave) + discs('road_pavement_joints', pave_j) + model('road_surface', road) + discs('road_joints', road_j) + model('lane_lines', lines) + model('road_kerbs', kerbs, collide=True))
+
+    def finalize(self):
+        """Buildings, then the checks: nothing in the route corridor, a legal gap round every obstacle."""
+        self.add_buildings()
+        blocked = self.reachable()
+        if blocked:
+            raise RuntimeError(f'finale {self.case} seed {self.seed} {self.family}: no legal gap between {blocked[0]} and {blocked[1]}')
+        bad = corridor_problems(self)
+        if bad:
+            raise RuntimeError(f'finale {self.case} seed {self.seed} {self.family}: route corridor: {bad[:6]}')
         return self
 
     def boundary(self):
@@ -1255,7 +1534,8 @@ class Layout:
 
     def length(self):
         d = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(self.path, self.path[1:]))
-        return d + (8.0 if self.branches else 0.0) + (12.0 if self.alternates else 0.0)
+        run = lambda leg: sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(leg, leg[1:]))
+        return d + max((run(leg) for leg in self.side_legs), default=0.0)
 
     def world_text(self):
         x0, y0, x1, y1 = self.boundary()
@@ -1281,7 +1561,9 @@ class Layout:
         ground = (f'    <model name="ground_plane"><static>true</static><pose>{gx:.3f} {gy:.3f} 0 0 0 0</pose><link name="link">'
                   f'<collision name="collision">{geom}<surface><friction><ode><mu>{mu}</mu><mu2>{mu}</mu2></ode></friction></surface></collision>'
                   f'<visual name="visual">{geom}{_mat(colour, spec)}</visual></link></model>\n')
-        return head + ground + self.lamp_text() + ''.join(self.sdf) + '  </world>\n</sdf>\n'
+        routes = [('main', self.path)] + [(f'side {i}', leg) for i, leg in enumerate(self.side_legs)]
+        note = ''.join(f'    <!-- route {n}: ' + ' '.join(f'{x:.2f},{y:.2f}' for x, y in (leg[::4] + [leg[-1]])) + ' -->\n' for n, leg in routes)
+        return head + note + ground + self.lamp_text() + self.road_text() + ''.join(self.sdf) + '  </world>\n</sdf>\n'
 
     def lamp_text(self):
         """Ceiling lamps (light pools) over the road for the indoor and mixed lighting; at most 12, no shadows (render cost)."""
@@ -1334,53 +1616,88 @@ class Layout:
 
 
 # ================================================================================================ the maps
-def _nav(L, order, ramp_deg):
-    for el in order:
-        L.go(1.0, 'Lane')
-        if el == 'ramp':
-            L.ramp(ramp_deg)
-        else:
-            getattr(L, el)()
+def corridor_problems(L):
+    """Self-check: solids (other than deliberate obstacles) in the footprint + 0.10 m corridor of the driven lines and of the straight
+    waypoint legs, and anything hanging lower than OVER_H over it. Returns a list of texts, empty = legal."""
+    pts = list(L.path) + [p for leg in L.side_legs for p in leg]
+    for seq in L.legs():
+        for a, b in zip(seq, seq[1:]):
+            if any(o[1] in L.obstacles and math.hypot(o[2] - (a[0] + b[0]) / 2, o[3] - (a[1] + b[1]) / 2) < math.dist(a, b) / 2 + 2.0 for o in L.statics):
+                continue                                   # the leg meant to meet the barrier or to pass an item
+            pts += _densify([a, b], 0.05)
+    a = np.asarray(pts)
+    out = []
+    for o in L.statics:
+        if o[1] in L.obstacles or o[1].startswith('perimeter'):
+            continue
+        d = float(solid_dists(a[:, 0], a[:, 1], o).min())
+        if d < GAP:
+            i = int(solid_dists(a[:, 0], a[:, 1], o).argmin())
+            out.append(f'{o[1]} {d:.2f} m from the route at ({a[i, 0]:.1f}, {a[i, 1]:.1f})')
+    for s in L.solids3d:
+        z0 = s[-2]
+        if not 0.05 < z0 < OVER_H:
+            continue
+        o = ('box', 'overhang', s[1], s[2], s[3], s[4], s[5]) if s[0] == 'box' else ('circle', 'overhang', s[1], s[2], s[3])
+        if float(solid_dists(a[:, 0], a[:, 1], o).min()) < GAP:
+            out.append(f'overhang {z0:.2f} m over the route at ({o[2]:.1f}, {o[3]:.1f})')
+    return out
+
+
+def _nav_one(L, el, ramp_deg):
+    L.go(1.0, 'Lane')
+    if el == 'ramp':
+        L.ramp(ramp_deg)
+    else:
+        getattr(L, el)()
 
 
 def _sbends(L, s=1):
-    """Sharp curves: S-bends of 90 and 120 degrees; s = side of the first bend (the second goes the other way, to stay compact)."""
+    """Sharp curves: S-bends of 90 and 120 degrees, both bulging to side s."""
+    R = 2.8
+    L.reserve(0.0, 24.0, -6.0 if s > 0 else -12.0, 12.0 if s > 0 else 6.0)
     L.go(1.0, 'Lane')
-    L.arc(2.0, 90 * s, name='S90', markers=True)
+    L.arc(R, 90 * s, name='S90', markers=True)
     L.go(1.0, 'S90 Mid')
-    L.arc(2.0, -90 * s, name='S90', markers=True)
+    L.arc(R, -90 * s, name='S90', markers=True)
     L.go(1.5, 'Lane')
-    L.arc(2.0, -120 * s, name='S120', markers=True)
+    L.arc(R, 120 * s, name='S120', markers=True)
     L.go(1.0, 'S120 Mid')
-    L.arc(2.0, 120 * s, name='S120', markers=True)
+    L.arc(R, -120 * s, name='S120', markers=True)
     L.go(1.5, 'Lane')
 
 
 def _traffic(L, order):
+    """Speed limit with breaker, signal at a junction, STOP at a junction: each on its own stretch."""
     for el in order:
+        L.go(1.0, 'Lane')
         if el == 'speed':
             L.sign('speed', 2.0, speed=30)
             L.go(3.0, 'Speed Checkpoint')
             L.speed_breaker()
+            L.cross(3.0)
+            L.go(6.0, 'Junction passed')
         elif el == 'signal':
             L.traffic_signal(3.0)
             L.go(2.0, 'Signal Lane')
             L.go(1.2, 'Signal line')
-            L.junction('cross', 'Signal junction')
+            L.cross(3.0)
+            L.go(6.0, 'Signal junction passed')
         else:
             L.sign('stop', 4.0)
             L.go(2.5, 'Stop Lane')
-            L.zebra(L.at(1.6), L.h)
-            L.go(4.0, 'Stop Exit')
+            L.cross(4.1)
+            L.go(7.5, 'Stop Exit')
 
 
 def _movers(L, n=2):
-    for k in range(n):
-        fwd = 3.0 + k * 4.0 + L.v(-0.5, 0.5)
-        L.mover(fwd, L.v(0.12, 0.35) if k == 0 else L.v(0.15, 0.30), half=1.4, r=L.v(0.15, 0.25), h=L.v(0.7, 1.2), phase=1 if k % 2 == 0 else -1,
-                rgb=f'{L.v(0.3, 0.7):.2f} 0.1 {L.v(0.5, 0.8):.2f}')
-        L.zebra(L.at(fwd), L.h)                  # movers cross at zebra crossings, like pedestrians
-    L.go(2.0 + n * 4.0 + 1.0, 'Movers cleared')
+    at = [6.0 + 7.5 * k + L.v(-0.5, 0.5) for k in range(n)]
+    for k, fwd in enumerate(at):
+        L.cross(fwd)
+        L.reserve(fwd - L.hw - 1.5, fwd - L.hw)
+        L.mover(fwd - L.hw - 0.55, L.v(0.12, 0.35) if k == 0 else L.v(0.15, 0.30), r=L.v(0.15, 0.25), h=L.v(0.7, 1.2), phase=1 if k % 2 == 0 else -1,
+                rgb=f'{L.v(0.3, 0.7):.2f} 0.1 {L.v(0.5, 0.8):.2f}')          # movers cross at the junction's zebra, like pedestrians
+    L.go(at[-1] + 5.0, 'Movers cleared')
 
 
 TITLES = dict(F1='autonomous navigation', F1S='steep ramp (may exceed the rover)', F2='traffic management', F3='dynamic obstacle avoidance',
@@ -1389,7 +1706,7 @@ TITLES = dict(F1='autonomous navigation', F1S='steep ramp (may exceed the rover)
 
 
 def build(case, seed=0, light=None, family=None, weather=None):
-    """The Layout of one case. seed 0 = base map."""
+    """The Layout of one case. seed 0 = base map. Raises RuntimeError when the world fails the corridor check."""
     key = case if case in TITLES else case[:2]
     L = Layout(case, TITLES[key], seed, light or 'day')
     r = L.rng
@@ -1406,20 +1723,26 @@ def build(case, seed=0, light=None, family=None, weather=None):
     if seed:
         r.shuffle(nav)
         r.shuffle(traffic)
-    L.go(L.v(1.5, 2.5), 'Start Lane')
+    if key == 'F9':
+        L.rise = 8.0
+    L.go(L.v(1.5, 2.5) + 0.5, 'Start Lane')
     if key == 'F1':
         L.connector()
-        _nav(L, nav, ramp_deg)
-        L.go(1.0, 'Turn')
-        L.arc(4.5, 180, name='Avenue turn')
-        _sbends(L, -1)                             # westbound here: right turns first, away from avenue 1
-        L.junction('cross')
-        L.junction('left', 'T junction')
-        L.go(2.0, 'Finish')
+        for k, (el, sgn) in enumerate(zip(nav, (1, 1, -1, -1, 0))):      # each element on its own street: E, N, W, N, E
+            _nav_one(L, el, ramp_deg)
+            L.go(1.5, 'Lane')
+            if sgn:
+                L.turn(sgn)
+        _sbends(L, 1)
+        L.cross(4.0)
+        L.go(8.0, 'Junction passed')
+        L.cross(3.0, 1)
+        L.go(7.0, 'Finish')
     elif key == 'F1S':
         L.connector()
+        L.go(1.0, 'Lane')
         L.ramp(35.0 if not seed else round(r.uniform(25.0, 50.0), 1))
-        L.go(2.0, 'Finish')
+        L.go(3.0, 'Finish')
     elif key == 'F2':
         L.connector()
         _traffic(L, traffic)
@@ -1432,63 +1755,69 @@ def build(case, seed=0, light=None, family=None, weather=None):
         L.connector()
         L.go(1.0, 'Lane')
         L.decision_zone(case[2:])
-        L.go(2.0, 'Finish')
+        L.go(3.0, 'Finish')
     elif key == 'F5':
         L.connector()
         L.payload_station()
         L.speed_breaker()                          # the object is carried over a breaker to the end
-        L.junction('cross')
-        L.go(2.0, 'Finish')
+        L.cross(3.5)
+        L.go(8.0, 'Finish')
     elif key == 'F6':
-        yaw = F6_YAW[case[2]] + (round(r.uniform(-10, 10)) if seed else 0)
+        yaw = F6_YAW[case[2]] + (round(r.uniform(-10, 10)) if seed and case[2] != 'a' else 0)
         L.connector()
         L.go(L.v(3.0, 4.0), 'Lane')
         L.parking_bay(yaw, exit_back=False)
     elif key == 'F7':
         L.connector()
         L.blocked_route()
-        L.go(2.5, 'Destination')
-    elif key == 'F8':
-        L.go(L.v(3.0, 4.0), 'Out 1')
+        L.go(3.0, 'Destination')
+    elif key == 'F8':                              # out, round the blocks, back in the other lane of the start street
+        L.go(11.0, 'Out 1')
         L.connector()
-        L.go(1.0, 'Out 2')
-        L.arc(2.0, 180, name='U-turn')
-        L.go(4.0, 'Back 1')
-        x, y = L.pos
-        L.finish_zone((0.3, y), [(x - 3.0, y)])
-    else:   # F9: the city, five avenues joined by U-turns, every task zone, back to the finish
-        first = L.family
-        _nav(L, nav[:3], ramp_deg)
-        L.junction('cross')
-        L.go(1.0, 'Turn 1')
-        L.arc(4.0, 180, name='Avenue 2 turn')
-        _nav(L, nav[3:], ramp_deg)
-        L.family = 'ring'
-        L.connector()
+        L.go(3.0, 'Out 2')
+        L.turn(1)
+        L.go(9.0, 'Out 3')
+        L.turn(1)
+        L.go_to(7.0 + R_LEFT, 'Back 1')
+        L.turn(1)
+        L.go(L.pos[1] - (-2 * L.rw + R_RIGHT), 'Back 2')
+        L.turn(-1)
+        y = -2 * L.rw
+        L.finish_zone((0.3, y), [(3.5, y)])
+    else:   # F9: the city, four avenues, every task zone, back to the start
+        for el in nav[:3]:
+            _nav_one(L, el, ramp_deg)
+        L.cross(3.5)
+        L.go_to(55.0, 'Avenue 1 end')
+        L.turn(1)
+        L.go(14.0 - 2 * R_LEFT, 'Link')
+        L.turn(1)
+        for el in nav[3:]:                         # avenue 2, westbound
+            _nav_one(L, el, ramp_deg)
+        L.roundabout()
         _movers(L)
-        L.go(max(1.0, L.pos[0] - 1.0), 'Avenue 2 end')
-        L.arc(4.0, -180, name='Avenue 3 turn')
-        L.go(1.0, 'Lane')
-        _traffic(L, traffic)
-        L.go(2.0, 'Avenue 3 end')
-        L.arc(4.0, 180, name='Avenue 4 turn')
-        L.go(2.0, 'Lane')
-        L.blocked_route()
-        L.decision_zone('qr')
-        L.junction('cross')
-        L.go(max(1.0, L.pos[0] - 1.0), 'Avenue 4 end')
-        L.arc(4.0, -180, name='Avenue 5 turn')
-        L.family = 'organic'
-        L.connector()
+        L.go_to(-3.0, 'Avenue 2 end')
+        L.turn(-1)
+        L.go(14.0 - 2 * R_RIGHT, 'Link')
+        L.turn(-1)
+        _traffic(L, traffic)                       # avenue 3, eastbound
         L.payload_station()
+        L.go_to(max(55.0, L.pos[0] + 2.0), 'Avenue 3 end')
+        L.turn(1)
+        L.go(14.0 - 2 * R_LEFT, 'Link')
+        L.turn(1)
+        L.go(1.0, 'Lane')                          # avenue 4, westbound
+        L.blocked_route()
+        L.go(1.0, 'Lane')
+        L.decision_zone('qr')
         L.go(3.0, 'Lane')
         L.parking_bay(90)
-        L.go(5.0, 'Avenue 5 end')
-        x, y = L.pos
-        fy = -4.2
-        xw = round(min(q[0] for q in L.path) - 1.6, 2)            # ring road west of everything built so far
-        L.finish_zone((2.0, fy), [(x + 2.0, y + 3.5), (xw, y + 3.5), (xw, fy)])
-        L.family = first
+        L.go_to(-9.0, 'Avenue 4 end')
+        L.turn(1)
+        L.go(L.pos[1] - R_LEFT, 'Return')
+        L.turn(1)
+        L.finish_zone((0.3, 0.0), [(-3.5, 0.0)])
+    L.build_network()
     if seed:
         L.add_items()
     return L.finalize()

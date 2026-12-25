@@ -186,13 +186,13 @@ def rows_of(L, d, res, tr, events, objects):
             ok = any('fallback' in x for x in dec)
         else:
             ok = any(re.search(rf'Decision zone: {side} from {src}', x) for x in dec)
-        goal = L.branches[side][-1]
+        goal = L.decision['goal'][side]
         near = min(math.hypot(tr['x'][i] - goal[0], tr['y'][i] - goal[1]) for i in idx)
-        add('decision zone', f'{[x[-90:] for x in dec[:2]]}; closest to the {side} branch end {near:.2f} m', f'{side} from {src}, branch driven (< 0.8 m)', ok and near < 0.8)
+        add('decision zone', f'{[x[-90:] for x in dec[:2]]}; closest to the far side of the {side} branch {near:.2f} m', f'{side} from {src}, branch driven (< 0.8 m)', ok and near < 0.8)
     if L.alternates:
-        alt = L.alternates[0]['waypoints'][-1]
+        alt = L.alternates[0]['goal']
         near = min(math.hypot(tr['x'][i] - alt[0], tr['y'][i] - alt[1]) for i in idx)
-        add('alternate route', f'closest to the end of the bypass {near:.2f} m', '< 0.8 m', near < 0.8)
+        add('alternate route', f'closest to the far side of the bypass {near:.2f} m', '< 0.8 m', near < 0.8)
     last = idx[-1]
     if L.parking and not L.finish:
         pk = L.parking
