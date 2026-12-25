@@ -162,6 +162,11 @@ gz-rendering 8 has no fog API. So:
 
 This has no depth (a near object is veiled like a far one in the same image row), no drops on the lens and no wet reflections.
 
+**Observed (2026-12-25, one 40 s headless start of F3 each):** in `clear` the rover drove about 9 m. In `rain+fog` it stayed within 1 m
+of the start and kept starting detours. The LiDAR scans there held about two single false returns within 2 m, where nothing stands.
+The likely cause (not isolated by a test) is that the planner acts on single returns. This is a finding about the rover code; the rain
+level itself is ASSUMED and has not been compared with a real RPLiDAR in rain.
+
 ## Sensor noise (`--noise low|nominal|high`, default nominal)
 
 `low` = the values used before these maps. Nothing goes below it. Set by `IGVC_SIM_NOISE`.
