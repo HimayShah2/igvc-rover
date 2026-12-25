@@ -1234,7 +1234,7 @@ Down camera lens position ahead of base_link. Default `0.24` m. Restart needed.
 
 #### `down_cam_y`
 
-Down camera lens position left of base_link. Default `0.145` m. Restart needed.
+Down camera lens position left of base_link. Default `0.005` m. Restart needed.
 
 1. **What it does.** Down camera lens left of base_link (+ = left).
 2. **How to find it.** Tape-measure from the rover centre line to the lens (0 when it is on the centre line).
@@ -1242,7 +1242,7 @@ Down camera lens position left of base_link. Default `0.145` m. Restart needed.
 
 #### `down_cam_z`
 
-Down camera lens height above the ground. Default `0.3` m. Restart needed.
+Down camera lens height above the ground. Default `0.39` m. Restart needed.
 
 1. **What it does.** Down camera lens height above the ground.
 2. **How to find it.** Tape-measure the lens height above the floor (TG 1).
@@ -1250,11 +1250,11 @@ Down camera lens height above the ground. Default `0.3` m. Restart needed.
 
 #### `down_cam_pitch`
 
-Down camera nose-down angle. Critical: 0.02 rad moves the tape about 0.05 m. Default `0.611` rad. Restart needed.
+Down camera nose-down angle. Critical: 0.02 rad moves the tape about 0.05 m. Default `1.571` rad. Restart needed.
 
 1. **What it does.** Down camera nose-down angle used to project the image onto the ground. 0.02 rad moves the tape about 0.05 m.
 2. **How to find it.** Put a phone level on the camera body and read the angle below the horizontal. Check: lay two tape strips 1.76 m apart, rover centred, /lane_offset_v2 x about 0; move the rover 0.3 m left, x about +0.3.
-3. **How to set it.** Restart needed. lane_estimator_node reads this value once, at start. Set it, then restart lane_estimator_node (a live Set is stored but not used). Editor range 0.1 to 1.4 rad (not a hard node limit). Change by steps of 0.005 rad. Order: Edit in the Geometry tab (camera_down_pitch). Set the lens height first.
+3. **How to set it.** Restart needed. lane_estimator_node reads this value once, at start. Set it, then restart lane_estimator_node (a live Set is stored but not used). Editor range 0.1 to 1.6 rad (not a hard node limit). Change by steps of 0.005 rad. Order: Edit in the Geometry tab (camera_down_pitch). Set the lens height first.
 
 #### `down_hfov`
 
@@ -2762,6 +2762,22 @@ Length of the electronics box under the top plate (URDF only). Unit: m.
 2. **How to find it.** Tape-measure the box front to back (TG 1). The LiDAR must sit ahead of its front.
 3. **How to set it.** Restart needed: URDF (restart robot_state_publisher). No node parameter: Save to YAML, then restart the readers above. Editor range 0.2 to 1.5 m (not a hard limit). Change by steps of 0.005 m. Save to YAML writes robot_geometry.yaml (diff and .bak).
 
+#### `body_width`
+
+Breadth of the electronics box under the top plate (URDF only). Unit: m.
+
+1. **What it does.** Breadth of the electronics box UNDER the top plate. URDF and simulator only.
+2. **How to find it.** Tape-measure the box side to side (TG 1).
+3. **How to set it.** Restart needed: URDF (restart robot_state_publisher). No node parameter: Save to YAML, then restart the readers above. Editor range 0.1 to 1 m (not a hard limit). Change by steps of 0.005 m. Save to YAML writes robot_geometry.yaml (diff and .bak).
+
+#### `body_height`
+
+Height of the electronics box, hung under the top plate (URDF only). Unit: m.
+
+1. **What it does.** Height of the electronics box, hung under the top plate. URDF and simulator only.
+2. **How to find it.** Tape-measure the box height (TG 1).
+3. **How to set it.** Restart needed: URDF (restart robot_state_publisher). No node parameter: Save to YAML, then restart the readers above. Editor range 0.05 to 0.5 m (not a hard limit). Change by steps of 0.005 m. Save to YAML writes robot_geometry.yaml (diff and .bak).
+
 #### `deck_thickness`
 
 Top plate thickness (URDF only). Unit: m.
@@ -3014,7 +3030,7 @@ Down camera nose-down angle. Critical for the tape position: 0.02 rad moves the 
 
 1. **What it does.** Down camera nose-down angle. Critical for the tape position: 0.02 rad moves the tape about 0.05 m.
 2. **How to find it.** Put a phone level on the camera body and read the angle below the horizontal, then verify: two tape strips 1.76 m apart, rover centred, /lane_offset_v2 x about 0; move the rover 0.3 m left, x about +0.3 (+-0.05). REP 103: pitch + = nose down.
-3. **How to set it.** Restart needed: lane_estimator_node; URDF (restart robot_state_publisher); local_planner_node (tape view footprint, read at default). Editor range 0.1 to 1.4 rad (not a hard limit). Change by steps of 0.005 rad. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: Edit with camera_down_x and camera_down_z set first. ASSUMED value (35 deg) until the real mount exists.
+3. **How to set it.** Restart needed: lane_estimator_node; URDF (restart robot_state_publisher); local_planner_node (tape view footprint, read at default). Editor range 0.1 to 1.6 rad (not a hard limit). Change by steps of 0.005 rad. Save to YAML writes robot_geometry.yaml (diff and .bak). Order: Edit with camera_down_x and camera_down_z set first. ASSUMED value (35 deg) until the real mount exists.
 
 #### `camera_down_hfov`
 

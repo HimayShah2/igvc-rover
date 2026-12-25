@@ -634,7 +634,7 @@ class Hub:
         except Exception:      # noqa: BLE001
             g = {}
         d = {'footprint_length': 0.98, 'footprint_width': 0.71, 'lidar_x': 0.28, 'camera_x': 0.24, 'camera_z': 0.4, 'camera_pitch': 0.0,
-             'camera_focal_px': 453.4, 'camera_width_px': 640, 'camera_down_x': 0.40, 'camera_down_z': 0.30, 'camera_down_pitch': 0.611,
+             'camera_focal_px': 453.4, 'camera_width_px': 640, 'camera_down_x': 0.24, 'camera_down_z': 0.39, 'camera_down_pitch': 1.571,
              'camera_down_hfov': 1.4, 'camera_down_width_px': 640, 'chassis_length': 0.75, 'chassis_width': 0.45, 'ultrasonic_corner_inset_x': 0.04,
              'ultrasonic_corner_inset_y': 0.03, 'ultrasonic_rear_inset_x': 0.03, 'ultrasonic_fl_yaw': 0.7854, 'ultrasonic_fr_yaw': -0.7854,
              'ultrasonic_rl_yaw': 2.3562, 'ultrasonic_rr_yaw': -2.3562, 'ultrasonic_rear_yaw': 3.1416, 'ultrasonic_fov': 0.5236,

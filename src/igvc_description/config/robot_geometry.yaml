@@ -23,6 +23,8 @@ robot_geometry:
   chassis_length: 0.75
   chassis_width: 0.45
   chassis_height: 0.25
+  body_width: 0.30          # electronics box breadth (owner 2026-12-17: 30 cm). URDF only.
+  body_height: 0.195        # electronics box height (owner 2026-12-17: 19.5 cm), hung under the top plate (ASSUMED). URDF only.
   body_length: 0.48         # the electronics BOX under the top plate (owner 2026-12-17: 48 cm, LiDAR 4 cm ahead of its front; ASSUMED centred). URDF only.
                             # chassis_length 0.75 stays = the TOP PLATE / deck (ultrasonics at x +-0.335 and the arm sit on it). Before 2026-12-23 the URDF
                             # drew a 0.75 m box from z 0.09 to 0.34: the LiDAR (x 0.28, z 0.30) sat INSIDE it and 126 of 256 beams hit the body.
@@ -49,7 +51,7 @@ robot_geometry:
   imu_pitch: 0.0            # rad (URDF only)
   imu_yaw: 0.0              # rad (URDF only)
   camera_x: 0.24            # camera_link ahead of base_link: on the box front top bar (owner 2026-12-17; box ASSUMED centred)
-  camera_y: 0.145           # camera_link left of base_link (owner 2026-12-17; URDF only)
+  camera_y: 0.005           # camera_link left of base_link: on the 30 cm box front bar 14.5 cm from the left side, 15.5 cm from the right = 0.5 cm left of centre (owner 2026-12-25)
   camera_roll: 0.0          # rad (URDF only)
   camera_yaw: 0.0           # rad (URDF only)
   camera_z: 0.40            # camera_link height. NOT re-measured on 2026-12-17 (owner: ~16.5 cm from the box top; box height above ground unknown)
@@ -60,9 +62,9 @@ robot_geometry:
   # nose (flat ground: x 0.57-2.2 m, wider than 1.0 m each side from x 1.4 m). The main camera stays for signs, traffic light and QR. ALL values ASSUMED (no real mount yet).
   # Mount: on the front top bar at x 0.24 (next to the top camera), 0.30 m high. The LiDAR is at x 0.28, z 0.30 (lidar_x / lidar_z).
   camera_down_x: 0.24       # camera_down_link ahead of base_link: front top bar, next to the top camera (owner 2026-12-17)
-  camera_down_y: 0.145      # left of base_link (owner 2026-12-17)
-  camera_down_z: 0.30       # height above the ground (base_link). NOT measured: owner says 1 cm below the top camera
-  camera_down_pitch: 0.611  # rad, nose-down (35 deg). ASSUMED: owner 2026-12-17 says the real camera points STRAIGHT DOWN (1.571), tilt decision pending; measure the real tilt with a phone level on the camera body
+  camera_down_y: 0.005      # left of base_link: next to the top camera, near centre (owner 2026-12-25)
+  camera_down_z: 0.39       # height above the ground: 1 cm below the top camera (owner 2026-12-17); follows camera_z (NOT measured)
+  camera_down_pitch: 1.571  # rad, points STRAIGHT DOWN (owner 2026-12-17 and 2026-12-25: real mount); was 0.611 (35 deg, ASSUMED)
   camera_down_hfov: 1.4     # rad, HORIZONTAL FOV, ASSUMED wide webcam (80 deg); set it from the real camera (see the main camera note)
   camera_down_width_px: 640
   camera_down_height_px: 360

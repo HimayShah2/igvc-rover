@@ -72,7 +72,7 @@ class PoseFixNode(Node):
         self.side_i, self.last_side_fix_t = 0, -1e9
         if self.get_parameter('side_fix_enabled').value:
             from igvc_description.geometry import geo
-            self.cam = dict(hfov=geo('camera_down_hfov', 1.4), cam_x=geo('camera_down_x', 0.24), cam_z=geo('camera_down_z', 0.30), pitch=geo('camera_down_pitch', 0.611))
+            self.cam = dict(hfov=geo('camera_down_hfov', 1.4), cam_x=geo('camera_down_x', 0.24), cam_z=geo('camera_down_z', 0.39), pitch=geo('camera_down_pitch', 1.571))
             self.create_subscription(Image, self.get_parameter('side_image_topic').value, self._side_cb, qos_profile_sensor_data)
         self.get_logger().info(f'pose_fix_node: {len(self.map["edges"])} zone edges, {len(self.map["ramps"])} ramp feet from "{path}"; gate {gp("fix_gate_m").value} m')
 

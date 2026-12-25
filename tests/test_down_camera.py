@@ -28,14 +28,15 @@ def test_known_ground_point_projects_to_the_right_pixel_and_back():
     x_axis = G['camera_down_x'] + G['camera_down_z'] / math.tan(G['camera_down_pitch'])
     u, v, ok = p.ground_to_pixel(x_axis, G['camera_down_y'])
     assert bool(ok) and abs(float(u) - G['camera_down_width_px'] / 2) < 1e-6 and abs(float(v) - G['camera_down_height_px'] / 2) < 1e-6
-    for x, y in [(0.7, 0.0), (1.0, 0.4), (1.3, -0.6), (1.8, 0.9), (0.9, -0.2)]:
+    cx = G['camera_down_x']     # points inside the REAL view (owner 2026-12-25: camera points straight down, 0.39 m high: ground x about cx +-0.16, y +-0.33)
+    for x, y in [(cx + 0.10, 0.0), (cx + 0.05, 0.15), (cx - 0.08, -0.20), (cx + 0.12, 0.25), (cx, -0.10)]:
         u, v, ok = p.ground_to_pixel(x, y)
         assert bool(ok), (x, y)
         gx, gy = p.pixel_to_ground(float(u), float(v))
         assert abs(gx - x) < 1e-6 and abs(gy - y) < 1e-6
     # left (+y) is the smaller u; farther ground is higher (smaller v)
-    ul, _, _ = p.ground_to_pixel(1.0, 0.3); ur, _, _ = p.ground_to_pixel(1.0, -0.3)
-    _, vn, _ = p.ground_to_pixel(0.8, 0.0); _, vf, _ = p.ground_to_pixel(1.6, 0.0)
+    ul, _, _ = p.ground_to_pixel(cx + 0.05, 0.15); ur, _, _ = p.ground_to_pixel(cx + 0.05, -0.15)
+    _, vn, _ = p.ground_to_pixel(cx - 0.10, 0.0); _, vf, _ = p.ground_to_pixel(cx + 0.10, 0.0)
     assert ul < ur and vf < vn
 
 
@@ -46,12 +47,12 @@ def test_view_footprint_matches_the_projector_and_sees_the_blind_zone_of_the_mai
                                 G['camera_down_hfov'], G['camera_down_width_px'], G['camera_down_height_px'])
     _, _, ok = p.ground_to_pixel(xs, ys)
     assert np.array_equal(inside, ok)
-    # the main camera sees nothing nearer than about 1.15 m; the down camera sees the ground in front of the nose on the centre line
-    for x in (0.7, 0.9, 1.1):
+    # the main camera sees nothing nearer than about 1 m; the down camera sees the ground just in front of the box front (x 0.24) on the centre line
+    for x in (0.28, 0.32, 0.36):
         assert bool(camera_ground_view(x, 0.0, G['camera_down_x'], G['camera_down_y'], G['camera_down_z'], G['camera_down_pitch'],
                                        G['camera_down_hfov'], G['camera_down_width_px'], G['camera_down_height_px']))
     # nothing behind the camera, and the margin shrinks the footprint
-    assert not bool(camera_ground_view(0.1, 0.0, G['camera_down_x'], 0.0, G['camera_down_z'], G['camera_down_pitch'], 1.4, 640, 360))
+    assert not bool(camera_ground_view(0.1, 0.0, 0.4, 0.0, 0.30, 0.611, 1.4, 640, 360))   # property of the function: a forward-tilted camera
     full = camera_ground_view(xs, ys, 0.4, 0.0, 0.30, 0.611, 1.4, 640, 360).sum()
     small = camera_ground_view(xs, ys, 0.4, 0.0, 0.30, 0.611, 1.4, 640, 360, 20.0).sum()
     assert 0 < small < full
