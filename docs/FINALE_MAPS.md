@@ -86,30 +86,49 @@ The Gujarat 5.0 arena size is not in the repository. About 40 m is ASSUMED.
 | F9 | all | five avenues joined by U-turns with every task zone, ends in the finish zone (about 300 m path, box about 50 x 45 m; arm off, so the objects are only passed) | grid |
 
 Sizes (from the ideation report): underpass 3.05 x 1.22 x 2.44 m, passage 3.05 x 1.22 m (0.6 m walls), tunnel 4.57 x 1.22 x 1.52 m.
-ASSUMED: bridge deck 2 m long, 0.15 m high, 0.55 m rails; ramp 0.25 m high and 1.5 m wide; kerb 4 cm; speed breaker 6 cm x 35 cm
-(rounded); road width 1.6 m (seeds 1.3-2.0 m); soft perimeter wall 0.40 m high, 3 cm thick, inner face on the hard boundary;
-STOP line 0.2 m before the signal pole; signal cycle red 10 s, green 20 s, amber 3 s, starting red when the rover comes within 6 m.
-Rover dimensions are read from `robot_geometry.yaml`.
+ASSUMED: bridge deck 2 m long, 0.15 m high, 0.55 m rails; ramp 0.25 m high and 1.5 m wide; speed breaker 6 cm x 35 cm (rounded); soft
+perimeter wall 0.40 m high, 3 cm thick, inner face on the hard boundary; STOP line 0.2 m before the signal pole; signal cycle red 10 s,
+green 20 s, amber 3 s, starting red when the rover comes within 6 m. Rover dimensions are read from `robot_geometry.yaml`.
+
+## The road network (all ASSUMED)
+
+Pictures of every base map and one seed per family: [`finale_maps_topdown/`](finale_maps_topdown/) (made by
+`python3 tools/sim/render_topdown.py WORLD.sdf OUT.png`, from the SDF geometry, no Gazebo).
+
+* Every street has **two lanes** of 1.6 m (seeds 1.4-1.8 m). Left-hand traffic: the route drives in the middle of the **left** lane.
+  Signs and signals stand on the left pavement.
+* Edge lines and a dashed centre line (0.7 m paint, 0.4 m gap) run along every street and open only in junction boxes. The arterial main
+  road has a double solid yellow centre line.
+* Streets meet at junctions; the route crosses them with zebras on the legs at the task junctions. A street that ends without a junction
+  has a red end-of-road barrier. Every family except arterial has a perimeter road.
+* Kerbs: 10 cm, open at junctions, zebras, lay-bys and the parking bay. **They are below the LiDAR plane (0.30 m): the LiDAR does not see
+  them.** The rover knows them only from the venue map (`segments`, soft walls); the judge counts a kerb as a solid.
+* Buildings: 3-8 m x 3-6 m, 2-6 m high, 0.6-1.5 m behind the kerb line. Asphalt is dark, pavement light grey, lots coloured by family.
+* The payload station is a lay-by; the parking bays are off the street (F6a in a lay-by).
+* The judge and the generator use one corridor rule: footprint width + 0.10 m each side. `build()` raises an error when a solid that is
+  not a deliberate obstacle is in that corridor of the driven line or of a straight waypoint leg, when something hangs lower than 0.65 m
+  over it, or when an obstacle leaves no legal gap.
 
 ## Layout families (`--layout`, or drawn by seed; any case can use any family)
 
-| Family | Between the task zones | Around the road |
-|---|---|---|
-| grid | 4-way junction, two corners, side stubs | buildings |
-| ring | roundabout with a central island and radial roads | buildings |
-| organic | curved streets, dead ends with a low wall | buildings |
-| arterial | main road with T junctions to side streets | buildings |
-| open | drums beside a taped lane, like `competition_2026` | sparse drums, painted lines only |
-| loop | wide track bends beside an oval | tyre stacks |
-| park | meandering path with irregular painted edges (the hard boundary stays a rectangle) | trees and hedges, grass |
-| warehouse | crossing aisles | storage racks, concrete, painted lines only |
+| Family | Network | Between the start and the task zones | On the lots |
+|---|---|---|---|
+| grid | orthogonal streets, rectangular blocks, perimeter road | two corners round a block | buildings |
+| ring | roundabout with six spokes, cross streets, perimeter road | the roundabout (clockwise) | buildings |
+| organic | curved streets, T junctions, dead ends, irregular perimeter road | street bends | buildings |
+| arterial | one main road, side streets ending in barriers, no perimeter road | T junctions on the main road | buildings |
+| open | wide-spaced paths with painted lines, no kerbs | gentle bends with drums beside them | drums |
+| loop | one long oval with a few cross links | wide bends | tyre stacks |
+| park | winding paths, curved perimeter path, painted edges | path bends | trees and hedges |
+| warehouse | crossing aisles, painted lines, no kerbs | crossing aisles and two corners | rows of racks |
 
-The task zones (tunnel, signal, bay and so on) are the same in every family. The family changes the roads between them and the scenery.
+The task zones (tunnel, signal, bay and so on) are the same in every family. F1 puts the five elements on five different streets.
+F4 and F7 go round real blocks. F8 returns in the other lane of the start street.
 
 ## Seeds (`--seed N --variants K`)
 
-The same seed gives the same world. A seed draws: layout family, road width, element order (F1, F2, F9), ramp angle 12-20 deg, parking
-angle +-10 deg, movers, lighting, weather, and the items below. Items are checked with a grid search (footprint half width + 3 cm).
+The same seed gives the same world. A seed draws: layout family, lane width, element order (F1, F2, F9), ramp angle 12-20 deg, parking
+angle +-10 deg (not F6a), movers, lighting, weather, and the items below. Items are checked with a grid search (footprint half width + 3 cm).
 An item that would close the route is removed and listed as `NOT PLACED` in the route file and in the printed output. So is an item with
 no legal place. A route that stays blocked is printed as `ROUTE BLOCKED`. None is dropped silently.
 
@@ -126,14 +145,17 @@ no legal place. A route that stays blocked is printed as `ROUTE BLOCKED`. None i
 | shadow_patch | 0.6 | 2-5 | 0.5-2.0 m darker patch |
 | clutter_box / barrel / pole | 0.5 / 0.4 / 0.3 | 1-2 / 1 / 1 | 20-40 cm box, 24-44 cm barrel, 9 cm pole; 0.25-0.45 m beyond its own radius off the centre line |
 | cone_group | 0.5 | 1-2 | 2-4 cones |
-| lane_closure | 0.35 | 1 | 0.8-1.8 m of barriers on one side from 25 cm off the centre |
-| parked_car | 0.8 | 2-6 | 0.8-1.3 x 0.40-0.55 x 0.35-0.55 m at the kerb |
+| lane_closure | 0.35 | 1 | 0.8-1.8 m of barriers on one side from 25 cm off the route |
+| parked_car | 0.8 | 2-6 | 0.8-1.3 x 0.40-0.55 x 0.35-0.55 m beyond the kerb |
 | bollards / bin / bus_shelter | 0.6 / 0.6 / 0.4 | 1-3 / 1-3 / 1 | 10 cm bollards, 24-40 cm bins, 1.4 m shelter |
 | lamp_post / tree | 0.8 / 0.7 | 3-7 | 1.8-2.6 m pole; trunk 9-18 cm |
 | person_standing | 0.8 | 2-5 | radius 15-22 cm, 1.4-1.8 m |
 | red_object / reversed_sign / off_route_qr | 0.6 / 0.6 / 0.6 | 1-2 / 1-2 / 1 | distractors: not a payload, facing away, not on the route |
 | hanging_board / gantry | 0.5 / 0.4 | 1-2 / 1 | above the rover: camera only |
 | pedestrian_crossing | 0.5 | 1-2 | person walking across a zebra at 0.10-0.35 m/s |
+
+Only clutter_box, clutter_barrel, clutter_pole, cone_group and lane_closure stand in the road, each with a legal gap. The other solid
+items stand on pavements or lots.
 
 All are things a real street or hall can hold and the rover code was not written for.
 
