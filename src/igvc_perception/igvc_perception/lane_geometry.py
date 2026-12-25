@@ -33,13 +33,13 @@ class GroundProjector:
 
     # ---- pixel -> ground -------------------------------------------------------------------------------------
     def pixel_to_ground(self, u, v):
-        """Return (x, y) on the ground in the base frame, or None when the ray does not hit the ground ahead. (u, v) are raw image pixels."""
+        """Return (x, y) on the ground in the base frame, or None when the ray does not go down to the ground. (u, v) are raw image pixels."""
         if self.intr is not None and self.intr.has_distortion():
             u, v = self.intr.undistort_pixels([[u, v]])[0]
         f, l, up = 1.0, -(u - self.cx) / self.fx, -(v - self.cy) / self.fy
         dx = self._c * f + self._s * up
         dz = -self._s * f + self._c * up
-        if dz >= -1e-9 or dx <= 1e-9:
+        if dz >= -1e-9:                     # the ray must go DOWN; it may land behind the camera x (a straight-down camera sees both sides)
             return None
         t = -self.cam[2] / dz
         return (self.cam[0] + t * dx, self.cam[1] + t * l)

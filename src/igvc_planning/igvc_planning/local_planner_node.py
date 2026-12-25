@@ -1028,7 +1028,7 @@ class LocalPlannerNode(Node):
             bx, by = dx * c + dy * s, -dx * s + dy * c
             if down:
                 if not (x0 <= bx <= x1 and bool(camera_ground_view(
-                        bx, by, geo('camera_down_x', 0.24), geo('camera_down_y', 0.145), geo('camera_down_z', 0.30), geo('camera_down_pitch', 0.611),
+                        bx, by, geo('camera_down_x', 0.24), geo('camera_down_y', 0.005), geo('camera_down_z', 0.39), geo('camera_down_pitch', 1.571),
                         geo('camera_down_hfov', 1.4), geo('camera_down_width_px', 640), geo('camera_down_height_px', 360), 20.0))):
                     continue
             elif not (x0 <= bx <= x1 and abs(by) <= bx * th):

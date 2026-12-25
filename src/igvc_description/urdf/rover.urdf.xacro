@@ -19,7 +19,9 @@
   <xacro:property name="chassis_length" value="${geo['chassis_length']}"/>
   <xacro:property name="chassis_width"  value="${geo['chassis_width']}"/>
   <xacro:property name="chassis_height" value="${geo['chassis_height']}"/>
-  <xacro:property name="body_length"    value="${geo['body_length']}"/>     <!-- box under the top plate -->
+  <xacro:property name="body_length"    value="${geo['body_length']}"/>
+  <xacro:property name="body_width"     value="${geo['body_width']}"/>
+  <xacro:property name="body_height"    value="${geo['body_height']}"/>     <!-- box under the top plate -->
   <xacro:property name="deck_thickness" value="${geo['deck_thickness']}"/>  <!-- top plate -->
   <xacro:property name="wheel_radius"   value="${geo['wheel_radius']}"/>
   <xacro:property name="wheel_width"    value="${geo['wheel_width']}"/>
@@ -42,9 +44,9 @@
     <!-- Body = the 48 cm electronics box (body_length) under the top plate (chassis_length = deck, carries the ultrasonics and the arm).
          The LiDAR (lidar_x 0.28, 0.30 m) sits 4 cm ahead of the box front and below the plate, so its side view is free (owner geometry 2026-12-17). -->
     <visual name="body_box">
-      <origin xyz="0 0 ${wheel_radius + (chassis_height - deck_thickness)/2}" rpy="0 0 0"/>
+      <origin xyz="0 0 ${wheel_radius + chassis_height - deck_thickness - body_height/2}" rpy="0 0 0"/>
       <geometry>
-        <box size="${body_length} ${chassis_width} ${chassis_height - deck_thickness}"/>
+        <box size="${body_length} ${body_width} ${body_height}"/>
       </geometry>
       <material name="dark_gray">
         <color rgba="0.2 0.2 0.2 1.0"/>
@@ -60,9 +62,9 @@
       </material>
     </visual>
     <collision name="body_box">
-      <origin xyz="0 0 ${wheel_radius + (chassis_height - deck_thickness)/2}" rpy="0 0 0"/>
+      <origin xyz="0 0 ${wheel_radius + chassis_height - deck_thickness - body_height/2}" rpy="0 0 0"/>
       <geometry>
-        <box size="${body_length} ${chassis_width} ${chassis_height - deck_thickness}"/>
+        <box size="${body_length} ${body_width} ${body_height}"/>
       </geometry>
     </collision>
     <collision name="top_plate">

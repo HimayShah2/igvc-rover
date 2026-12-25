@@ -147,9 +147,9 @@ class LaneEstimatorNode(Node):
         self.declare_parameter('down_camera', False)
         self.declare_parameter('down_image_topic', '/camera_down/image_raw')
         self.declare_parameter('down_cam_x', geo('camera_down_x', 0.24))
-        self.declare_parameter('down_cam_y', geo('camera_down_y', 0.145))
-        self.declare_parameter('down_cam_z', geo('camera_down_z', 0.30))
-        self.declare_parameter('down_cam_pitch', geo('camera_down_pitch', 0.611))
+        self.declare_parameter('down_cam_y', geo('camera_down_y', 0.005))
+        self.declare_parameter('down_cam_z', geo('camera_down_z', 0.39))
+        self.declare_parameter('down_cam_pitch', geo('camera_down_pitch', 1.571))
         self.declare_parameter('down_hfov', geo('camera_down_hfov', 1.4))
         self.declare_parameter('down_intrinsics_file', '')   # camera_info YAML from tools/calibration/camera_intrinsics.py; '' = off (ideal pinhole from down_hfov)
         self.declare_parameter('down_x_min', 0.55)        # m: nearest ground row of the bird's-eye view

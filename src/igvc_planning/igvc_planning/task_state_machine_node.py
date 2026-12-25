@@ -375,7 +375,7 @@ class TaskStateMachineNode(Node):
         self.declare_parameter('arm_stow_at_start', True)   # send the arm to the stow pose at start (out of the camera view)
         # Camera geometry for the range error model and the arm mask prediction (same values as the camera_node parameters)
         self.declare_parameter('camera_x_m', geo('camera_x', 0.24))
-        self.declare_parameter('camera_y_m', geo('camera_y', 0.145))   # camera left of base_link: bearing parallax of the sign pole match
+        self.declare_parameter('camera_y_m', geo('camera_y', 0.005))   # camera left of base_link: bearing parallax of the sign pole match
         self.declare_parameter('scan_fov_deg', 200.0)                  # LiDAR field of view (rover_params, owner 2026-12-23: 230 deg); limits the pole match
         self.declare_parameter('camera_z_m', geo('camera_z', 0.40))
         self.declare_parameter('camera_pitch_rad', geo('camera_pitch', 0.0))
