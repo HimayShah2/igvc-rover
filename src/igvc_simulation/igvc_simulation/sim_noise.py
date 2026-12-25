@@ -2,6 +2,11 @@
 returns, camera auto-exposure changes and motion blur. SIM ONLY. No ROS topics: the relay reads gz /scan and /camera/image_raw and writes
 gz /scan_noisy and /camera/image_noisy; simulation.launch.py points the ros_gz bridge at those (ROS topic names unchanged).
 
+WEATHER (env IGVC_SIM_WEATHER) is emulated here too: the project renders with ogre (ogre2 crashes under software rendering), and with it
+Gazebo particles change neither the camera nor the gpu_lidar, and gz-rendering has no fog. So rain and fog are added to the sensor data:
+rain = false near LiDAR returns, lost beams, streaks and a light veil; fog = shorter LiDAR range, false returns, a grey veil that is
+strongest toward the horizon and above. Weather only ADDS to the noise level.
+
 Levels (env IGVC_SIM_NOISE): 'low' = the values used before this file (no relay), 'nominal', 'high'. Never below 'low'.
   python3 -m igvc_simulation.sim_noise --level nominal      (started by simulation.launch.py)
 """
@@ -31,6 +36,11 @@ LEVELS = {
     'flow_scale_err': (0.03, 0.03, 0.05),
 }
 NAMES = ('low', 'nominal', 'high')
+# rain: (added spurious share, added dropout share, streaks per frame, veil 0..1)
+RAIN = dict(rain_light=(0.002, 0.005, 60, 0.05), rain=(0.006, 0.02, 150, 0.10), rain_heavy=(0.015, 0.05, 350, 0.20))
+# fog: (LiDAR range in m beyond which returns are progressively lost, added spurious share, veil 0..1)
+FOG = dict(fog=(8.0, 0.001, 0.25), fog_dense=(5.0, 0.004, 0.50))
+WEATHERS = ('clear', 'rain_light', 'rain', 'rain_heavy', 'fog', 'fog_dense', 'rain+fog')
 LIDAR_TOPICS = ('/scan', '/scan_noisy')
 CAM_TOPICS = ('/camera/image_raw', '/camera/image_noisy')
 
@@ -47,6 +57,21 @@ def level_from_env(env=None):
     return lv
 
 
+def weather_parts(weather):
+    """(rain key or None, fog key or None)."""
+    if weather not in WEATHERS:
+        raise ValueError(f'weather must be one of {WEATHERS}, got {weather!r}')
+    if weather == 'rain+fog':
+        return 'rain', 'fog'
+    return (weather if weather in RAIN else None), (weather if weather in FOG else None)
+
+
+def weather_from_env(env=None):
+    w = (env or os.environ).get('IGVC_SIM_WEATHER', 'clear').strip().lower() or 'clear'
+    weather_parts(w)
+    return w
+
+
 def xacro_args(level):
     v = values(level)
     return dict(lidar_noise=v['lidar_std'], cam_noise=v['cam_std'], gyro_noise=v['gyro_std'], gyro_bias=v['gyro_bias'],
@@ -60,18 +85,19 @@ def flow_params(level):
     return dict(flow_noise_std=v['flow_noise'], dropout_prob=v['flow_dropout'], quality_nominal=v['flow_quality'], flow_scale_err=v['flow_scale_err'])
 
 
-def relayed_topics(level):
+def relayed_topics(level, weather='clear'):
     """{gz topic from the sensor: gz topic the bridge must read}."""
     v = values(level)
     out = {}
-    if v['lidar_dropout'] or v['lidar_spurious']:
+    wet = weather != 'clear'
+    if wet or v['lidar_dropout'] or v['lidar_spurious']:
         out[LIDAR_TOPICS[0]] = LIDAR_TOPICS[1]
-    if v['cam_gain'] or v['cam_blur_px']:
+    if wet or v['cam_gain'] or v['cam_blur_px']:
         out[CAM_TOPICS[0]] = CAM_TOPICS[1]
     return out
 
 
-def corrupt_ranges(ranges, level, rng, range_min=0.15, range_max=12.0):
+def corrupt_ranges(ranges, level, rng, range_min=0.15, range_max=12.0, weather='clear'):
     """Dropouts (inf = no return) and spurious short returns. rng: numpy Generator."""
     v = values(level)
     r = np.array(ranges, dtype=np.float64)
@@ -79,7 +105,39 @@ def corrupt_ranges(ranges, level, rng, range_min=0.15, range_max=12.0):
     r[u < v['lidar_dropout']] = math.inf
     sp = (u > 1.0 - v['lidar_spurious'])
     r[sp] = rng.uniform(range_min + 0.3, min(range_max, 4.0), int(sp.sum()))
+    rain, fog = weather_parts(weather)
+    if fog:                                           # returns beyond the fog range are lost, more surely the farther they are
+        cap = FOG[fog][0]
+        finite = np.where(np.isfinite(r), r, 0.0)
+        r[rng.random(r.size) < np.clip((finite - cap) / (0.5 * cap), 0.0, 1.0)] = math.inf
+    drop = RAIN[rain][1] if rain else 0.0
+    spur = (RAIN[rain][0] if rain else 0.0) + (FOG[fog][1] if fog else 0.0)
+    if drop or spur:
+        u = rng.random(r.size)
+        r[u < drop] = math.inf
+        sp = u > 1.0 - spur                           # a drop or a fog bank close to the sensor
+        r[sp] = rng.uniform(range_min + 0.1, 2.0, int(sp.sum()))
     return r
+
+
+def weather_image(img, weather, rng):
+    """Grey veil (rows above the middle are farther away: more veil) and rain streaks."""
+    rain, fog = weather_parts(weather)
+    if not (rain or fog):
+        return img
+    h, w = img.shape[:2]
+    veil = max(RAIN[rain][3] if rain else 0.0, FOG[fog][2] if fog else 0.0)
+    rows = np.clip(1.6 - np.arange(h, dtype=np.float32) / h * 1.4, 0.35, 1.25)           # 1.25 at the top, 0.35 near the bumper
+    a = np.clip(veil * rows, 0.0, 0.85)[:, None, None]
+    out = img.astype(np.float32) * (1.0 - a) + 190.0 * a
+    if rain:
+        n = RAIN[rain][2]
+        x, y, length = rng.integers(0, w, n), rng.integers(0, h, n), rng.integers(8, 24, n)
+        for k in range(12):
+            on = (k < length) & (y + k < h)
+            xs = np.clip(x[on] + k // 6, 0, w - 1)
+            out[y[on] + k, xs] = 0.55 * out[y[on] + k, xs] + 0.45 * 215.0
+    return np.clip(out, 0, 255).astype(np.uint8)
 
 
 def corrupt_image(img, level, t_s, phase=0.0):
@@ -99,7 +157,8 @@ def corrupt_image(img, level, t_s, phase=0.0):
 def main(argv=None):
     a = list(sys.argv[1:] if argv is None else argv)
     level = a[a.index('--level') + 1] if '--level' in a else level_from_env()
-    relayed = relayed_topics(level)
+    weather = a[a.index('--weather') + 1] if '--weather' in a else weather_from_env()
+    relayed = relayed_topics(level, weather)
     if not relayed:
         return 0
     from gz.transport13 import Node
@@ -112,7 +171,7 @@ def main(argv=None):
         pub = node.advertise(LIDAR_TOPICS[1], LaserScan)
 
         def scan_cb(m):
-            r = corrupt_ranges(m.ranges, level, rng, m.range_min, m.range_max)
+            r = corrupt_ranges(m.ranges, level, rng, m.range_min, m.range_max, weather)
             del m.ranges[:]
             m.ranges.extend(r.tolist())
             pub.publish(m)
@@ -124,10 +183,10 @@ def main(argv=None):
             if len(m.data) == m.width * m.height * 3:
                 img = np.frombuffer(m.data, np.uint8).reshape(m.height, m.width, 3)
                 t = m.header.stamp.sec + 1e-9 * m.header.stamp.nsec
-                m.data = corrupt_image(img, level, t, phase).tobytes()
+                m.data = weather_image(corrupt_image(img, level, t, phase), weather, rng).tobytes()
             cpub.publish(m)
         node.subscribe(Image, CAM_TOPICS[0], img_cb)
-    print(f'sim sensor noise relay: level {level}, {relayed}', flush=True)
+    print(f'sim sensor noise relay: level {level}, weather {weather}, {relayed}', flush=True)
     try:
         while True:
             time.sleep(1.0)

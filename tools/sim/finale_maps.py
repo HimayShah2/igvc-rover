@@ -104,11 +104,11 @@ FAMILIES = ('grid', 'ring', 'organic', 'arterial', 'open', 'loop', 'park', 'ware
 STYLE = dict(grid=('buildings', True, '0.30 0.30 0.31'), ring=('buildings', True, '0.30 0.30 0.31'), organic=('buildings', True, '0.33 0.30 0.28'),
              arterial=('buildings', True, '0.28 0.28 0.29'), open=('drums', False, '0.34 0.42 0.34'), loop=('tyres', True, '0.24 0.24 0.25'),
              park=('trees', False, '0.30 0.46 0.22'), warehouse=('racks', False, '0.55 0.54 0.51'))
-# Weather (ASSUMED levels): rain -> (particles per second per 100 m2, ground friction); fog -> (particles per second per 100 m2, alpha)
-RAIN = dict(rain_light=(120, 0.75), rain=(280, 0.65), rain_heavy=(550, 0.55))
-FOG = dict(fog=(6, 0.10), fog_dense=(14, 0.22))
+# Weather (ASSUMED levels). The world only changes the sky, the light and, in rain, the ground (friction below, darker and shinier).
+# Drops and haze are added to the sensor data by igvc_simulation/sim_noise.py (env IGVC_SIM_WEATHER): with the ogre renderer of these
+# worlds Gazebo particles change neither camera nor LiDAR, and gz-rendering has no fog.
+RAIN_MU = dict(rain_light=0.75, rain=0.65, rain_heavy=0.55)
 WEATHERS = ('clear', 'rain_light', 'rain', 'rain_heavy', 'fog', 'fog_dense', 'rain+fog')
-SCATTER = dict(rain=0.08, fog=0.12)     # particle_scatter_ratio: how strongly the gpu_lidar sees the particles
 DEFAULT_FAMILY = dict(F1='grid', F1S='arterial', F2='grid', F3='arterial', F4='ring', F5='arterial', F6='grid', F7='grid', F8='organic', F9='grid')
 
 
@@ -200,6 +200,8 @@ class Layout:
         self.extremities, self.impossible = [], []
         self.item_count = {}
         self.stubs, self.zebras, self.breakers = [], [], []    # side streets (road centre lines), zebra (point, heading), bumps
+        self.targets = []                # camera-visible things for the dataset labels: dict(cls, x, y, z, yaw (faces -yaw), w, h)
+        self.solids3d = []               # every visual volume for the labels' occlusion test: ('box', cx, cy, hx, hy, yaw, z0, z1) / ('cyl', x, y, r, z0, z1)
         self.clear_areas = []            # (x, y, r): no kerb, tape or building here (bays, stations, boards)
         self.buildings = 0
         self.bnd = None
@@ -266,6 +268,7 @@ class Layout:
     def box(self, base, cx, cy, z0, sx, sy, h, rgb, yaw=0.0, solid=True, collide=True, landmark=True, mu=0.7):
         """Static box with its BOTTOM at z0."""
         name = self._name(base)
+        self.solids3d.append(('box', cx, cy, sx / 2, sy / 2, yaw, z0, z0 + h))
         self.sdf.append(CW.box(name, cx, cy, z0 + h / 2, sx, sy, h, rgb, yaw=yaw, collide=collide, mu=mu))
         c, s = math.cos(yaw), math.sin(yaw)
         cs = [(cx + c * a - s * b, cy + s * a + c * b) for a, b in ((-sx / 2, -sy / 2), (sx / 2, -sy / 2), (sx / 2, sy / 2), (-sx / 2, sy / 2))]
@@ -279,6 +282,7 @@ class Layout:
 
     def cyl(self, base, x, y, r, h, rgb, z0=0.0, solid=True, landmark=True, collide=True):
         name = self._name(base)
+        self.solids3d.append(('cyl', x, y, r, z0, z0 + h))
         geom = f'<geometry><cylinder><radius>{r:.3f}</radius><length>{h:.3f}</length></cylinder></geometry>'
         col = f'<collision name="c">{geom}</collision>' if collide else ''
         self.sdf.append(f'    <model name="{name}"><static>true</static><pose>{_f(x)} {_f(y)} {_f(z0 + h / 2)} 0 0 0</pose><link name="l">'
@@ -295,6 +299,7 @@ class Layout:
         half height)."""
         name = self._name(base) if base != 'traffic_signal' else base
         z = pole_h / 2
+        self.solids3d.append(('cyl', x, y, POLE_R, 0.0, pole_h))
         self.sdf.append(
             f'    <model name="{name}"><static>true</static><pose>{_f(x)} {_f(y)} {_f(z)} 0 0 {yaw:.5f}</pose><link name="post">'
             f'<collision name="c"><geometry><cylinder><radius>{POLE_R}</radius><length>{pole_h:.3f}</length></cylinder></geometry></collision>'
@@ -306,6 +311,10 @@ class Layout:
         self.statics.append(('circle', name, x, y, POLE_R))
         self.circles.append((x, y, POLE_R))
         return name
+
+    def target(self, cls, x, y, z, yaw, w, h):
+        """A labelled face 6 cm in front of the pole at (x, y), looking back along -yaw."""
+        self.targets.append(dict(cls=cls, x=x - 0.06 * math.cos(yaw), y=y - 0.06 * math.sin(yaw), z=z, yaw=yaw, w=w, h=h))
 
     @staticmethod
     def face(tex, size, dz, emissive=0.0, glare=0.0):
@@ -324,7 +333,9 @@ class Layout:
         if kind == 'stop':
             self.post('stop_sign', x, y, 1.5, self.face('sign_stop.png', 0.45, -0.10, glare=glare), yaw=self.h)
             self.stops.append((x, y, self.h))
+            self.target('stop_sign', x, y, 0.75 - 0.10, self.h, 0.45, 0.45)
         else:
+            self.target(f'speed_{speed}', x, y, 0.6 + 0.30, self.h, 0.35, 0.35)
             self.post('speed_limit_sign', x, y, 1.2, self.face(f'sign_speed_{speed}.png', 0.35, 0.30, glare=glare), yaw=self.h)
 
     def traffic_signal(self, fwd):
@@ -341,11 +352,14 @@ class Layout:
             self.sdf.append(f'    <model name="traffic_signal_light_{colour}"><static>true</static><pose>{_f(lx)} {_f(y)} {z} 0 1.5708 0</pose><link name="l"><visual name="v">'
                             f'<geometry><cylinder><radius>0.075</radius><length>0.02</length></cylinder></geometry>{_mat(rgb, glow)}</visual></link></model>\n')
         self.signal = (x, y)
+        self.target('traffic_light', x - 0.05, y, 0.68, 0.0, 0.24, 0.56)
 
     def board(self, tex, fwd, lat, base='board'):
         x, y = self.at(fwd, lat)
         em = 0.18 if tex.startswith(('b3_', 'finale_')) else 0.0
         self.post(base, x, y, 0.84, self.face(tex, 0.36, 0.18, emissive=em), yaw=self.h)
+        cls = 'qr' if 'qr' in tex else 'apriltag' if 'tag' in tex else 'arrow_sign'
+        self.target('qr_damaged' if 'corrupt' in tex else cls, x, y, 0.42 + 0.18, self.h, 0.36, 0.36)
 
     def tape(self, x, y, sx, sy, rgb='1 0.9 0', yaw=0.0, z=0.004, extra=''):
         """A flat visual-only mark on the road."""
@@ -556,7 +570,7 @@ class Layout:
                         f'<collision name="c">{geom}</collision><visual name="v">{geom}{_mat(rgb)}</visual></link>'
                         f'<igvc:patrol><speed>{speed:.3f}</speed><loop>true</loop><waypoints><waypoint>{_f(a[0])} {_f(a[1])}</waypoint>'
                         f'<waypoint>{_f(b[0])} {_f(b[1])}</waypoint></waypoints></igvc:patrol></model>\n')
-        self.movers.append(dict(name=name, r=r, speed=speed, a=a, b=b))
+        self.movers.append(dict(name=name, r=r, h=h, speed=speed, a=a, b=b))
         self.extra_points += [a, b]
 
     def blocked_route(self, rejoin_name='Main rejoin'):
@@ -626,6 +640,7 @@ class Layout:
         off = (slot[0] - 0.4 * u[1], slot[1] + 0.4 * u[0])           # placeholder deliberately off: the P sign corrects it
         self.wp(off, f'Parking Bay yaw={yaw_deg}')
         self.post('parking_sign', pole[0], pole[1], 1.0, self.face('b4_sign_parking.png', 0.35, 0.15), yaw=psi)
+        self.target('parking_sign', pole[0], pole[1], 0.5 + 0.15, psi, 0.35, 0.35)
         size = (round(FOOT_L + 0.32, 2), round(FOOT_W + 0.49, 2))    # ASSUMED marked bay
         self.tape(slot[0], slot[1], size[0], size[1], '0.85 0.85 0.85', yaw=psi, z=0.002)
         for side in (-1, 1):
@@ -990,7 +1005,9 @@ class Layout:
                 return None
             q, h, _ = got
             if far is None or math.hypot(q[0] - far[0], q[1] - far[1]) > 10.0:
-                self.post('distractor_qr', q[0], q[1], 0.84, self.face('b3_qr_right.png', 0.36, 0.18, emissive=0.18), yaw=h + self.rng.uniform(-0.3, 0.3))
+                yw = h + self.rng.uniform(-0.3, 0.3)
+                self.post('distractor_qr', q[0], q[1], 0.84, self.face('b3_qr_right.png', 0.36, 0.18, emissive=0.18), yaw=yw)
+                self.target('qr', q[0], q[1], 0.6, yw, 0.36, 0.36)
                 return f'route=RIGHT at ({q[0]:.2f}, {q[1]:.2f})'
         return None
 
@@ -1042,14 +1059,14 @@ class Layout:
             if self.rng.random() >= prob:
                 continue
             for _ in range(self.rng.randint(lo, hi)):
-                before = (len(self.sdf), len(self.statics), len(self.circles), len(self.walls))
+                before = (len(self.sdf), len(self.statics), len(self.circles), len(self.walls), len(self.solids3d))
                 desc = getattr(self, f'_item_{name}')()
                 if desc is None:
                     self.impossible.append(f'{name}: no legal place found (seed {self.seed})')
                     break
                 # every solid item must leave the route passable (two legal items can close a road together): otherwise take it out and say so
                 if len(self.statics) > before[1] and self.reachable() is not None:
-                    del self.sdf[before[0]:], self.statics[before[1]:], self.circles[before[2]:], self.walls[before[3]:]
+                    del self.sdf[before[0]:], self.statics[before[1]:], self.circles[before[2]:], self.walls[before[3]:], self.solids3d[before[4]:]
                     self.impossible.append(f'{name}: would block the route, removed (seed {self.seed}): {desc}')
                     continue
                 self.item_count[name] = self.item_count.get(name, 0) + 1
@@ -1250,7 +1267,7 @@ class Layout:
                                            f'    <light type="directional" name="sun"><cast_shadows>true</cast_shadows><pose>0 0 20 0 0 0</pose><diffuse>{sun}</diffuse>'
                                            f'<specular>0.3 0.3 0.3 1</specular><direction>{direction}</direction></light>\n')
         geom = f'<geometry><plane><normal>0 0 1</normal><size>{w:.1f} {h:.1f}</size></plane></geometry>'
-        mu = RAIN[rain][1] if rain else 0.9
+        mu = RAIN_MU[rain] if rain else 0.9
         colour = STYLE[self.family][2]
         spec = ''
         if rain:                                                      # wet ground: darker and shinier
@@ -1259,7 +1276,7 @@ class Layout:
         ground = (f'    <model name="ground_plane"><static>true</static><pose>{gx:.3f} {gy:.3f} 0 0 0 0</pose><link name="link">'
                   f'<collision name="collision">{geom}<surface><friction><ode><mu>{mu}</mu><mu2>{mu}</mu2></ode></friction></surface></collision>'
                   f'<visual name="visual">{geom}{_mat(colour, spec)}</visual></link></model>\n')
-        return head + ground + self.lamp_text() + self.weather_text() + ''.join(self.sdf) + '  </world>\n</sdf>\n'
+        return head + ground + self.lamp_text() + ''.join(self.sdf) + '  </world>\n</sdf>\n'
 
     def lamp_text(self):
         """Ceiling lamps (light pools) over the road for the indoor and mixed lighting; at most 12, no shadows (render cost)."""
@@ -1277,30 +1294,7 @@ class Layout:
 
     def rain_fog(self):
         parts = ['rain', 'fog'] if self.weather == 'rain+fog' else [self.weather]
-        return next((p for p in parts if p in RAIN), None), next((p for p in parts if p in FOG), None)
-
-    def weather_text(self):
-        """Particle emitters. gz-rendering 8 has no fog API, so SDF <fog> would be ignored: fog is also made of particles (large, slow,
-        transparent). The gpu_lidar sees particles with particle_scatter_ratio, which gives a few false near returns."""
-        rain, fog = self.rain_fog()
-        if not (rain or fog):
-            return ''
-        x0, y0, x1, y1 = self.boundary()
-        cx, cy, sx, sy = (x0 + x1) / 2, (y0 + y1) / 2, x1 - x0, y1 - y0
-        area = sx * sy / 100.0
-        out = '    <plugin filename="gz-sim-particle-emitter-system" name="gz::sim::systems::ParticleEmitter"/>\n'
-
-        def emitter(name, z, pitch, box, rate, life, speed, size, rgba, scatter):
-            return (f'    <model name="{name}"><static>true</static><pose>{_f(cx)} {_f(cy)} {z} 0 {pitch} 0</pose><link name="l">'
-                    f'<particle_emitter name="{name}_emitter" type="box"><emitting>true</emitting><size>{box}</size><rate>{rate:.0f}</rate><lifetime>{life}</lifetime>'
-                    f'<min_velocity>{speed * 0.8:.2f}</min_velocity><max_velocity>{speed * 1.2:.2f}</max_velocity><particle_size>{size}</particle_size>'
-                    f'<material><ambient>{rgba}</ambient><diffuse>{rgba}</diffuse></material><color_start>{rgba}</color_start><color_end>{rgba}</color_end>'
-                    f'<particle_scatter_ratio>{scatter}</particle_scatter_ratio></particle_emitter></link></model>\n')
-        if rain:                      # falls from 2.5 m at 5 m/s: the emitter's +x axis points down, so its box is (thin, y, x)
-            out += emitter('rain', 2.5, 1.5708, f'0.05 {sy:.1f} {sx:.1f}', RAIN[rain][0] * area, 0.5, 5.0, '0.012 0.012 0.05', '0.75 0.8 0.9 0.6', SCATTER['rain'])
-        if fog:
-            out += emitter('fog', 0.7, 0.0, f'{sx:.1f} {sy:.1f} 1.2', FOG[fog][0] * area, 8.0, 0.05, '0.45 0.45 0.45', f'0.8 0.8 0.82 {FOG[fog][1]}', SCATTER['fog'])
-        return out
+        return next((p for p in parts if p in RAIN_MU), None), next((p for p in parts if p.startswith('fog')), None)
 
     def route_text(self):
         q = lambda w: f'[{w[0]}, {w[1]}, "{w[2]}"]'

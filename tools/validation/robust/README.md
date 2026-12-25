@@ -64,3 +64,7 @@ python3 tools/validation/robust/s1_navigation.py
 - `ROBUST_RESULTS`: override output JSON directory (default: `tools/validation/robust/results`).
 - `S1_TRACE=1`, `S1_LOGS`, `S2_LOGS`, `S6_LOGS`, `LOC_LOGS`, `DATAPATH_LOGS`: enable node logs / trajectory samples.
 - `IGVC_TEST_DOMAIN` / `IGVC_GZ_PARTITION`: isolate `loc_drift.py`, `data_path.py`, `s2_camera.py`, or `s6_estop_watchdog.py` when another simulation is active on domain `43`.
+
+## Grand finale maps
+
+`finale_bench.py F1 F2 ...` drives and judges the maps of `tools/sim/finale_maps.py` and records a dataset. Layouts, weather, lighting, noise and commands: `docs/FINALE_MAPS.md`.

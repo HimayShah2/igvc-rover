@@ -45,7 +45,7 @@ while True:
             req = pose_req(x - 4.5 * math.cos(yaw), y - 4.5 * math.sin(yaw), 3.2, yaw, 0.55)
             tag = 'follow'
         else:
-            req = pose_req(4.5, 2.5, 15.0, 0.0, 1.5)
+            req = pose_req(*[float(v) for v in os.environ.get('COMP_OVERVIEW', '4.5,2.5,15.0').split(',')], 0.0, 1.5)
             tag = 'overview'
         r = svc('/gui/move_to/pose', req, 'gz.msgs.GUICamera')
         time.sleep(1.2)

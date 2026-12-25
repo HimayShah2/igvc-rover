@@ -26,6 +26,7 @@ def generate_launch_description():
     # joints, gripper or Gazebo arm controllers in the simulated model.
     # sim sensor noise level (IGVC_SIM_NOISE = low | nominal | high; unset = low = the values used before). See igvc_simulation/sim_noise.py.
     noise = sim_noise.level_from_env()
+    weather = sim_noise.weather_from_env()      # IGVC_SIM_WEATHER: rain / fog added to the sensor data by the same relay
     xacro_noise_args = [a for k, v in sim_noise.xacro_args(noise).items() for a in (f' {k}:=', str(v))]
     robot_description = {
         'robot_description': ParameterValue(
@@ -143,7 +144,7 @@ def generate_launch_description():
             yaml.safe_dump(entries, f)
         os.replace(tmp, relay_config)
         bridge_config = relay_config
-    relayed = sim_noise.relayed_topics(noise)
+    relayed = sim_noise.relayed_topics(noise, weather)
     if relayed:
         import tempfile
         import yaml
@@ -160,7 +161,7 @@ def generate_launch_description():
         executable='sim_sensor_noise',
         name='sim_sensor_noise',
         output='screen',
-        arguments=['--level', noise],
+        arguments=['--level', noise, '--weather', weather],
         condition=IfCondition('true' if relayed else 'false'),
     )
     bridge = Node(

@@ -61,12 +61,13 @@ def main():
     timeout = float(os.environ.get('COMP_TIMEOUT_S', length / 0.25 + 240.0))
     zl, zh = '[20,100,100]', '[40,255,255]'
     np_ = {'pose_estimator_node': [f'flow_scale_init:={os.environ.get("S9_FLOW_SCALE_INIT", "1.03")}', f'start_x:={st[0]}', f'start_y:={st[1]}', f'start_yaw:={math.radians(st[2])}'],
-           'local_planner_node': ['lane_enabled:=false', 'tape_map_enabled:=false', f'soft_map_file:={MAP}', 'scan_tilt_gate_deg:=3.0', 'traversable_zones:=[0.0,0.0,0.0,0.0]', 'narrow_zones:=[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]'],
+           'local_planner_node': ['lane_enabled:=false', 'tape_map_enabled:=false', f'soft_map_file:={MAP}', 'scan_tilt_gate_deg:=3.0', 'traversable_zones:=[0.0,0.0,0.0,0.0]', f"narrow_zones:={os.environ.get('COMP_NARROW_ZONES') or '[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]'}"],
            'checkpoint_correction_node': ['scan_match_enabled:=false'] if setup not in ('zrl', 'l') else
                ['scan_match_enabled:=true', f'landmark_map_file:={LANDMARKS}', 'scan_match_slip_block:=true', 'scan_match_search_m:=0.8'] if setup == 'l' else
                ['scan_match_enabled:=true', f'landmark_map_file:={LANDMARKS}', 'scan_match_use_optional:=false', 'scan_match_slip_block:=true', 'scan_match_search_m:=0.8',
                 'scan_match_pole_min_features:=1', 'scan_match_pole_min_inliers:=3', 'scan_match_gate_m:=0.10'],
-           'camera_node': ['stop_size_m:=0.675', 'sign_range_basis_m:=0.525'],      # sign face box 0.675 m = 1.5 x the 0.45 m default: size and published-range basis scale with it
+           # sign face box 0.675 m = 1.5 x the 0.45 m default: size and published-range basis scale with it. COMP_CAMERA_PARAMS replaces them ('' = node defaults)
+           'camera_node': os.environ.get('COMP_CAMERA_PARAMS', 'stop_size_m:=0.675 sign_range_basis_m:=0.525').split(),
            'task_state_machine_node': [f'route_file:={ROUTE}', 'require_route:=true', f'zone_detect:={os.environ.get("COMP_ZONE_DETECT", "true")}', 'planner_traversable_zones:=[0.0,0.0,0.0,0.0]']
                                       + [q for q in os.environ.get('COMP_TSM_PARAMS', '').split() if q],      # e.g. route_block_map_file:=... (block56_bench.py)
            'zone_edge_node': ['always_armed:=true', f'zone_hsv_low:={zl}', f'zone_hsv_high:={zh}', 'zone_row_fraction:=0.3', 'zone_min_rows:=2'],
@@ -105,12 +106,17 @@ def main():
         now = lambda: n.get_clock().now().nanoseconds * 1e-9 - t0
         stall_s = float(os.environ.get('COMP_STALL_S', '60'))
         stalled = None
+        hooks = None
+        if any(os.environ.get(k) for k in ('COMP_SIGNAL', 'COMP_GT_MODELS', 'COMP_CLOUDS', 'COMP_DATA')):
+            from comp_hooks import Hooks          # signal cycle, sun changes, object ground truth and dataset recording (finale_bench.py)
+            hooks = Hooks(sim, n, now, out, evs)
         while now() < timeout and time.time() - w0 < timeout * 6 + 60 and state not in ('COMPLETED', 'STALLED'):
             rclpy.spin_once(n, timeout_sec=0.04)
             for pth in glob.glob(os.path.join(logs, '*.log')):
                 b = os.path.basename(pth)
                 if b in TAIL and b not in tails: tails[b] = Tail(pth)
             g = sim.gt.get('igvc_rover')
+            if hooks: hooks.step(g, img[0])
             for b, tl in tails.items():
                 for ln in tl.lines():
                     if re.search(TAIL[b], ln):
@@ -144,6 +150,7 @@ def main():
         res.update(completed=(state == 'COMPLETED'), duration_sim_s=now(), final_state=state, stalled=stalled)
         n.destroy_node()
     finally:
+        if 'hooks' in locals() and hooks: hooks.close()
         with open(os.path.join(out, 'trace.csv'), 'w', newline='') as f:
             w = csv.writer(f); w.writerow(TRACE_COLS)
             for r in rows: w.writerow([f'{v:.4f}' if isinstance(v, float) else v for v in r])
